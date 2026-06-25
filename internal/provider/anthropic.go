@@ -1,0 +1,391 @@
+package provider
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// AnthropicProvider implements Provider for the Anthropic Messages API.
+type AnthropicProvider struct {
+	apiKey string
+	model  string
+}
+
+func NewAnthropicProvider() *AnthropicProvider {
+	apiKey := os.Getenv("ANTHROPIC_API_KEY")
+	model := os.Getenv("ANTHROPIC_MODEL")
+	if model == "" {
+		model = "claude-sonnet-4-6"
+	}
+	return &AnthropicProvider{apiKey: apiKey, model: model}
+}
+
+func (p *AnthropicProvider) ID() string { return "anthropic" }
+
+func (p *AnthropicProvider) Models() []ModelInfo {
+	all := make([]ModelInfo, 0, len(AnthropicModels))
+	for _, m := range AnthropicModels {
+		all = append(all, ModelInfo{
+			ID:              m.ID,
+			Name:            m.Name,
+			ProviderID:      "anthropic",
+			ActiveByDefault: m.ActiveByDefault,
+			Default:         m.ID == p.model,
+			InputPricePerM:  m.InputPricePerM,
+			OutputPricePerM: m.OutputPricePerM,
+			SupportsImages:  m.SupportsImages,
+		})
+	}
+	return all
+}
+
+func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (<-chan StreamEvent, error) {
+	model := req.Model
+	if model == "" {
+		model = p.model
+	}
+
+	messages := make([]anthropicMessage, 0, len(req.Messages))
+	for i := 0; i < len(req.Messages); i++ {
+		m := req.Messages[i]
+		if m.Role == "system" {
+			continue
+		}
+
+		if m.ToolCallID != "" {
+			// Tool result: collect consecutive tool results into one user message
+			// (Anthropic requires alternating roles, so all results for one turn go together)
+			var blocks []map[string]any
+			for i < len(req.Messages) && req.Messages[i].ToolCallID != "" {
+				tr := req.Messages[i]
+				var output string
+				if err := json.Unmarshal(tr.Content, &output); err != nil {
+					output = string(tr.Content)
+				}
+				// When the tool result carries images, the content becomes an
+				// array of blocks: the text output followed by image blocks.
+				// Anthropic supports image blocks directly inside tool_result.
+				if len(tr.Images) > 0 {
+					content := []map[string]any{{"type": "text", "text": output}}
+					for _, img := range tr.Images {
+						content = append(content, map[string]any{
+							"type": "image",
+							"source": map[string]any{
+								"type":       "base64",
+								"media_type": img.MediaType,
+								"data":       img.Data,
+							},
+						})
+					}
+					blocks = append(blocks, map[string]any{
+						"type":        "tool_result",
+						"tool_use_id": tr.ToolCallID,
+						"content":     content,
+					})
+				} else {
+					blocks = append(blocks, map[string]any{
+						"type":        "tool_result",
+						"tool_use_id": tr.ToolCallID,
+						"content":     output,
+					})
+				}
+				i++
+			}
+			i-- // outer loop will increment
+			messages = append(messages, anthropicMessage{Role: "user", Content: blocks})
+		} else if m.ToolCalls != nil {
+			// Assistant message with tool calls: convert from OpenAI format to Anthropic tool_use blocks
+			type oaiFn struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}
+			type oaiCall struct {
+				ID       string `json:"id"`
+				Function oaiFn  `json:"function"`
+			}
+			var calls []oaiCall
+			var blocks []map[string]any
+			if err := json.Unmarshal(m.ToolCalls, &calls); err == nil {
+				if m.Content != nil {
+					var text string
+					if err := json.Unmarshal(m.Content, &text); err == nil && text != "" {
+						blocks = append(blocks, map[string]any{"type": "text", "text": text})
+					}
+				}
+				for _, call := range calls {
+					var input any
+					if err := json.Unmarshal([]byte(call.Function.Arguments), &input); err != nil {
+						input = map[string]any{}
+					}
+					blocks = append(blocks, map[string]any{
+						"type":  "tool_use",
+						"id":    call.ID,
+						"name":  call.Function.Name,
+						"input": input,
+					})
+				}
+			}
+			messages = append(messages, anthropicMessage{Role: "assistant", Content: blocks})
+		} else if len(m.Images) > 0 {
+			// Plain message with image attachments (e.g. a capability probe or a
+			// user-supplied image): build a content array of text + image blocks.
+			var text string
+			json.Unmarshal(m.Content, &text)
+			blocks := []map[string]any{}
+			if text != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": text})
+			}
+			for _, img := range m.Images {
+				blocks = append(blocks, map[string]any{
+					"type": "image",
+					"source": map[string]any{
+						"type":       "base64",
+						"media_type": img.MediaType,
+						"data":       img.Data,
+					},
+				})
+			}
+			messages = append(messages, anthropicMessage{Role: m.Role, Content: blocks})
+		} else {
+			var content any
+			if err := json.Unmarshal(m.Content, &content); err != nil {
+				content = string(m.Content)
+			}
+			messages = append(messages, anthropicMessage{
+				Role:    m.Role,
+				Content: content,
+			})
+		}
+	}
+
+	systemPrompt := strings.Join(req.System, "\n\n")
+
+	tools := make([]anthropicTool, 0, len(req.Tools))
+	for _, t := range req.Tools {
+		tools = append(tools, anthropicTool{
+			Name:        t.Name,
+			Description: t.Description,
+			InputSchema: t.Parameters,
+		})
+	}
+
+	body := anthropicRequest{
+		Model:      model,
+		MaxTokens:  max(req.MaxTokens, 4096),
+		System:     systemPrompt,
+		Messages:   messages,
+		Tools:      tools,
+		Stream:     true,
+		Temperature: req.Temperature,
+	}
+
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", bytes.NewReader(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-api-key", p.apiKey)
+	httpReq.Header.Set("anthropic-version", "2023-06-01")
+
+	client := &http.Client{Timeout: 600 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	slog.Info("anthropic stream connected", "model", model, "status", resp.StatusCode)
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return nil, fmt.Errorf("anthropic API error %d: %s", resp.StatusCode, string(body))
+	}
+
+	ch := make(chan StreamEvent, 256)
+	go p.streamEvents(resp.Body, ch)
+	return ch, nil
+}
+
+func (p *AnthropicProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent) {
+	defer body.Close()
+	defer close(ch)
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	var currentToolID string
+	var currentToolName string
+	usage := TokenUsage{}
+	usageDirty := false
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			break
+		}
+
+		var evt anthropicEvent
+		if err := json.Unmarshal([]byte(data), &evt); err != nil {
+			continue
+		}
+
+		switch evt.Type {
+		case "message_start":
+			if evt.Message != nil && evt.Message.Usage != nil {
+				usage.InputTokens = evt.Message.Usage.InputTokens
+				usage.OutputTokens = evt.Message.Usage.OutputTokens
+				usage.CacheReadTokens = evt.Message.Usage.CacheReadInputTokens
+				usage.CacheWriteTokens = evt.Message.Usage.CacheCreationInputTokens
+				usageDirty = true
+			}
+		case "content_block_start":
+			if evt.ContentBlock != nil && evt.ContentBlock.Type == "tool_use" {
+				currentToolID = evt.ContentBlock.ID
+				currentToolName = evt.ContentBlock.Name
+				// Don't send the placeholder `{}` from content_block_start as ToolInput.
+				// Anthropic always sends `"input":{}` here; the real input arrives
+				// exclusively via input_json_delta events. Sending `{}` would prepend
+				// it to the accumulated delta bytes, producing invalid JSON.
+				ch <- StreamEvent{
+					Type:       EventToolCallStart,
+					ToolCallID: currentToolID,
+					ToolName:   currentToolName,
+				}
+			}
+		case "content_block_delta":
+			if evt.Delta != nil {
+				switch evt.Delta.Type {
+				case "text_delta":
+					ch <- StreamEvent{Type: EventTextDelta, Text: evt.Delta.Text}
+				case "input_json_delta":
+					if currentToolID != "" {
+						ch <- StreamEvent{
+							Type:       EventToolCallDelta,
+							ToolCallID: currentToolID,
+							ToolName:   currentToolName,
+							ToolInput:  []byte(evt.Delta.PartialJson),
+						}
+					}
+				case "thinking_delta":
+					ch <- StreamEvent{Type: EventReasoning, Text: evt.Delta.Thinking}
+				}
+			}
+		case "content_block_stop":
+			if currentToolID != "" {
+				ch <- StreamEvent{Type: EventToolCallEnd, ToolCallID: currentToolID, ToolName: currentToolName}
+				currentToolID = ""
+				currentToolName = ""
+			}
+		case "message_stop":
+			// Emit usage here; finish was already emitted by message_delta.
+			if usageDirty {
+				u := usage
+				ch <- StreamEvent{Type: EventUsage, Usage: &u}
+				usageDirty = false
+			}
+		case "message_delta":
+			if evt.Usage != nil {
+				// message_delta carries the final OutputTokens count.
+				if evt.Usage.OutputTokens > 0 {
+					usage.OutputTokens = evt.Usage.OutputTokens
+					usageDirty = true
+				}
+			}
+			if evt.Delta != nil && evt.Delta.StopReason != "" {
+				// Normalise "max_tokens" → "length" for cross-provider consistency.
+				reason := evt.Delta.StopReason
+				if reason == "max_tokens" {
+					reason = "length"
+				}
+				ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
+			}
+		case "error":
+			ch <- StreamEvent{Type: EventError, Error: evt.Error}
+		}
+	}
+}
+
+// Anthropic API types
+
+type anthropicRequest struct {
+	Model      string            `json:"model"`
+	MaxTokens int               `json:"max_tokens"`
+	System     string            `json:"system,omitempty"`
+	Messages   []anthropicMessage `json:"messages"`
+	Tools      []anthropicTool   `json:"tools,omitempty"`
+	Stream     bool              `json:"stream"`
+	Temperature float64         `json:"temperature,omitempty"`
+}
+
+type anthropicMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
+type anthropicTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"input_schema"`
+}
+
+type anthropicEvent struct {
+	Type         string                 `json:"type"`
+	Index        int                    `json:"index,omitempty"`
+	Message      *anthropicMessageInfo  `json:"message,omitempty"`
+	ContentBlock *anthropicContentBlock `json:"content_block,omitempty"`
+	Delta        *anthropicDelta        `json:"delta,omitempty"`
+	Usage        *anthropicUsage        `json:"usage,omitempty"`
+	Error        string                 `json:"error,omitempty"`
+}
+
+type anthropicMessageInfo struct {
+	Usage *anthropicUsage `json:"usage,omitempty"`
+}
+
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens,omitempty"`
+	OutputTokens             int `json:"output_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+}
+
+type anthropicContentBlock struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
+	Text  string          `json:"text,omitempty"`
+}
+
+type anthropicDelta struct {
+	Type         string `json:"type"`
+	Text         string `json:"text,omitempty"`
+	PartialJson  string `json:"partial_json,omitempty"`
+	Thinking     string `json:"thinking,omitempty"`
+	StopReason   string `json:"stop_reason,omitempty"`
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}

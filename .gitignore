@@ -1,0 +1,31 @@
+# Binaries
+ogcode
+*.exe
+
+# Data directory
+.ogcode/
+
+# Downloaded embedding model cache (one-time download of ~86 MB ONNX weights)
+embed-model/
+
+# Web build artifacts
+# Dependencies
+node_modules/
+web/dist/
+web/.solid/
+
+# Environment
+.env
+
+# Winget manifests (managed by GoReleaser in winget-pkgs fork)
+manifests/
+
+# OS files
+.DS_Store
+*.swp
+
+# Memory (personal per-user notes)
+MEMORY.md
+
+# Claude Code CLI
+.claude/
