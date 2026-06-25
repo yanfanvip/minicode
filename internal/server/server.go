@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -603,9 +602,4 @@ func ValidateDir(dir string) error {
 func dirExists(dir string) bool {
 	info, err := os.Stat(dir)
 	return err == nil && info.IsDir()
-}
-
-// platformOS returns the runtime.GOOS value — exposed for tests.
-func platformOS() string {
-	return runtime.GOOS
 }

@@ -821,4 +821,12 @@ export function getExcludes(directory?: string): Promise<ExcludeEntry[]> {
 }
 
 export function addExclude(directory: string, pattern: string): Promise<ExcludeEntry> {
-  return fetchAPI('/docindex/exclu
+  return fetchAPI('/docindex/excludes', {
+    method: 'POST',
+    body: JSON.stringify({ directory, pattern }),
+  });
+}
+
+export function deleteExclude(id: string): Promise<void> {
+  return fetchAPI(`/docindex/excludes/${id}`, { method: 'DELETE' });
+}
