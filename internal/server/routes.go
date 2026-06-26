@@ -14,13 +14,13 @@ func (s *Server) routes() http.Handler {
 	}
 
 	root := chi.NewRouter()
+	assets := s.staticAssetHandler()
 	root.Mount(s.webRoot, inner)
+	root.Handle("/assets/*", assets)
+	root.Handle("/favicon.svg", assets)
+	root.Handle("/favicon.ico", assets)
 	root.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.webRoot+"/", http.StatusFound)
-	})
-	// Browsers may still request /assets/* if an old index.html is cached.
-	root.Get("/assets/*", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, s.webRoot+r.URL.Path, http.StatusTemporaryRedirect)
 	})
 	return root
 }
