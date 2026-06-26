@@ -321,7 +321,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		ID:        session.NewMessageID(),
 		SessionID: sessionID,
 		Role:      session.RoleUser,
-		Agent:     input.Agent,
+		Agent:     agentName,
 		CreatedAt: session.Now(),
 	}
 	if err := s.store.CreateMessage(userMsg); err != nil {

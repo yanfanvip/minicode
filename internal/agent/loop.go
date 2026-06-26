@@ -1629,6 +1629,8 @@ Application state (global config, databases, notes, call graph, doc index) is st
 		role := "plan"
 		if a.ID == "build" {
 			role = "build"
+		} else if a.ID == "chat" {
+			role = "chat"
 		}
 		prompt += "\n\n" + callGraphPrompt(role)
 	}

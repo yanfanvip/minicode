@@ -17,6 +17,8 @@ func projectIndexPrompt(role string) string {
 	switch role {
 	case "plan":
 		finalStep = "Then produce your plan"
+	case "chat":
+		finalStep = "Then answer the user's question clearly"
 	case "note":
 		finalStep = "Then produce your note"
 	}

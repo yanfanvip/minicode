@@ -261,6 +261,39 @@ func TestPlanAgent_HasExpectedTools(t *testing.T) {
 	}
 }
 
+func TestChatAgent_HasReadOnlyTools(t *testing.T) {
+	if ChatAgent.HasTool("write") {
+		t.Error("ChatAgent should not have write tool")
+	}
+	if ChatAgent.HasTool("edit") {
+		t.Error("ChatAgent should not have edit tool")
+	}
+	if !ChatAgent.HasTool("read") {
+		t.Error("ChatAgent should have read tool")
+	}
+	if !ChatAgent.HasTool("glob") {
+		t.Error("ChatAgent should have glob tool")
+	}
+	if !ChatAgent.HasTool("grep") {
+		t.Error("ChatAgent should have grep tool")
+	}
+	if !ChatAgent.HasTool("codebase_map") {
+		t.Error("ChatAgent should have codebase_map tool")
+	}
+}
+
+func TestChatAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
+	if !strings.Contains(ChatAgent.System, "Mandatory: Use Project Index Before Exploration") {
+		t.Error("ChatAgent system prompt should include project index section")
+	}
+	if !strings.Contains(ChatAgent.System, "Then answer the user's question clearly") {
+		t.Error("ChatAgent project index workflow should end with answering the user")
+	}
+	if !strings.Contains(ChatAgent.System, "MUST NOT write, edit, or create any file") {
+		t.Error("ChatAgent system prompt should forbid writes")
+	}
+}
+
 func TestNoteAgent_HasExpectedTools(t *testing.T) {
 	if NoteAgent.HasTool("write") {
 		t.Error("NoteAgent should not have write tool")

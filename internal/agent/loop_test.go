@@ -87,6 +87,15 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 		t.Error("did not expect creation prompt for read-only PlanAgent")
 	}
 
+	// ChatAgent has no write/edit tools — read-only like PlanAgent
+	chatPrompt := buildSystemPrompt(ChatAgent, dir, false, false, "", "", nil, 0, 0)
+	if strings.Contains(chatPrompt, "Use the edit tool") {
+		t.Error("did not expect 'Use the edit tool' for read-only ChatAgent")
+	}
+	if !strings.Contains(chatPrompt, "Response language") {
+		t.Error("expected Response language section in ChatAgent prompt")
+	}
+
 	// NoteAgent has no write/edit tools — should get read-only instructions
 	notePrompt := buildSystemPrompt(NoteAgent, dir, false, false, "", "", nil, 0, 0)
 	if !strings.Contains(notePrompt, "### How to use MEMORY.md") {

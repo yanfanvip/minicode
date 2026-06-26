@@ -7,8 +7,8 @@ export interface SessionModeInfo {
 }
 
 export const SESSION_MODES: SessionModeInfo[] = [
-  { id: 'chat', label: 'Chat', description: '纯对话，无工具访问' },
-  { id: 'plan', label: 'Plan', description: '只读分析，规划变更但不写入' },
+  { id: 'chat', label: 'Chat', description: '对话问答，可读代码库，不可写入' },
+  { id: 'plan', label: 'Plan', description: '与计划页相同：只读分析并产出可执行规划' },
   { id: 'build', label: 'Agent', description: '完整编码 Agent，可读写代码库' },
 ];
 
