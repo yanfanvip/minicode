@@ -1982,12 +1982,10 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		return "", fmt.Errorf("create search user part: %w", err)
 	}
 
-	// Run a capped child loop — search sessions need at most 5 turns
-	// (decompose → web_search → fetch_page → synthesise ± one extra round).
-	// Without a cap, a misbehaving LLM could spin for 1000 steps.
-	// The search agent prompt instructs the model to combine search and
-	// fetch into 2 LLM rounds where possible, so 8 steps gives ample
-	// room (each round = 1 user + 1 assistant + potential tool-result msg).
+	// Run a capped child loop — search sessions need at most a few turns
+	// (web_search → synthesise). Without a cap, a misbehaving LLM could spin
+	// for 1000 steps. The search agent prompt uses one web_search call per
+	// session, so 8 steps gives ample room.
 	childRunner := *lr
 	childRunner.MaxSteps = 8
 	if err := childRunner.RunLoop(ctx, sess.ID, "search", 0, 0); err != nil {

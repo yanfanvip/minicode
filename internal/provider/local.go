@@ -31,7 +31,7 @@ var httpClient = &http.Client{Timeout: 10 * time.Minute}
 // internal/provider/embedmodel) and lazily materialized to a cache directory
 // on first use. The large ONNX weight file (~90 MB) is downloaded from
 // hf-mirror.com on first use rather than embedded, so the distributable binary
-// stays small — mirroring minicode's search-bridge download pattern.
+// stays small — the large ONNX weight file is downloaded on first use instead.
 //
 // It uses Hugot's pure-Go backend (GoMLX simplego), so the binary stays
 // CGO-free and self-contained. The default model is BAAI/bge-small-zh-v1.5,

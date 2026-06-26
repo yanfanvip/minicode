@@ -52,10 +52,6 @@ archives:
     files:
       - LICENSE*
       - README*
-      - src: tools/search-bridge/server.js
-        dst: search-bridge
-      - src: tools/search-bridge/package.json
-        dst: search-bridge
 
 winget:
   - name: minicode
@@ -104,24 +100,10 @@ brews:
     caveats: |
       minicode installed! Run `minicode --help` to get started.
 
-      Web Search Agent (optional):
-        Requires Node.js. To enable after install:
-          cd #{HOMEBREW_PREFIX}/share/minicode/search-bridge
-          npm install
-          npx playwright install chromium
-        Then enable search in minicode Settings → General.
+      Web search (optional): enable in Settings → General. Lightpanda is
+      downloaded automatically on first use when not already installed.
     install: |
       bin.install "minicode"
-      (share/"minicode/search-bridge").mkpath
-      (share/"minicode/search-bridge").install "search-bridge/server.js"
-      (share/"minicode/search-bridge").install "search-bridge/package.json"
-    post_install: |
-      bridge_dir = share/"minicode/search-bridge"
-      if which("node") && which("npm")
-        system "npm", "install", "--legacy-peer-deps", "--prefix", bridge_dir.to_s, "--silent"
-        system "npx", "playwright", "install", "chromium"
-        ohai "Web search agent ready. Enable it in minicode Settings → General."
-      end
 
 checksum:
   name_template: "checksums.txt"

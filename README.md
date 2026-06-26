@@ -258,11 +258,6 @@ minicode index --model gpt-4o-mini
     "bing-search": {
       "command": "npx",
       "args": ["-y", "bing-cn-mcp"]
-    },
-    "ogden": {
-      "command": "C:\\path\\to\\ogden.exe",
-      "args": ["mcp"],
-      "disabled": true
     }
   }
 }
@@ -456,7 +451,7 @@ make build-server
 make install
 ```
 
-将二进制复制到 `~/.local/bin/minicode`，并自动安装 search-bridge 依赖。
+将二进制复制到 `~/.local/bin/minicode`。
 
 ### 交叉编译
 
@@ -482,18 +477,6 @@ goreleaser release --clean
 | Linux   | amd64, arm64 |
 | Windows | amd64        |
 
-
-
-
-### Docker 构建
-
-```bash
-# 构建镜像
-docker build -t minicode .
-
-# 运行容器
-docker run -p 9595:9595 -v /path/to/data:/root/.minicode minicode
-```
 
 ---
 

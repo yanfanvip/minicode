@@ -24,11 +24,6 @@ build: build-web build-server
 install: build
 	cp minicode /Users/admin/.local/bin/minicode
 	@echo "Installed to /Users/admin/.local/bin/minicode"
-	mkdir -p $(HOME)/.local/share/minicode/search-bridge
-	cp tools/search-bridge/package.json tools/search-bridge/server.js $(HOME)/.local/share/minicode/search-bridge/
-	cd $(HOME)/.local/share/minicode/search-bridge && npm install --legacy-peer-deps --cache /tmp/npm-cache
-	cd $(HOME)/.local/share/minicode/search-bridge && npx playwright install chromium
-	@echo "Search bridge installed to $(HOME)/.local/share/minicode/search-bridge"
 
 clean:
 	rm -f minicode
