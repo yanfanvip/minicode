@@ -215,6 +215,51 @@ function NodeDetailPanel(props: { detail: CallNodeDetail | null; loading: boolea
   );
 }
 
+function DetailPanelShell(props: {
+  selectedDetail: CallNodeDetail | null;
+  detailLoading: boolean;
+  onClose: () => void;
+  onSelectNode: (id: number) => void;
+  class?: string;
+}) {
+  return (
+    <div class={`flex flex-col overflow-hidden ${props.class ?? ''}`}>
+      <div class="shrink-0 px-4 py-2.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
+        <span class="text-[12px] font-semibold text-zinc-300">节点详情</span>
+        <Show when={props.selectedDetail || props.detailLoading}>
+          <button
+            type="button"
+            onClick={props.onClose}
+            class="w-8 h-8 -mr-1 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
+            title="关闭详情"
+            aria-label="关闭详情"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </Show>
+      </div>
+
+      <Show when={props.detailLoading}>
+        <div class="flex-1 flex items-center justify-center min-h-[200px]">
+          <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+        </div>
+      </Show>
+
+      <Show when={!props.detailLoading}>
+        <div class="flex-1 min-h-0 overflow-hidden">
+          <NodeDetailPanel
+            detail={props.selectedDetail}
+            loading={props.detailLoading}
+            onSelectNode={props.onSelectNode}
+          />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 // ─── Main page ───
 
 export default function CallGraphExplorer() {
@@ -865,39 +910,33 @@ export default function CallGraphExplorer() {
             </Show>
           </div>
 
-          {/* Detail panel */}
-          <div class="w-[320px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] flex flex-col overflow-hidden">
-            {/* Panel header */}
-            <div class="shrink-0 px-4 py-2.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
-              <span class="text-[12px] font-semibold text-zinc-300">节点详情</span>
-              <Show when={selectedDetail()}>
-                <button
-                  onClick={handleResetView}
-                  class="w-5 h-5 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition"
-                  title="关闭详情"
-                >
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </Show>
-            </div>
-
-            <Show when={detailLoading()}>
-              <div class="flex-1 flex items-center justify-center">
-                <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-              </div>
-            </Show>
-
-            <Show when={!detailLoading()}>
-              <NodeDetailPanel
-                detail={selectedDetail()}
-                loading={detailLoading()}
-                onSelectNode={handleSelectNode}
-              />
-            </Show>
-          </div>
+          {/* Detail panel — desktop sidebar */}
+          <DetailPanelShell
+            class="hidden md:flex w-[320px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]"
+            selectedDetail={selectedDetail()}
+            detailLoading={detailLoading()}
+            onClose={handleResetView}
+            onSelectNode={handleSelectNode}
+          />
         </div>
+
+        {/* Detail panel — mobile right drawer */}
+        <Show when={selectedDetail() !== null || detailLoading()}>
+          <div class="md:hidden fixed inset-0 z-50 flex justify-end">
+            <div
+              class="absolute inset-0 bg-black/60"
+              onClick={handleResetView}
+              aria-hidden="true"
+            />
+            <DetailPanelShell
+              class="relative w-[min(100vw-2rem,360px)] max-w-[85vw] h-full bg-[color:var(--bg-surface)] shadow-2xl animate-fade-in-right safe-top safe-bottom border-l border-[color:var(--border-subtle)]"
+              selectedDetail={selectedDetail()}
+              detailLoading={detailLoading()}
+              onClose={handleResetView}
+              onSelectNode={handleSelectNode}
+            />
+          </div>
+        </Show>
       </div>
 
       {/* Build Call Graph Modal */}

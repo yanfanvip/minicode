@@ -254,17 +254,6 @@ function PlanListContent() {
                 {server.directory()}
               </span>
             </Show>
-            <span class="text-zinc-700">·</span>
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              class="flex items-center gap-1 text-[color:var(--accent)] hover:underline transition"
-            >
-              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-              回到 Agent
-            </button>
           </div>
         </div>
       </div>
