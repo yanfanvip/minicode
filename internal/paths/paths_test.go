@@ -29,6 +29,20 @@ func TestWorkspaceStateAlwaysUnderProject(t *testing.T) {
 	}
 }
 
+func TestCustomSocketPath(t *testing.T) {
+	root := t.TempDir()
+	SetDataDir(root)
+	SetSocketPath(filepath.Join(root, "run", "custom.sock"))
+	defer func() {
+		SetSocketPath("")
+		SetDataDir("")
+	}()
+
+	if got := SocketPath(""); got != filepath.Join(root, "run", "custom.sock") {
+		t.Fatalf("SocketPath = %q", got)
+	}
+}
+
 func TestGlobalRootSeparateFromWorkspace(t *testing.T) {
 	root := t.TempDir()
 	SetDataDir(root)

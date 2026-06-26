@@ -112,6 +112,7 @@ minicode serve [选项]
 | `--port`     | `-p` | `9595` | TCP 监听端口（`--type=sockets` 时忽略）         |
 | `--data-dir` | `-D` | `<cwd>/.global` | 全局配置与缓存目录（见 [全局数据目录](#全局数据目录-data-dir)） |
 | `--type`     |      | `tcp`  | 监听方式：`tcp`（HTTP）或 `sockets`（Unix 域套接字） |
+| `--socket-path` |  | `<data-dir>/minicode.sock` | Unix 套接字文件路径（仅 `--type=sockets` 时生效） |
 | `--webroot`  |      | 空      | Web UI 与 API 的路径前缀（如 `/app/minicode`）  |
 
 
@@ -126,7 +127,13 @@ minicode serve -p 3000
 minicode serve --data-dir /var/lib/minicode
 
 # Unix 域套接字模式（不监听 TCP 端口）
-# 套接字路径：<global-root>/minicode.sock（默认 ./.global/minicode.sock）
+# 默认套接字路径：<global-root>/minicode.sock（即 ./.global/minicode.sock）
+minicode serve --type sockets
+
+# 指定套接字文件路径
+minicode serve --type sockets --socket-path /run/minicode/minicode.sock
+# 或通过环境变量
+export MINICODE_SOCKET_PATH=/run/minicode/minicode.sock
 minicode serve --type sockets
 
 # 挂载到路径前缀（适合反向代理子路径部署）
@@ -220,6 +227,7 @@ minicode index --model gpt-4o-mini
 | 变量                         | 说明                                              |
 | -------------------------- | ----------------------------------------------- |
 | `MINICODE_DATA_DIR`        | 统一数据目录（等同于 `--data-dir`）                        |
+| `MINICODE_SOCKET_PATH`     | Unix 套接字文件路径（等同于 `--socket-path`，仅 socket 模式）   |
 | `MINICODE_EMBED_MODEL_DIR` | 覆盖内置 Embedding 模型缓存目录                           |
 | `MINICODE_EMBED_MODEL`     | 覆盖远程 Embedding 模型名称（如 `text-embedding-3-large`） |
 | `MINICODE_MEMORY_DB_PATH`  | 覆盖 Agent 记忆数据库路径（默认 `~/.minicode/memory.db`）    |

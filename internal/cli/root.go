@@ -27,6 +27,7 @@ var indexModel string
 var dataDir string
 var listenType string
 var webRoot string
+var socketPath string
 
 var rootCmd = &cobra.Command{
 	Use:   "minicode",
@@ -59,20 +60,23 @@ var indexCmd = &cobra.Command{
 }
 
 func init() {
-	listenTypeUsage := "Listen type: tcp (default) or sockets (unix domain socket under data-dir)"
+	listenTypeUsage := "Listen type: tcp (default) or sockets (unix domain socket; see --socket-path)"
 	webRootUsage := "Web UI and API base path prefix (e.g. /app/minicode → http://localhost:9595/app/minicode)"
 	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	rootCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	rootCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
+	rootCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
 	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	serveCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	serveCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	serveCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
+	serveCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
 	planCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	planCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	planCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	planCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
+	planCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
 	indexCmd.Flags().StringVar(&indexModel, "model", "", "Model to use for the IndexAgent (default: provider default)")
 	indexCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.AddCommand(serveCmd)
@@ -210,6 +214,9 @@ func serve(cmd *cobra.Command, args []string) error {
 
 func serveWithMode(cmd *cobra.Command, args []string, mode server.ServerMode) error {
 	if err := initDataDir(); err != nil {
+		return err
+	}
+	if err := initSocketPath(); err != nil {
 		return err
 	}
 

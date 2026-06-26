@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	mu      sync.RWMutex
-	dataDir string // absolute global root; empty before init → legacy ~/.minicode
+	mu         sync.RWMutex
+	dataDir    string // absolute global root; empty before init → legacy ~/.minicode
+	socketPath string // absolute unix socket path; empty → <GlobalRoot>/minicode.sock
 )
 
 // SetDataDir configures the global data root (API keys, MCP, model caches, …).
@@ -162,7 +163,20 @@ func MCPConfigPath(_ string) string {
 	return GlobalMCPConfigPath()
 }
 
-// SocketPath returns the Unix domain socket file path under the global root.
+// SetSocketPath configures the Unix domain socket file path used in socket listen mode.
+func SetSocketPath(path string) {
+	mu.Lock()
+	defer mu.Unlock()
+	socketPath = path
+}
+
+// SocketPath returns the Unix domain socket file path.
+// Default: <GlobalRoot>/minicode.sock. Override via SetSocketPath or MINICODE_SOCKET_PATH.
 func SocketPath(_ string) string {
+	mu.RLock()
+	defer mu.RUnlock()
+	if socketPath != "" {
+		return socketPath
+	}
 	return filepath.Join(GlobalRoot(), "minicode.sock")
 }
