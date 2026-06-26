@@ -1,37 +1,39 @@
-# Agent Behavioral Instructions
+# Agent 行为说明
 
-## Mandatory: Use Project Index Before Exploration
+本文档面向在本仓库中协作的 AI Agent，约定探索代码库时的优先流程。
 
-**Rule:** Before exploring any file, folder, or project structure, you **MUST** use the `codebase_map` tool first.
+## 强制规则：探索前先使用项目索引
 
-This applies to all of the following scenarios:
+**规则：** 在读取任何文件、目录或项目结构之前，**必须**先调用 `codebase_map` 工具。
 
-- **Starting a new task** — Call `codebase_map` (optionally scoped with `subdir`) before reading any source files.
-- **Looking for a file** — Use `codebase_map` with an appropriate `subdir` to locate files, instead of guessing paths with `glob` or `grep`.
-- **Understanding project structure** — Use `codebase_map` to get the labeled tree of topics and files before diving into code.
-- **Exploring a new package/directory** — Call `codebase_map` with `subdir` set to that package/directory.
+适用于以下场景：
 
-### Why?
+- **开始新任务** — 在读取源码前先调用 `codebase_map`（可用 `subdir` 限定范围）。
+- **查找文件** — 用 `codebase_map` 定位目标，而不是盲目 `glob` / `grep` 猜路径。
+- **理解项目结构** — 先获取带主题标签的目录树，再深入具体文件。
+- **探索新包/目录** — 将 `subdir` 设为该包或目录路径后再调用。
 
-The project index provides topic labels and a structured overview of every indexed file. Using it first ensures:
+### 原因
 
-1. **Faster navigation** — You immediately know which files are relevant without blind `glob`/`grep` searches.
-2. **Better context** — Topic labels help you understand what each file contains before reading it.
-3. **Fewer mistakes** — You won't miss important files or read irrelevant ones.
+项目索引为每个已索引文件提供主题标签与结构化概览，优先使用可带来：
 
-### Workflow
+1. **更快定位** — 无需盲目搜索即可知道哪些文件相关。
+2. **更好上下文** — 阅读前即了解文件职责。
+3. **更少遗漏** — 避免漏读关键文件或误读无关文件。
+
+### 推荐工作流
 
 ```
-Task received
-  → codebase_map(subdir=...)   ← MANDATORY FIRST STEP
-  → Then read specific files
-  → Then make changes
+收到任务
+  → codebase_map(subdir=...)   ← 强制第一步
+  → 再读取具体文件
+  → 再修改代码
 ```
 
-### When `codebase_map` is not enough
+### 何时可以跳过 `codebase_map`
 
-If `codebase_map` doesn't cover what you need (e.g., unindexed files, binary patterns), you may fall back to `glob` and `grep`. But `codebase_map` must always be the **first** exploration step.
+若索引未覆盖所需内容（例如未索引文件、二进制模式），可回退到 `glob` 与 `grep`，但 **`codebase_map` 仍必须是第一次探索步骤**。
 
-### Scoping tip
+### 范围提示
 
-For large projects, always use the `subdir` parameter to scope `codebase_map` to the relevant directory (e.g., `"internal/tool"`, `"web/src"`). This keeps the response focused and fast.
+大型项目请始终使用 `subdir` 参数缩小范围（例如 `"internal/tool"`、`"web/src"`），以保持响应聚焦、速度更快。

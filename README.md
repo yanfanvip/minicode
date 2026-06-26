@@ -2,529 +2,179 @@
 
 # MiniCode
 
-**The token-efficient agentic coding workbench.**
+**本地运行的智能编码工作台 — 上下文工程、Plan 并行交付、知识图谱记忆**
 
-Built for a future where every token counts. MiniCode curates the *relevant* context for each turn — not the full transcript — so it cuts 70%+ of tokens on long sessions, sharpens accuracy, and lets even lower-end models outperform frontier ones. And because it *recalls* instead of *replays*, your conversations run **effectively forever — you never hit a model's context limit**, on any model, frontier or local. All while planning with you, remembering your codebase, and shipping features in parallel from a single binary that never leaves your machine.
+单个 Go 二进制 + 内嵌 Web UI，代码留在本机。支持 Claude、GPT、OpenRouter、Ollama 等模型，可在设置中随时切换。
 
 <br/>
 
-[![Discord](https://img.shields.io/discord/1373677337985056828?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/JQP9t8y2Zv)
 [![Release](https://img.shields.io/github/v/release/prasenjeet-symon/minicode?label=Release&style=flat)](https://github.com/prasenjeet-symon/minicode/releases)
 [![License](https://img.shields.io/github/license/prasenjeet-symon/minicode?label=License&color=green)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/prasenjeet-symon/minicode?style=social)](https://github.com/prasenjeet-symon/minicode)
-
-[![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2F2E82?logo=solidjs&logoColor=white)](https://www.solidjs.com)
-[![MIT License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 <br/>
 
-![MiniCode Demo](assets/minicode_intro.gif)
-
-<br/>
-
-[Context Engineering](#context-engineering--the-real-differentiator) · [Infinite Context](#infinite-context--never-hit-a-models-limit) · [Plan Mode & Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions) · [Quick Start](#quick-start) · [Why MiniCode](#why-minicode) · [Documentation](docs/OUTLINE.md) · [Discord](https://discord.gg/JQP9t8y2Zv)
+[快速开始](#快速开始) · [功能概览](#功能概览) · [安装](#安装) · [配置](#配置) · [使用方式](#使用方式) · [数据目录](documents/DataDirectory.md)
 
 </div>
 
 ---
 
-## Context Engineering — the real differentiator
-
-> **Every other coding agent resends your entire conversation history on every turn. MiniCode doesn't.**
-
-Most coding agents operate on a naive replay loop: each turn, they bundle up the **full transcript so far** — every prior message, every tool result, every tangent — and ship it back to the model. That has two costs, and only one of them is money.
-
-**1. It burns tokens.** The prompt grows linearly with the session, so a 200-message task can cost 5× more than a 20-message one even if the *new* work is trivial. On a fixed monthly budget this caps how much you can actually ship.
-
-**2. It *hurts accuracy* — and this matters more than the money.** An LLM can only act on what's in its context window. When you flood that window with stale, unrelated chatter from earlier in the session, the signal gets buried in noise: the model loses sight of the current task, drifts toward half-remembered earlier decisions, and reasons against context that was relevant *then* but isn't relevant *now*. The older the conversation, the more the historical turns actively *distract* from the turn in front of the model.
-
-MiniCode does the opposite. For each turn it **extracts only the context that is actually relevant to the task at hand** — pulling precise facts from a persistent knowledge graph and call graph via `memory_recall`, fetching code-structure context on demand, and compacting stale history instead of replaying it verbatim. The model receives a short, sharp, on-point context window. Less history, fewer tokens — and *better* outcomes, because the model isn't wading through a hundred old messages to find the three facts it needs right now.
-
-**Saving tokens isn't only about cost — it's about accuracy.** A smaller, more relevant context window lets the model focus, so it produces more correct, more on-target results per turn. The two goals reinforce each other.
-
-### This is unique to MiniCode
-
-No other coding agent on the market does this. Claude Code, Cursor, Copilot, Aider — every one of them replays the full conversation every turn. Token efficiency, in those tools, is an afterthought at best. MiniCode is the only agent engineered, **at the agent-loop level**, to conserve tokens *and* to curate context per turn — because it believes the real lever is **context engineering**: how efficiently and how relevantly you prepare the context for a given task.
-
-### Context engineering lets smaller models punch above their weight
-
-This is the deeper payoff. If the only thing context engineering did was save money, it would still be worth it — but it does more: it **extracts capability even from lower-end models**. Keep the context relevant, limited, and short, and a mid-tier model (Claude Sonnet, a local Llama, a smaller GPT) can reason just as clearly — and sometimes *outperform* — a frontier model that's been handed a bloated, noisy transcript. The frontier model isn't smarter *about your code*; it just has more raw capacity to dig itself out of the irrelevant history you buried it under. Give either model a clean, on-point context window and the gap narrows dramatically — often to zero.
-
-In the end, it's all about context engineering. MiniCode is brilliant at this, which is why it simultaneously **cuts token cost** and **increases the accuracy of the task outcome**. Cheaper *and* better — not a tradeoff.
-
----
-
-## Infinite Context — never hit a model's limit
-
-> **Every model has a context window. Every other agent eventually slams into it. With MiniCode you never do — chat forever, on any model, no matter how small its window.**
-
-This is the part that genuinely changes the game. Every LLM ships with a fixed context limit — 8K, 128K, 200K, a million tokens — and every other coding agent creeps toward that wall as the session grows, until the model starts dropping the start of the conversation or simply refuses to continue. **MiniCode removes the ceiling entirely.**
-
-The reason is **Agentic Session Memory**. Because MiniCode *recalls* the few facts relevant to the current turn from a persistent knowledge graph — instead of *replaying* the entire transcript — the prompt it sends stays flat no matter how long the conversation runs. A session that's 50 messages deep and one that's 5,000 messages deep hand the model the *same* compact, on-point context window. **The conversation is unbounded; the per-turn context is not.** So you can talk to a model forever and never reach its limit — and that holds for *any* model, whatever the size of its native window.
-
-### Three wins from one idea
-
-- **Infinite conversations, on any model.** Drive MiniCode with a frontier model or a tiny local Llama with an 8K window — it makes no difference. The knowledge graph keeps every turn small, so the model's own context limit is never the bottleneck. You get effectively *limitless* session length even on models that could never sustain it alone.
-- **Far lower cost.** A flat per-turn prompt means you stop paying the linearly-growing bill of full-transcript replay — over **70% fewer tokens** on long sessions. See [Context Engineering](#context-engineering--the-real-differentiator) and [Token Efficiency](#token-efficiency).
-- **Higher accuracy.** The model reasons over only the facts that matter for the turn in front of it, not a wall of stale history — so it drifts less and stays on-target. Cleaner context is *more* accurate, not just cheaper.
-
-Never hit a context limit, spend far fewer tokens, and get more accurate results — on whatever model you choose. That is the true beauty of Agentic Session Memory. *(For the knowledge-graph internals, see [Agentic Session Memory](#agentic-session-memory).)*
-
----
-
-## Plan Mode + Parallel PRs — ship features, not just suggestions
-
-> **Other agents suggest code. MiniCode plans the feature, decomposes it, executes the pieces in parallel, and raises the pull requests for you.**
-
-Most coding agents stop at "here's the code for the file you asked about." MiniCode's **Plan Mode** turns a one-line goal into a shipping feature. You describe what you want to build; the planning agent reads your codebase, discusses the approach with you, and — once you lock the plan — **it becomes MiniCode's responsibility** to break that feature into smaller, implementation-ready tasks, run them, and open the pull requests.
-
-### Plan once, ship the whole feature
-
-```
-┌──────────────┐    ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-│  1. Describe │ → │  2. Lock      │ → │  3. Review    │ → │  4. Execute   │
-│   your goal   │    │   the plan    │    │  Kanban board │    │   in parallel │
-└──────────────┘    └──────────────┘    └──────────────┘    └──────┬───────┘
-                                                                    │
-                    ┌──────────────┐    ┌──────────────┐    ┌───────▼──────┐
-                    │  6. Retry    │ ← │  5. Complete  │ ← │  Task runs    │
-                    │  if needed    │    │  auto-PR      │    │  in isolated  │
-                    └──────────────┘    └──────────────┘    │  git branch   │
-                                                            └──────────────┘
-```
-
-1. **Describe** — Open a plan and describe your goal. The planning agent reads your codebase and refines the approach with you in conversation.
-2. **Lock** — When you're happy, lock the plan. MiniCode runs a **breakdown agent** that turns the agreed plan into a structured task list with effort estimates (S/M/L/XL), complexity scores, and a dependency graph.
-3. **Review** — Tasks land on a **visual Kanban board**. Inspect, reorder, or kick off tasks individually.
-4. **Execute** — Each task gets its **own git branch and isolated agent session**. Tasks with no dependency on each other run **in parallel** — multiple agents coding at the same time.
-5. **Complete** — Finished tasks auto-commit, push, and open **pull requests directly against your GitHub repo**.
-6. **Retry** — A failed task is retried from a clean slate: the stale branch is deleted and the task starts fresh.
-
-### How MiniCode breaks the feature down
-
-The breakdown is deliberate about **parallelism and conflict-free merges** — this is the part most agents get wrong and MiniCode gets right:
-
-- **File-ownership rule.** The breakdown agent is instructed that parallel tasks **must not touch the same files**. If two tasks would edit the same file, the agent adds a dependency between them so they run sequentially instead. This is what keeps the auto-PRs **merge-conflict-free**.
-- **Strictly linear dependency chains.** Each task may depend on at most one other task, producing clean A→B→C chains rather than tangled fan-in graphs. Cycles are detected and rejected before execution ever starts.
-- **Implementation-ready descriptions.** Every task description names exact file paths, function/type names, patterns to follow, and edge cases — so a developer (or the task agent) can implement it from the description alone.
-- **Shared chain branches.** Tasks in a dependency chain share one branch and accumulate each completed step, so a downstream task always sees its predecessors' work. The chain raises a **single consolidated PR** when the last task completes, instead of N conflicting ones.
-
-### Why this matters
-
-The payoff is end-to-end **parallel feature completion**: you plan one feature, and MiniCode ships it as a set of clean, reviewable pull requests that don't fight each other. It does this because **git is baked into the MiniCode core**, not bolted on as an afterthought:
-
-- **Git worktrees at the core.** Every task runs in an isolated `git worktree` — a real, independent working checkout on its own branch. Multiple agents work simultaneously without clobbering each other's files or your main branch.
-- **Auto-commit, push, and PR.** When a task finishes, MiniCode commits any leftover changes, pushes the branch to `origin`, and opens a pull request via the `gh` CLI — idempotently (re-running won't create duplicate PRs), and with a generated PR body.
-- **Stacked PRs, handled gracefully.** Dependent tasks branch from their predecessor's branch, not from HEAD. If a stacked base branch was already merged and deleted, MiniCode **falls back to the repo's default branch** automatically so the PR is still created correctly.
-- **Merge-conflict-safe by construction.** Because parallel tasks own disjoint files (enforced at breakdown time) and chained tasks share a branch they merge into sequentially, the PRs MiniCode raises are designed to merge **without conflicts**.
-- **Beautiful cleanup.** Worktrees, branches, and stale directories are pruned automatically — on success, on failure, on retry, and on plan deletion. Crashed sessions are recovered and cleaned up on the next server start.
-
-In short: you describe the feature, MiniCode plans it, splits it into parallel-safe tasks, executes them across isolated branches, and opens the PRs — **directly to your upstream GitHub repo**, with no merge conflicts and no manual git wrangling. That's parallel task completion *and* parallel feature completion, from a single binary that manages the GitHub repo and its git worktrees natively because git is part of the MiniCode core.
-
----
-
-MiniCode is an agentic coding assistant that runs entirely on your machine — a single Go binary with an embedded SolidJS web UI. It doesn't just suggest code. It **understands your whole codebase**, **plans complex features with you**, and **executes them across parallel git branches** — while your code stays local and private.
-
-Unlike IDE-locked assistants (Cursor, Copilot) or cloud-only services (Claude Code), MiniCode is **browser-native, self-hosted, and model-agnostic**. Use Claude, GPT, OpenRouter, or local Ollama models, and switch anytime from the UI. No subscriptions. No vendor lock-in. Nothing leaves your machine except the prompts you send to your chosen provider.
+## 快速开始
 
 ```bash
-curl -fsSL http://minicode.xyz/install.sh | sh && minicode
-```
+go build
 
----
-
-## How MiniCode Compares
-
-|                       | MiniCode                        | Cursor          | Claude Code   | Copilot       | Aider          |
-| --------------------- | ----------------------------- | --------------- | ------------- | ------------- | -------------- |
-| **Interface**         | Web UI (any editor)           | VS Code fork    | Terminal      | IDE extension | Terminal       |
-| **Self-Hosted**       | Single binary, zero deps      | Cloud-required  | Cloud-only    | Cloud-only    | Open source    |
-| **Parallel Tasks**    | Git worktrees, conflict-free auto-PRs to upstream | Cloud agents    | Subagents     | Single agent  | Sequential     |
-| **Plan Mode**         | Kanban + effort estimates     | Agents window   | Architect mode| Prompt-based  | `/architect`   |
-| **Persistent Memory** | Knowledge graph + Call graph  | Session-only    | CLAUDE.md     | None          | None          |
-| **Token Efficiency**  | Loop-level optimization, ~70% saved, higher accuracy | No                | No            | No            | No           |
-| **Model Choice**      | Claude, GPT, OpenRouter, Ollama | Built-in + custom | Claude only | MS-managed    | Any endpoint   |
-| **Cost**              | BYOK (tokens only)            | $20–$40/mo      | $20–$100/mo   | $19–$39/mo    | Free (BYOK)    |
-| **License**           | **MIT**                       | Proprietary     | Proprietary   | Proprietary   | Apache-2.0     |
-
-MiniCode is the only agentic coding assistant that combines a **browser-native UI** (works with Vim, Emacs, VS Code, JetBrains, or any editor), a **formal Plan Mode** with a visual Kanban board and parallel execution that raises conflict-free PRs directly against your upstream GitHub repo, **git-native parallel execution** that gives every task its own isolated worktree branch with auto-commits and auto-PRs, a **persistent knowledge graph** for long-term memory, **loop-level token optimization** that keeps long-session token use over 70% lower than naive replay *and* sharpens per-turn accuracy, **context engineering** that lets lower-end models match or beat frontier models on clean context, and **single-binary self-hosting** with zero cloud dependencies.
-
----
-
-## Features
-
-- **Build Mode + Plan Mode** — Chat with a coding agent in real time, or collaboratively plan complex features with effort estimates and dependency graphs, then let MiniCode decompose them into parallel tasks and raise the PRs.
-- **Token-Efficient by Design** — Token optimization is built into the agent loop: the knowledge graph recalls only relevant context per turn, call-graph facts are fetched on demand, and stale history is compacted instead of re-sent — saving 70%+ of tokens on long sessions *and* sharpening accuracy by keeping the context window focused on the task at hand.
-- **Parallel Task Execution** — Independent tasks run simultaneously across isolated git worktree branches and open pull requests directly against your upstream GitHub repo. Ship entire features in parallel, with conflict-free PRs by construction.
-- **Agentic Session Memory** — Infinite context via a persistent knowledge graph, with ~70% token savings on long sessions.
-- **Knowledge Graph + Call Graph** — Semantic memory of your codebase (Topic → Concept → Fact) plus function-level call relationships for intelligent navigation.
-- **Multi-Provider LLM Support** — Anthropic Claude, OpenAI GPT, OpenRouter, or local Ollama models. Switch anytime from the UI.
-- **Deep Research Agent** — A built-in `deep_search` tool searches the web, fetches pages, and synthesizes cited research for your agent.
-- **Kanban Board** — Visual task board with S/M/L/XL effort estimates, complexity scores, and dependency chains.
-- **Permission-Based Safety** — Destructive operations (write, edit, bash) require explicit approval per tool; read-only tools auto-approve.
-- **PDF Support** — Read and index PDF documentation directly in the agent.
-- **Codebase Map** — A semantic index of your entire project for intelligent file discovery.
-- **Single Binary, Self-Contained** — One Go binary with an embedded SolidJS frontend. Zero external server dependencies.
-- **MCP Extensibility** — Model Context Protocol support for custom tools and integrations.
-- **Rich Visual Output** — Agents render Mermaid diagrams, LaTeX math, Plotly charts, and full HTML/CSS/JS interactive content directly in the chat, with viewport-aware responsive design.
-
----
-
-## Table of Contents
-
-- [Context Engineering — the real differentiator](#context-engineering--the-real-differentiator)
-- [Infinite Context — never hit a model's limit](#infinite-context--never-hit-a-models-limit)
-- [Plan Mode + Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions)
-- [Quick Start](#quick-start)
-- [Why MiniCode](#why-minicode)
-- [Token Efficiency](#token-efficiency)
-- [System Requirements](#system-requirements)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Usage](#usage)
-- [Remote Deployment](#remote-deployment)
-- [Agentic Session Memory](#agentic-session-memory)
-- [Architecture](#architecture)
-- [Roadmap](#roadmap)
-- [Community](#community)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
-
----
-
-## Quick Start
-
-```bash
-# macOS / Linux — one-line install
-curl -fsSL http://minicode.xyz/install.sh | sh
-
-# Set your API key (or use Ollama for local models)
-export ANTHROPIC_API_KEY=sk-ant-...
-
-# Start coding
+# 启动（默认 http://localhost:9595）
 minicode
 ```
 
-Opens at `http://localhost:9595`. That's it — no config files, no Docker, no IDE extension.
+首次启动若无已配置的模型提供商，会进入**引导向导**完成 API Key 配置与校验。
 
 ---
 
-## Why MiniCode
+## 功能概览
 
-**Cursor** is great, but it's a fork of VS Code. If you use Vim, Emacs, or JetBrains, you're out of luck — and its parallel agents run in the cloud, not on your machine.
-
-**Claude Code** is powerful, but it's terminal-only, Anthropic-only, and cloud-only. No web UI, no plan mode, no persistent knowledge graph.
-
-**GitHub Copilot** is everywhere, but it's a Microsoft service. Your code analysis happens in the cloud, with no parallel execution and no formal planning.
-
-**Aider** is excellent, but it's terminal-only and sequential, with no persistent memory graph or visual planning board.
-
-MiniCode gives you what none of the above do:
-
-- **Context engineering** — only the relevant context is sent per turn, so tokens fall *and* accuracy rises; smaller models can match or beat frontier models on clean context
-- A **web UI** that works with *any* editor
-- **Formal Plan Mode** with a visual Kanban board, parallel task decomposition, and auto-PRs raised directly against your upstream GitHub repo
-- A **persistent knowledge graph** that survives across sessions
-- **Single-binary self-hosting** with zero cloud dependencies
-- **Full model freedom** — Claude today, GPT tomorrow, local Llama next week
+| 能力 | 说明 |
+| --- | --- |
+| **Chat / Agent 双模式** | 首页与会话页提供 **Chat**（只读，可查阅代码库）与 **Agent**（完整读写与执行）。Plan 不在编码会话中切换，见下方 Plan 模式。 |
+| **Plan 模式** | 在 Web UI 的 **Plan** 页面（`/plan`）描述目标、锁定计划、拆解任务并在 Kanban 上并行执行，自动提交并创建 PR。 |
+| **上下文工程** | 通过知识图谱 `memory_recall`、调用图按需召回、历史压缩等方式，长会话显著降低 Token 消耗并提高相关性。 |
+| **Agent 记忆** | Topic → Concept → Fact 层级 + 向量检索，跨会话保留代码库与决策上下文（在 **设置 → 通用 → Agent 记忆** 中启用）。 |
+| **调用图 / 文档索引** | 函数级调用关系可视化；支持 PDF 与 30+ 种源码文件的语义索引与 `codebase_map` 导航。 |
+| **多模型提供商** | Anthropic、OpenAI、OpenRouter、Ollama；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启。 |
+| **权限与安全** | 写文件、编辑、bash 等危险操作需逐项批准；只读工具自动放行。 |
+| **单二进制自托管** | 内嵌 SolidJS 前端，无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。 |
 
 ---
 
-## Token Efficiency
+## 与其他工具对比
 
-> Nobody else is thinking about token optimization. They burn tokens like water — Claude Code, OpenCode, GitHub Copilot, every coding agent out there — because none of them are designed, at the core loop level, to actually conserve tokens. And because they resend the whole transcript every turn, they also hand the model a noisier, less accurate context window.
-
-As the cost of using frontier AI climbs with every intelligence leap, tokens are becoming a budgeted resource. In the near future, a team — or a solo developer — will have a fixed monthly token allowance and have to ship software, features, and fixes within it. MiniCode is built for that future: token efficiency is designed into the **agent loop itself**, not bolted on after the fact — and it doubles as an **accuracy** win, because the model reasons over a curated, on-point context window instead of a wall of stale chat.
-
-### How MiniCode saves tokens
-
-| Mechanism | What it does | Token impact |
-| --------- | ------------ | ------------ |
-| **Agentic Session Memory** | Replaces "send the whole conversation every turn" with a knowledge graph that returns only the facts relevant to the current query. | Largest single saving — grows with session length |
-| **Call Graph recall** | Pulls in code-structure context on demand instead of re-reading source files into the prompt. | Avoids re-sending large file contents |
-| **Context compaction** | Summarizes stale history instead of replaying it verbatim, with truncation as a fallback. | Caps prompt size on long sessions |
-| **Targeted `memory_recall`** | The agent retrieves precise historical facts (config values, past decisions) rather than re-deriving them by re-reading code. | Fewer exploration turns |
-
-### Real session results
-
-In real session testing, MiniCode saves **over 70% of tokens** on long-running sessions versus a naive full-replay loop — meaning a fixed monthly budget goes further, a team stays under its limit, and frontier-model cost increases hurt less. And because the model sees only the relevant facts for the current turn rather than the entire transcript, **task accuracy improves at the same time**: less drift, fewer half-remembered earlier decisions, more on-target results.
-
-| Session Length | Traditional (full replay) | With MiniCode memory | Savings |
-| -------------- | ------------------------ | ------------------ | ------- |
-| 50 messages    | ~25K tokens              | ~8K tokens         | **68%** |
-| 200 messages   | ~100K tokens             | ~28K tokens        | **72%** |
-| 1000 messages  | ~500K tokens             | ~120K tokens       | **76%** |
-
-Enable it with:
-
-```bash
-export MINICODE_AGENTIC_MEMORY_MODE=true
-```
-
-See [Agentic Session Memory](#agentic-session-memory) for the technical deep dive.
+| | MiniCode | Cursor | Claude Code | Copilot | Aider |
+| --- | --- | --- | --- | --- | --- |
+| **界面** | 浏览器（任意编辑器） | VS Code 分支 | 终端 | IDE 插件 | 终端 |
+| **自托管** | 单二进制 | 依赖云 | 仅云 | 仅云 | 开源 |
+| **并行任务** | Git worktree + 自动 PR | 云 Agent | 子 Agent | 单 Agent | 顺序执行 |
+| **Plan** | Kanban + 依赖图 + 并行 | Agents 窗口 | Architect | 提示词 | `/architect` |
+| **持久记忆** | 知识图谱 + 调用图 | 会话级 | CLAUDE.md | 无 | 无 |
+| **模型选择** | 多提供商 + 本地 Ollama | 内置 + 自定义 | 仅 Claude | 微软托管 | 任意端点 |
+| **许可证** | MIT | 专有 | 专有 | 专有 | Apache-2.0 |
 
 ---
 
-## System Requirements
+## 配置
 
-| Platform             | Minimum                                   |
-| -------------------- | ----------------------------------------- |
-| **Operating System** | macOS, Linux, or Windows                  |
-| **Go**               | 1.22+ (for `go install` only)             |
-| **Git**              | 2.34+ (required for worktree support)     |
-| **CPU**              | Any modern x86_64 or arm64 processor      |
-| **Memory**           | 512 MB free RAM                           |
+MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Key 保存后立即生效（热重载）。
 
-An LLM API key or a local Ollama installation is required. See [Configuration](#configuration).
+### AI 提供商（环境变量）
 
----
+| 变量 | 提供商 |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Anthropic（Claude） |
+| `OPENAI_API_KEY` | OpenAI（GPT） |
+| `OPENROUTER_API_KEY` | OpenRouter |
+| `OLLAMA_BASE_URL` | Ollama（如 `http://localhost:11434/v1`） |
 
-## Installation
-
-### macOS / Linux
-
-Via Homebrew (recommended):
+### Ollama（本地免费）
 
 ```bash
-brew tap prasenjeet-symon/minicode
-brew install minicode
-```
-
-Via curl (one-liner):
-
-```bash
-curl -fsSL http://minicode.xyz/install.sh | sh
-```
-
-Auto-detects your platform, downloads the latest release, and installs to `/usr/local/bin`.
-
-### Windows
-
-```powershell
-irm http://minicode.xyz/install.ps1 | iex
-```
-
-Downloads the latest release, extracts to `%LOCALAPPDATA%\minicode`, and adds it to your PATH.
-
-Via winget:
-
-```powershell
-winget install prasenjeet-symon.minicode
-```
-
-### Go Install
-
-```bash
-go install github.com/prasenjeet-symon/minicode@latest
-```
-
-### Docker
-
-```bash
-docker run -p 9595:9595 -v $(pwd):/workspace -w /workspace ghcr.io/prasenjeet-symon/minicode:latest
-```
-
----
-
-## Configuration
-
-MiniCode auto-detects available AI providers from environment variables. No config files required.
-
-### AI Provider
-
-Set at least one API key (or use Ollama):
-
-| Variable             | Provider                  |
-| -------------------- | ------------------------- |
-| `ANTHROPIC_API_KEY`  | Anthropic (Claude)        |
-| `OPENAI_API_KEY`     | OpenAI (GPT)              |
-| `OPENROUTER_API_KEY` | OpenRouter                |
-| `OLLAMA_BASE_URL`    | Ollama (local / cloud URL)|
-
-### Ollama (local models — free, private)
-
-```bash
-# macOS / Linux — auto-detected if ollama is installed
 ollama serve
 minicode
-
-# Or explicit on any OS:
-export OLLAMA_BASE_URL=http://localhost:11434/v1
-minicode
 ```
 
-Available models: `qwen3`, `codellama`, `llama3.1`, `deepseek-coder-v2`, `mistral`, and any model you've pulled.
+### Agent 记忆
 
-### Agentic Memory (optional)
+在 **设置 → 通用 → Agent 记忆** 中启用，并选择 Embedding 提供商（内置 / OpenAI / OpenRouter / Ollama 等）。内置模型首次使用时约下载 90MB 权重。
 
-Enable infinite-context memory across sessions:
+### 网页搜索（可选）
 
-```bash
-export MINICODE_AGENTIC_MEMORY_MODE=true
-```
-
-### Web Search (optional)
-
-Give your agent the ability to research current documentation:
+在 **设置 → 通用** 中启用，或设置：
 
 ```bash
 export MINICODE_SEARCH_ENABLED=true
 ```
 
----
+需安装 Node.js，并按 Homebrew 安装提示配置 search-bridge 与 Playwright Chromium。
 
-## Usage
+### 统一数据目录
 
-### Build Mode (default)
-
-```bash
-minicode
-```
-
-Chat with the agent — ask it to read files, write code, run commands, or search the codebase.
-
-### Plan Mode
+详见 [documents/DataDirectory.md](documents/DataDirectory.md)。
 
 ```bash
-minicode plan
+minicode serve --data-dir /var/lib/minicode
+# 或
+export MINICODE_DATA_DIR=/var/lib/minicode
 ```
 
-Describe what you want to build. The planning agent reads your codebase, discusses the approach, and breaks it into tasks with dependencies and effort estimates. Lock the plan, and the tasks become a Kanban board you can execute in parallel. Completed plans are archived as markdown in `.minicode/archives/`.
+### 日志
 
-### Custom port
-
-```bash
-minicode -p 3000
-minicode plan -p 3000
-```
+| 变量 | 说明 |
+| --- | --- |
+| `MINICODE_LOG_LEVEL` | `debug` / `info` / `warn` / `error` |
+| `MINICODE_LOG_FORMAT` | `json` 或文本 |
 
 ---
 
-## Remote Deployment
+## 使用方式
 
-MiniCode is just an HTTP server — host it on a remote machine and reach it from any browser.
-
-### Expose the port
+### 启动服务
 
 ```bash
-docker run -p 9595:9595 \
-  -v ~/.minicode:/root/.minicode \
-  -v $(pwd):/workspace -w /workspace \
-  ghcr.io/prasenjeet-symon/minicode:latest
+minicode              # 默认端口 9595
+minicode serve -p 3000
+minicode serve --data-dir /var/lib/minicode
 ```
 
-Then open `http://<your-server-ip>:9595` from any browser.
+> **注意：** `minicode plan` 已废弃，Plan 请在 Web UI 的 **Plan** 页面使用。
 
-### Behind a reverse proxy with HTTPS
+### Chat 与 Agent
 
-```nginx
-# nginx config
-server {
-    listen 443 ssl;
-    server_name minicode.yourdomain.com;
+在首页或 `/session/:id` 的输入框旁切换模式：
 
-    location / {
-        proxy_pass http://127.0.0.1:9595;
-        proxy_set_header Upgrade $http_upgrade;     # WebSocket support
-        proxy_set_header Connection "upgrade";
-    }
-}
+- **Chat** — 对话问答，可读代码库（read / glob / grep / codebase_map 等），不可写入或执行 shell。
+- **Agent** — 完整编码 Agent，可读写文件、运行命令、调用全部工具。
+
+### Plan 模式
+
+1. 打开 **Plan**（`/plan`），新建计划并描述目标。
+2. 与规划 Agent 讨论方案，满意后**锁定计划**。
+3. 系统自动拆解为带依赖与工作量（S/M/L/XL）的任务，展示在 Kanban 看板。
+4. 并行或按依赖执行任务；完成后自动 commit、push 并创建 GitHub PR。
+5. 已归档计划保存在 `.minicode/archives/`（或 `--data-dir` 下的 `archives/`）。
+
+并行任务遵循**文件归属**规则：不并行修改同一文件，链式任务共享分支以减少冲突。
+
+### 命令行一次性执行
+
+```bash
+minicode run "解释这个仓库的目录结构"
 ```
 
-Access via `https://minicode.yourdomain.com` — encrypted and clean.
+### 文档索引
 
-### Docker Compose
-
-```yaml
-services:
-  minicode:
-    image: ghcr.io/prasenjeet-symon/minicode:latest
-    volumes:
-      - ~/.minicode:/root/.minicode
-    ports:
-      - "127.0.0.1:9595:9595"   # only localhost — nginx handles public access
-    restart: unless-stopped
+```bash
+minicode index              # 扫描工作区 PDF 与源码并建立语义索引
+minicode index --model gpt-4o-mini
 ```
 
-### Security considerations
-
-MiniCode is a coding agent that can execute shell commands, read and write files, and modify your system. **Never expose it to the public internet without authentication.**
-
-| Risk                          | Mitigation                                   |
-| ----------------------------- | -------------------------------------------- |
-| Anyone can hit port 9595      | Bind to `127.0.0.1` + use a reverse proxy    |
-| No auth on the web UI         | Add HTTP Basic Auth in nginx, or use a VPN   |
-| Full shell access via the agent | Run in a restricted environment (Docker, VM) |
-
-Recommended approaches:
-
-1. **SSH tunnel** — most secure, zero config:
-   ```bash
-   # On your laptop:
-   ssh -L 9595:localhost:9595 user@your-server
-   # Then open http://localhost:9595 in your browser
-   ```
-2. **nginx + HTTP Basic Auth** — a simple password gate:
-   ```bash
-   htpasswd -c /etc/nginx/.htpasswd your_username
-   ```
-3. **Cloudflare Tunnel** — zero open ports; add Cloudflare Access for auth.
-4. **VPN (WireGuard / Tailscale)** — a private network with no public exposure.
-
-### Rich output
-
-Agents can produce rich visual content directly in the chat — not just plain text:
-
-| Format               | Syntax                  | Use For                                                  |
-| -------------------- | ----------------------- | -------------------------------------------------------- |
-| **Mermaid diagrams** | ` ```mermaid `          | Flows, architectures, sequences, ER diagrams             |
-| **LaTeX math**       | `$...$` or `$$...$$`     | Mathematical formulas and equations                      |
-| **Plotly charts**    | ` ```plotly `           | Bar, line, scatter, pie, heatmap, and more               |
-| **Rough diagrams**   | ` ```rough `            | Hand-drawn style 2D diagrams                             |
-| **HTML/CSS/JS**      | ` ```html `             | Interactive dashboards, styled tables, animations        |
-
-HTML blocks render in a **sandboxed iframe** — scripts run in isolation with no access to the parent page. The agent is given your viewport dimensions so it can design responsive content that fits your screen.
+索引结果可在 **文档索引** 页面查看；Agent 可通过 `codebase_map` 按主题浏览项目结构（参见 [AGENT.md](AGENT.md)）。
 
 ---
 
-## Agentic Session Memory
+## 系统要求
 
-![Agentic Memory Demo](assets/agentic_memory.gif)
-
-Traditional assistants send the *entire conversation history* to the LLM every turn — expensive, and quick to hit token limits. MiniCode's **Agentic Session Memory** extracts, stores, and retrieves only the context relevant to each query.
-
-| Benefit              | Impact                                              |
-| -------------------- | --------------------------------------------------- |
-| **~70% token savings** | Drastically reduced API costs on long sessions    |
-| **Infinite context** | No practical limit on session length or codebase size |
-| **Higher accuracy**  | Only relevant memories are retrieved per query      |
-
-### How it works
-
-MiniCode maintains a persistent **Topic → Concept → Fact** hierarchy with vector embeddings, plus a **function-level Call Graph** for codebase navigation. This knowledge graph survives across sessions, so your agent remembers your codebase structure, your conventions, and your past decisions.
-
-```
-Topic: "MiniCode Authentication"
-  └─ Concept: "JWT Middleware"
-     └─ Fact: "Token validation lives in internal/auth/jwt.go:47"
-     └─ Fact: "Refresh tokens expire after 7 days (config: AUTH_REFRESH_TTL)"
-  └─ Concept: "OAuth Flow"
-     └─ Fact: "GitHub OAuth uses PKCE, implemented in internal/auth/oauth.go"
-```
-
-Enable it with:
-
-```bash
-export MINICODE_AGENTIC_MEMORY_MODE=true
-```
+| 项目 | 要求 |
+| --- | --- |
+| 操作系统 | macOS、Linux、Windows |
+| Go | 1.26+（仅 `go install` / 源码构建时需要） |
+| Git | 2.34+（Plan 模式 worktree 需要） |
+| 内存 | 建议 ≥ 512 MB 可用 |
+| LLM | 至少一个 API Key，或本地 Ollama |
 
 ---
 
-## Architecture
-
-MiniCode is a single Go binary that embeds a SolidJS web UI and runs its own HTTP server.
+## 架构概览
 
 ```
 ┌─────────────┐     REST + SSE      ┌──────────────┐
@@ -536,82 +186,51 @@ MiniCode is a single Go binary that embeds a SolidJS web UI and runs its own HTT
                     ▼                     ▼                     ▼
             ┌─────────────┐    ┌─────────────┐    ┌──────────────┐
             │ Agent Loop  │    │  SQLite DB  │    │ LLM Provider │
-            │ (Claude,    │    │ (workspace  │    │ (Anthropic,  │
-            │  GPT, etc.) │    │  + config)  │    │ OpenAI, ...) │
             └─────────────┘    └─────────────┘    └──────────────┘
                     │
-                    ▼
-            ┌─────────────┐    ┌─────────────┐    ┌──────────────┐
-            │  Knowledge  │    │   Call      │    │   Search    │
-            │   Graph     │    │   Graph     │    │   Bridge    │
-            │  (Memory)   │    │ (Code Rel)  │    │  (Web/JS)   │
-            └─────────────┘    └─────────────┘    └──────────────┘
+        ┌───────────┼───────────┐
+        ▼           ▼           ▼
+  Knowledge    Call Graph   Search Bridge
+    Graph      (代码关系)    (网页搜索)
 ```
 
-| Component         | Responsibility                                                                 |
-| ----------------- | ------------------------------------------------------------------------------ |
-| **Agent Loop**    | Streaming LLM chat with tool execution (bash, read, write, edit, glob, grep, memory_recall, callgraph, deep_search) |
-| **Session Store** | SQLite database for conversations, plans, tasks, and permissions               |
-| **Git Worktrees** | An isolated branch per task, so multiple agents work in parallel               |
-| **Knowledge Graph** | Persistent semantic memory with vector embeddings                            |
-| **Call Graph**    | Function-level code relationship tracking                                       |
-| **Search Bridge** | Playwright-based headless Chrome for web research                              |
+| 组件 | 职责 |
+| --- | --- |
+| Agent Loop | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、deep_search 等） |
+| Session Store | 会话、Plan、任务、权限等 SQLite 持久化 |
+| Git Worktrees | Plan 任务隔离分支，支持并行与自动 PR |
+| Knowledge Graph | Agent 记忆与向量检索 |
+| Call Graph | 函数级调用关系 |
+| Search Bridge | Playwright 无头浏览器网页检索（可选） |
 
 ---
 
-## Roadmap
 
-- [ ] **Advanced Task Planning & Parallel Execution** — Enhanced plan decomposition with manual/automatic agent assignment to tasks.
-- [ ] **AI Daily Standups** — Voice-enabled meetings where agents report progress and discuss their work.
-- [ ] **Ogland Integration** — Connect external services (Slack, Email, Jira) for planning-phase use.
-- [ ] **Agentic Deployment** — End-to-end agentic deployment for major cloud providers, starting with AWS.
+## 富文本输出
 
----
+Agent 可在对话中渲染：
 
-## Community
-
-Join the MiniCode community on Discord to ask questions, share feedback and feature ideas, and stay up to date with releases.
-
-[**Join us on Discord →**](https://discord.gg/JQP9t8y2Zv)
-
-If MiniCode is useful to you, **starring the repo** helps more developers discover it.
+| 格式 | 用途 |
+| --- | --- |
+| Mermaid | 流程图、架构图、时序图 |
+| LaTeX | 数学公式 |
+| Plotly | 交互图表 |
+| HTML/CSS/JS | 沙箱 iframe 内的交互内容 |
 
 ---
 
-## Contributing
+## 开发与构建
 
-Contributions are welcome — bug fixes, features, and documentation alike.
+```bash
+# 开发：后端
+make dev
 
-1. **Fork** the repository.
-2. Create a feature branch: `git checkout -b feature/my-improvement`.
-3. Make your changes and add tests where applicable.
-4. Submit a pull request.
+# 开发：前端（Vite :5173）
+make dev-web
 
-Please ensure your code follows the existing Go style and passes `go test ./...`.
+# 完整构建
+make build
 
----
-
-## Security
-
-- **Destructive operations require approval** — The agent cannot write files or run shell commands without your explicit permission. Approve once, or always per tool.
-- **Git worktree isolation** — Each task runs in a separate git worktree, preventing accidental contamination of your working branch.
-- **No data sent to third parties** — Your codebase is analyzed locally. Only conversation text is sent to your chosen LLM provider.
-- **Local-first** — All data (sessions, plans, memory) is stored in local SQLite databases.
-
-For security concerns, please open an issue or reach out on Discord.
-
----
-
-## License
-
-MIT License — see [LICENSE](LICENSE) for details.
-
-<br/>
-
-<div align="center">
-
-**Made with care by the MiniCode team and contributors.**
-
-[Star on GitHub](https://github.com/prasenjeet-symon/minicode) · [Discord](https://discord.gg/JQP9t8y2Zv) · [Docs](docs/OUTLINE.md)
-
-</div>
+# 测试
+make test
+```
