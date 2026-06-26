@@ -275,10 +275,8 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 // agentic memory embeddings are always produced locally.
 const LocalEmbedderProvider = "local"
 
-// NewEmbedder returns the inbuilt local embedder. ogcode no longer supports
-// third-party embedders (OpenAI, OpenRouter, Ollama) for agentic memory — the
-// pure-Go all-MiniLM-L6-v2 model runs in-process with zero configuration.
-// The returned provider also satisfies Embedder.
+// NewEmbedder returns the inbuilt local embedder. Prefer BuildEmbedder with
+// memory config when embedding settings are available.
 func NewEmbedder() Provider {
 	return NewLocalEmbedder("")
 }

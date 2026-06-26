@@ -15,7 +15,7 @@ export const PROVIDER_DEFS: ProviderDef[] = [
   { id: 'openai',        label: 'OpenAI',             dot: 'bg-emerald-400', bg: 'bg-emerald-500/10', ring: 'ring-emerald-400/20', hasBaseURL: true,  supportsEmbed: true  },
   { id: 'openrouter',    label: 'OpenRouter',         dot: 'bg-violet-400',  bg: 'bg-violet-500/10',  ring: 'ring-violet-400/20', hasBaseURL: false, supportsEmbed: true  },
   { id: 'ollama',        label: 'Ollama',             dot: 'bg-sky-400',     bg: 'bg-sky-500/10',     ring: 'ring-sky-400/20',    hasBaseURL: true,  supportsEmbed: true  },
-  { id: 'openai_compat', label: 'OpenAI Compatible',  dot: 'bg-amber-400',   bg: 'bg-amber-500/10',   ring: 'ring-amber-400/20',  hasBaseURL: true,  supportsEmbed: false, openaiCompat: true },
+  { id: 'openai_compat', label: 'OpenAI 兼容',  dot: 'bg-amber-400',   bg: 'bg-amber-500/10',   ring: 'ring-amber-400/20',  hasBaseURL: true,  supportsEmbed: true, openaiCompat: true },
 ];
 
 export function providerDefFromConfig(cfg: {
@@ -33,8 +33,7 @@ export function providerDefFromConfig(cfg: {
     bg: 'bg-amber-500/10',
     ring: 'ring-amber-400/20',
     hasBaseURL: true,
-    supportsEmbed: false,
-    openaiCompat: cfg.openaiCompat ?? cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
+    supportsEmbed: cfg.openaiCompat ?? cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
     isCustom: cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
   };
 }
@@ -52,7 +51,7 @@ export function providerDefsFromConfigs(configs: Array<{
 // key, base URL, or model selection required; always available.
 export const LOCAL_EMBED_PROVIDER = {
   id: 'local',
-  label: 'Built-in (no setup)',
+  label: '内置（无需配置）',
   dot: 'bg-zinc-300',
   bg: 'bg-zinc-400/10',
   ring: 'ring-zinc-300/20',
@@ -65,6 +64,6 @@ export const LOCAL_EMBED_PROVIDER = {
 export const EMBED_PROVIDERS = [LOCAL_EMBED_PROVIDER, ...PROVIDER_DEFS.filter((p) => p.supportsEmbed)];
 
 export const CHAT_PROVIDERS = [
-  { id: '', label: 'Use default (your main LLM)' },
+  { id: '', label: '使用默认（主 LLM）' },
   ...PROVIDER_DEFS.map((p) => ({ id: p.id, label: p.label })),
 ];

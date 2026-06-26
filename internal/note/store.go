@@ -10,6 +10,7 @@ import (
 
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/id"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 )
 
 type Store struct {
@@ -232,7 +233,7 @@ func (s *Store) Delete(id string) error {
 }
 
 func (s *Store) writeFile(n *Note) error {
-	dir := filepath.Join(n.Directory, ".ogcode", "notes")
+	dir := paths.NotesDir(n.Directory)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create notes dir: %w", err)
 	}
@@ -245,7 +246,7 @@ func (s *Store) writeFile(n *Note) error {
 }
 
 func (s *Store) removeFile(n *Note) error {
-	path := filepath.Join(n.Directory, ".ogcode", "notes", n.ID+".md")
+	path := filepath.Join(paths.NotesDir(n.Directory), n.ID+".md")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}

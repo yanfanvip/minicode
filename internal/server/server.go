@@ -25,6 +25,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/mcp"
 	"github.com/prasenjeet-symon/ogcode/internal/memory"
 	"github.com/prasenjeet-symon/ogcode/internal/note"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/plan"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/search"
@@ -47,7 +48,7 @@ type Server struct {
 	dir        string
 	mode       ServerMode
 	db         *db.DB
-	globalDB   *db.DB // shared config DB at ~/.ogcode/config.db
+	globalDB   *db.DB // shared config DB (default ~/.ogcode/config.db, or <data-dir>/config.db)
 	bus        *bus.Bus
 	store      *session.Store
 	planStore  *plan.Store
@@ -92,9 +93,12 @@ func New(port int, dir string, mode ServerMode) *Server {
 }
 
 func (s *Server) Start() error {
-	dbPath := filepath.Join(s.dir, ".ogcode", "ogcode.db")
+	dbPath := paths.WorkspaceDB(s.dir)
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
+	}
+	if err := paths.EnsureStateDirs(s.dir); err != nil {
+		return fmt.Errorf("create state dirs: %w", err)
 	}
 
 	database, err := db.Open(dbPath)
@@ -103,12 +107,7 @@ func (s *Server) Start() error {
 	}
 	s.db = database
 
-	// Global config DB shared across all workspaces.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home dir: %w", err)
-	}
-	globalDBPath := filepath.Join(home, ".ogcode", "config.db")
+	globalDBPath := paths.GlobalConfigDB()
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
 	}
@@ -238,45 +237,18 @@ func (s *Server) Start() error {
 	}
 
 	var mem *memory.Memory
-	// Agentic memory is enabled from the settings UI. Embedding is always
-	// produced by the inbuilt local embedder (all-MiniLM-L6-v2) — zero config,
-	// no third-party service. The synthesis LLM is NOT configured here: it is
-	// injected per request (WriteMemory/Recall) using the session's selected
-	// model, so memory rides on whatever LLM the user is chatting with.
-	dbMemCfg, err := session.GetMemoryConfig(globalDatabase)
+	memCfg, err := session.GetMemoryConfig(globalDatabase)
 	if err != nil {
 		slog.Warn("failed to read memory config from DB", "err", err)
-	} else if dbMemCfg.Enabled {
-		embedP := provider.NewEmbedder()
-		memStore, err := memory.Open(memory.DefaultDBPath())
-		if err != nil {
-			slog.Warn("failed to open memory store; memory disabled", "err", err)
-		} else {
-			mem = memory.New(memStore, &memory.GraphOpts{
-				EmbedProvider: embedP,
-			})
-			s.mem = mem
+	} else if memCfg.Enabled {
+		s.applyAgenticMemory(memCfg)
+		mem = s.mem
+		if mem != nil {
 			toolRegistry.Register(tool.NewMemoryRecallTool(mem, registry))
-			slog.Info("agentic memory enabled (local embedder; synthesis uses session LLM)")
 		}
 	}
 
-	// Eagerly download the inbuilt local embedder's model weights (the default
-	// embedding backend) before the server accepts requests. The local embedder
-	// is the default and may be enabled at runtime via the settings UI without a
-	// restart, so we always run this preflight regardless of whether agentic
-	// memory is configured yet — it ensures the one-time ~86 MB download is out
-	// of the way. Subsequent LocalEmbedder instances share the cache directory
-	// and skip the download entirely. Errors are non-fatal: the next Embed call
-	// retries, so we log and continue rather than refusing to start.
-	dlCtx, dlCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	if err := provider.EnsureLocalEmbedderModel(dlCtx); err != nil {
-		slog.Warn("local embedder: startup model download failed; will retry on first use", "err", err)
-	}
-	dlCancel()
-
 	// Initialize MCP client (for tool exposure, unrelated to agentic memory
-	// database, which is now local SQLite with its own embed provider)
 	if strings.EqualFold(os.Getenv("OGCODE_MCP_ENABLED"), "true") {
 		cfg := mcp.ConfigFromEnv()
 		s.mcpCfg = cfg
@@ -534,6 +506,72 @@ func ollamaInstalled() bool {
 func (s *Server) reloadProviders() {
 	s.registry.ReplaceProviders(s.loadProviderMap())
 	slog.Info("reloaded provider registry", "providers", s.registry.List())
+}
+
+func (s *Server) providerConfigMap() map[string]*session.ProviderConfig {
+	cfgs, err := session.GetAllProviderConfigs(s.globalDB)
+	if err != nil {
+		slog.Warn("failed to load provider configs", "err", err)
+		return nil
+	}
+	m := make(map[string]*session.ProviderConfig, len(cfgs))
+	for _, c := range cfgs {
+		m[c.ProviderID] = c
+	}
+	return m
+}
+
+func embedModelName(p provider.Provider) string {
+	if e, ok := p.(provider.Embedder); ok {
+		return e.EmbedModel()
+	}
+	return ""
+}
+
+// applyAgenticMemory (re)initializes agentic memory from the given config.
+// When disabled, memory and the loop runner reference are cleared.
+func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
+	if cfg == nil || !cfg.Enabled {
+		s.mem = nil
+		if s.loopRunner != nil {
+			s.loopRunner.Memory = nil
+		}
+		slog.Info("agentic memory disabled")
+		return
+	}
+
+	embedP, err := provider.BuildEmbedder(cfg, s.providerConfigMap())
+	if err != nil {
+		slog.Warn("agentic memory disabled: embedder unavailable", "err", err)
+		s.mem = nil
+		if s.loopRunner != nil {
+			s.loopRunner.Memory = nil
+		}
+		return
+	}
+
+	memStore, err := memory.Open(paths.MemoryDB())
+	if err != nil {
+		slog.Warn("agentic memory disabled: store unavailable", "err", err)
+		s.mem = nil
+		if s.loopRunner != nil {
+			s.loopRunner.Memory = nil
+		}
+		return
+	}
+
+	mem := memory.New(memStore, &memory.GraphOpts{EmbedProvider: embedP})
+	s.mem = mem
+	if s.loopRunner != nil {
+		s.loopRunner.Memory = mem
+		if s.loopRunner.Tools != nil && s.registry != nil {
+			s.loopRunner.Tools.Register(tool.NewMemoryRecallTool(mem, s.registry))
+		}
+	}
+	slog.Info("agentic memory enabled",
+		"embedProvider", embedP.ID(),
+		"embedModel", embedModelName(embedP),
+	)
 }
 
 func openBrowser(url string) {

@@ -12,10 +12,16 @@ const STATUS_DOT: Record<string, string> = {
 };
 
 const STATUS_LABEL: Record<string, string> = {
-  pending: 'Pending',
-  in_progress: 'In Progress',
-  completed: 'Done',
-  failed: 'Failed',
+  pending: '待处理',
+  in_progress: '进行中',
+  completed: '已完成',
+  failed: '失败',
+};
+
+const COMPLEXITY_LABEL: Record<string, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
 };
 
 const EFFORT_COLORS: Record<string, string> = {
@@ -61,7 +67,7 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
         <div class="flex items-center gap-2">
           <span class="text-[10px] text-zinc-600">{STATUS_LABEL[t().status]}</span>
           <Show when={t().dependencies.length > 0}>
-            <span class="text-[10px] text-zinc-700">· {t().dependencies.length} dep{t().dependencies.length > 1 ? 's' : ''}</span>
+            <span class="text-[10px] text-zinc-700">· {t().dependencies.length} 个依赖</span>
           </Show>
           <div class="flex-1" />
           <Show when={t().status === 'in_progress'}>
@@ -70,7 +76,7 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
               onClick={(e) => { e.stopPropagation(); navigate(`/task/${t().id}`); }}
               class="text-[10px] px-1.5 py-0.5 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition-colors"
             >
-              Open →
+              打开 →
             </button>
           </Show>
           <Show when={canStart()}>
@@ -79,7 +85,7 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
               onClick={handleStart}
               class="text-[10px] px-1.5 py-0.5 rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] text-zinc-300 hover:text-white hover:border-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition-colors"
             >
-              Start
+              开始
             </button>
           </Show>
           <Show when={t().status === 'failed'}>
@@ -88,7 +94,7 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
               onClick={(e) => { e.stopPropagation(); plan.retryTaskById(t().id); }}
               class="text-[10px] px-1.5 py-0.5 rounded border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors"
             >
-              Retry
+              重试
             </button>
           </Show>
           <Show when={t().status === 'completed' && t().prUrl}>
@@ -107,7 +113,7 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
               title={t().prError}
               class="text-[10px] text-amber-500 cursor-help"
             >
-              No PR
+              无 PR
             </span>
           </Show>
           <svg class="w-3 h-3 text-zinc-700 group-hover:text-zinc-500 transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -160,7 +166,7 @@ export default function TaskBoard() {
           <svg class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4m13.657-5.657l-2.829 2.829M9.172 14.828l-2.829 2.829m11.314 0l-2.829-2.829M9.172 9.172L6.343 6.343" />
           </svg>
-          AI is breaking down your plan into tasks…
+          AI 正在将您的计划拆分为任务…
         </div>
       </Show>
       <Show when={breakdownStatus() === 'failed'}>
@@ -168,7 +174,7 @@ export default function TaskBoard() {
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
           </svg>
-          Breakdown failed — try locking the plan again
+          拆分失败 — 请尝试重新锁定计划
         </div>
       </Show>
 
@@ -177,15 +183,15 @@ export default function TaskBoard() {
         <div class="px-3 py-2.5 border-b border-[color:var(--border-subtle)] flex items-center gap-2 shrink-0">
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-[12px] font-semibold text-zinc-200">{counts().total} Tasks</span>
+              <span class="text-[12px] font-semibold text-zinc-200">{counts().total} 个任务</span>
               <Show when={counts().in_progress > 0}>
-                <span class="text-[10px] text-blue-400">{counts().in_progress} running</span>
+                <span class="text-[10px] text-blue-400">{counts().in_progress} 进行中</span>
               </Show>
               <Show when={counts().completed > 0}>
-                <span class="text-[10px] text-emerald-400">{counts().completed} done</span>
+                <span class="text-[10px] text-emerald-400">{counts().completed} 已完成</span>
               </Show>
               <Show when={counts().failed > 0}>
-                <span class="text-[10px] text-red-400">{counts().failed} failed</span>
+                <span class="text-[10px] text-red-400">{counts().failed} 失败</span>
               </Show>
             </div>
           </div>
@@ -196,12 +202,12 @@ export default function TaskBoard() {
               type="button"
               onClick={() => navigate(`/plan/${planId()}/tasks`)}
               class="shrink-0 h-7 px-2 flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] rounded-md border border-[color:var(--border-subtle)] transition-colors"
-              title="Open full task board"
+              title="打开完整任务看板"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
               </svg>
-              Board
+              看板
             </button>
           </Show>
         </div>
@@ -217,7 +223,7 @@ export default function TaskBoard() {
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
               </svg>
-              Start {eligibleCount()} Task{eligibleCount() > 1 ? 's' : ''}
+              开始 {eligibleCount()} 个任务
             </button>
           </div>
         </Show>
@@ -231,8 +237,8 @@ export default function TaskBoard() {
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
             </svg>
           </div>
-          <p class="text-[13px] font-medium text-zinc-300 mb-1">No tasks yet</p>
-          <p class="text-[11px] text-zinc-500">Lock the plan to generate tasks.</p>
+          <p class="text-[13px] font-medium text-zinc-300 mb-1">暂无任务</p>
+          <p class="text-[11px] text-zinc-500">锁定计划以生成任务。</p>
         </div>
       </Show>
 
@@ -270,23 +276,23 @@ export default function TaskBoard() {
                 selectedTask()!.status === 'in_progress' ? 'text-blue-400 bg-blue-500/10 border-blue-500/20' :
                 selectedTask()!.status === 'failed' ? 'text-red-400 bg-red-500/10 border-red-500/20' :
                 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20'
-              }`}>{selectedTask()!.status.replace('_', ' ')}</span>
+              }`}>{STATUS_LABEL[selectedTask()!.status] || selectedTask()!.status}</span>
               <span class={`px-2 py-0.5 rounded border text-[10px] font-bold ${EFFORT_COLORS[selectedTask()!.effort] || EFFORT_COLORS.M}`}>
                 {selectedTask()!.effort}
               </span>
-              <span class="text-[10px] text-zinc-500 capitalize self-center">{selectedTask()!.complexity}</span>
+              <span class="text-[10px] text-zinc-500 self-center">{COMPLEXITY_LABEL[selectedTask()!.complexity] || selectedTask()!.complexity}</span>
             </div>
             {/* Description */}
             <Show when={selectedTask()!.description}>
               <div>
-                <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1">Description</p>
+                <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1">描述</p>
                 <MarkdownContent text={selectedTask()!.description} class="text-[13px]" />
               </div>
             </Show>
             {/* Branch */}
             <Show when={selectedTask()!.branchName}>
               <div>
-                <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1">Branch</p>
+                <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1">分支</p>
                 <code class="text-[11px] font-mono text-zinc-400 bg-[color:var(--bg-elevated)] px-2 py-1 rounded border border-[color:var(--border-subtle)] block">{selectedTask()!.branchName}</code>
               </div>
             </Show>
@@ -318,7 +324,7 @@ export default function TaskBoard() {
             <Show when={selectedTask()!.dependencies.length > 0}>
               <div>
                 <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1.5">
-                  Dependencies ({selectedTask()!.dependencies.length})
+                  依赖 ({selectedTask()!.dependencies.length})
                 </p>
                 <div class="space-y-1">
                   <For each={selectedTask()!.dependencies.map((id) => plan.tasks().find((x) => x.id === id)).filter(Boolean) as Task[]}>
@@ -326,7 +332,7 @@ export default function TaskBoard() {
                       <div class="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]">
                         <span class={`w-1.5 h-1.5 rounded-full shrink-0 ${dep.status === 'completed' ? 'bg-emerald-400' : dep.status === 'in_progress' ? 'bg-blue-400' : 'bg-zinc-500'}`} />
                         <span class="text-zinc-300 flex-1 truncate text-[11px]">{dep.title}</span>
-                        <span class="text-[9px] text-zinc-600 capitalize">{dep.status.replace('_', ' ')}</span>
+                        <span class="text-[9px] text-zinc-600 capitalize">{STATUS_LABEL[dep.status] || dep.status}</span>
                       </div>
                     )}
                   </For>
@@ -342,7 +348,7 @@ export default function TaskBoard() {
                 onClick={() => navigate(`/task/${selectedTask()!.id}`)}
                 class="flex-1 h-8 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400 text-[11px] font-medium flex items-center justify-center gap-1.5 transition hover:bg-blue-500/25"
               >
-                Open Session
+                打开会话
               </button>
             </Show>
             <Show when={selectedTask()!.status === 'pending' && selectedTask()!.dependencies.every((d) => plan.tasks().find((x) => x.id === d)?.status === 'completed')}>
@@ -351,7 +357,7 @@ export default function TaskBoard() {
                 onClick={async () => { await plan.startTaskById(selectedTask()!.id); setSelectedTask(null); }}
                 class="flex-1 h-8 rounded-lg bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
               >
-                Start Task
+                开始任务
               </button>
             </Show>
           </div>

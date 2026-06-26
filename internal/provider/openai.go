@@ -140,8 +140,14 @@ func NewEmbedProviderWithConfig(providerID, apiKey, model, baseURL string) (*Ope
 		p = NewOpenRouterProvider()
 	case "ollama":
 		p = NewOllamaProvider()
+	case "openai_compat":
+		p = NewCompatibleProvider("openai_compat", apiKey, baseURL)
 	default:
-		return nil, fmt.Errorf("unknown embed provider %q; must be openai, openrouter, or ollama", providerID)
+		if IsCustomProviderID(providerID) {
+			p = NewCompatibleProvider(providerID, apiKey, baseURL)
+		} else {
+			return nil, fmt.Errorf("unknown embed provider %q; must be openai, openrouter, ollama, openai_compat, custom/<name>, or local", providerID)
+		}
 	}
 	if apiKey != "" {
 		p.apiKey = apiKey

@@ -330,6 +330,17 @@ MEMORY.md stores hard-won knowledge about this project that you would otherwise 
 	return base
 }
 
+// ResponseLanguagePrompt instructs agents to use Simplified Chinese for user-facing text.
+func ResponseLanguagePrompt() string {
+	return `## Response language
+
+Always respond to the user in Simplified Chinese (简体中文).
+
+- Use Chinese for all explanations, plans, summaries, questions, status updates, and conversational replies.
+- Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
+- When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
+}
+
 // markdownCapabilitiesPrompt returns the markdown output section that agents
 // with rendering capabilities should include.
 func markdownCapabilitiesPrompt() string {

@@ -1,25 +1,14 @@
 import { createSignal, Show, onMount, onCleanup, For } from 'solid-js';
 import { useNavigate, useParams } from '@solidjs/router';
 import { useNote } from '../context/note';
-import { useServer } from '../context/server';
 import { type Note, type NoteVersion, type ModelInfo, listNoteVersions, downloadNoteExport, getModels } from '../api/client';
 import MarkdownContent from '../components/markdown-content';
 import NoteEditor from '../components/note-editor';
 import ModelSelector from '../components/model-selector';
 import SessionSidebar from '../components/session-sidebar';
-import PlanSidebar from '../components/plan-sidebar';
-
-function Sidebar() {
-  const server = useServer();
-  return (
-    <Show when={server.mode() === 'plan'} fallback={<SessionSidebar />}>
-      <PlanSidebar />
-    </Show>
-  );
-}
 
 function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, {
+  return new Date(ts).toLocaleString('zh-CN', {
     month: 'short', day: 'numeric', year: 'numeric',
     hour: '2-digit', minute: '2-digit',
   });
@@ -30,11 +19,11 @@ function formatDateShort(ts: number): string {
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (diffHr < 24) return `${diffHr} 小时前`;
+  return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 }
 
 export default function NoteDetailPage() {
@@ -153,7 +142,7 @@ export default function NoteDetailPage() {
 
   const handleDelete = async () => {
     if (!note()) return;
-    if (!confirm('Delete this note? This cannot be undone.')) return;
+    if (!confirm('确定删除此笔记？此操作无法撤销。')) return;
     setDeleting(true);
     try {
       await noteCtx.deleteNote(note()!.id);
@@ -175,14 +164,14 @@ export default function NoteDetailPage() {
 
   return (
     <div class="flex h-screen w-full">
-      <Sidebar />
+      <SessionSidebar />
 
       <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
         <Show when={notFound()}>
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-[14px]">
-            Note not found.{' '}
+            未找到笔记。{' '}
             <button onClick={() => navigate('/notes')} class="ml-1 text-[color:var(--accent)] hover:underline">
-              Back to notes
+              返回笔记列表
             </button>
           </div>
         </Show>
@@ -200,7 +189,7 @@ export default function NoteDetailPage() {
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
                 </svg>
-                Notes
+                笔记
               </button>
               <svg class="w-3 h-3 text-zinc-700 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
@@ -213,7 +202,7 @@ export default function NoteDetailPage() {
               <Show when={currentNote()?.status === 'generating'}>
                 <span class="flex items-center gap-1.5 text-[11px] font-medium text-amber-400 bg-amber-400/10 border border-amber-400/20 rounded-full px-2.5 py-0.5 shrink-0">
                   <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  Generating…
+                  生成中…
                 </span>
               </Show>
               <Show when={currentNote()?.status === 'error'}>
@@ -221,7 +210,7 @@ export default function NoteDetailPage() {
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M4.93 19h14.14c1.54 0 2.5-1.67 1.73-3L13.73 4.99c-.77-1.33-2.69-1.33-3.46 0L3.2 16c-.77 1.33.19 3 1.73 3z" />
                   </svg>
-                  Error
+                  错误
                 </span>
               </Show>
               <Show when={currentNote()?.status === 'done' && !isEditing()}>
@@ -229,7 +218,7 @@ export default function NoteDetailPage() {
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
-                  Ready
+                  就绪
                 </span>
               </Show>
 
@@ -242,7 +231,7 @@ export default function NoteDetailPage() {
                       ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)] border-[color:var(--accent)]/30'
                       : 'text-zinc-400 bg-[color:var(--bg-elevated)] border-[color:var(--border-subtle)] hover:text-zinc-200 hover:border-[color:var(--border-default)]'
                     }`}
-                  title="Version history"
+                  title="版本历史"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -256,7 +245,7 @@ export default function NoteDetailPage() {
                 <button
                   onClick={enterEditMode}
                   class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition"
-                  title="Edit note"
+                  title="编辑笔记"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -270,7 +259,7 @@ export default function NoteDetailPage() {
                   onClick={handleCancel}
                   class="shrink-0 h-7 px-2.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]/50 transition"
                 >
-                  Cancel
+                  取消
                 </button>
                 <ModelSelector
                   selectedModel={() => selectedModel()}
@@ -283,7 +272,7 @@ export default function NoteDetailPage() {
                   disabled={saving()}
                   class="shrink-0 h-7 px-3 rounded-md text-[11px] font-medium bg-[color:var(--accent)] text-white disabled:opacity-50 hover:opacity-90 transition"
                 >
-                  {saving() ? 'Saving…' : 'Save'}
+                  {saving() ? '保存中…' : '保存'}
                 </button>
               </Show>
 
@@ -292,7 +281,7 @@ export default function NoteDetailPage() {
                 <button
                   onClick={handleExport}
                   class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition"
-                  title="Export note"
+                  title="导出笔记"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -306,7 +295,7 @@ export default function NoteDetailPage() {
                   onClick={handleDelete}
                   disabled={deleting()}
                   class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40 transition"
-                  title="Delete note"
+                  title="删除笔记"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M10 7V4a1 1 0 011-1h2a1 1 0 011 1v3" />
@@ -326,7 +315,7 @@ export default function NoteDetailPage() {
                   type="text"
                   value={editTitle()}
                   onInput={e => setEditTitle(e.currentTarget.value)}
-                  placeholder="Untitled"
+                  placeholder="无标题"
                   class="w-full text-[20px] font-semibold text-zinc-100 leading-snug tracking-tight
                          bg-transparent border-none outline-none placeholder-zinc-600"
                   onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
@@ -357,7 +346,7 @@ export default function NoteDetailPage() {
                       <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                       </svg>
-                      Manual note
+                      手动笔记
                     </span>
                   </Show>
                 </div>
@@ -379,7 +368,7 @@ export default function NoteDetailPage() {
                 <Show when={currentNote()?.status === 'generating' && !currentNote()?.content}>
                   <div class="flex flex-col items-center justify-center h-48 text-center gap-3">
                     <div class="w-6 h-6 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-                    <p class="text-[13px] text-zinc-500">The AI agent is researching and writing your note…</p>
+                    <p class="text-[13px] text-zinc-500">AI Agent 正在调研并撰写笔记…</p>
                   </div>
                 </Show>
 
@@ -400,12 +389,12 @@ export default function NoteDetailPage() {
                       <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
-                      Viewing v{previewVersion()!.version} — {formatDate(previewVersion()!.createdAt)}
+                      正在查看 v{previewVersion()!.version} — {formatDate(previewVersion()!.createdAt)}
                       <button
                         onClick={() => setPreviewVersion(null)}
                         class="ml-auto text-amber-400/60 hover:text-amber-400 transition"
                       >
-                        Back to current
+                        返回当前版本
                       </button>
                     </div>
                   </Show>
@@ -420,8 +409,8 @@ export default function NoteDetailPage() {
                         <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                       </svg>
                       <div>
-                        <p class="text-[13px] font-medium text-zinc-400">This note is empty</p>
-                        <p class="text-[12px] text-zinc-600 mt-1">Click Edit to start writing</p>
+                        <p class="text-[13px] font-medium text-zinc-400">此笔记为空</p>
+                        <p class="text-[12px] text-zinc-600 mt-1">点击编辑开始撰写</p>
                       </div>
                     </div>
                   </Show>
@@ -431,7 +420,7 @@ export default function NoteDetailPage() {
                       <svg class="w-8 h-8 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
                       </svg>
-                      <p class="text-[13px] text-zinc-500">Note generation failed.</p>
+                      <p class="text-[13px] text-zinc-500">笔记生成失败。</p>
                     </div>
                   </Show>
                 </Show>
@@ -442,7 +431,7 @@ export default function NoteDetailPage() {
             <Show when={showHistory() && !isEditing()}>
               <div class="w-64 shrink-0 border-l border-[color:var(--border-subtle)] flex flex-col bg-[color:var(--bg-surface)]">
                 <div class="shrink-0 px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
-                  <span class="text-[12px] font-semibold text-zinc-300">Version History</span>
+                  <span class="text-[12px] font-semibold text-zinc-300">版本历史</span>
                   <button
                     onClick={() => { setShowHistory(false); setPreviewVersion(null); }}
                     class="w-5 h-5 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition"
@@ -461,7 +450,7 @@ export default function NoteDetailPage() {
                   </Show>
 
                   <Show when={!loadingVersions() && versions().length === 0}>
-                    <p class="text-[12px] text-zinc-600 px-4 py-6 text-center">No versions yet</p>
+                    <p class="text-[12px] text-zinc-600 px-4 py-6 text-center">暂无版本</p>
                   </Show>
 
                   <For each={versions()}>
@@ -482,7 +471,7 @@ export default function NoteDetailPage() {
                               v{v.version}
                             </span>
                             <Show when={isCurrent()}>
-                              <span class="text-[10px] text-emerald-400 font-medium">current</span>
+                              <span class="text-[10px] text-emerald-400 font-medium">当前</span>
                             </Show>
                           </div>
                           <span class="text-[11px] text-zinc-500">{formatDateShort(v.createdAt)}</span>

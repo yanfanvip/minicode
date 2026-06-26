@@ -1,18 +1,7 @@
 import { createSignal, Show, For, onMount, createMemo } from 'solid-js';
-import { useServer } from '../context/server';
 import { useDocIndex } from '../context/docindex';
 import { type DocSummary } from '../api/client';
 import SessionSidebar from '../components/session-sidebar';
-import PlanSidebar from '../components/plan-sidebar';
-
-function Sidebar() {
-  const server = useServer();
-  return (
-    <Show when={server.mode() === 'plan'} fallback={<SessionSidebar />}>
-      <PlanSidebar />
-    </Show>
-  );
-}
 
 function docBasename(docPath: string): string {
   return docPath.split('/').pop() || docPath;
@@ -80,7 +69,7 @@ function ExtBadge(props: { ext: string }) {
   const cls = () => extColors[props.ext] || 'text-zinc-500 bg-zinc-500/10 border-zinc-500/20';
   return (
     <span class={`shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border font-mono ${cls()}`}>
-      {props.ext || 'file'}
+      {props.ext || '文件'}
     </span>
   );
 }
@@ -154,7 +143,7 @@ export default function DocIndexPage() {
 
   return (
     <div class="flex h-screen w-full">
-      <Sidebar />
+      <SessionSidebar />
 
       <div class="flex-1 flex flex-col overflow-hidden bg-[color:var(--bg-base)]">
         {/* Header */}
@@ -163,16 +152,16 @@ export default function DocIndexPage() {
             <svg class="w-4 h-4 text-[color:var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
             </svg>
-            <h1 class="text-[14px] font-semibold text-zinc-100">Doc Index</h1>
+            <h1 class="text-[14px] font-semibold text-zinc-100">文档索引</h1>
           </div>
 
           <Show when={docIndex.building()}>
             <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
               <div class="w-2 h-2 rounded-full bg-[color:var(--accent)] animate-pulse" />
-              <Show when={docIndex.progress() && docIndex.progress()!.total > 0} fallback={'Indexing…'}>
+              <Show when={docIndex.progress() && docIndex.progress()!.total > 0} fallback={'索引中…'}>
                 {(() => {
                   const p = docIndex.progress()!;
-                  return <>{p.completed + p.failed} / {p.total} files</>;
+                  return <>{p.completed + p.failed} / {p.total} 个文件</>;
                 })()}
               </Show>
             </div>
@@ -187,7 +176,7 @@ export default function DocIndexPage() {
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
             </svg>
-            Excludes
+            排除项
             <Show when={docIndex.excludes().length > 0}>
               <span class="text-[10px] bg-[color:var(--bg-base)] px-1.5 py-0.5 rounded text-zinc-500">
                 {docIndex.excludes().length}
@@ -204,7 +193,7 @@ export default function DocIndexPage() {
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              Rebuild
+              重建
             </button>
           </Show>
 
@@ -220,7 +209,7 @@ export default function DocIndexPage() {
             }>
               <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
             </Show>
-            Refresh
+            刷新
           </button>
 
           <button
@@ -235,7 +224,7 @@ export default function DocIndexPage() {
             }>
               <div class="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
             </Show>
-            {docIndex.building() ? 'Indexing…' : 'Index Docs'}
+            {docIndex.building() ? '索引中…' : '索引文档'}
           </button>
         </div>
 
@@ -252,7 +241,7 @@ export default function DocIndexPage() {
                 />
                 <div class="absolute inset-0 flex items-center justify-center">
                   <span class="text-[9px] font-mono text-zinc-500 tabular-nums">
-                    {pct}% · {p.completed} done{p.failed > 0 ? ` · ${p.failed} failed` : ''}
+                    {pct}% · {p.completed} 已完成{p.failed > 0 ? ` · ${p.failed} 失败` : ''}
                   </span>
                 </div>
               </div>
@@ -268,7 +257,7 @@ export default function DocIndexPage() {
             <div class="flex items-center justify-center h-full">
               <div class="flex flex-col items-center gap-3">
                 <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-                <p class="text-[12px] text-zinc-500">Loading…</p>
+                <p class="text-[12px] text-zinc-500">加载中…</p>
               </div>
             </div>
           </Show>
@@ -279,23 +268,23 @@ export default function DocIndexPage() {
               <svg class="w-10 h-10 text-zinc-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
               </svg>
-              <p class="text-[14px] font-semibold text-zinc-300">No documents indexed</p>
+              <p class="text-[14px] font-semibold text-zinc-300">暂无已索引文档</p>
               <p class="text-[12px] text-zinc-500 mt-1.5 max-w-[280px] leading-relaxed">
-                Index your workspace so agents can search and navigate files intelligently.
+                索引工作区，让 Agent 能够智能搜索和浏览文件。
               </p>
               <Show when={!docIndex.building()}>
                 <button
                   onClick={() => openBuildModal(false)}
                   class="mt-4 h-8 px-4 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] transition"
                 >
-                  Index Docs
+                  索引文档
                 </button>
               </Show>
               <Show when={docIndex.building()}>
                 <div class="mt-4 flex flex-col items-center gap-3">
                   <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
                   <Show when={docIndex.progress() && docIndex.progress()!.total > 0} fallback={
-                    <p class="text-[12px] text-zinc-400">Indexing in progress…</p>
+                    <p class="text-[12px] text-zinc-400">索引进行中…</p>
                   }>
                     {(() => {
                       const p = docIndex.progress()!;
@@ -308,7 +297,7 @@ export default function DocIndexPage() {
                             />
                           </div>
                           <p class="text-[12px] text-zinc-400">
-                            {p.completed + p.failed} / {p.total} files · {p.percent}%
+                            {p.completed + p.failed} / {p.total} 个文件 · {p.percent}%
                           </p>
                         </div>
                       );
@@ -326,12 +315,12 @@ export default function DocIndexPage() {
               {/* Stats + search row */}
               <div class="flex items-center gap-3 mb-5">
                 <div class="flex items-center gap-2 text-[11px] text-zinc-500">
-                  <span class="text-zinc-300 font-medium">{docIndex.docs().length}</span> files
+                  <span class="text-zinc-300 font-medium">{docIndex.docs().length}</span> 个文件
                   <span class="text-zinc-700">·</span>
-                  <span class="text-zinc-300 font-medium">{totalPages()}</span> pages
+                  <span class="text-zinc-300 font-medium">{totalPages()}</span> 页
                   <Show when={lastIndexed()}>
                     <span class="text-zinc-700">·</span>
-                    <span>last indexed {formatDate(lastIndexed()!)}</span>
+                    <span>上次索引 {formatDate(lastIndexed()!)}</span>
                   </Show>
                 </div>
                 <div class="flex-1" />
@@ -341,7 +330,7 @@ export default function DocIndexPage() {
                   </svg>
                   <input
                     type="text"
-                    placeholder="Filter files…"
+                    placeholder="筛选文件…"
                     value={search()}
                     onInput={e => setSearch(e.currentTarget.value)}
                     class="h-7 pl-7 pr-3 w-44 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-[color:var(--accent)] transition"
@@ -351,7 +340,7 @@ export default function DocIndexPage() {
 
               {/* No results */}
               <Show when={search() && folderGroups().length === 0}>
-                <p class="text-[12px] text-zinc-600 text-center py-12">No files match "{search()}"</p>
+                <p class="text-[12px] text-zinc-600 text-center py-12">没有匹配 "{search()}" 的文件</p>
               </Show>
 
               {/* Folder groups */}
@@ -376,10 +365,10 @@ export default function DocIndexPage() {
                             <path d="M19.5 21a3 3 0 003-3v-4.5a3 3 0 00-3-3h-15a3 3 0 00-3 3V18a3 3 0 003 3h15zM1.5 10.146V6a3 3 0 013-3h5.379a2.25 2.25 0 011.59.659l2.122 2.121c.14.141.331.22.53.22H19.5a3 3 0 013 3v1.146A4.483 4.483 0 0019.5 9h-15a4.483 4.483 0 00-3 1.146z" />
                           </svg>
                           <span class="text-[12px] font-medium text-zinc-300 truncate flex-1">
-                            {group.relPath || <span class="text-zinc-500 italic">project root</span>}
+                            {group.relPath || <span class="text-zinc-500 italic">项目根目录</span>}
                           </span>
                           <span class="text-[10px] text-zinc-600 shrink-0">
-                            {group.files.length} {group.files.length === 1 ? 'file' : 'files'}
+                            {group.files.length} 个文件
                           </span>
                         </button>
 
@@ -433,9 +422,9 @@ export default function DocIndexPage() {
           <div class="w-full max-w-[480px] bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden max-h-[80vh]">
             <div class="px-6 pt-6 pb-4 border-b border-[color:var(--border-subtle)] flex items-start justify-between gap-3">
               <div>
-                <h2 class="text-[15px] font-semibold text-zinc-100">Exclude Patterns</h2>
+                <h2 class="text-[15px] font-semibold text-zinc-100">排除模式</h2>
                 <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
-                  Folders and files matching these patterns are skipped during indexing.
+                  索引时将跳过匹配这些模式的文件夹和文件。
                 </p>
               </div>
               <button
@@ -451,7 +440,7 @@ export default function DocIndexPage() {
             <div class="px-6 py-3 border-b border-[color:var(--border-subtle)] flex gap-2">
               <input
                 type="text"
-                placeholder="e.g. logs, *.test.js, coverage"
+                placeholder="例如 logs、*.test.js、coverage"
                 value={newPattern()}
                 onInput={(e) => setNewPattern(e.currentTarget.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleAddPattern(); }}
@@ -462,13 +451,13 @@ export default function DocIndexPage() {
                 disabled={!newPattern().trim()}
                 class="h-8 px-3 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
               >
-                Add
+                添加
               </button>
             </div>
 
             <div class="flex-1 overflow-y-auto px-3 py-2">
               <Show when={docIndex.excludes().length === 0}>
-                <p class="text-[12px] text-zinc-600 text-center py-6">No exclude patterns yet.</p>
+                <p class="text-[12px] text-zinc-600 text-center py-6">暂无排除模式。</p>
               </Show>
               <For each={docIndex.excludes()}>
                 {(entry) => (
@@ -501,12 +490,12 @@ export default function DocIndexPage() {
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <h2 class="text-[15px] font-semibold text-zinc-100">
-                    {isRebuild() ? 'Rebuild Index' : 'Index Documents'}
+                    {isRebuild() ? '重建索引' : '索引文档'}
                   </h2>
                   <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
                     {isRebuild()
-                      ? 'Re-analyze all documents from scratch.'
-                      : 'Scan the workspace and extract semantic labels per page.'}
+                      ? '从头重新分析所有文档。'
+                      : '扫描工作区并为每页提取语义标签。'}
                   </p>
                 </div>
                 <button
@@ -523,7 +512,7 @@ export default function DocIndexPage() {
             <div class="px-3 py-2 max-h-[320px] overflow-y-auto">
               <Show when={docIndex.models().filter(m => m.enabled).length === 0}>
                 <div class="px-3 py-8 text-center text-[12px] text-zinc-500">
-                  No models available. Configure a provider in Settings.
+                  暂无可用模型。请在设置中配置服务商。
                 </div>
               </Show>
               <For each={[...new Set(docIndex.models().filter(m => m.enabled).map(m => m.providerId))]}>
@@ -565,7 +554,7 @@ export default function DocIndexPage() {
                                 </div>
                                 <span class="text-[13px] font-medium truncate">{model.name}</span>
                                 <Show when={model.default}>
-                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider">default</span>
+                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider">默认</span>
                                 </Show>
                               </div>
                               <Show when={model.inputPricePerM > 0}>
@@ -590,7 +579,7 @@ export default function DocIndexPage() {
                 onClick={() => setShowBuildModal(false)}
                 class="h-8 px-4 rounded-lg text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-elevated)] transition"
               >
-                Cancel
+                取消
               </button>
               <button
                 onClick={handleConfirmBuild}
@@ -600,7 +589,7 @@ export default function DocIndexPage() {
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                 </svg>
-                {isRebuild() ? 'Rebuild' : 'Index Docs'}
+                {isRebuild() ? '重建' : '索引文档'}
               </button>
             </div>
           </div>

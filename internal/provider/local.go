@@ -15,6 +15,7 @@ import (
 
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/pipelines"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider/embedmodel"
 )
 
@@ -56,13 +57,7 @@ const localProviderID = "local"
 // materialization location (~/.ogcode/embed-model) when non-empty.
 func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
 	if cacheDir == "" {
-		if env := os.Getenv("OGCODE_EMBED_MODEL_DIR"); env != "" {
-			cacheDir = env
-		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-			cacheDir = filepath.Join(home, ".ogcode", "embed-model")
-		} else {
-			cacheDir = filepath.Join(os.TempDir(), "ogcode-embed-model")
-		}
+		cacheDir = paths.EmbedModelDir()
 	}
 	return &LocalEmbedder{
 		id:      localProviderID,

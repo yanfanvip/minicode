@@ -11,6 +11,12 @@ const EFFORT_COLORS: Record<string, string> = {
   XL: 'bg-red-500/15 text-red-400 border-red-500/20',
 };
 
+const COMPLEXITY_LABEL: Record<string, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+
 const COMPLEXITY_COLORS: Record<string, string> = {
   low: 'text-emerald-400',
   medium: 'text-amber-400',
@@ -47,7 +53,7 @@ export default function TaskCard(props: TaskCardProps) {
           {props.task.effort}
         </span>
         <span class={`text-[10px] font-medium ${COMPLEXITY_COLORS[props.task.complexity] || COMPLEXITY_COLORS.medium}`}>
-          {props.task.complexity}
+          {COMPLEXITY_LABEL[props.task.complexity] || props.task.complexity}
         </span>
       </div>
 
@@ -63,7 +69,7 @@ export default function TaskCard(props: TaskCardProps) {
                    bg-[color:var(--bg-elevated)] text-zinc-400 hover:text-zinc-200 hover:border-[color:var(--border-strong)]
                    transition-colors duration-150"
           >
-            Start
+            开始
           </button>
         </Show>
         <Show when={props.task.status === 'in_progress'}>
@@ -73,7 +79,7 @@ export default function TaskCard(props: TaskCardProps) {
                    bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20
                    transition-colors duration-150"
           >
-            Complete
+            完成
           </button>
         </Show>
         <Show when={props.task.status === 'failed'}>
@@ -83,12 +89,12 @@ export default function TaskCard(props: TaskCardProps) {
                    bg-red-500/10 text-red-400 hover:bg-red-500/20
                    transition-colors duration-150"
           >
-            Retry
+            重试
           </button>
         </Show>
         <Show when={props.task.dependencies.length > 0}>
           <span class="text-[10px] text-zinc-600">
-            {props.task.dependencies.length} dep{props.task.dependencies.length > 1 ? 's' : ''}
+            {props.task.dependencies.length} 个依赖
           </span>
         </Show>
         <div class="flex-1" />
@@ -108,7 +114,7 @@ export default function TaskCard(props: TaskCardProps) {
             title={props.task.prError}
             class="text-[10px] text-amber-500 cursor-help"
           >
-            No PR
+            无 PR
           </span>
         </Show>
       </div>

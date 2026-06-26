@@ -15,6 +15,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/mcp"
 	"github.com/prasenjeet-symon/ogcode/internal/memory"
 	"github.com/prasenjeet-symon/ogcode/internal/note"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
@@ -1531,6 +1532,22 @@ Working directory: %s
 Platform: %s/%s
 Current date: %s`, a.System, dir, runtime.GOOS, runtime.GOARCH, now)
 
+	if paths.UsingCustomDataDir() {
+		prompt += fmt.Sprintf(`
+
+## Data directory
+
+Application state (global config, databases, notes, call graph, doc index) is stored under:
+%s
+
+- Notes: glob %q
+- Past plan archives: %s`,
+			paths.StateRoot(dir),
+			paths.NotesGlobPattern(dir),
+			paths.ArchivesRelDir(dir),
+		)
+	}
+
 	if agentMDContent != "" {
 		prompt += agentMDContent
 	}
@@ -1631,6 +1648,8 @@ To retrieve specific past facts, decisions, or details, use the memory_recall to
 
 	// Inject viewport dimensions so agents can make responsive design decisions.
 	prompt += viewportPrompt(viewportWidth, viewportHeight)
+
+	prompt += "\n\n" + ResponseLanguagePrompt()
 
 	return prompt
 }
@@ -1773,7 +1792,8 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, p provider.Provider, model
 		Model: modelID,
 		System: []string{
 			"You are a precise technical conversation summarizer. Produce a concise but complete summary " +
-				"that preserves all technical details needed to continue the work effectively.",
+				"that preserves all technical details needed to continue the work effectively. " +
+				"Write the summary in Simplified Chinese (简体中文).",
 		},
 		Messages: []provider.ModelMessage{
 			{Role: "user", Content: summarizerContent},

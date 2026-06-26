@@ -15,6 +15,13 @@ import {
   deleteModelPreference,
 } from '../api/client';
 import { useServer } from './server';
+import {
+  type SessionMode,
+  sessionTypeToMode,
+  modeToAgent,
+  loadStoredSessionMode,
+  SESSION_MODE_STORAGE_KEY,
+} from '../lib/session-mode';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -50,8 +57,10 @@ interface SessionContextValue {
   models: () => ModelInfo[];
   selectedModel: () => string;
   selectModel: (modelId: string) => void;
+  sessionMode: () => SessionMode;
+  selectMode: (mode: SessionMode) => void;
   selectSession: (id: string) => Promise<void>;
-  newSession: (model?: string) => Promise<Session>;
+  newSession: (model?: string, sessionType?: string) => Promise<Session>;
   prompt: (content: string) => Promise<void>;
   abort: () => Promise<void>;
   refreshModels: () => Promise<void>;
@@ -177,6 +186,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const [pendingModel, setPendingModel] = createSignal<string>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) || '' : ''
   );
+  const [pendingMode, setPendingMode] = createSignal<SessionMode>(loadStoredSessionMode());
   // Two-tier polling:
   //   fastPollInterval — 3 s, runs only while the agent loop is active
   //   bgPollInterval   — 15 s, always runs for the active session so the UI
@@ -203,6 +213,25 @@ export const SessionProvider: ParentComponent = (props) => {
     if (enabled.length > 0) return enabled[0].id;
     return '';
   };
+
+  const sessionMode = (): SessionMode => {
+    const sess = activeSession();
+    if (sess?.sessionType) return sessionTypeToMode(sess.sessionType);
+    return pendingMode();
+  };
+
+  async function selectMode(mode: SessionMode) {
+    setPendingMode(mode);
+    try { localStorage.setItem(SESSION_MODE_STORAGE_KEY, mode); } catch (_e) { /* ignore */ }
+    const sess = activeSession();
+    if (!sess) return;
+    try {
+      const updated = await updateSession(sess.id, { sessionType: mode });
+      setActiveSession(updated);
+    } catch (e) {
+      console.error('update session mode failed:', e);
+    }
+  }
 
   async function selectModel(modelId: string) {
     // Set pendingModel immediately (optimistic) so selectedModel() reflects the change
@@ -322,7 +351,7 @@ export const SessionProvider: ParentComponent = (props) => {
     if (!session) {
       session = current?.id === id
         ? current
-        : { id, projectId: '', directory: server.directory(), title: 'Loading...', createdAt: Date.now(), updatedAt: Date.now() };
+        : { id, projectId: '', directory: server.directory(), title: '加载中...', createdAt: Date.now(), updatedAt: Date.now() };
     }
     setActiveSession(session);
 
@@ -333,6 +362,7 @@ export const SessionProvider: ParentComponent = (props) => {
       // replace it with the authoritative value, and SSE events will accumulate on top.
       setMemorySavedTokens(session.memoryTokensSaved ?? 0);
       setPendingModel('');
+      setPendingMode(sessionTypeToMode(session.sessionType));
     }
 
     // Stop any existing polling from previous session when switching
@@ -356,6 +386,7 @@ export const SessionProvider: ParentComponent = (props) => {
       if (fresh) {
         setActiveSession(fresh);
         setMemorySavedTokens(fresh.memoryTokensSaved ?? 0);
+        setPendingMode(sessionTypeToMode(fresh.sessionType));
       }
 
       // Always keep a background poll so the session stays in sync
@@ -371,14 +402,16 @@ export const SessionProvider: ParentComponent = (props) => {
     }
   }
 
-  async function newSession(model?: string) {
+  async function newSession(model?: string, sessionType?: string) {
     stopPolling();
     setLoadingSessionId('');
     setCompacted(false);
     if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
-    const session = await createSession(server.directory(), model || selectedModel());
+    const mode = sessionType || pendingMode();
+    const session = await createSession(server.directory(), model || selectedModel(), mode);
     setSessions((prev) => [session, ...prev]);
     setActiveSession(session);
+    setPendingMode(sessionTypeToMode(session.sessionType));
     setMessages([]);
     return session;
   }
@@ -548,7 +581,14 @@ export const SessionProvider: ParentComponent = (props) => {
     setMessages((prev) => [...prev, tempUserMsg]);
 
     try {
-      await sendPrompt(session.id, content, selectedModel(), window.innerWidth, window.innerHeight);
+      await sendPrompt(
+        session.id,
+        content,
+        selectedModel(),
+        window.innerWidth,
+        window.innerHeight,
+        modeToAgent(sessionMode()),
+      );
       // Immediately fetch to get the real user message + start seeing assistant
       const msgs = await getMessages(session.id);
       setMessages(msgs);
@@ -679,6 +719,8 @@ export const SessionProvider: ParentComponent = (props) => {
     models,
     selectedModel,
     selectModel,
+    sessionMode,
+    selectMode,
     selectSession,
     newSession,
     prompt,

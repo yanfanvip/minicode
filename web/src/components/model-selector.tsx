@@ -78,7 +78,7 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         <span class={`w-1.5 h-1.5 rounded-full ${
           PROVIDER_DOT[selectedModelInfo()?.providerId || ''] || 'bg-zinc-500'
         }`} />
-        <span class="truncate">{selectedModelInfo()?.name || 'Select model'}</span>
+        <span class="truncate">{selectedModelInfo()?.name || '选择模型'}</span>
         <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
@@ -131,10 +131,10 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
                             </span>
                           </Show>
                           <Show when={model.isCustom}>
-                            <span class="text-[9px] text-violet-400 bg-violet-500/10 px-1 py-0.5 rounded">custom</span>
+                            <span class="text-[9px] text-violet-400 bg-violet-500/10 px-1 py-0.5 rounded">自定义</span>
                           </Show>
                           <Show when={model.default}>
-                            <span class="text-[9.5px] text-zinc-500 uppercase tracking-wider">default</span>
+                            <span class="text-[9.5px] text-zinc-500 uppercase tracking-wider">默认</span>
                           </Show>
                         </div>
                       </button>
@@ -146,7 +146,7 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
           </For>
           <Show when={enabledModels().length === 0}>
             <div class="px-3 py-4 text-[12px] text-zinc-500 text-center">
-              No models available
+              暂无可用模型
             </div>
           </Show>
         </div>

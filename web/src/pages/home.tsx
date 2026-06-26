@@ -4,12 +4,13 @@ import { useSession } from '../context/session';
 import { useServer } from '../context/server';
 import SessionSidebar from '../components/session-sidebar';
 import ModelSelector from '../components/model-selector';
+import ModeSelector from '../components/mode-selector';
 
 const SUGGESTIONS: string[] = [
-  'Explain this codebase',
-  'Find and fix a bug',
-  'Write tests for a module',
-  'Refactor for clarity',
+  '解释此代码库',
+  '查找并修复 bug',
+  '为模块编写测试',
+  '重构以提高可读性',
 ];
 
 export default function Home() {
@@ -20,13 +21,6 @@ function HomeContent() {
   const session = useSession();
   const server = useServer();
   const navigate = useNavigate();
-
-  // Redirect to plan mode landing page when in plan mode
-  createEffect(() => {
-    if (server.mode() === 'plan') {
-      navigate('/plan', { replace: true });
-    }
-  });
 
   const [text, setText] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
@@ -51,7 +45,7 @@ function HomeContent() {
     if (!trimmed) return;
     setSubmitting(true);
     try {
-      const sess = await session.newSession();
+      const sess = await session.newSession(undefined, session.sessionMode());
       // Navigate first so the session context is active, then prompt
       navigate(`/session/${sess.id}`);
       // Wait a tick for the route to settle, then send the prompt
@@ -97,7 +91,7 @@ function HomeContent() {
                 </svg>
               </div>
               <h1 class="text-[26px] md:text-[28px] font-semibold tracking-tight text-zinc-50 text-center">
-                What can I help you with?
+                有什么可以帮您？
               </h1>
             </div>
 
@@ -110,7 +104,7 @@ function HomeContent() {
                   value={text()}
                   onInput={(e) => setText(e.currentTarget.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Message ogcode…"
+                  placeholder="向 ogcode 发送消息…"
                   disabled={submitting()}
                   rows={2}
                   class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-100
@@ -118,12 +112,17 @@ function HomeContent() {
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
                 <div class="flex items-center gap-2 px-3 pb-2.5 pt-1">
+                  <ModeSelector
+                    selectedMode={session.sessionMode}
+                    onSelect={(mode) => session.selectMode(mode)}
+                    disabled={() => submitting()}
+                  />
                   <ModelSelector />
                   <div class="flex-1" />
                   <button
                     type="submit"
                     disabled={!canSend()}
-                    title={canSend() ? 'Send (Enter)' : 'Type a message'}
+                    title={canSend() ? '发送（Enter）' : '输入消息'}
                     class={`h-9 w-9 rounded-xl flex items-center justify-center transition-all shrink-0
                       ${canSend()
                         ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm'
@@ -173,12 +172,12 @@ function HomeContent() {
           <div class="relative pb-5 px-6 flex items-center justify-center gap-3 text-[10.5px] text-zinc-600">
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
-              send
+              发送
             </span>
             <span class="text-zinc-700">·</span>
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">⇧ ↵</kbd>
-              newline
+              换行
             </span>
             <Show when={server.directory()}>
               <span class="text-zinc-700">·</span>

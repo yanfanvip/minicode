@@ -6,10 +6,10 @@ import PlanSidebar from '../components/plan-sidebar';
 import ModelSelector from '../components/model-selector';
 
 const SUGGESTIONS: string[] = [
-  'Plan a REST API',
-  'Design a database schema',
-  'Architect a microservice',
-  'Refactor a module',
+  '规划 REST API',
+  '设计数据库 schema',
+  '架构微服务',
+  '重构模块',
 ];
 
 export default function PlanList() {
@@ -94,7 +94,7 @@ function PlanListContent() {
                 </svg>
               </div>
               <h1 class="text-[26px] md:text-[28px] font-semibold tracking-tight text-zinc-50 text-center">
-                What would you like to build?
+                你想构建什么？
               </h1>
             </div>
 
@@ -107,7 +107,7 @@ function PlanListContent() {
                   value={text()}
                   onInput={(e) => setText(e.currentTarget.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Describe your project or requirement…"
+                  placeholder="描述你的项目或需求…"
                   disabled={submitting()}
                   rows={2}
                   class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-100
@@ -124,7 +124,7 @@ function PlanListContent() {
                   <button
                     type="submit"
                     disabled={!canSend()}
-                    title={canSend() ? 'Send (Enter)' : 'Type a message'}
+                    title={canSend() ? '发送（Enter）' : '输入消息'}
                     class={`h-9 w-9 rounded-xl flex items-center justify-center transition-all shrink-0
                       ${canSend()
                         ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm'
@@ -175,36 +175,36 @@ function PlanListContent() {
                 <svg class="w-3.5 h-3.5 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                 </svg>
-                <span class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Before you plan</span>
+                <span class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">开始规划前</span>
               </div>
 
               {/* Git repo */}
               <CheckRow
                 ok={server.isGitRepo()}
-                label="Project is a git repository"
-                okDetail="git initialized"
+                label="项目为 git 仓库"
+                okDetail="已初始化 git"
                 warnDetail={
-                  <span>Run <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">git init</code> in your project directory first</span>
+                  <span>请先在项目目录运行 <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">git init</code></span>
                 }
               />
 
               {/* Remote */}
               <CheckRow
                 ok={server.hasRemote()}
-                label="Remote repository connected"
-                okDetail="remote configured"
+                label="已连接远程仓库"
+                okDetail="已配置 remote"
                 warnDetail={
-                  <span>Add a remote — <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">git remote add origin &lt;url&gt;</code></span>
+                  <span>添加远程仓库 — <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">git remote add origin &lt;url&gt;</code></span>
                 }
               />
 
               {/* GitHub CLI */}
               <CheckRow
                 ok={server.ghInstalled()}
-                label="GitHub CLI installed"
-                okDetail="gh is available"
+                label="已安装 GitHub CLI"
+                okDetail="gh 可用"
                 warnDetail={
-                  <span>Install from <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">cli.github.com</code> — required for PR creation</span>
+                  <span>从 <code class="font-mono text-[10.5px] bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">cli.github.com</code> 安装 — 创建 PR 需要</span>
                 }
               />
 
@@ -214,9 +214,9 @@ function PlanListContent() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <span class="text-[11.5px] text-zinc-400 leading-snug">
-                  Make sure you're on your intended working branch
+                  请确认当前处于预期的工作分支
                   <Show when={server.branch()}>
-                    {' '}— currently on{' '}
+                    {' '}— 当前分支{' '}
                     <code class="font-mono text-[10.5px] text-zinc-200 bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">{server.branch()}</code>
                   </Show>
                 </span>
@@ -228,7 +228,7 @@ function PlanListContent() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <span class="text-[11.5px] text-zinc-400 leading-snug">
-                  Pull the latest changes before starting —{' '}
+                  开始前请先拉取最新代码 —{' '}
                   <code class="font-mono text-[10.5px] text-zinc-300 bg-[color:var(--bg-elevated)] px-1 py-[1px] rounded">git pull</code>
                 </span>
               </div>
@@ -239,12 +239,12 @@ function PlanListContent() {
           <div class="relative pb-5 px-6 flex items-center justify-center gap-3 text-[10.5px] text-zinc-600">
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
-              send
+              发送
             </span>
             <span class="text-zinc-700">·</span>
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">⇧ ↵</kbd>
-              newline
+              换行
             </span>
             <Show when={server.directory()}>
               <span class="text-zinc-700">·</span>

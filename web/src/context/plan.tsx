@@ -375,7 +375,7 @@ export const PlanProvider: ParentComponent = (props) => {
       setLoadingPlanId('');
     } catch (e: any) {
       setLoadingPlanId('');
-      const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? 'Failed to lock plan';
+      const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '锁定计划失败';
       setLockError(msg);
     }
   }

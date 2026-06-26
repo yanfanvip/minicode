@@ -10,23 +10,23 @@ interface Highlight {
 
 const HIGHLIGHTS: Highlight[] = [
   {
-    title: 'Local-first',
-    body: 'The agent runs on your machine with full read & write access to your project.',
+    title: '本地优先',
+    body: 'Agent 在您的机器上运行，对项目拥有完整的读写权限。',
     icon: 'M3.75 9.75l7.5-6 7.5 6m-13.5 0v9a1.5 1.5 0 001.5 1.5h3.75v-6h4.5v6h3.75a1.5 1.5 0 001.5-1.5v-9m-13.5 0H3m18 0h-1.5',
   },
   {
-    title: 'Bring your own model',
-    body: 'Connect Anthropic, OpenAI, OpenRouter, Google, Mistral, or any custom endpoint.',
+    title: '自带模型',
+    body: '连接 Anthropic、OpenAI、OpenRouter、Google、Mistral 或任意自定义端点。',
     icon: 'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.847.813a4.5 4.5 0 00-3.09 3.091z',
   },
   {
-    title: 'Persistent sessions',
-    body: 'Every conversation is saved and resumable. Pick up where you left off, anytime.',
+    title: '持久化会话',
+    body: '每次对话都会保存并可恢复。随时从上次中断处继续。',
     icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
   },
   {
-    title: 'Keyboard-first',
-    body: 'Built for the terminal mindset. Send, abort, and switch sessions without leaving home row.',
+    title: '键盘优先',
+    body: '为终端用户打造。发送、中止、切换会话，无需离开主键区。',
     icon: 'M6.75 3.75h.008v.008H6.75v-.008zM6.75 7.5h.008v.008H6.75V7.5zm0 3.75h.008v.008H6.75v-.008zM10.5 3.75h.008v.008H10.5v-.008zM10.5 7.5h.008v.008H10.5V7.5zm0 3.75h.008v.008H10.5v-.008zM14.25 3.75h.008v.008h-.008v-.008zM14.25 7.5h.008v.008h-.008V7.5zm0 3.75h.008v.008h-.008v-.008zM17.25 3.75h.008v.008h-.008v-.008zM17.25 7.5h.008v.008h-.008V7.5zm0 3.75h.008v.008h-.008v-.008zM4.5 18.75h15a.75.75 0 00.75-.75v-1.5a.75.75 0 00-.75-.75h-15a.75.75 0 00-.75.75v1.5a.75.75 0 00.75.75z',
   },
 ];
@@ -43,9 +43,9 @@ interface BuildRow {
 }
 
 const BUILD: BuildRow[] = [
-  { label: 'Frontend', value: 'SolidJS · Vite',   mono: false },
-  { label: 'Engine',   value: 'Go',               mono: false },
-  { label: 'License',  value: 'MIT',              mono: false },
+  { label: '前端', value: 'SolidJS · Vite',   mono: false },
+  { label: '引擎',   value: 'Go',               mono: false },
+  { label: '许可证',  value: 'MIT',              mono: false },
 ];
 
 export default function AboutSettings() {
@@ -60,7 +60,7 @@ export default function AboutSettings() {
       setError(null);
     } catch (err) {
       console.error('Failed to fetch version:', err);
-      setError('Failed to check for updates');
+      setError('检查更新失败');
     }
   });
 
@@ -73,7 +73,7 @@ export default function AboutSettings() {
       setVersionInfo(fullInfo);
     } catch (err) {
       console.error('Failed to check for updates:', err);
-      setError('Failed to check for updates');
+      setError('检查更新失败');
     } finally {
       setIsChecking(false);
     }
@@ -106,11 +106,11 @@ export default function AboutSettings() {
           </div>
           <h1 class="text-3xl font-semibold tracking-tight text-zinc-50">ogcode</h1>
           <p class="text-[14px] text-zinc-400 mt-2 max-w-md leading-relaxed">
-            A coding agent at home in your terminal — with a fast, modern web UI to drive it.
+            一款扎根于终端的编码 Agent — 搭配快速、现代的 Web UI 驱动。
           </p>
           <div class="mt-5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] text-[11px] font-mono text-zinc-300">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            {serverVersion() !== 'unknown' ? `v${serverVersion()}` : 'loading…'}
+            {serverVersion() !== 'unknown' ? `v${serverVersion()}` : '加载中…'}
           </div>
         </div>
       </header>
@@ -119,7 +119,7 @@ export default function AboutSettings() {
       <section class="mb-8">
         <div class="flex items-baseline justify-between mb-4">
           <h2 class="text-[12px] uppercase tracking-wider text-zinc-500 font-semibold">
-            Highlights
+            亮点
           </h2>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -143,7 +143,7 @@ export default function AboutSettings() {
       <section class="mb-8">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-[12px] uppercase tracking-wider text-zinc-500 font-semibold">
-            Version
+            版本
           </h2>
           <button
             onClick={handleCheckUpdate}
@@ -161,7 +161,7 @@ export default function AboutSettings() {
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
             </Show>
-            {isChecking() ? 'Checking...' : 'Check for updates'}
+            {isChecking() ? '检查中…' : '检查更新'}
           </button>
         </div>
 
@@ -169,7 +169,7 @@ export default function AboutSettings() {
           <div class="divide-y divide-[color:var(--border-subtle)]">
             {/* Current Version */}
             <div class="flex items-center justify-between px-5 py-3">
-              <span class="text-[12px] text-zinc-500">Current</span>
+              <span class="text-[12px] text-zinc-500">当前版本</span>
               <div class="flex items-center gap-2">
                 <Show when={hasUpdate()}>
                   <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
@@ -180,7 +180,7 @@ export default function AboutSettings() {
 
             {/* Latest Version with Update Button */}
             <div class="flex items-center justify-between px-5 py-3">
-              <span class="text-[12px] text-zinc-500">Latest</span>
+              <span class="text-[12px] text-zinc-500">最新版本</span>
               <div class="flex items-center gap-3">
                 <Show when={hasUpdate()}
                   fallback={<span class="text-[12.5px] text-zinc-400 font-mono">{latestVersion()}</span>}
@@ -194,7 +194,7 @@ export default function AboutSettings() {
             <Show when={hasUpdate() && versionInfo()?.installCommand}>
               <div class="px-5 py-3 bg-zinc-800/50">
                 <div class="flex items-center justify-between mb-2">
-                  <span class="text-[11px] text-zinc-500 uppercase tracking-wider">Update Command</span>
+                  <span class="text-[11px] text-zinc-500 uppercase tracking-wider">更新命令</span>
                   <button
                     onClick={copyInstallCommand}
                     class="text-[10px] text-zinc-400 hover:text-zinc-300 flex items-center gap-1 transition-colors"
@@ -202,7 +202,7 @@ export default function AboutSettings() {
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
                     </svg>
-                    Copy
+                    复制
                   </button>
                 </div>
                 <code class="block text-xs text-green-400 font-mono bg-zinc-900/50 rounded px-2 py-1.5">
@@ -214,7 +214,7 @@ export default function AboutSettings() {
                   rel="noopener noreferrer"
                   class="inline-flex items-center gap-1 text-[10px] text-blue-400 hover:text-blue-300 mt-2"
                 >
-                  View full release notes
+                  查看完整发布说明
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                   </svg>
@@ -236,7 +236,7 @@ export default function AboutSettings() {
                   <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
                   </svg>
-                  <span class="text-[12px] text-emerald-400">You're on the latest version!</span>
+                  <span class="text-[12px] text-emerald-400">您已在使用最新版本！</span>
                 </div>
               </div>
             </Show>
@@ -248,7 +248,7 @@ export default function AboutSettings() {
       <section>
         <div class="flex items-baseline justify-between mb-4">
           <h2 class="text-[12px] uppercase tracking-wider text-zinc-500 font-semibold">
-            Build
+            构建信息
           </h2>
         </div>
         <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
@@ -269,7 +269,7 @@ export default function AboutSettings() {
 
       {/* Footer signature */}
       <p class="mt-10 text-center text-[11px] text-zinc-600">
-        Made for builders who live in the terminal.
+        为终端用户打造。
       </p>
     </div>
   );

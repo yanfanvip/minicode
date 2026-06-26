@@ -30,8 +30,9 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Directory string `json:"directory"`
-		Model     string `json:"model,omitempty"`
+		Directory   string `json:"directory"`
+		Model       string `json:"model,omitempty"`
+		SessionType string `json:"sessionType,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -44,13 +45,18 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
+	sessionType := strings.TrimSpace(input.SessionType)
+	if sessionType == "" {
+		sessionType = "build"
+	}
+
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
 		ProjectID:   dir,
 		Directory:   dir,
 		Title:       "New session",
 		Model:       input.Model,
-		SessionType: "build",
+		SessionType: sessionType,
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
@@ -91,9 +97,10 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var update struct {
-		Title      *string `json:"title"`
-		Model      *string `json:"model"`
-		Permission *string `json:"permission"`
+		Title       *string `json:"title"`
+		Model       *string `json:"model"`
+		Permission  *string `json:"permission"`
+		SessionType *string `json:"sessionType"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -108,6 +115,9 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if update.Permission != nil {
 		sess.Permission = *update.Permission
+	}
+	if update.SessionType != nil {
+		sess.SessionType = strings.TrimSpace(*update.SessionType)
 	}
 	sess.UpdatedAt = session.Now()
 
@@ -285,6 +295,21 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	agentName := strings.TrimSpace(input.Agent)
+	if agentName == "" {
+		agentName = strings.TrimSpace(sess.SessionType)
+	}
+	if agentName == "" {
+		agentName = "build"
+	}
+	if agentName != sess.SessionType {
+		sess.SessionType = agentName
+		sess.UpdatedAt = session.Now()
+		if err := s.store.Update(sess); err != nil {
+			slog.Error("update session type", "err", err)
+		}
+	}
+
 	// Auto-generate session title from first message content
 	// Only generate if the title is still the default "New session"
 	if sess.Title == "New session" && strings.TrimSpace(input.Content) != "" {
@@ -363,7 +388,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 		}()
-		if err := s.loopRunner.RunLoop(ctx, sessionID, input.Agent, input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(ctx, sessionID, agentName, input.ViewportWidth, input.ViewportHeight); err != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", err)
 		}
 	}()
@@ -411,14 +436,14 @@ func (s *Server) generateTitle(sessionID session.SessionID, firstMessage string,
 	defer cancel()
 
 	promptContent, _ := json.Marshal(
-		"Generate a very short title (5-8 words max) for a conversation that starts with this message. " +
+		"Generate a very short title (5-8 words max) in Simplified Chinese for a conversation that starts with this message. " +
 			"Respond with ONLY the title, no quotes, no punctuation at the end, no explanation. " +
 			"The title should capture the main topic or intent.\n\nMessage: " + content,
 	)
 
 	req := provider.StreamRequest{
 		Model:    titleModel,
-		System:   []string{"You generate concise, descriptive titles. Respond with only the title text, nothing else."},
+		System:   []string{"You generate concise, descriptive titles in Simplified Chinese. Respond with only the title text, nothing else."},
 		Messages: []provider.ModelMessage{{Role: "user", Content: promptContent}},
 		Abort:    ctx,
 	}

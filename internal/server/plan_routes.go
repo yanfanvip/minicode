@@ -15,6 +15,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
 	"github.com/prasenjeet-symon/ogcode/internal/git"
 	"github.com/prasenjeet-symon/ogcode/internal/id"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/plan"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
@@ -991,7 +992,7 @@ func (s *Server) tryArchivePlan(planID string) error {
 		}
 	}
 
-	archiveDir := filepath.Join(p.Directory, ".ogcode", "archives")
+	archiveDir := paths.ArchivesDir(p.Directory)
 	// Use "<title-slug>-<planID>.md" so files are human-readable but still unique.
 	slug := git.Slugify(p.Title)
 	archivePath := filepath.Join(archiveDir, slug+"-"+planID+".md")
@@ -1033,7 +1034,7 @@ func (s *Server) planArchivePaths(directory, excludePlanID string) []string {
 		return nil
 	}
 
-	archiveDir := filepath.Join(directory, ".ogcode", "archives")
+	archiveDir := paths.ArchivesDir(directory)
 	var paths []string
 	for _, p := range plans {
 		if p.ID == excludePlanID {
@@ -1084,7 +1085,7 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 	}
 	slog.Info("auto-name plan: using provider/model", "plan", p.ID, "provider", pr.ID(), "model", modelID)
 
-	systemPrompt := "Generate a short, concise title (maximum 7 words) that captures the goal of the request below. Return ONLY the title, no quotes, no extra text, no markdown."
+	systemPrompt := "Generate a short, concise title in Simplified Chinese (maximum 7 words) that captures the goal of the request below. Return ONLY the title, no quotes, no extra text, no markdown."
 	text, err := collectStreamText(ctx, pr, modelID, systemPrompt, userMessage)
 	if err != nil {
 		slog.Warn("auto-name plan: stream failed", "plan", p.ID, "err", err)

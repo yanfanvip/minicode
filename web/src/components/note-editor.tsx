@@ -18,19 +18,19 @@ interface Command {
 }
 
 const COMMANDS: Command[] = [
-  { id: 'h1',       label: 'Heading 1',     description: 'Big section heading',    textIcon: 'H1',  keywords: ['h1','heading1','heading','title'],          insert: '# ' },
-  { id: 'h2',       label: 'Heading 2',     description: 'Medium section heading', textIcon: 'H2',  keywords: ['h2','heading2','heading'],                  insert: '## ' },
-  { id: 'h3',       label: 'Heading 3',     description: 'Small section heading',  textIcon: 'H3',  keywords: ['h3','heading3','heading'],                  insert: '### ' },
-  { id: 'bullet',   label: 'Bullet List',   description: 'Unordered list item',    textIcon: '•',   keywords: ['bullet','list','ul','unordered'],           insert: '- ' },
-  { id: 'numbered', label: 'Numbered List', description: 'Ordered list item',      textIcon: '1.',  keywords: ['numbered','number','list','ol','ordered'],  insert: '1. ' },
-  { id: 'todo',     label: 'To-do',         description: 'Checkbox task item',     textIcon: '☐',   keywords: ['todo','task','check','checkbox'],           insert: '- [ ] ' },
-  { id: 'code',     label: 'Code Block',    description: 'Fenced code block',      textIcon: '</>',  keywords: ['code','block','snippet','fence'],          insert: '```\n\n```', cursorOffset: 4 },
-  { id: 'quote',    label: 'Blockquote',    description: 'Indented quote text',    textIcon: '"',   keywords: ['quote','blockquote','callout'],             insert: '> ' },
-  { id: 'divider',  label: 'Divider',       description: 'Horizontal separator',   textIcon: '—',   keywords: ['divider','hr','rule','separator','line'],   insert: '---' },
-  { id: 'image',    label: 'Image',         description: 'Upload an image',        textIcon: '🖼',   keywords: ['image','img','photo','picture','upload'],   insert: '', special: 'image' },
-  { id: 'bold',     label: 'Bold',          description: 'Bold text',              textIcon: 'B',   keywords: ['bold','strong','b'],                       insert: '**bold**', cursorOffset: 2 },
-  { id: 'italic',   label: 'Italic',        description: 'Italic text',            textIcon: 'I',   keywords: ['italic','em','i'],                         insert: '*italic*', cursorOffset: 1 },
-  { id: 'link',     label: 'Link',          description: 'Hyperlink',              textIcon: '↗',   keywords: ['link','url','href'],                       insert: '[text](url)', cursorOffset: 4 },
+  { id: 'h1',       label: '一级标题',     description: '大节标题',           textIcon: 'H1',  keywords: ['h1','heading1','heading','title','标题'],          insert: '# ' },
+  { id: 'h2',       label: '二级标题',     description: '中节标题',           textIcon: 'H2',  keywords: ['h2','heading2','heading','标题'],                  insert: '## ' },
+  { id: 'h3',       label: '三级标题',     description: '小节标题',           textIcon: 'H3',  keywords: ['h3','heading3','heading','标题'],                  insert: '### ' },
+  { id: 'bullet',   label: '无序列表',     description: '无序列表项',         textIcon: '•',   keywords: ['bullet','list','ul','unordered','列表'],           insert: '- ' },
+  { id: 'numbered', label: '有序列表',     description: '有序列表项',         textIcon: '1.',  keywords: ['numbered','number','list','ol','ordered','列表'],  insert: '1. ' },
+  { id: 'todo',     label: '待办',         description: '复选框任务项',       textIcon: '☐',   keywords: ['todo','task','check','checkbox','待办'],           insert: '- [ ] ' },
+  { id: 'code',     label: '代码块',       description: '围栏代码块',         textIcon: '</>',  keywords: ['code','block','snippet','fence','代码'],          insert: '```\n\n```', cursorOffset: 4 },
+  { id: 'quote',    label: '引用',         description: '缩进引用文本',       textIcon: '"',   keywords: ['quote','blockquote','callout','引用'],             insert: '> ' },
+  { id: 'divider',  label: '分隔线',       description: '水平分隔符',         textIcon: '—',   keywords: ['divider','hr','rule','separator','line','分隔'],   insert: '---' },
+  { id: 'image',    label: '图片',         description: '上传图片',           textIcon: '🖼',   keywords: ['image','img','photo','picture','upload','图片'],   insert: '', special: 'image' },
+  { id: 'bold',     label: '粗体',         description: '粗体文本',           textIcon: 'B',   keywords: ['bold','strong','b','粗体'],                       insert: '**粗体**', cursorOffset: 2 },
+  { id: 'italic',   label: '斜体',         description: '斜体文本',           textIcon: 'I',   keywords: ['italic','em','i','斜体'],                         insert: '*斜体*', cursorOffset: 1 },
+  { id: 'link',     label: '链接',         description: '超链接',             textIcon: '↗',   keywords: ['link','url','href','链接'],                       insert: '[文本](url)', cursorOffset: 4 },
 ];
 
 // ── Block model ───────────────────────────────────────────────────────────────
@@ -198,7 +198,7 @@ export default function NoteEditor(props: NoteEditorProps) {
   // ── Image insertion ───────────────────────────────────────────────────────
 
   async function insertImageAt(idx: number, file: File) {
-    if (file.size > MAX_IMG) { alert(`Image too large (${(file.size/1024/1024).toFixed(1)} MB). Max is 5 MB.`); return; }
+    if (file.size > MAX_IMG) { alert(`图片过大（${(file.size/1024/1024).toFixed(1)} MB）。最大 5 MB。`); return; }
     const dataUrl = await toBase64(file);
     const name = file.name.replace(/[^\w\s.-]/g, '') || 'image';
     const imgBlock: Block  = { id: uid(), raw: `![${name}](${dataUrl})` };
@@ -549,7 +549,7 @@ export default function NoteEditor(props: NoteEditorProps) {
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
-            Drop image to insert
+            拖放图片以插入
           </div>
         </div>
       </Show>
@@ -583,7 +583,7 @@ export default function NoteEditor(props: NoteEditorProps) {
               const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
               inp.onchange = async () => {
                 const f = inp.files?.[0]; if (!f) return;
-                if (f.size > MAX_IMG) { alert('Image too large (max 5 MB).'); return; }
+                if (f.size > MAX_IMG) { alert('图片过大（最大 5 MB）。'); return; }
                 const url = await toBase64(f);
                 updateRaw(block.id, `![${f.name}](${url})`); notify(); setAlt(f.name);
               };
@@ -597,11 +597,11 @@ export default function NoteEditor(props: NoteEditorProps) {
                   <svg class="w-3.5 h-3.5 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" />
                   </svg>
-                  <input type="text" value={alt()} onInput={e => saveAlt(e.currentTarget.value)} placeholder="Alt text…"
+                  <input type="text" value={alt()} onInput={e => saveAlt(e.currentTarget.value)} placeholder="替代文本…"
                     class="flex-1 text-[12px] text-zinc-400 bg-transparent focus:outline-none placeholder-zinc-700" />
-                  <button onClick={replace} class="shrink-0 text-[11px] text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">Replace</button>
+                  <button onClick={replace} class="shrink-0 text-[11px] text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">替换</button>
                   <button onClick={() => { const fid = deleteBlock(block.id); notify(); if (fid) focusBlock(fid, 'end'); }}
-                    class="shrink-0 text-[11px] text-red-400/70 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
+                    class="shrink-0 text-[11px] text-red-400/70 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">移除</button>
                 </div>
               </div>
             );
@@ -618,7 +618,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                     requestAnimationFrame(() => { el.focus(); el.selectionStart = el.value.length; el.selectionEnd = el.value.length; });
                 }}
                 rows={1}
-                placeholder={type() === 'code' ? '```\ncode\n```' : 'Type something, or / for commands…'}
+                placeholder={type() === 'code' ? '```\ncode\n```' : '输入内容，或输入 / 打开命令…'}
                 class={taClass(type())}
                 style="overflow:hidden;"
                 onInput={[onInput, block.id] as any}
@@ -632,9 +632,9 @@ export default function NoteEditor(props: NoteEditorProps) {
           // ── Rendered view ─────────────────────────────────────────────────
           function View() {
             switch (type()) {
-              case 'h1': return <h1 onClick={() => activate()} class="text-[26px] font-bold text-zinc-100 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h1')} fallback={<span class="text-zinc-700 font-normal text-[14px]">Heading 1</span>}>{stripPrefix(block.raw,'h1')}</Show></h1>;
-              case 'h2': return <h2 onClick={() => activate()} class="text-[20px] font-semibold text-zinc-100 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h2')} fallback={<span class="text-zinc-700 font-normal text-[14px]">Heading 2</span>}>{stripPrefix(block.raw,'h2')}</Show></h2>;
-              case 'h3': return <h3 onClick={() => activate()} class="text-[16px] font-medium text-zinc-200 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h3')} fallback={<span class="text-zinc-700 font-normal text-[14px]">Heading 3</span>}>{stripPrefix(block.raw,'h3')}</Show></h3>;
+              case 'h1': return <h1 onClick={() => activate()} class="text-[26px] font-bold text-zinc-100 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h1')} fallback={<span class="text-zinc-700 font-normal text-[14px]">一级标题</span>}>{stripPrefix(block.raw,'h1')}</Show></h1>;
+              case 'h2': return <h2 onClick={() => activate()} class="text-[20px] font-semibold text-zinc-100 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h2')} fallback={<span class="text-zinc-700 font-normal text-[14px]">二级标题</span>}>{stripPrefix(block.raw,'h2')}</Show></h2>;
+              case 'h3': return <h3 onClick={() => activate()} class="text-[16px] font-medium text-zinc-200 leading-tight py-1 cursor-text min-h-[1.4em]"><Show when={stripPrefix(block.raw,'h3')} fallback={<span class="text-zinc-700 font-normal text-[14px]">三级标题</span>}>{stripPrefix(block.raw,'h3')}</Show></h3>;
               case 'bullet': return <div onClick={() => activate()} class="flex items-baseline gap-2.5 py-0.5 cursor-text"><span class="text-zinc-500 shrink-0 select-none">•</span><span class="text-[14px] text-zinc-300 leading-relaxed" innerHTML={safeInline(stripPrefix(block.raw,'bullet'))} /></div>;
               case 'numbered': { const num = () => block.raw.match(/^(\d+)/)?.[1] ?? '1'; return <div onClick={() => activate()} class="flex items-baseline gap-2.5 py-0.5 cursor-text"><span class="text-zinc-500 shrink-0 tabular-nums text-[14px] select-none">{num()}.</span><span class="text-[14px] text-zinc-300 leading-relaxed" innerHTML={safeInline(stripPrefix(block.raw,'numbered'))} /></div>; }
               case 'todo': {
@@ -655,7 +655,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                   <img src={m()?.[2] ?? ''} alt={m()?.[1] ?? ''} class="max-w-full rounded-md border border-[color:var(--border-subtle)] block" />
                   <Show when={m()?.[1]}><p class="text-[11px] text-zinc-600 mt-1 italic">{m()?.[1]}</p></Show>
                   <div class="absolute top-2 right-2 opacity-0 group-hover/imgv:opacity-100 transition pointer-events-none">
-                    <span class="text-[10px] bg-black/60 text-zinc-300 px-2 py-1 rounded">Click to edit</span>
+                    <span class="text-[10px] bg-black/60 text-zinc-300 px-2 py-1 rounded">点击编辑</span>
                   </div>
                 </div>;
               }
@@ -677,7 +677,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                 onDragStart={[onHandleDragStart, block.id] as any}
                 onDragEnd={onHandleDragEnd}
                 class="shrink-0 w-5 flex items-center justify-center pt-[5px] opacity-0 group-hover/block:opacity-100 transition cursor-grab active:cursor-grabbing text-zinc-700 hover:text-zinc-400 select-none"
-                title="Drag to reorder"
+                title="拖动以重新排序"
               >
                 <GripIcon />
               </div>
@@ -715,7 +715,7 @@ export default function NoteEditor(props: NoteEditorProps) {
           class="fixed z-50 w-56 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl overflow-hidden"
           style={`top:${palPos().top}px;left:${palPos().left}px;`}
         >
-          <div class="px-3 py-1.5 text-[10px] text-zinc-600 font-medium uppercase tracking-wider border-b border-[color:var(--border-subtle)]">Commands</div>
+          <div class="px-3 py-1.5 text-[10px] text-zinc-600 font-medium uppercase tracking-wider border-b border-[color:var(--border-subtle)]">命令</div>
           <div ref={listRef} class="max-h-52 overflow-y-auto py-1">
             <For each={filteredCmds()}>
               {(cmd, i) => {
@@ -737,7 +737,7 @@ export default function NoteEditor(props: NoteEditorProps) {
               }}
             </For>
           </div>
-          <div class="px-3 py-1.5 border-t border-[color:var(--border-subtle)] text-[10px] text-zinc-600">↑↓ navigate · Enter select · Esc dismiss</div>
+          <div class="px-3 py-1.5 border-t border-[color:var(--border-subtle)] text-[10px] text-zinc-600">↑↓ 导航 · Enter 选择 · Esc 关闭</div>
         </div>
       </Show>
 
@@ -751,7 +751,7 @@ export default function NoteEditor(props: NoteEditorProps) {
         >
           {/* Action buttons + model picker row */}
           <div class="flex items-center gap-0.5 p-1 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl">
-            {([ ['improve', 'Improve'], ['shorter', 'Shorter'], ['longer', 'Longer'], ['grammar', 'Fix grammar'] ] as [string, string][]).map(([instr, label]) => (
+            {([ ['improve', '润色'], ['shorter', '缩短'], ['longer', '扩写'], ['grammar', '修正语法'] ] as [string, string][]).map(([instr, label]) => (
               <button
                 class="px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] rounded-md transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                 disabled={transformLoading()}
@@ -770,7 +770,7 @@ export default function NoteEditor(props: NoteEditorProps) {
           <Show when={transformResult() !== null}>
             <div class="w-80 max-w-[calc(100vw-32px)] bg-[color:var(--bg-elevated)] border border-[color:var(--accent)]/30 rounded-lg shadow-xl overflow-hidden">
               <div class="px-3 py-2 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
-                <span class="text-[10px] font-medium text-[color:var(--accent)] uppercase tracking-wider">Result</span>
+                <span class="text-[10px] font-medium text-[color:var(--accent)] uppercase tracking-wider">结果</span>
                 <button
                   class="text-[10px] text-zinc-600 hover:text-zinc-400 transition leading-none"
                   onMouseDown={e => { e.preventDefault(); setSelState(null); setTransformResult(null); }}
@@ -784,13 +784,13 @@ export default function NoteEditor(props: NoteEditorProps) {
                   class="flex-1 px-3 py-1.5 text-[12px] font-medium bg-[color:var(--accent)] text-white rounded-md hover:opacity-90 transition"
                   onMouseDown={e => { e.preventDefault(); applyResult(); }}
                 >
-                  Apply
+                  应用
                 </button>
                 <button
                   class="px-3 py-1.5 text-[12px] text-zinc-400 hover:text-zinc-200 rounded-md border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)] transition"
                   onMouseDown={e => { e.preventDefault(); setSelState(null); setTransformResult(null); }}
                 >
-                  Dismiss
+                  关闭
                 </button>
               </div>
             </div>

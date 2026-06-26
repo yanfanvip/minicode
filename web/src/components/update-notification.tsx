@@ -103,14 +103,14 @@ export default function UpdateNotification() {
           <div class="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-blue-600/20 to-purple-600/20 border-b border-zinc-700/50">
             <div class="flex items-center gap-2">
               <span class="text-lg">🎉</span>
-              <span class="font-semibold text-white">Update Available</span>
+              <span class="font-semibold text-white">有可用更新</span>
             </div>
             <div class="flex items-center gap-1">
               <span class="text-xs text-zinc-400">v{versionInfo()?.version} → v{versionInfo()?.latestVersion?.replace(/^v/, '')}</span>
               <button
                 onClick={handleDismiss}
                 class="p-1 hover:bg-zinc-700 rounded transition-colors ml-2"
-                title="Dismiss for 24 hours"
+                title="忽略 24 小时"
               >
                 <svg class="w-4 h-4 text-zinc-400 hover:text-zinc-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
@@ -124,7 +124,7 @@ export default function UpdateNotification() {
             {/* Release notes (collapsed by default) */}
             <Show when={versionInfo()?.releaseNotes}>
               <div class="text-sm text-zinc-300 bg-zinc-900/50 rounded p-3">
-                <div class="font-medium text-zinc-400 text-xs uppercase tracking-wider mb-2">What's New</div>
+                <div class="font-medium text-zinc-400 text-xs uppercase tracking-wider mb-2">更新内容</div>
                 <div class="prose prose-invert prose-sm max-w-none">
                   {versionInfo()?.releaseNotes?.substring(0, 200)}
                   {(versionInfo()?.releaseNotes?.length || 0) > 200 ? '...' : ''}
@@ -135,7 +135,7 @@ export default function UpdateNotification() {
                   rel="noopener noreferrer"
                   class="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 text-xs mt-2"
                 >
-                  View full release notes
+                  查看完整发布说明
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
                   </svg>
@@ -149,19 +149,19 @@ export default function UpdateNotification() {
                 <div class="flex items-center justify-between mb-2">
                   <span class="text-xs text-zinc-500 uppercase tracking-wider flex items-center gap-1">
                     <span>{getPlatformIcon(versionInfo()?.installCommand || '')}</span>
-                    Install Command
+                    安装命令
                   </span>
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(versionInfo()?.installCommand || '');
                     }}
                     class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 transition-colors"
-                    title="Copy to clipboard"
+                    title="复制到剪贴板"
                   >
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
                     </svg>
-                    Copy
+                    复制
                   </button>
                 </div>
                 <code class="text-sm text-green-400 font-mono block">
@@ -177,7 +177,7 @@ export default function UpdateNotification() {
               onClick={handleDismissPermanent}
               class="text-xs text-zinc-500 hover:text-zinc-400 transition-colors"
             >
-              Don't show again (7 days)
+              7 天内不再显示
             </button>
             <button
               onClick={handleCheckUpdate}
@@ -195,7 +195,7 @@ export default function UpdateNotification() {
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
                 </svg>
               </Show>
-              {isChecking() ? 'Checking...' : 'Check Again'}
+              {isChecking() ? '检查中…' : '再次检查'}
             </button>
           </div>
         </div>

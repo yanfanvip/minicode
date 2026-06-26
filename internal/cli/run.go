@@ -14,6 +14,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/bus"
 	"github.com/prasenjeet-symon/ogcode/internal/callgraph"
 	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
@@ -41,10 +42,15 @@ func init() {
 	runCmd.Flags().StringVarP(&runOutputFormat, "output-format", "o", "text", "Output format: text or json")
 	runCmd.Flags().IntVar(&runMaxTurns, "max-turns", 100, "Maximum agent loop iterations")
 	runCmd.Flags().StringVar(&runModel, "model", "", "Model ID override (e.g. claude-sonnet-4-5)")
+	runCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", "Unified data directory (config.db, ogcode.db, memory.db, notes, call graph, doc index)")
 	rootCmd.AddCommand(runCmd)
 }
 
 func runPrompt(cmd *cobra.Command, args []string) error {
+	if err := initDataDir(); err != nil {
+		return err
+	}
+
 	// Redirect slog to stderr so stdout stays clean for agent output
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
@@ -73,9 +79,12 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	}
 
 	// Open project DB
-	dbPath := filepath.Join(dir, ".ogcode", "ogcode.db")
+	dbPath := paths.WorkspaceDB(dir)
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
+	}
+	if err := paths.EnsureStateDirs(dir); err != nil {
+		return fmt.Errorf("create state dirs: %w", err)
 	}
 	database, err := db.Open(dbPath)
 	if err != nil {
@@ -83,8 +92,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	}
 
 	// Open global config DB (provider keys stored here when set via UI)
-	home, _ := os.UserHomeDir()
-	globalDBPath := filepath.Join(home, ".ogcode", "config.db")
+	globalDBPath := paths.GlobalConfigDB()
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
 	}

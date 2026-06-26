@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 )
 
 // TaskWorktree holds the result of creating a worktree for a task.
@@ -23,7 +25,7 @@ type TaskWorktree struct {
 // enabling stacked PRs for dependent tasks.
 func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch string) (*TaskWorktree, error) {
 	branchName := fmt.Sprintf("task/%s-%s", taskID, slug)
-	worktreeDir := filepath.Join(repoDir, ".ogcode", "worktrees", branchName)
+	worktreeDir := filepath.Join(paths.WorktreesDir(repoDir), branchName)
 
 	// Ensure the worktrees parent dir exists
 	if err := os.MkdirAll(filepath.Dir(worktreeDir), 0o755); err != nil {
@@ -106,7 +108,7 @@ func CreateChainBranch(repoDir, chainBranch string) error {
 // then removed. The chain branch itself is kept so subsequent tasks and the
 // final chain PR can use it.
 func MergeTaskBranch(repoDir, chainBranch, taskBranch, taskTitle string) error {
-	tmpDir := filepath.Join(repoDir, ".ogcode", "chain-merges", strings.ReplaceAll(chainBranch, "/", "-"))
+	tmpDir := filepath.Join(paths.ChainMergesDir(repoDir), strings.ReplaceAll(chainBranch, "/", "-"))
 	if err := os.MkdirAll(filepath.Dir(tmpDir), 0o755); err != nil {
 		return fmt.Errorf("prepare chain merge dir: %w", err)
 	}
@@ -141,7 +143,7 @@ func RemoveTaskWorktreeKeepBranch(repoDir string, branchName string) error {
 }
 
 func removeWorktreeDir(repoDir string, branchName string) {
-	worktreeDir := filepath.Join(repoDir, ".ogcode", "worktrees", branchName)
+	worktreeDir := filepath.Join(paths.WorktreesDir(repoDir), branchName)
 	if err := runGit(repoDir, "worktree", "remove", worktreeDir, "--force"); err != nil {
 		_ = os.RemoveAll(worktreeDir)
 		_ = runGit(repoDir, "worktree", "prune")

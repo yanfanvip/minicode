@@ -6,7 +6,6 @@ import type { CallNode, CallNodeDetail, CallNodeSummary } from '../api/client';
 import { getCallGraphNodeDetail, searchCallGraph } from '../api/client';
 import { providerColor, providerLabel, selectableModels } from '../lib/models';
 import SessionSidebar from '../components/session-sidebar';
-import PlanSidebar from '../components/plan-sidebar';
 
 // ─── D3 force graph ───
 
@@ -29,12 +28,7 @@ interface SimLink extends d3.SimulationLinkDatum<SimNode> {
 import * as d3 from 'd3';
 
 function Sidebar() {
-  const server = useServer();
-  return (
-    <Show when={server.mode() === 'plan'} fallback={<SessionSidebar />}>
-      <PlanSidebar />
-    </Show>
-  );
+  return <SessionSidebar />;
 }
 
 // Color palette by package (hashed)
@@ -105,9 +99,9 @@ function NodeDetailPanel(props: { detail: CallNodeDetail | null; loading: boolea
         <svg class="w-12 h-12 text-zinc-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M13.81 9.06l.28.28a2.69 2.69 0 010 3.81l-5.66 5.66a2.69 2.69 0 01-3.81 0l-.28-.28a2.69 2.69 0 010-3.81l5.66-5.66a2.69 2.69 0 013.81 0zM17.19 9.06l.28.28a2.69 2.69 0 010 3.81l-.28.28" />
         </svg>
-        <p class="text-[13px] text-zinc-500 font-medium">Call Graph Explorer</p>
+        <p class="text-[13px] text-zinc-500 font-medium">Call Graph 浏览器</p>
         <p class="text-[12px] text-zinc-600 mt-1.5 max-w-[200px]">
-          Click any node in the graph to see its details, callers, and callees.
+          点击图中的任意节点，查看详情、调用方与被调用方。
         </p>
       </div>
     }>
@@ -156,7 +150,7 @@ function NodeDetailPanel(props: { detail: CallNodeDetail | null; loading: boolea
               {/* Callees */}
               <div class="px-4 py-3">
                 <h4 class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-2">
-                  Calls ({d.callees.length})
+                  调用 ({d.callees.length})
                 </h4>
                 <Show when={d.callees.length === 0} fallback={
                   <div class="space-y-1">
@@ -179,14 +173,14 @@ function NodeDetailPanel(props: { detail: CallNodeDetail | null; loading: boolea
                     </For>
                   </div>
                 }>
-                  <p class="text-[11px] text-zinc-600 italic">No outgoing calls</p>
+                  <p class="text-[11px] text-zinc-600 italic">无出站调用</p>
                 </Show>
               </div>
 
               {/* Callers */}
               <div class="px-4 py-3">
                 <h4 class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-2">
-                  Called by ({d.callers.length})
+                  被调用 ({d.callers.length})
                 </h4>
                 <Show when={d.callers.length === 0} fallback={
                   <div class="space-y-1">
@@ -209,7 +203,7 @@ function NodeDetailPanel(props: { detail: CallNodeDetail | null; loading: boolea
                     </For>
                   </div>
                 }>
-                  <p class="text-[11px] text-zinc-600 italic">No incoming calls</p>
+                  <p class="text-[11px] text-zinc-600 italic">无入站调用</p>
                 </Show>
               </div>
             </div>
@@ -594,7 +588,7 @@ export default function CallGraphExplorer() {
 
           <Show when={cg.stats()}>
             <span class="text-[11px] text-zinc-500 bg-[color:var(--bg-elevated)] px-2 py-0.5 rounded-md border border-[color:var(--border-subtle)]">
-              {cg.stats()!.nodes} nodes · {cg.stats()!.edges} edges
+              {cg.stats()!.nodes} 个节点 · {cg.stats()!.edges} 条边
             </span>
           </Show>
 
@@ -610,7 +604,7 @@ export default function CallGraphExplorer() {
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
-              Search
+              搜索
             </button>
 
             <Show when={showSearch()}>
@@ -625,7 +619,7 @@ export default function CallGraphExplorer() {
                       value={searchQuery()}
                       onInput={(e) => setSearchQuery(e.currentTarget.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
-                      placeholder="Search functions…"
+                      placeholder="搜索函数…"
                       class="w-full h-8 pl-8 pr-2 bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-md text-[12px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-[color:var(--border-default)] transition"
                       autofocus
                     />
@@ -635,7 +629,7 @@ export default function CallGraphExplorer() {
                 <Show when={searching()}>
                   <div class="px-3 pb-2 flex items-center gap-2 text-[11px] text-zinc-500">
                     <div class="w-3 h-3 border border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-                    Searching…
+                    搜索中…
                   </div>
                 </Show>
 
@@ -661,7 +655,7 @@ export default function CallGraphExplorer() {
 
                 <Show when={!searching() && searchQuery() && searchResults().length === 0}>
                   <div class="px-3 py-4 text-center text-[11px] text-zinc-600">
-                    No results found
+                    未找到结果
                   </div>
                 </Show>
               </div>
@@ -675,7 +669,7 @@ export default function CallGraphExplorer() {
             class="h-7 px-2 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 hover:border-[color:var(--border-default)] focus:outline-none focus:border-[color:var(--border-default)] transition cursor-pointer appearance-none pr-6"
             style={{ 'background-image': `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%2371717a' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E")`, 'background-repeat': 'no-repeat', 'background-position': 'right 4px center' }}
           >
-            <option value="">All packages</option>
+            <option value="">全部包</option>
             <For each={packages()}>
               {(p) => <option value={p}>{p}</option>}
             </For>
@@ -688,18 +682,18 @@ export default function CallGraphExplorer() {
             class="h-7 px-2 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 hover:border-[color:var(--border-default)] focus:outline-none focus:border-[color:var(--border-default)] transition cursor-pointer appearance-none pr-6"
             style={{ 'background-image': `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%2371717a' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E")`, 'background-repeat': 'no-repeat', 'background-position': 'right 4px center' }}
           >
-            <option value="">All kinds</option>
-            <option value="function">Function</option>
-            <option value="method">Method</option>
-            <option value="constructor">Constructor</option>
+            <option value="">全部类型</option>
+            <option value="function">函数</option>
+            <option value="method">方法</option>
+            <option value="constructor">构造函数</option>
             <option value="init">Init</option>
-            <option value="type">Type</option>
-            <option value="interface">Interface</option>
-            <option value="enum">Enum</option>
-            <option value="const">Const</option>
-            <option value="variable">Variable</option>
-            <option value="module">Module</option>
-            <option value="macro">Macro</option>
+            <option value="type">类型</option>
+            <option value="interface">接口</option>
+            <option value="enum">枚举</option>
+            <option value="const">常量</option>
+            <option value="variable">变量</option>
+            <option value="module">模块</option>
+            <option value="macro">宏</option>
           </select>
 
           {/* Rebuild (shown when graph has data) */}
@@ -708,7 +702,7 @@ export default function CallGraphExplorer() {
               onClick={() => openBuildModal(true)}
               disabled={cg.building() || cg.loading()}
               class="h-7 px-2.5 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 hover:border-[color:var(--border-default)] disabled:opacity-50 transition flex items-center gap-1.5"
-              title="Rebuild call graph from scratch"
+              title="从头重建调用图"
             >
               <Show when={cg.building()} fallback={
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -717,7 +711,7 @@ export default function CallGraphExplorer() {
               }>
                 <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
               </Show>
-              Rebuild
+              重建
             </button>
           </Show>
 
@@ -734,7 +728,7 @@ export default function CallGraphExplorer() {
             }>
               <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
             </Show>
-            Refresh
+            刷新
           </button>
         </div>
 
@@ -749,9 +743,9 @@ export default function CallGraphExplorer() {
                     <svg class="w-12 h-12 text-zinc-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M13.81 9.06l.28.28a2.69 2.69 0 010 3.81l-5.66 5.66a2.69 2.69 0 01-3.81 0l-.28-.28a2.69 2.69 0 010-3.81l5.66-5.66a2.69 2.69 0 013.81 0zM17.19 9.06l.28.28a2.69 2.69 0 010 3.81l-.28.28" />
                     </svg>
-                    <p class="text-[14px] text-zinc-300 font-semibold">No call graph data</p>
+                    <p class="text-[14px] text-zinc-300 font-semibold">暂无调用图数据</p>
                     <p class="text-[12px] text-zinc-500 mt-2 max-w-[280px] leading-relaxed">
-                      Let the AI explore your codebase and map every function, type, interface, and module automatically.
+                      让 AI 探索您的代码库，自动映射每个函数、类型、接口和模块。
                     </p>
                     <button
                       onClick={() => openBuildModal(false)}
@@ -760,14 +754,14 @@ export default function CallGraphExplorer() {
                       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                       </svg>
-                      Build Call Graph
+                      构建 Call Graph
                     </button>
                   </>
                 }>
                   <div class="w-10 h-10 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin mb-4" />
-                  <p class="text-[14px] text-zinc-300 font-semibold">Building call graph…</p>
+                  <p class="text-[14px] text-zinc-300 font-semibold">正在构建调用图…</p>
                   <p class="text-[12px] text-zinc-500 mt-1.5 max-w-[260px]">
-                    The AI is reading your source files and mapping all symbols and relationships.
+                    AI 正在读取源文件并映射所有符号与关系。
                   </p>
                 </Show>
               </div>
@@ -777,7 +771,7 @@ export default function CallGraphExplorer() {
               <div class="absolute inset-0 flex items-center justify-center bg-[color:var(--bg-base)]/80 z-10">
                 <div class="flex flex-col items-center gap-3">
                   <div class="w-6 h-6 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-                  <p class="text-[12px] text-zinc-500">Loading call graph…</p>
+                  <p class="text-[12px] text-zinc-500">正在加载调用图…</p>
                 </div>
               </div>
             </Show>
@@ -785,7 +779,7 @@ export default function CallGraphExplorer() {
             <Show when={cg.building() && filteredNodes().length > 0}>
               <div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-full px-3 py-1.5 shadow-lg">
                 <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin shrink-0" />
-                <span class="text-[11px] text-zinc-400">Rebuilding call graph…</span>
+                <span class="text-[11px] text-zinc-400">正在重建调用图…</span>
               </div>
             </Show>
 
@@ -833,7 +827,7 @@ export default function CallGraphExplorer() {
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
-                  title="Zoom in"
+                  title="放大"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
@@ -846,7 +840,7 @@ export default function CallGraphExplorer() {
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
-                  title="Zoom out"
+                  title="缩小"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4" />
@@ -859,7 +853,7 @@ export default function CallGraphExplorer() {
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
-                  title="Reset view"
+                  title="重置视图"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -873,12 +867,12 @@ export default function CallGraphExplorer() {
           <div class="w-[320px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] flex flex-col overflow-hidden">
             {/* Panel header */}
             <div class="shrink-0 px-4 py-2.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
-              <span class="text-[12px] font-semibold text-zinc-300">Node Details</span>
+              <span class="text-[12px] font-semibold text-zinc-300">节点详情</span>
               <Show when={selectedDetail()}>
                 <button
                   onClick={handleResetView}
                   class="w-5 h-5 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition"
-                  title="Close detail"
+                  title="关闭详情"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -919,12 +913,12 @@ export default function CallGraphExplorer() {
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <h2 class="text-[16px] font-semibold text-zinc-100">
-                    {modalIsRebuild() ? 'Rebuild Call Graph' : 'Build Call Graph'}
+                    {modalIsRebuild() ? '重建 Call Graph' : '构建 Call Graph'}
                   </h2>
                   <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
                     {modalIsRebuild()
-                      ? 'Choose a model to re-analyze your codebase from scratch.'
-                      : 'Choose a model to explore your codebase and map every symbol and relationship.'}
+                      ? '选择模型，从头重新分析您的代码库。'
+                      : '选择模型，探索代码库并映射每个符号与关系。'}
                   </p>
                 </div>
                 <button
@@ -942,7 +936,7 @@ export default function CallGraphExplorer() {
             <div class="flex-1 overflow-y-auto px-3 py-3 max-h-[360px]">
               <Show when={cg.models().filter(m => m.enabled).length === 0}>
                 <div class="px-3 py-8 text-center text-[12px] text-zinc-500">
-                  No models available. Configure a provider in Settings.
+                  暂无可用模型。请在设置中配置服务商。
                 </div>
               </Show>
               <For each={
@@ -990,7 +984,7 @@ export default function CallGraphExplorer() {
                                 </div>
                                 <span class="text-[13px] font-medium truncate">{model.name}</span>
                                 <Show when={model.default}>
-                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">default</span>
+                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">默认</span>
                                 </Show>
                               </div>
                               <Show when={model.inputPricePerM > 0}>
@@ -1016,7 +1010,7 @@ export default function CallGraphExplorer() {
                 onClick={() => setShowBuildModal(false)}
                 class="h-9 px-4 rounded-lg text-[13px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-elevated)] transition"
               >
-                Cancel
+                取消
               </button>
               <button
                 onClick={handleConfirmBuild}
@@ -1026,6 +1020,12 @@ export default function CallGraphExplorer() {
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                 </svg>
-                {modalIsRebuild() ? 'Rebuild' : 'Build Call Graph'}
+                {modalIsRebuild() ? '重建' : '构建 Call Graph'}
               </button>
-  
+            </div>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}

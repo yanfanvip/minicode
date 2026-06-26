@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 )
 
@@ -162,14 +161,7 @@ func (m *Memory) WriteMemory(ctx context.Context, sessionID, question, response 
 
 // DefaultDBPath returns the default path for the memory database.
 func DefaultDBPath() string {
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		home = os.TempDir()
-	}
-	if p := os.Getenv("OGCODE_MEMORY_DB_PATH"); p != "" {
-		return p
-	}
-	return filepath.Join(home, ".ogcode", "memory.db")
+	return paths.MemoryDB()
 }
 
 // DocumentDefaultCollection is the fallback collection name.

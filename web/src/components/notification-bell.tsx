@@ -6,11 +6,11 @@ import type { VersionResponse } from '../api/client';
 
 function formatTime(ts: number): string {
   const diffMin = Math.floor((Date.now() - ts) / 60000);
-  if (diffMin < 1) return 'now';
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin}分钟`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  return `${Math.floor(diffHr / 24)}d`;
+  if (diffHr < 24) return `${diffHr}小时`;
+  return `${Math.floor(diffHr / 24)}天`;
 }
 
 function statusIcon(type: string) {
@@ -76,7 +76,7 @@ export default function NotificationBell() {
           type="button"
           onClick={() => setShowUpdatePopover((v) => !v)}
           class="w-7 h-7 flex items-center justify-center rounded-md text-amber-400 hover:text-amber-300 hover:bg-[color:var(--bg-hover)] transition relative"
-          title="Update Available"
+          title="有可用更新"
         >
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -93,7 +93,7 @@ export default function NotificationBell() {
             <div class="flex items-center justify-between mb-3">
               <div class="flex items-center gap-2">
                 <span class="text-lg">🎉</span>
-                <span class="font-semibold text-zinc-200">Update Available</span>
+                <span class="font-semibold text-zinc-200">有可用更新</span>
               </div>
               <button
                 onClick={() => setShowUpdatePopover(false)}
@@ -118,7 +118,7 @@ export default function NotificationBell() {
             <Show when={versionInfo()?.installCommand}>
               <div class="bg-zinc-800 rounded p-2 mb-3">
                 <div class="flex items-center justify-between mb-1">
-                  <span class="text-[10px] text-zinc-500 uppercase">Install Command</span>
+                  <span class="text-[10px] text-zinc-500 uppercase">安装命令</span>
                   <button
                     onClick={() => navigator.clipboard.writeText(versionInfo()?.installCommand || '')}
                     class="text-xs text-zinc-400 hover:text-zinc-300 flex items-center gap-1"
@@ -126,7 +126,7 @@ export default function NotificationBell() {
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
                     </svg>
-                    Copy
+                    复制
                   </button>
                 </div>
                 <code class="text-xs text-green-400 font-mono">{versionInfo()?.installCommand}</code>
@@ -138,7 +138,7 @@ export default function NotificationBell() {
                 onClick={handleDismissUpdate}
                 class="text-xs text-zinc-500 hover:text-zinc-400"
               >
-                Dismiss (7 days)
+                忽略（7 天）
               </button>
               <a
                 href={versionInfo()?.releaseUrl}
@@ -146,7 +146,7 @@ export default function NotificationBell() {
                 rel="noopener noreferrer"
                 class="text-xs text-blue-400 hover:text-blue-300"
               >
-                View Release →
+                查看发布 →
               </a>
             </div>
           </div>
@@ -157,7 +157,7 @@ export default function NotificationBell() {
         type="button"
         onClick={() => { setOpen((o) => !o); if (!open()) notifs.markAllRead(); }}
         class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition relative"
-        title="Notifications"
+        title="通知"
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -176,13 +176,13 @@ export default function NotificationBell() {
         {/* Dropdown */}
         <div class="absolute right-0 top-full mt-1 w-72 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl z-50 max-h-80 overflow-hidden flex flex-col">
           <div class="flex items-center justify-between px-3 py-2 border-b border-[color:var(--border-subtle)]">
-            <span class="text-[11px] font-semibold text-zinc-200">Notifications</span>
+            <span class="text-[11px] font-semibold text-zinc-200">通知</span>
             <Show when={notifs.notifications().length > 0}>
               <button
                 onClick={() => notifs.clear()}
                 class="text-[10px] text-zinc-500 hover:text-zinc-300 transition"
               >
-                Clear all
+                全部清除
               </button>
             </Show>
           </div>
@@ -191,7 +191,7 @@ export default function NotificationBell() {
               when={notifs.notifications().length > 0}
               fallback={
                 <div class="px-3 py-6 text-center text-[12px] text-zinc-600">
-                  No notifications
+                  暂无通知
                 </div>
               }
             >
@@ -205,7 +205,7 @@ export default function NotificationBell() {
                     <div class="min-w-0 flex-1">
                       <p class="text-[12px] text-zinc-200 truncate">{n.taskTitle}</p>
                       <p class="text-[10px] text-zinc-500 mt-0.5">
-                        {n.type === 'task.started' ? 'Started' : n.type === 'task.completed' ? 'Completed' : 'Failed'}
+                        {n.type === 'task.started' ? '已开始' : n.type === 'task.completed' ? '已完成' : '失败'}
                         <span class="ml-1.5">{formatTime(n.timestamp)}</span>
                       </p>
                     </div>

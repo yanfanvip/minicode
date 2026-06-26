@@ -26,7 +26,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI',
   openrouter: 'OpenRouter',
   ollama: 'Ollama',
-  openai_compat: 'OpenAI Compatible',
+  openai_compat: 'OpenAI 兼容',
   google: 'Google',
   mistral: 'Mistral',
 };

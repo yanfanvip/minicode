@@ -8,17 +8,23 @@ import type { Task } from '../api/client';
 // ─── constants ────────────────────────────────────────────────────────────────
 
 const STATUS_META: Record<string, { dot: string; badge: string; col: string; label: string }> = {
-  pending:     { dot: 'bg-zinc-500',              badge: 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20',          col: 'border-zinc-700/40',    label: 'Pending' },
-  in_progress: { dot: 'bg-blue-400 animate-pulse', badge: 'text-blue-400 bg-blue-500/10 border-blue-500/20',          col: 'border-blue-500/40',    label: 'In Progress' },
-  completed:   { dot: 'bg-emerald-400',            badge: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', col: 'border-emerald-500/40', label: 'Completed' },
-  failed:      { dot: 'bg-red-400',                badge: 'text-red-400 bg-red-500/10 border-red-500/20',             col: 'border-red-500/40',     label: 'Failed' },
+  pending:     { dot: 'bg-zinc-500',              badge: 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20',          col: 'border-zinc-700/40',    label: '待处理' },
+  in_progress: { dot: 'bg-blue-400 animate-pulse', badge: 'text-blue-400 bg-blue-500/10 border-blue-500/20',          col: 'border-blue-500/40',    label: '进行中' },
+  completed:   { dot: 'bg-emerald-400',            badge: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', col: 'border-emerald-500/40', label: '已完成' },
+  failed:      { dot: 'bg-red-400',                badge: 'text-red-400 bg-red-500/10 border-red-500/20',             col: 'border-red-500/40',     label: '失败' },
 };
 
 const EFFORT_META: Record<string, { cls: string; label: string }> = {
-  S:  { cls: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25', label: 'Small' },
-  M:  { cls: 'text-blue-400 bg-blue-500/10 border-blue-500/25',          label: 'Medium' },
-  L:  { cls: 'text-amber-400 bg-amber-500/10 border-amber-500/25',       label: 'Large' },
+  S:  { cls: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25', label: '小' },
+  M:  { cls: 'text-blue-400 bg-blue-500/10 border-blue-500/25',          label: '中' },
+  L:  { cls: 'text-amber-400 bg-amber-500/10 border-amber-500/25',       label: '大' },
   XL: { cls: 'text-red-400 bg-red-500/10 border-red-500/25',             label: 'XL' },
+};
+
+const COMPLEXITY_LABELS: Record<string, string> = {
+  low:    '低',
+  medium: '中',
+  high:   '高',
 };
 
 const COMPLEXITY_CLS: Record<string, string> = {
@@ -28,10 +34,10 @@ const COMPLEXITY_CLS: Record<string, string> = {
 };
 
 const COLUMNS: Array<{ status: Task['status']; label: string }> = [
-  { status: 'pending',     label: 'Pending' },
-  { status: 'in_progress', label: 'In Progress' },
-  { status: 'completed',   label: 'Completed' },
-  { status: 'failed',      label: 'Failed' },
+  { status: 'pending',     label: '待处理' },
+  { status: 'in_progress', label: '进行中' },
+  { status: 'completed',   label: '已完成' },
+  { status: 'failed',      label: '失败' },
 ];
 
 // ─── task detail drawer ───────────────────────────────────────────────────────
@@ -140,17 +146,17 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                 {STATUS_META[t()!.status]?.label}
               </span>
               <span class={`text-[11px] font-bold px-2 py-1 rounded-lg border ${EFFORT_META[t()!.effort]?.cls || EFFORT_META.M.cls}`}>
-                {EFFORT_META[t()!.effort]?.label || t()!.effort} effort
+                {EFFORT_META[t()!.effort]?.label || t()!.effort} 工作量
               </span>
-              <span class={`text-[11px] font-medium capitalize ${COMPLEXITY_CLS[t()!.complexity] || 'text-zinc-400'}`}>
-                {t()!.complexity} complexity
+              <span class={`text-[11px] font-medium ${COMPLEXITY_CLS[t()!.complexity] || 'text-zinc-400'}`}>
+                {COMPLEXITY_LABELS[t()!.complexity] || t()!.complexity} 复杂度
               </span>
             </div>
 
             {/* Description */}
             <Show when={t()!.description}>
               <div>
-                <p class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Description</p>
+                <p class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">描述</p>
                 <MarkdownContent text={t()!.description} />
               </div>
             </Show>
@@ -158,7 +164,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
             {/* Branch */}
             <Show when={t()!.branchName}>
               <div>
-                <p class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Branch</p>
+                <p class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">分支</p>
                 <code class="text-[12px] text-zinc-300 bg-[color:var(--bg-elevated)] px-2.5 py-1.5 rounded-lg border border-[color:var(--border-subtle)] font-mono block w-fit">
                   {t()!.branchName}
                 </code>
@@ -187,7 +193,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
             <Show when={depTasks().length > 0}>
               <div>
                 <p class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-2">
-                  Dependencies ({depTasks().length})
+                  依赖项 ({depTasks().length})
                 </p>
                 <div class="space-y-1.5">
                   <For each={depTasks()}>
@@ -215,7 +221,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M12 3a9 9 0 100 18A9 9 0 0012 3z" />
                 </svg>
                 <p class="text-[12px] text-amber-300">
-                  Blocked by {blockedBy().length} incomplete {blockedBy().length === 1 ? 'dependency' : 'dependencies'}
+                  被 {blockedBy().length} 个未完成的依赖项阻塞
                 </p>
               </div>
             </Show>
@@ -234,7 +240,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
                   </svg>
-                  Open Agent Session
+                  打开 Agent 会话
                 </button>
               </Show>
               <Show when={canStart()}>
@@ -247,7 +253,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                   </svg>
-                  {starting() ? 'Starting…' : 'Start Task'}
+                  {starting() ? '启动中…' : '开始任务'}
                 </button>
               </Show>
               <Show when={t()!.status === 'failed'}>
@@ -260,12 +266,12 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  {retrying() ? 'Retrying…' : 'Retry Task'}
+                  {retrying() ? '重试中…' : '重试任务'}
                 </button>
               </Show>
               <Show when={t()!.status === 'completed' || (t()!.status === 'pending' && !canStart() && blockedBy().length === 0)}>
                 <div class="flex-1 h-9 rounded-lg border border-[color:var(--border-subtle)] flex items-center justify-center">
-                  <span class="text-[12px] text-zinc-600">No actions available</span>
+                  <span class="text-[12px] text-zinc-600">暂无可用操作</span>
                 </div>
               </Show>
             </div>
@@ -282,7 +288,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
-                  {completing() ? 'Completing…' : 'Mark Complete'}
+                  {completing() ? '完成中…' : '标记完成'}
                 </button>
                 <button
                   type="button"
@@ -293,7 +299,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void }) {
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                   </svg>
-                  {failing() ? 'Failing…' : 'Mark Failed'}
+                  {failing() ? '标记中…' : '标记失败'}
                 </button>
               </div>
             </Show>
@@ -358,7 +364,7 @@ function KanbanCard(props: { task: Task; onSelect: (t: Task) => void }) {
             )}
           </For>
           <Show when={depTasks().length > 3}>
-            <span class="text-[9px] text-zinc-600 px-1 py-0.5">+{depTasks().length - 3} more</span>
+            <span class="text-[9px] text-zinc-600 px-1 py-0.5">+{depTasks().length - 3} 更多</span>
           </Show>
         </div>
       </Show>
@@ -368,8 +374,8 @@ function KanbanCard(props: { task: Task; onSelect: (t: Task) => void }) {
         <span class={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${EFFORT_META[t().effort]?.cls || EFFORT_META.M.cls}`}>
           {t().effort}
         </span>
-        <span class={`text-[10px] capitalize ${COMPLEXITY_CLS[t().complexity] || 'text-zinc-500'}`}>
-          {t().complexity}
+        <span class={`text-[10px] ${COMPLEXITY_CLS[t().complexity] || 'text-zinc-500'}`}>
+          {COMPLEXITY_LABELS[t().complexity] || t().complexity}
         </span>
 
         <div class="flex-1" />
@@ -395,12 +401,12 @@ function KanbanCard(props: { task: Task; onSelect: (t: Task) => void }) {
                    bg-[color:var(--accent-soft)] text-[color:var(--accent)] hover:bg-[color:var(--accent)]/25
                    transition-colors disabled:opacity-50 font-medium"
           >
-            {starting() ? '…' : 'Start'}
+            {starting() ? '…' : '开始'}
           </button>
         </Show>
 
         <Show when={isBlocked()}>
-          <span class="text-[10px] text-amber-500/70 font-medium">Blocked</span>
+          <span class="text-[10px] text-amber-500/70 font-medium">已阻塞</span>
         </Show>
 
         {/* Expand hint */}
@@ -440,9 +446,9 @@ export default function PlanTasksPage() {
   const breadcrumbs = () => {
     const p = plan.activePlan();
     return [
-      { label: 'Plans', href: '/plan' },
-      { label: p?.title || 'Plan', href: `/plan/${p?.id}` },
-      { label: 'Tasks' },
+      { label: '计划', href: '/plan' },
+      { label: p?.title || '计划', href: `/plan/${p?.id}` },
+      { label: '任务' },
     ];
   };
 
@@ -521,7 +527,7 @@ export default function PlanTasksPage() {
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
             </svg>
-            {startingAll() ? 'Starting…' : `Start ${eligibleCount()}`}
+            {startingAll() ? '启动中…' : `开始 ${eligibleCount()} 个`}
           </button>
         </Show>
       </header>
@@ -533,7 +539,7 @@ export default function PlanTasksPage() {
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <p class="font-semibold mb-0.5">Failed to start some tasks:</p>
+            <p class="font-semibold mb-0.5">部分任务启动失败：</p>
             <p class="whitespace-pre-wrap text-red-300/80">{startError()}</p>
           </div>
           <button
@@ -554,7 +560,7 @@ export default function PlanTasksPage() {
           <svg class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4m13.657-5.657l-2.829 2.829M9.172 14.828l-2.829 2.829m11.314 0l-2.829-2.829M9.172 9.172L6.343 6.343" />
           </svg>
-          AI is analysing the plan and generating tasks…
+          AI 正在分析计划并生成任务…
         </div>
       </Show>
 
@@ -593,7 +599,7 @@ export default function PlanTasksPage() {
                     </For>
                     <Show when={colTasks().length === 0}>
                       <div class="h-28 flex items-center justify-center">
-                        <span class="text-[11px] text-zinc-700">No tasks</span>
+                        <span class="text-[11px] text-zinc-700">暂无任务</span>
                       </div>
                     </Show>
                   </div>

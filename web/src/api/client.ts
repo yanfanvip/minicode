@@ -46,6 +46,7 @@ export interface Session {
   directory: string;
   title: string;
   model?: string;
+  sessionType?: string;
   permission?: string;
   compactionSummary?: string;
   memoryTokensSaved?: number;
@@ -58,14 +59,16 @@ export function listSessions(directory?: string): Promise<Session[]> {
   return fetchAPI(`/session${dir}`);
 }
 
-export function createSession(directory?: string, model?: string): Promise<Session> {
+export function createSession(directory?: string, model?: string, sessionType?: string): Promise<Session> {
+  const body: Record<string, unknown> = { directory, model };
+  if (sessionType) body.sessionType = sessionType;
   return fetchAPI('/session', {
     method: 'POST',
-    body: JSON.stringify({ directory, model }),
+    body: JSON.stringify(body),
   });
 }
 
-export function updateSession(id: string, updates: { title?: string; model?: string; permission?: string }): Promise<Session> {
+export function updateSession(id: string, updates: { title?: string; model?: string; permission?: string; sessionType?: string }): Promise<Session> {
   return fetchAPI(`/session/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
@@ -145,9 +148,10 @@ export function getMessages(sessionId: string): Promise<MessageWithParts[]> {
   return fetchAPI(`/session/${sessionId}/message`);
 }
 
-export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number): Promise<void> {
+export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number, agent?: string): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;
+  if (agent) body.agent = agent;
   if (viewportWidth) body.viewportWidth = viewportWidth;
   if (viewportHeight) body.viewportHeight = viewportHeight;
   return fetchAPI(`/session/${sessionId}/prompt`, {
@@ -173,6 +177,7 @@ export interface ConfigInfo {
   port: number;
   memoryEnabled: boolean;
   memoryProvider: string;
+  memoryEmbedModel?: string;
 }
 
 export function getConfig(): Promise<ConfigInfo> {
@@ -182,8 +187,20 @@ export function getConfig(): Promise<ConfigInfo> {
 // Memory config API
 export interface MemoryConfig {
   enabled: boolean;
+  embedProviderId: string;
+  embedModel: string;
+  embedApiKey?: string;
+  embedBaseUrl?: string;
   updatedAt: number;
 }
+
+export const EMBED_MODEL_HINTS: Record<string, string> = {
+  local: 'all-MiniLM-L6-v2',
+  openai: 'text-embedding-3-small',
+  openrouter: 'openai/text-embedding-3-small',
+  ollama: 'nomic-embed-text',
+  openai_compat: 'text-embedding-3-small',
+};
 
 export function getMemoryConfig(): Promise<MemoryConfig> {
   return fetchAPI('/memory/config');

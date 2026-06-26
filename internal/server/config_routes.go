@@ -1,13 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
@@ -15,16 +18,21 @@ import (
 func (s *Server) handlePath(w http.ResponseWriter, r *http.Request) {
 	home, _ := os.UserHomeDir()
 	dir := s.resolveDir(r)
-	writeJSON(w, http.StatusOK, map[string]string{
+	resp := map[string]string{
 		"home":      home,
 		"directory": dir,
-		"state":     filepath.Join(dir, ".ogcode"),
-	})
+		"state":     paths.StateRoot(dir),
+	}
+	if d := paths.DataDir(); d != "" {
+		resp["dataDir"] = d
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, []map[string]string{
-		{"id": "build", "name": "Build", "description": "Full-access coding agent"},
+		{"id": "chat", "name": "Chat", "description": "Conversational assistant without tools"},
+		{"id": "build", "name": "Agent", "description": "Full-access coding agent"},
 		{"id": "plan", "name": "Plan", "description": "Planning agent — reads and understands code, plans changes but never writes"},
 	})
 }
@@ -129,8 +137,19 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 func (s *Server) configPayload() map[string]any {
 	memoryEnabled := s.mem != nil && s.mem.Enabled()
 	memoryProvider := ""
-	if s.mem != nil && s.mem.Graph != nil && s.mem.Graph.Embed != nil {
-		memoryProvider = "ogcode-embedded"
+	memoryEmbedModel := ""
+	if memCfg, err := session.GetMemoryConfig(s.globalDB); err == nil && memCfg.Enabled {
+		memoryProvider = memCfg.EmbedProviderID
+		memoryEmbedModel = memCfg.EmbedModel
+		if memoryProvider == "" {
+			memoryProvider = provider.LocalEmbedderProvider
+		}
+		if memoryEmbedModel == "" && memoryProvider == provider.LocalEmbedderProvider {
+			memoryEmbedModel = provider.EmbedModelID
+		}
+	} else if s.mem != nil && s.mem.Graph != nil && s.mem.Graph.Embed != nil {
+		memoryProvider = "local"
+		memoryEmbedModel = provider.EmbedModelID
 	}
 	mcpEnabled := s.mcpClient != nil
 	mcpProvider := ""
@@ -138,10 +157,13 @@ func (s *Server) configPayload() map[string]any {
 		mcpProvider = s.mcpCfg.Command
 	}
 	return map[string]any{
-		"directory":      s.dir,
-		"port":           s.port,
-		"memoryEnabled":  memoryEnabled,
-		"memoryProvider": memoryProvider,
+		"directory":        s.dir,
+		"port":             s.port,
+		"stateDir":         paths.StateRoot(s.dir),
+		"dataDir":          paths.DataDir(),
+		"memoryEnabled":    memoryEnabled,
+		"memoryProvider":   memoryProvider,
+		"memoryEmbedModel": memoryEmbedModel,
 		"mcpEnabled":     mcpEnabled,
 		"mcpProvider":    mcpProvider,
 		"searchEnabled":  s.searchBridge != nil,
@@ -165,16 +187,46 @@ func (s *Server) handleGetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetMemoryConfig(w http.ResponseWriter, r *http.Request) {
+	existing, _ := session.GetMemoryConfig(s.globalDB)
+
 	var incoming session.MemoryConfig
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
+	if incoming.EmbedAPIKey == "__SET__" {
+		if existing != nil {
+			incoming.EmbedAPIKey = existing.EmbedAPIKey
+		} else {
+			incoming.EmbedAPIKey = ""
+		}
+	} else if incoming.EmbedAPIKey == "" && existing != nil {
+		incoming.EmbedAPIKey = existing.EmbedAPIKey
+	}
+
+	embedChanged := existing != nil &&
+		(existing.EmbedProviderID != incoming.EmbedProviderID || existing.EmbedModel != incoming.EmbedModel)
+
 	if err := session.SetMemoryConfig(s.globalDB, &incoming); err != nil {
 		http.Error(w, "failed to save memory config", http.StatusInternalServerError)
 		return
 	}
+
+	s.applyAgenticMemory(&incoming)
+
+	if embedChanged && s.mem != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			if err := s.mem.RefreshAll(ctx); err != nil {
+				slog.Warn("reindex embeddings after provider change", "err", err)
+			} else {
+				slog.Info("reindexed embeddings after provider/model change")
+			}
+		}()
+	}
+
 	writeJSON(w, http.StatusOK, session.MaskedMemoryConfig(&incoming))
 }
 

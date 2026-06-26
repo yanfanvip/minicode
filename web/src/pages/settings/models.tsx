@@ -17,7 +17,7 @@ const PROVIDER_META: Record<string, ProviderMeta> = {
   openai:     { label: 'OpenAI',     dot: 'bg-emerald-400', text: 'text-emerald-300', bg: 'bg-emerald-500/10', ring: 'ring-emerald-400/20' },
   openrouter: { label: 'OpenRouter', dot: 'bg-violet-400',  text: 'text-violet-300',  bg: 'bg-violet-500/10',  ring: 'ring-violet-400/20' },
   ollama:     { label: 'Ollama',     dot: 'bg-sky-400',     text: 'text-sky-300',     bg: 'bg-sky-500/10',     ring: 'ring-sky-400/20' },
-  openai_compat: { label: 'OpenAI Compatible', dot: 'bg-amber-400', text: 'text-amber-300', bg: 'bg-amber-500/10', ring: 'ring-amber-400/20' },
+  openai_compat: { label: 'OpenAI 兼容', dot: 'bg-amber-400', text: 'text-amber-300', bg: 'bg-amber-500/10', ring: 'ring-amber-400/20' },
   google:     { label: 'Google',     dot: 'bg-blue-400',    text: 'text-blue-300',    bg: 'bg-blue-500/10',    ring: 'ring-blue-400/20' },
   mistral:    { label: 'Mistral',    dot: 'bg-rose-400',    text: 'text-rose-300',    bg: 'bg-rose-500/10',    ring: 'ring-rose-400/20' },
 };
@@ -86,19 +86,19 @@ export default function ModelsSettings() {
     const id = addId().trim();
     const provider = addProvider();
     const name = addName().trim() || id;
-    if (!id) { setAddError('Model ID is required'); return; }
-    if (!provider) { setAddError('Provider is required'); return; }
+    if (!id) { setAddError('模型 ID 为必填项'); return; }
+    if (!provider) { setAddError('提供商为必填项'); return; }
     try {
       await session.addCustomModel(id, provider, name);
       setAddId(''); setAddProvider(''); setAddName('');
       setAddError(''); setAddOpen(false);
     } catch (e: any) {
-      setAddError(e.message || 'Failed to add model');
+      setAddError(e.message || '添加模型失败');
     }
   };
 
   const handleRemove = async (m: ModelInfo) => {
-    if (!confirm(`Remove "${m.name}"? This will delete the custom model.`)) return;
+    if (!confirm(`移除「${m.name}」？这将删除该自定义模型。`)) return;
     await session.removeCustomModel(m.id);
   };
 
@@ -111,9 +111,9 @@ export default function ModelsSettings() {
       {/* Page header */}
       <header class="mb-8 flex items-start justify-between gap-4">
         <div>
-          <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">Models</h1>
+          <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">模型</h1>
           <p class="text-[13px] text-zinc-500 mt-1.5">
-            Choose which models appear in the model picker. Add custom models from any provider.
+            选择在模型选择器中显示的模型。可从任意提供商添加自定义模型。
           </p>
         </div>
         <button
@@ -129,7 +129,7 @@ export default function ModelsSettings() {
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
           </svg>
-          Add custom model
+          添加自定义模型
         </button>
       </header>
 
@@ -138,9 +138,9 @@ export default function ModelsSettings() {
 
       {/* Stats strip */}
       <div class="grid grid-cols-3 gap-px rounded-xl overflow-hidden bg-[color:var(--border-subtle)] mb-6">
-        <StatCell label="Enabled" value={totals().enabled} hint={`of ${totals().total}`} />
-        <StatCell label="Available" value={totals().total} hint={`across ${allProviders().length} providers`} />
-        <StatCell label="Custom" value={totals().custom} hint="user added" />
+        <StatCell label="已启用" value={totals().enabled} hint={`共 ${totals().total} 个`} />
+        <StatCell label="可用" value={totals().total} hint={`来自 ${allProviders().length} 个提供商`} />
+        <StatCell label="自定义" value={totals().custom} hint="用户添加" />
       </div>
 
       {/* Add custom model panel */}
@@ -154,8 +154,8 @@ export default function ModelsSettings() {
                 </svg>
               </div>
               <div>
-                <div class="text-[13px] font-semibold text-zinc-100">Add custom model</div>
-                <div class="text-[11px] text-zinc-500">Connect any model ID supported by the selected provider</div>
+                <div class="text-[13px] font-semibold text-zinc-100">添加自定义模型</div>
+                <div class="text-[11px] text-zinc-500">连接所选提供商支持的任意模型 ID</div>
               </div>
             </div>
             <button
@@ -171,37 +171,37 @@ export default function ModelsSettings() {
 
           <div class="px-5 py-4 space-y-3">
             <div class="grid grid-cols-[1fr_180px] gap-3">
-              <FormField label="Model ID" required>
+              <FormField label="模型 ID" required>
                 <input
                   type="text"
                   value={addId()}
                   onInput={(e) => setAddId(e.currentTarget.value)}
-                  placeholder="e.g. gpt-4o-mini"
+                  placeholder="例如 gpt-4o-mini"
                   class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
                          text-[12.5px] text-zinc-100 placeholder-zinc-600 font-mono
                          focus:outline-none focus:border-[color:var(--border-strong)] transition"
                 />
               </FormField>
-              <FormField label="Provider" required>
+              <FormField label="提供商" required>
                 <select
                   value={addProvider()}
                   onChange={(e) => setAddProvider(e.currentTarget.value)}
                   class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
                          text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)] transition"
                 >
-                  <option value="">Select…</option>
+                  <option value="">请选择…</option>
                   <For each={providerDefs()}>
                     {(def) => <option value={def.id}>{def.label}</option>}
                   </For>
                 </select>
               </FormField>
             </div>
-            <FormField label="Display name" hint="Optional. Defaults to the model ID.">
+            <FormField label="显示名称" hint="可选。默认为模型 ID。">
               <input
                 type="text"
                 value={addName()}
                 onInput={(e) => setAddName(e.currentTarget.value)}
-                placeholder="e.g. GPT-4o Mini"
+                placeholder="例如 GPT-4o Mini"
                 class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
                        text-[12.5px] text-zinc-100 placeholder-zinc-600
                        focus:outline-none focus:border-[color:var(--border-strong)] transition"
@@ -221,14 +221,14 @@ export default function ModelsSettings() {
                 onClick={() => { setAddOpen(false); setAddError(''); }}
                 class="h-8 px-3 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] rounded-lg transition"
               >
-                Cancel
+                取消
               </button>
               <button
                 type="button"
                 onClick={handleAdd}
                 class="h-8 px-3.5 bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] text-[12px] font-medium rounded-lg transition shadow-sm"
               >
-                Add model
+                添加模型
               </button>
             </div>
           </div>
@@ -245,16 +245,16 @@ export default function ModelsSettings() {
             type="text"
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
-            placeholder="Search models, IDs, or providers…"
+            placeholder="搜索模型、ID 或提供商…"
             class="w-full h-9 pl-9 pr-3 rounded-lg bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)]
                    text-[12.5px] text-zinc-200 placeholder-zinc-500
                    focus:outline-none focus:border-[color:var(--border-strong)] transition"
           />
         </div>
         <div class="flex items-center p-0.5 rounded-lg bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)]">
-          <FilterPill active={filter() === 'all'} onClick={() => setFilter('all')}>All</FilterPill>
-          <FilterPill active={filter() === 'enabled'} onClick={() => setFilter('enabled')}>Enabled</FilterPill>
-          <FilterPill active={filter() === 'custom'} onClick={() => setFilter('custom')}>Custom</FilterPill>
+          <FilterPill active={filter() === 'all'} onClick={() => setFilter('all')}>全部</FilterPill>
+          <FilterPill active={filter() === 'enabled'} onClick={() => setFilter('enabled')}>已启用</FilterPill>
+          <FilterPill active={filter() === 'custom'} onClick={() => setFilter('custom')}>自定义</FilterPill>
         </div>
       </div>
 
@@ -278,7 +278,7 @@ export default function ModelsSettings() {
                   <div class="flex-1 text-left min-w-0">
                     <div class="text-[13.5px] font-semibold text-zinc-100">{meta.label}</div>
                     <div class="text-[11px] text-zinc-500 mt-0.5">
-                      {enabledCount()} of {models.length} enabled
+                      {enabledCount()} / {models.length} 已启用
                     </div>
                   </div>
                   <svg
@@ -313,9 +313,9 @@ export default function ModelsSettings() {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
             </div>
-            <div class="text-[13px] text-zinc-300 font-medium">No models match your filters</div>
+            <div class="text-[13px] text-zinc-300 font-medium">没有符合筛选条件的模型</div>
             <div class="text-[12px] text-zinc-500 mt-1">
-              Try adjusting your search or switching the active filter.
+              请调整搜索关键词或切换筛选条件。
             </div>
           </div>
         </Show>
@@ -332,10 +332,10 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-[13px] text-zinc-100 font-medium">{props.model.name}</span>
           <Show when={props.model.default}>
-            <Badge tone="blue">Default</Badge>
+            <Badge tone="blue">默认</Badge>
           </Show>
           <Show when={props.model.isCustom}>
-            <Badge tone="violet">Custom</Badge>
+            <Badge tone="violet">自定义</Badge>
           </Show>
           <Show when={hasPrice()}>
             <Badge tone="zinc">${fmtPrice(props.model.inputPricePerM)} / ${fmtPrice(props.model.outputPricePerM)}</Badge>
@@ -346,7 +346,7 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
             <span class="text-[11px] text-zinc-500 font-mono truncate">{props.model.id}</span>
           </Show>
           <Show when={hasPrice()}>
-            <span class="text-[10px] text-zinc-600">in / out per 1M tokens</span>
+            <span class="text-[10px] text-zinc-600">输入 / 输出 每百万 token</span>
           </Show>
         </div>
       </div>
@@ -357,7 +357,7 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
           onClick={props.onRemove}
           class="w-8 h-8 flex items-center justify-center rounded-md text-zinc-500
                  opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition shrink-0"
-          title="Remove custom model"
+          title="移除自定义模型"
         >
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -392,7 +392,7 @@ function Toggle(props: { on: boolean; onClick: () => void }) {
           ? 'bg-[color:var(--accent)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.10)]'
           : 'bg-zinc-700/60 hover:bg-zinc-600/70 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.04)]'
         }`}
-      title={props.on ? 'Enabled' : 'Disabled'}
+      title={props.on ? '已启用' : '已禁用'}
     >
       <span
         aria-hidden
@@ -503,14 +503,14 @@ function ProviderCredsPanel(props: {
       await refreshModels();
       props.onSaved();
     } catch (e: any) {
-      setCustomError(e?.message || 'Failed to add provider');
+      setCustomError(e?.message || '添加提供商失败');
     } finally {
       setCustomSaving(false);
     }
   };
 
   const handleDeleteCustom = async (id: string) => {
-    if (!confirm('Remove this OpenAI-compatible provider?')) return;
+    if (!confirm('移除此 OpenAI 兼容提供商？')) return;
     await deleteProviderConfig(id);
     await reload();
     await refreshModels();
@@ -521,9 +521,9 @@ function ProviderCredsPanel(props: {
     <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden mb-6">
       <div class="px-5 py-3.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between gap-3">
         <div>
-          <div class="text-[14px] font-semibold text-zinc-100">API Keys & Endpoints</div>
+          <div class="text-[14px] font-semibold text-zinc-100">API Key 与端点</div>
           <div class="text-[12px] text-zinc-500 mt-0.5">
-            Configure built-in providers or add any OpenAI-compatible API (DeepSeek, Qwen, vLLM, etc.).
+            配置内置提供商，或添加任意 OpenAI 兼容 API（DeepSeek、Qwen、vLLM 等）。
           </div>
         </div>
         <button
@@ -531,37 +531,37 @@ function ProviderCredsPanel(props: {
           onClick={() => { setAddOpen(true); setCustomError(''); }}
           class="h-8 px-3 text-[12px] font-medium rounded-lg bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] transition shrink-0"
         >
-          Add compatible API
+          添加兼容 API
         </button>
       </div>
 
       <Show when={addOpen()}>
         <div class="px-5 py-4 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]/30 space-y-3">
           <div class="grid grid-cols-2 gap-3">
-            <FormField label="Display name" required>
+            <FormField label="显示名称" required>
               <input type="text" value={customName()} onInput={e => setCustomName(e.currentTarget.value)} placeholder="DeepSeek" class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100" />
             </FormField>
             <FormField label="Base URL" required>
               <input type="text" value={customBaseURL()} onInput={e => setCustomBaseURL(e.currentTarget.value)} placeholder="https://api.deepseek.com/v1" class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100 font-mono" />
             </FormField>
           </div>
-          <FormField label="API key" hint="Optional for local endpoints">
+          <FormField label="API key" hint="本地端点可选">
             <input type="password" value={customAPIKey()} onInput={e => setCustomAPIKey(e.currentTarget.value)} placeholder="sk-..." class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100 font-mono" />
           </FormField>
           <Show when={customError()}>
             <p class="text-[11px] text-red-400">{customError()}</p>
           </Show>
           <div class="flex justify-end gap-2">
-            <button type="button" onClick={() => setAddOpen(false)} class="h-8 px-3 text-[12px] text-zinc-300 hover:bg-[color:var(--bg-hover)] rounded-lg">Cancel</button>
+            <button type="button" onClick={() => setAddOpen(false)} class="h-8 px-3 text-[12px] text-zinc-300 hover:bg-[color:var(--bg-hover)] rounded-lg">取消</button>
             <button type="button" onClick={handleAddCustom} disabled={customSaving()} class="h-8 px-3 text-[12px] font-medium rounded-lg bg-[color:var(--accent)] text-[color:var(--on-primary)] disabled:opacity-50">
-              {customSaving() ? 'Adding…' : 'Add provider'}
+              {customSaving() ? '添加中…' : '添加提供商'}
             </button>
           </div>
         </div>
       </Show>
 
       <Show when={!loading()} fallback={
-        <div class="px-5 py-4 text-[12px] text-zinc-500">Loading…</div>
+        <div class="px-5 py-4 text-[12px] text-zinc-500">加载中…</div>
       }>
         <div class="divide-y divide-[color:var(--border-subtle)]">
           <For each={providerList()}>
@@ -625,7 +625,7 @@ function ProviderCredRow(props: {
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch {
-      setError('Failed to save');
+      setError('保存失败');
     } finally {
       setSaving(false);
     }
@@ -637,10 +637,10 @@ function ProviderCredRow(props: {
   const isSet     = () => dbKeySet() || envKeySet();
 
   const statusLabel = () => {
-    if (envKeySet() && dbKeySet()) return 'Key set (env + app)';
-    if (envKeySet()) return 'Key set via env';
-    if (dbKeySet()) return 'Key set';
-    return 'Not configured';
+    if (envKeySet() && dbKeySet()) return 'Key 已设置（环境变量 + 应用）';
+    if (envKeySet()) return 'Key 已通过环境变量设置';
+    if (dbKeySet()) return 'Key 已设置';
+    return '未配置';
   };
 
   const inputCls = 'w-full h-8 px-2.5 rounded-md border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] text-[12px] text-zinc-200 font-mono focus:outline-none focus:border-[color:var(--accent)] transition';
@@ -680,8 +680,8 @@ function ProviderCredRow(props: {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <span>
-                Key is active from the <code class="font-mono text-sky-200 bg-sky-500/15 px-1 rounded text-[10.5px]">{providerEnvVar(props.def.id)}</code> environment variable.
-                Enter a key below only if you want to override it inside the app.
+                Key 已通过环境变量 <code class="font-mono text-sky-200 bg-sky-500/15 px-1 rounded text-[10.5px]">{providerEnvVar(props.def.id)}</code> 生效。
+                仅在需要在应用内覆盖时，才在下方输入 Key。
               </span>
             </div>
           </Show>
@@ -690,7 +690,7 @@ function ProviderCredRow(props: {
             <label class="block text-[11px] text-zinc-500 mb-1.5">
               API key
               <Show when={dbKeySet()}>
-                <span class="ml-1.5 text-emerald-500">● already set in app</span>
+                <span class="ml-1.5 text-emerald-500">● 应用内已设置</span>
               </Show>
             </label>
             <input
@@ -698,9 +698,9 @@ function ProviderCredRow(props: {
               value={apiKey() === '__SET__' ? '' : apiKey()}
               onInput={e => setApiKey(e.currentTarget.value)}
               placeholder={
-                dbKeySet()  ? 'leave blank to keep existing key' :
-                envKeySet() ? 'leave blank to use env var key'   :
-                              'sk-… or leave blank to use env var'
+                dbKeySet()  ? '留空以保留现有 Key' :
+                envKeySet() ? '留空以使用环境变量 Key'   :
+                              'sk-… 或留空以使用环境变量'
               }
               class={inputCls}
             />
@@ -709,9 +709,9 @@ function ProviderCredRow(props: {
           <Show when={props.def.hasBaseURL || props.def.openaiCompat}>
             <div>
               <label class="block text-[11px] text-zinc-500 mb-1.5">
-                Base URL {(props.def.openaiCompat || props.def.id === 'openai_compat') ? '' : <span class="text-zinc-600">(optional)</span>}
+                Base URL {(props.def.openaiCompat || props.def.id === 'openai_compat') ? '' : <span class="text-zinc-600">（可选）</span>}
                 <Show when={props.config?.envBaseURLSet}>
-                  <span class="ml-1.5 text-sky-400">● set via env</span>
+                  <span class="ml-1.5 text-sky-400">● 已通过环境变量设置</span>
                 </Show>
               </label>
               <input
@@ -733,14 +733,14 @@ function ProviderCredRow(props: {
               <p class="text-[11px] text-red-400">{error()}</p>
             </Show>
             <Show when={saved() && !error()}>
-              <p class="text-[11px] text-emerald-400">Saved — models updated.</p>
+              <p class="text-[11px] text-emerald-400">已保存 — 模型已更新。</p>
             </Show>
             <Show when={!error() && !saved()}>
-              <p class="text-[11px] text-zinc-600">Changes apply immediately after saving.</p>
+              <p class="text-[11px] text-zinc-600">保存后立即生效。</p>
             </Show>
             <div class="flex items-center gap-2 shrink-0">
               <Show when={props.onDelete}>
-                <button type="button" onClick={props.onDelete} class="h-8 px-3 text-[12px] text-red-400 hover:bg-red-500/10 rounded-lg">Remove</button>
+                <button type="button" onClick={props.onDelete} class="h-8 px-3 text-[12px] text-red-400 hover:bg-red-500/10 rounded-lg">移除</button>
               </Show>
             <button
               type="button"
@@ -755,7 +755,7 @@ function ProviderCredRow(props: {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
                 </svg>
               </Show>
-              {saving() ? 'Saving…' : 'Save'}
+              {saving() ? '保存中…' : '保存'}
             </button>
             </div>
           </div>

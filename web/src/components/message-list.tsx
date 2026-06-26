@@ -149,8 +149,8 @@ export default function MessageList() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                 </svg>
               </div>
-              <p class="text-[14px] font-medium text-zinc-300 mb-1">Ready when you are</p>
-              <p class="text-[12px] text-zinc-500">Describe a task, ask a question, or paste an error.</p>
+              <p class="text-[14px] font-medium text-zinc-300 mb-1">随时为您服务</p>
+              <p class="text-[12px] text-zinc-500">描述任务、提问或粘贴错误信息。</p>
             </div>
           </Show>
 
@@ -185,12 +185,12 @@ export default function MessageList() {
           <button
             onClick={scrollToBottom}
             class="fixed bottom-24 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-lg bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] text-sm font-medium shadow-lg transition-all animate-fade-in"
-            title="Jump to latest message"
+            title="跳转到最新消息"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
             </svg>
-            Jump to latest
+            跳到最新
             <Show when={unreadCount() > 0}>
               <span class="ml-1 px-2 py-0.5 bg-red-500 rounded-full text-xs font-bold">
                 {unreadCount()}

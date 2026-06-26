@@ -1,32 +1,21 @@
 import { createSignal, For, Show, onCleanup } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useNote } from '../context/note';
-import { useServer } from '../context/server';
 import SessionSidebar from '../components/session-sidebar';
-import PlanSidebar from '../components/plan-sidebar';
 import type { Note } from '../api/client';
-
-function Sidebar() {
-  const server = useServer();
-  return (
-    <Show when={server.mode() === 'plan'} fallback={<SessionSidebar />}>
-      <PlanSidebar />
-    </Show>
-  );
-}
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return `${diffHr} 小时前`;
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (diffDay < 30) return `${diffDay} 天前`;
+  return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function toFilename(title: string): string {
@@ -74,11 +63,11 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
           <Show when={n().status === 'generating'}>
             <span class="flex items-center gap-1 text-[11px] text-amber-400">
               <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-              generating
+              生成中
             </span>
           </Show>
           <Show when={n().status === 'error'}>
-            <span class="text-[11px] text-red-400">error</span>
+            <span class="text-[11px] text-red-400">错误</span>
           </Show>
           <Show when={(n().version ?? 0) > 0}>
             <span class="text-[11px] text-zinc-500 font-mono bg-[color:var(--bg-base)] px-1.5 py-0.5 rounded border border-[color:var(--border-subtle)]">
@@ -93,7 +82,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
             class="w-6 h-6 rounded flex items-center justify-center
                    opacity-0 group-hover:opacity-100
                    text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition"
-            title="Delete note"
+            title="删除笔记"
           >
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M10 7V4a1 1 0 011-1h2a1 1 0 011 1v3" />
@@ -107,7 +96,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
         <Show when={n().status === 'generating' && !n().content}>
           <div class="flex items-center gap-2 text-[12px] text-amber-400/80 italic py-2">
             <div class="w-3 h-3 border border-amber-400 border-t-transparent rounded-full animate-spin" />
-            Generating note…
+            正在生成笔记…
           </div>
         </Show>
 
@@ -146,7 +135,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
         </Show>
 
         <Show when={n().status === 'error' && !n().content}>
-          <p class="text-[12px] text-red-400/70 italic py-2">Generation failed</p>
+          <p class="text-[12px] text-red-400/70 italic py-2">生成失败</p>
         </Show>
       </div>
 
@@ -163,7 +152,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
           <svg class="w-3 h-3 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
           </svg>
-          <span class="text-[11px] text-zinc-600">Manual note</span>
+          <span class="text-[11px] text-zinc-600">手动笔记</span>
         </Show>
       </div>
     </div>
@@ -186,7 +175,7 @@ export default function NotesPage() {
 
   const handleDelete = async (e: MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!confirm('Delete this note? This cannot be undone.')) return;
+    if (!confirm('确定删除此笔记？此操作无法撤销。')) return;
     await noteCtx.deleteNote(id);
   };
 
@@ -205,18 +194,18 @@ export default function NotesPage() {
 
   return (
     <div class="flex h-screen w-full">
-      <Sidebar />
+      <SessionSidebar />
 
       <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
 
         {/* Header */}
         <div class="shrink-0 border-b border-[color:var(--border-subtle)] px-6 py-4 flex items-center justify-between">
           <div>
-            <h1 class="text-[15px] font-semibold text-zinc-100">Project Notes</h1>
+            <h1 class="text-[15px] font-semibold text-zinc-100">项目笔记</h1>
             <p class="text-[11px] text-zinc-500 mt-0.5">
               {noteCtx.notes().length > 0
-                ? `${noteCtx.notes().length} note${noteCtx.notes().length === 1 ? '' : 's'}`
-                : 'Write notes manually or save from chat'}
+                ? `${noteCtx.notes().length} 条笔记`
+                : '手动撰写笔记，或从对话中保存'}
             </p>
           </div>
 
@@ -235,7 +224,7 @@ export default function NotesPage() {
               }>
                 <div class="w-3.5 h-3.5 border-2 border-white/60 border-t-transparent rounded-full animate-spin" />
               </Show>
-              New Note
+              新建笔记
             </button>
 
             {/* Search */}
@@ -247,7 +236,7 @@ export default function NotesPage() {
                 type="text"
                 value={search()}
                 onInput={(e) => setSearch(e.currentTarget.value)}
-                placeholder="Search notes…"
+                placeholder="搜索笔记…"
                 class="h-8 w-48 pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md
                        text-[12px] text-zinc-200 placeholder-zinc-600
                        focus:outline-none focus:border-[color:var(--border-default)] transition"
@@ -265,11 +254,11 @@ export default function NotesPage() {
               </svg>
               <div>
                 <p class="text-[13px] font-medium text-zinc-400">
-                  {search() ? 'No notes match your search' : 'No notes yet'}
+                  {search() ? '没有匹配的笔记' : '暂无笔记'}
                 </p>
                 <Show when={!search()}>
                   <p class="text-[12px] text-zinc-600 mt-1">
-                    Click <span class="text-zinc-400 font-medium">New Note</span> to write manually, or hover a chat message and click <span class="text-zinc-400 font-medium">"Save to Notes"</span>
+                    点击 <span class="text-zinc-400 font-medium">新建笔记</span> 手动撰写，或将鼠标悬停在对话消息上并点击 <span class="text-zinc-400 font-medium">「保存到笔记」</span>
                   </p>
                 </Show>
               </div>

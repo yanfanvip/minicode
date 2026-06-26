@@ -1,6 +1,7 @@
 import { createSignal, createEffect, Show, onCleanup, onMount } from 'solid-js';
 import { useSession } from '../context/session';
 import ModelSelector from './model-selector';
+import ModeSelector from './mode-selector';
 
 export default function PromptInput() {
   const session = useSession();
@@ -78,7 +79,7 @@ export default function PromptInput() {
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={isRunning() ? "Agent is working…" : "Ask anything, paste an error, or describe a task…"}
+            placeholder={isRunning() ? "Agent 正在运行…" : "随便问、粘贴错误信息，或描述任务…"}
             disabled={isDisabled()}
             rows={1}
             class="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] text-zinc-100
@@ -88,6 +89,11 @@ export default function PromptInput() {
 
           {/* Toolbar */}
           <div class="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+            <ModeSelector
+              selectedMode={session.sessionMode}
+              onSelect={(mode) => session.selectMode(mode)}
+              disabled={isDisabled}
+            />
             <ModelSelector />
 
             <div class="flex-1" />
@@ -99,12 +105,12 @@ export default function PromptInput() {
                 class="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium
                        text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30
                        transition-colors duration-150"
-                title="Cancel agent (Esc)"
+                title="取消 Agent（Esc）"
               >
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
-                Cancel
+                取消
               </button>
             </Show>
 
@@ -112,7 +118,7 @@ export default function PromptInput() {
               <button
                 type="submit"
                 disabled={!canSend()}
-                title={canSend() ? 'Send (Enter)' : 'Type a message'}
+                title={canSend() ? '发送（Enter）' : '输入消息'}
                 class={`h-8 w-8 rounded-lg flex items-center justify-center transition-all
                   ${canSend()
                     ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm scale-100'
@@ -131,19 +137,19 @@ export default function PromptInput() {
         <div class="mt-2 flex items-center justify-center gap-4 text-[10.5px] text-zinc-600">
           <span class="flex items-center gap-1">
             <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
-            send
+            发送
           </span>
           <span class="flex items-center gap-1">
             <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">⇧ ↵</kbd>
-            newline
+            换行
           </span>
           <Show when={isRunning()}>
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">Esc</kbd>
-              cancel
+              取消
             </span>
           </Show>
-          <span class="text-zinc-700">ogcode may make mistakes — verify important output.</span>
+          <span class="text-zinc-700">ogcode 可能会出错 — 请核实重要输出。</span>
         </div>
       </form>
     </div>

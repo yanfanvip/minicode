@@ -3,7 +3,8 @@ import { useNavigate } from '@solidjs/router';
 import { useServer } from '../../context/server';
 import { useSession } from '../../context/session';
 import { useTheme } from '../../context/theme';
-import { getCallGraphAgentConfig, setCallGraphAgentConfig, getSearchConfig, setSearchConfig } from '../../api/client';
+import { getCallGraphAgentConfig, setCallGraphAgentConfig, getSearchConfig, setSearchConfig, getMemoryConfig, setMemoryConfig, getProviderConfigs, type MemoryConfig } from '../../api/client';
+import { EMBED_PROVIDERS, providerDefsFromConfigs } from '../../lib/providers';
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
@@ -42,63 +43,71 @@ export default function GeneralSettings() {
     <div class="max-w-3xl mx-auto px-8 py-10">
       {/* Page header */}
       <header class="mb-10">
-        <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">General</h1>
+        <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">通用</h1>
         <p class="text-[13px] text-zinc-500 mt-1.5">
-          Workspace information and high-level defaults for this session.
+          工作区信息及本会话的高级默认设置。
         </p>
       </header>
 
       <div class="space-y-6">
         {/* Workspace card */}
-        <Card title="Workspace" description="The directory ogcode is operating on.">
-          <Row label="Directory">
+        <Card title="工作区" description="Ogcode 当前操作的项目目录。">
+          <Row label="目录">
             <span class="font-mono text-[12px] text-zinc-200 break-all">
               {server.directory() || '—'}
             </span>
           </Row>
-          <Row label="Connection">
+          <Row label="连接">
             <div class="flex items-center gap-2">
               <span class={`w-1.5 h-1.5 rounded-full ${server.connected() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
               <span class="text-[12px] text-zinc-200">
-                {server.connected() ? 'Live' : 'Disconnected'}
+                {server.connected() ? '已连接' : '已断开'}
               </span>
             </div>
           </Row>
           <Show when={server.branch()}>
-            <Row label="Branch">
+            <Row label="分支">
               <span class="font-mono text-[12px] text-zinc-200">{server.branch()}</span>
             </Row>
           </Show>
         </Card>
 
+        {/* Agentic memory */}
+        <Card
+          title="Agent 记忆"
+          description="启用后，会话上下文由知识图谱压缩而非重放完整历史。Embedding 用于语义召回；合成仍使用当前聊天模型。"
+        >
+          <MemoryConfigForm />
+        </Card>
+
         {/* Call graph card */}
         <Card
-          title="Call Graph Agent Instructions"
-          description="When enabled, build and plan agents proactively map every symbol and relationship they encounter into a persistent code knowledge graph."
+          title="调用图 Agent 指令"
+          description="启用后，构建与计划 Agent 会主动将遇到的每个符号与关系映射到持久化代码知识图谱中。"
         >
           <CallGraphConfigForm />
         </Card>
 
         {/* Search card */}
         <Card
-          title="Web Search Agent"
-          description="Enables parallel web research via headless Chrome. Build and note agents can call deep_search to fetch and synthesise live information. Requires a server restart to take effect."
+          title="Web 搜索 Agent"
+          description="通过无头 Chrome 启用并行 Web 研究。构建与笔记 Agent 可调用 deep_search 获取并综合实时信息。需要重启服务器后生效。"
         >
           <SearchConfigForm />
         </Card>
 
         {/* Theme card */}
         <Card
-          title="Theme"
-          description="Set a primary accent color for this project. The full palette is derived automatically and persisted per directory."
+          title="主题"
+          description="为当前项目设置主强调色。完整调色板将自动推导并按目录持久保存。"
         >
           <ThemePicker />
         </Card>
 
         {/* Models summary */}
         <Card
-          title="Models"
-          description="Manage which AI models are available across your sessions."
+          title="模型"
+          description="管理各会话中可用的 AI 模型。"
           action={
             <button
               type="button"
@@ -107,7 +116,7 @@ export default function GeneralSettings() {
                      hover:border-[color:var(--border-strong)] hover:bg-[color:var(--bg-hover)]
                      rounded-lg transition flex items-center gap-1.5"
             >
-              Manage
+              管理
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
               </svg>
@@ -115,14 +124,14 @@ export default function GeneralSettings() {
           }
         >
           <div class="grid grid-cols-4 gap-px rounded-lg overflow-hidden bg-[color:var(--border-subtle)]">
-            <Stat label="Enabled" value={stats().enabled} />
-            <Stat label="Available" value={stats().total} />
-            <Stat label="Providers" value={stats().providers} />
-            <Stat label="Custom" value={stats().customs} />
+            <Stat label="已启用" value={stats().enabled} />
+            <Stat label="可用" value={stats().total} />
+            <Stat label="提供商" value={stats().providers} />
+            <Stat label="自定义" value={stats().customs} />
           </div>
           <Show when={defaultModel()}>
             <div class="pt-3 mt-3 border-t border-[color:var(--border-subtle)]">
-              <div class="text-[11px] text-zinc-500 mb-1">Default model</div>
+              <div class="text-[11px] text-zinc-500 mb-1">默认模型</div>
               <div class="flex items-center gap-2">
                 <span class="text-[13px] text-zinc-100 font-medium">{defaultModel()!.name}</span>
                 <span class="text-[11px] text-zinc-500">
@@ -134,11 +143,11 @@ export default function GeneralSettings() {
         </Card>
 
         {/* Keyboard shortcuts */}
-        <Card title="Keyboard" description="Shortcuts available throughout the app.">
+        <Card title="键盘快捷键" description="应用内可用的快捷键。">
           <div class="space-y-2">
-            <Shortcut keys={['Enter']} description="Send message" />
-            <Shortcut keys={['Shift', 'Enter']} description="Insert newline" />
-            <Shortcut keys={['⌘', 'N']} description="Start new session" />
+            <Shortcut keys={['Enter']} description="发送消息" />
+            <Shortcut keys={['Shift', 'Enter']} description="插入换行" />
+            <Shortcut keys={['⌘', 'N']} description="开始新会话" />
           </div>
         </Card>
       </div>
@@ -203,6 +212,196 @@ function Shortcut(props: { keys: string[]; description: string }) {
   );
 }
 
+const DEFAULT_EMBED_MODEL_HINTS: Record<string, string> = {
+  local: 'all-MiniLM-L6-v2',
+  openai: 'text-embedding-3-small',
+  openrouter: 'openai/text-embedding-3-small',
+  ollama: 'nomic-embed-text',
+  openai_compat: 'text-embedding-3-small',
+};
+
+function MemoryConfigForm() {
+  const [enabled, setEnabled] = createSignal(false);
+  const [providerId, setProviderId] = createSignal('local');
+  const [embedModel, setEmbedModel] = createSignal('');
+  const [embedProviders, setEmbedProviders] = createSignal(EMBED_PROVIDERS);
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal('');
+
+  onMount(async () => {
+    try {
+      const [cfg, providerCfgs] = await Promise.all([
+        getMemoryConfig(),
+        getProviderConfigs(),
+      ]);
+      setEnabled(cfg.enabled);
+      setProviderId(cfg.embedProviderId || 'local');
+      setEmbedModel(cfg.embedModel || '');
+      const customEmbed = providerDefsFromConfigs(
+        providerCfgs.filter((c) => c.isCustom || c.openaiCompat)
+      ).filter((p) => p.supportsEmbed && !EMBED_PROVIDERS.some((e) => e.id === p.id));
+      setEmbedProviders([...EMBED_PROVIDERS, ...customEmbed]);
+    } catch {
+      // keep defaults
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  const modelHint = createMemo(() => {
+    const id = providerId();
+    return DEFAULT_EMBED_MODEL_HINTS[id] || (id === 'local' ? 'all-MiniLM-L6-v2' : 'embedding 模型 ID');
+  });
+
+  const usesRemoteProvider = () => providerId() !== 'local';
+
+  const save = async (patch: Partial<MemoryConfig>) => {
+    setSaving(true);
+    setError('');
+    try {
+      const cfg = await setMemoryConfig({
+        enabled: patch.enabled ?? enabled(),
+        embedProviderId: patch.embedProviderId ?? providerId(),
+        embedModel: patch.embedModel ?? embedModel(),
+        embedBaseUrl: patch.embedBaseUrl ?? '',
+      });
+      setEnabled(cfg.enabled);
+      setProviderId(cfg.embedProviderId || 'local');
+      setEmbedModel(cfg.embedModel || '');
+    } catch (e: any) {
+      setError(e?.message || '保存失败');
+      throw e;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async () => {
+    const next = !enabled();
+    setEnabled(next);
+    try {
+      await save({ enabled: next });
+    } catch {
+      setEnabled(!next);
+    }
+  };
+
+  const handleProviderChange = async (id: string) => {
+    const prev = providerId();
+    const hint = DEFAULT_EMBED_MODEL_HINTS[id];
+    const nextModel = hint && hint !== 'all-MiniLM-L6-v2' ? hint : embedModel();
+    setProviderId(id);
+    if (hint && (id !== prev || !embedModel())) {
+      setEmbedModel(hint === 'all-MiniLM-L6-v2' ? '' : hint);
+    }
+    if (enabled()) {
+      try {
+        await save({ embedProviderId: id, embedModel: nextModel });
+      } catch {
+        setProviderId(prev);
+      }
+    }
+  };
+
+  const handleModelBlur = async () => {
+    if (!enabled()) return;
+    try {
+      await save({});
+    } catch {
+      // error shown via setError
+    }
+  };
+
+  return (
+    <Show when={!loading()} fallback={
+      <div class="py-4 flex items-center gap-2 text-[12px] text-zinc-500">
+        <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+        </svg>
+        加载中…
+      </div>
+    }>
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <div class="text-[13px] text-zinc-100 font-medium">启用 Agent 记忆</div>
+            <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
+              长会话中按语义召回历史事实，减少 token 消耗。对新会话立即生效。
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled()}
+            disabled={saving()}
+            onClick={handleToggle}
+            class={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent
+              transition-colors duration-200 focus:outline-none disabled:opacity-50
+              ${enabled() ? 'bg-[color:var(--accent)]' : 'bg-zinc-700'}`}
+          >
+            <span class={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow
+              transition duration-200 ${enabled() ? 'translate-x-4' : 'translate-x-0'}`} />
+          </button>
+        </div>
+
+        <Show when={enabled()}>
+          <div class="pt-3 border-t border-[color:var(--border-subtle)] space-y-3">
+            <div>
+              <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 提供商</label>
+              <select
+                value={providerId()}
+                disabled={saving()}
+                onChange={(e) => handleProviderChange(e.currentTarget.value)}
+                class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                       text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)]"
+              >
+                <For each={embedProviders()}>
+                  {(p) => <option value={p.id}>{p.label}</option>}
+                </For>
+              </select>
+              <Show when={usesRemoteProvider()}>
+                <p class="text-[11px] text-zinc-500 mt-1.5">
+                  API Key 与 Base URL 请在
+                  {' '}
+                  <a href="/settings/models" class="text-[color:var(--accent)] hover:underline">模型设置</a>
+                  {' '}
+                  中配置对应提供商；也可在此单独填写 Base URL 覆盖。
+                </p>
+              </Show>
+              <Show when={!usesRemoteProvider()}>
+                <p class="text-[11px] text-zinc-500 mt-1.5">
+                  内置模型（all-MiniLM-L6-v2）首次使用时从 Hugging Face 下载约 86MB ONNX 权重，不会在启动时预下载。
+                </p>
+              </Show>
+            </div>
+
+            <Show when={usesRemoteProvider()}>
+              <div>
+                <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 模型</label>
+                <input
+                  type="text"
+                  value={embedModel()}
+                  disabled={saving()}
+                  placeholder={modelHint()}
+                  onInput={(e) => setEmbedModel(e.currentTarget.value)}
+                  onBlur={handleModelBlur}
+                  class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                         text-[12.5px] text-zinc-100 font-mono placeholder-zinc-600
+                         focus:outline-none focus:border-[color:var(--border-strong)]"
+                />
+              </div>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={error()}>
+          <p class="text-[11.5px] text-red-400">{error()}</p>
+        </Show>
+      </div>
+    </Show>
+  );
+}
 
 function CallGraphConfigForm() {
   const [enabled, setEnabled] = createSignal(true);
@@ -239,14 +438,14 @@ function CallGraphConfigForm() {
         <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
         </svg>
-        Loading…
+        加载中…
       </div>
     }>
       <div class="flex items-center justify-between gap-4">
         <div class="min-w-0">
-          <div class="text-[13px] text-zinc-100 font-medium">Enable call graph instructions</div>
+          <div class="text-[13px] text-zinc-100 font-medium">启用调用图指令</div>
           <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-            Agents read and update the call graph as they explore and modify code. Takes effect immediately for new sessions.
+            Agent 在探索与修改代码时会读取并更新调用图。对新会话立即生效。
           </div>
         </div>
         <button
@@ -323,15 +522,15 @@ function SearchConfigForm() {
         <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
         </svg>
-        Loading…
+        加载中…
       </div>
     }>
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
-            <div class="text-[13px] text-zinc-100 font-medium">Enable web search</div>
+            <div class="text-[13px] text-zinc-100 font-medium">启用 Web 搜索</div>
             <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-              Starts a headless Chrome bridge at server launch. Build and note agents gain <code class="font-mono bg-zinc-800 px-1 rounded">deep_search</code> and <code class="font-mono bg-zinc-800 px-1 rounded">web_search</code> tools.
+              在服务器启动时启动无头 Chrome 桥接。构建与笔记 Agent 将获得 <code class="font-mono bg-zinc-800 px-1 rounded">deep_search</code> 与 <code class="font-mono bg-zinc-800 px-1 rounded">web_search</code> 工具。
             </div>
           </div>
           <button
@@ -355,13 +554,13 @@ function SearchConfigForm() {
             fallback={
               <div class="flex items-center gap-2 text-[11.5px] text-red-400 bg-red-400/10 rounded-md px-3 py-2">
                 <span class="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                Bridge failed to start. Check that Node.js is installed and run <code class="font-mono bg-zinc-800 px-1 rounded">npx playwright install chromium</code> in <code class="font-mono bg-zinc-800 px-1 rounded">~/.local/share/ogcode/search-bridge/</code>, then restart.
+                Bridge 启动失败。请确认已安装 Node.js，并在 <code class="font-mono bg-zinc-800 px-1 rounded">~/.local/share/ogcode/search-bridge/</code> 中运行 <code class="font-mono bg-zinc-800 px-1 rounded">npx playwright install chromium</code>，然后重启。
               </div>
             }
           >
             <div class="flex items-center gap-2 text-[11.5px] text-emerald-400">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-              Bridge running — web_search, fetch_page and deep_search tools are active.
+              Bridge 运行中 — web_search、fetch_page 与 deep_search 工具已激活。
             </div>
           </Show>
         </Show>
@@ -371,7 +570,7 @@ function SearchConfigForm() {
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
             </svg>
-            Restart the server for this change to take effect.
+            请重启服务器以使此更改生效。
           </div>
         </Show>
         <Show when={enabled()}>
@@ -379,9 +578,9 @@ function SearchConfigForm() {
             {/* Real Chrome profile toggle */}
             <div class="flex items-center justify-between gap-4">
               <div class="min-w-0">
-                <div class="text-[13px] text-zinc-100 font-medium">Use real Chrome profile</div>
+                <div class="text-[13px] text-zinc-100 font-medium">使用真实 Chrome 配置文件</div>
                 <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-                  Uses your Chrome cookies and logins for better search results. Chrome must be <strong class="text-zinc-400">fully closed</strong> before starting ogcode.
+                  使用 Chrome 的 Cookie 与登录信息以获得更好的搜索结果。启动 Ogcode 前必须<strong class="text-zinc-400">完全关闭</strong> Chrome。
                 </div>
               </div>
               <button
@@ -405,7 +604,7 @@ function SearchConfigForm() {
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
                 </svg>
-                Close Chrome completely before restarting ogcode. Chrome locks its profile — two processes cannot share it simultaneously.
+                重启 Ogcode 前请完全关闭 Chrome。Chrome 会锁定其配置文件 — 两个进程无法同时共享。
               </div>
             </Show>
           </div>
@@ -425,28 +624,28 @@ function ThemePicker() {
   const handleInput = async (hex: string) => {
     setError('');
     if (!isValidHex(hex)) {
-      setError('Invalid hex color (use #RRGGBB)');
+      setError('无效的十六进制颜色（请使用 #RRGGBB）');
       return;
     }
     setSaving(true);
     try {
       await themeCtx.setPrimaryColor(hex);
     } catch {
-      setError('Failed to save theme');
+      setError('保存主题失败');
     } finally {
       setSaving(false);
     }
   };
 
   const presets = [
-    { label: 'Blue', hex: '#3b82f6' },
-    { label: 'Indigo', hex: '#6366f1' },
-    { label: 'Violet', hex: '#8b5cf6' },
-    { label: 'Rose', hex: '#f43f5e' },
-    { label: 'Amber', hex: '#f59e0b' },
-    { label: 'Emerald', hex: '#10b981' },
-    { label: 'Cyan', hex: '#06b6d4' },
-    { label: 'Pink', hex: '#ec4899' },
+    { label: '蓝色', hex: '#3b82f6' },
+    { label: '靛蓝', hex: '#6366f1' },
+    { label: '紫色', hex: '#8b5cf6' },
+    { label: '玫瑰红', hex: '#f43f5e' },
+    { label: '琥珀色', hex: '#f59e0b' },
+    { label: '翠绿色', hex: '#10b981' },
+    { label: '青色', hex: '#06b6d4' },
+    { label: '粉色', hex: '#ec4899' },
   ];
 
   return (
@@ -488,17 +687,17 @@ function ThemePicker() {
         </div>
         {/* Live preview swatch with derived accent */}
         <div class="flex items-center gap-1.5">
-          <span class="text-[11px] text-zinc-500 mr-1">Preview</span>
+          <span class="text-[11px] text-zinc-500 mr-1">预览</span>
           <span class="w-6 h-6 rounded-md border border-[color:var(--border-default)]" style={{ background: 'var(--accent)' }} />
           <span class="w-6 h-6 rounded-md border border-[color:var(--border-default)]" style={{ background: 'var(--accent-hover)' }} />
           <span class="w-6 h-6 rounded-md border border-[color:var(--border-default)]" style={{ background: 'var(--accent-soft)' }} />
-          <span class="w-6 h-6 rounded-md border border-[color:var(--border-default)]" style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }} title="Sidebar tint" />
+          <span class="w-6 h-6 rounded-md border border-[color:var(--border-default)]" style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }} title="侧边栏色调" />
         </div>
       </div>
 
       {/* Preset swatches */}
       <div>
-        <div class="text-[11px] text-zinc-500 mb-2">Presets</div>
+        <div class="text-[11px] text-zinc-500 mb-2">预设</div>
         <div class="flex flex-wrap gap-2">
           <For each={presets}>
             {(p) => (
@@ -521,7 +720,7 @@ function ThemePicker() {
 
       <div class="pt-3 mt-1 border-t border-[color:var(--border-subtle)]">
         <p class="text-[11px] text-zinc-500 leading-relaxed">
-          Theme is saved per project directory. Reopening ogcode from this path restores your colors automatically.
+          主题按项目目录保存。从此路径重新打开 Ogcode 将自动恢复您的配色。
         </p>
       </div>
     </div>

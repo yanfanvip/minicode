@@ -15,6 +15,13 @@ function getModelLabel(model: string | undefined): string {
   return name.replace(/-\d{4}-\d{2}-\d{2}$/, '').replace(/-preview$/, '');
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  in_progress: '进行中',
+  completed: '已完成',
+  failed: '失败',
+};
+
 const STATUS_STYLES: Record<string, string> = {
   pending: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/20',
   in_progress: 'bg-blue-500/15 text-blue-400 border-blue-500/20',
@@ -142,13 +149,13 @@ function TaskExecutionContent() {
     const task = taskData();
     const p = plan.activePlan();
     const items: Array<{ label: string; href?: string }> = [
-      { label: 'Plans', href: '/plan' },
+      { label: '计划', href: '/plan' },
     ];
     if (p) {
-      items.push({ label: p.title || 'Plan', href: `/plan/${p.id}` });
+      items.push({ label: p.title || '计划', href: `/plan/${p.id}` });
     }
     if (task) {
-      items.push({ label: task.title || 'Task' });
+      items.push({ label: task.title || '任务' });
     }
     return items;
   };
@@ -163,7 +170,7 @@ function TaskExecutionContent() {
 
             <Show when={taskData()}>
               <span class={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${STATUS_STYLES[taskData()?.status] || STATUS_STYLES.pending}`}>
-                {taskData()?.status?.replace('_', ' ')}
+                {STATUS_LABELS[taskData()?.status ?? ''] || taskData()?.status?.replace('_', ' ')}
               </span>
               <span class={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${EFFORT_COLORS[taskData()?.effort] || EFFORT_COLORS.M}`}>
                 {taskData()?.effort}
@@ -173,7 +180,7 @@ function TaskExecutionContent() {
             <Show when={session.loading() || session.hasRunningTools()}>
               <span class="flex items-center gap-1 text-[11px] text-[color:var(--accent)] ml-1">
                 <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
-                {session.hasRunningTools() ? 'running tools' : 'generating'}
+                {session.hasRunningTools() ? '工具运行中' : '生成中'}
               </span>
             </Show>
           </div>
@@ -200,7 +207,7 @@ function TaskExecutionContent() {
               type="button"
               onClick={() => navigate('/settings')}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
-              title="Settings"
+              title="设置"
             >
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -219,7 +226,7 @@ function TaskExecutionContent() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4m13.657-5.657l-2.829 2.829M9.172 14.828l-2.829 2.829m11.314 0l-2.829-2.829M9.172 9.172L6.343 6.343" />
                 </svg>
                 <p class="text-[13px] text-zinc-400">
-                  {taskData()?.status === 'pending' ? 'Waiting to start…' : 'Starting task…'}
+                  {taskData()?.status === 'pending' ? '等待启动…' : '正在启动任务…'}
                 </p>
               </div>
             </div>

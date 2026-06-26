@@ -52,8 +52,8 @@ function PlanDetailContent() {
   const breadcrumbs = () => {
     const p = plan.activePlan();
     return [
-      { label: 'Plans', href: '/plan' },
-      { label: p?.title || 'Untitled plan' },
+      { label: '计划', href: '/plan' },
+      { label: p?.title || '未命名计划' },
     ];
   };
 
@@ -71,13 +71,13 @@ function PlanDetailContent() {
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
-                Locked
+                已锁定
               </span>
             </Show>
             <Show when={plan.loading()}>
               <span class="flex items-center gap-1 text-[11px] text-[color:var(--accent)] ml-1">
                 <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
-                generating
+                生成中
               </span>
             </Show>
           </div>
@@ -95,9 +95,9 @@ function PlanDetailContent() {
               <span
                 title={(() => {
                   const t = plan.memorySavedTokens();
-                  if (t > 0) return `Memory is saving ~${formatTokens(t)} tokens vs. sending full history`;
-                  if (t < 0) return `Memory is adding ~${formatTokens(-t)} tokens of overhead — savings kick in as history grows`;
-                  return 'Agentic memory active';
+                  if (t > 0) return `Memory 相比发送完整历史约节省 ~${formatTokens(t)} tokens`;
+                  if (t < 0) return `Memory 当前增加约 ~${formatTokens(-t)} tokens 开销 — 历史越长节省越明显`;
+                  return 'Agentic Memory 已启用';
                 })()}
                 class={`flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-md border font-medium
                   ${plan.memorySavedTokens() < 0
@@ -111,11 +111,11 @@ function PlanDetailContent() {
                 Memory
                 <Show when={plan.memorySavedTokens() > 0}>
                   <span class="text-emerald-500/70">·</span>
-                  <span class="text-emerald-300">~{formatTokens(plan.memorySavedTokens())} saved</span>
+                  <span class="text-emerald-300">~{formatTokens(plan.memorySavedTokens())} 已节省</span>
                 </Show>
                 <Show when={plan.memorySavedTokens() < 0}>
                   <span class="text-amber-500/70">·</span>
-                  <span class="text-amber-300">~{formatTokens(-plan.memorySavedTokens())} overhead</span>
+                  <span class="text-amber-300">~{formatTokens(-plan.memorySavedTokens())} 开销</span>
                 </Show>
               </span>
             </Show>
@@ -126,13 +126,13 @@ function PlanDetailContent() {
                 onClick={() => setActiveTab('conversation')}
                 class={`px-2.5 py-1 text-[11px] font-medium transition ${activeTab() === 'conversation' ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]' : 'text-zinc-400 hover:text-zinc-200'}`}
               >
-                Chat
+                对话
               </button>
               <button
                 onClick={() => setActiveTab('tasks')}
                 class={`px-2.5 py-1 text-[11px] font-medium transition ${activeTab() === 'tasks' ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]' : 'text-zinc-400 hover:text-zinc-200'}`}
               >
-                Tasks
+                任务
               </button>
             </div>
 
@@ -143,7 +143,7 @@ function PlanDetailContent() {
                 if (p) downloadPlanExport(p.id).catch(console.error);
               }}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
-              title="Export as Markdown"
+              title="导出为 Markdown"
             >
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -153,7 +153,7 @@ function PlanDetailContent() {
               type="button"
               onClick={() => navigate('/settings', { state: { from: location.pathname } })}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
-              title="Settings"
+              title="设置"
             >
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -170,15 +170,15 @@ function PlanDetailContent() {
               <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
             </svg>
             <span class="text-[12px] text-emerald-300 flex-1 min-w-0">
-              <strong>All tasks completed.</strong>
-              {' '}Plan archived to{' '}
+              <strong>所有任务已完成。</strong>
+              {' '}计划已归档至{' '}
               <code class="font-mono text-[11px] bg-emerald-900/30 px-1 rounded break-all">{plan.archivePath()}</code>
             </span>
             <button
               type="button"
               onClick={() => plan.dismissArchiveNotification()}
               class="shrink-0 w-5 h-5 flex items-center justify-center rounded text-emerald-500 hover:text-emerald-300 hover:bg-emerald-500/10 transition"
-              title="Dismiss"
+              title="关闭"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -197,7 +197,7 @@ function PlanDetailContent() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                 </svg>
                 <span class={`text-[12px] ${isFailed() ? 'text-red-300' : 'text-amber-300'}`}>
-                  <strong>{isFailed() ? 'Breakdown failed:' : 'Breakdown warning:'}</strong> {msg()}
+                  <strong>{isFailed() ? '任务分解失败：' : '任务分解警告：'}</strong> {msg()}
                 </span>
               </div>
             );

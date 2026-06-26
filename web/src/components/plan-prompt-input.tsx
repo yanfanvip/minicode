@@ -85,7 +85,7 @@ export default function PlanPromptInput() {
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={isLocked() ? 'Plan is locked' : isRunning() ? 'Agent is working…' : 'Describe what you want to build…'}
+            placeholder={isLocked() ? '计划已锁定' : isRunning() ? 'Agent 正在工作…' : '描述您想要构建的内容…'}
             disabled={isDisabled()}
             rows={1}
             class="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] text-zinc-100
@@ -107,7 +107,7 @@ export default function PlanPromptInput() {
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
-                Locked
+                已锁定
               </span>
             </Show>
 
@@ -118,12 +118,12 @@ export default function PlanPromptInput() {
                 class="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium
                        text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 border border-amber-500/30
                        transition-colors duration-150"
-                title="Lock plan and break into tasks"
+                title="锁定计划并拆分为任务"
               >
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
-                Lock Plan
+                锁定计划
               </button>
             </Show>
 
@@ -134,12 +134,12 @@ export default function PlanPromptInput() {
                 class="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium
                        text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30
                        transition-colors duration-150"
-                title="Cancel agent (Esc)"
+                title="取消 Agent（Esc）"
               >
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
-                Cancel
+                取消
               </button>
             </Show>
 
@@ -147,7 +147,7 @@ export default function PlanPromptInput() {
               <button
                 type="submit"
                 disabled={!canSend()}
-                title={canSend() ? 'Send (Enter)' : 'Type a message'}
+                title={canSend() ? '发送（Enter）' : '输入消息'}
                 class={`h-8 w-8 rounded-lg flex items-center justify-center transition-all
                   ${canSend()
                     ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm scale-100'
@@ -165,16 +165,16 @@ export default function PlanPromptInput() {
         <div class="mt-2 flex items-center justify-center gap-4 text-[10.5px] text-zinc-600">
           <span class="flex items-center gap-1">
             <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
-            send
+            发送
           </span>
           <span class="flex items-center gap-1">
             <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">⇧ ↵</kbd>
-            newline
+            换行
           </span>
           <Show when={isRunning()}>
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">Esc</kbd>
-              cancel
+              取消
             </span>
           </Show>
         </div>

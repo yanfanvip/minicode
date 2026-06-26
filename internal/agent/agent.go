@@ -9,6 +9,19 @@ type Agent struct {
 	System      string
 }
 
+// ChatAgent is a conversational assistant without tool access.
+var ChatAgent = Agent{
+	ID:          "chat",
+	Name:        "Chat",
+	Description: "Conversational assistant — answers questions without codebase tools",
+	Tools:       []string{},
+	System: `You are a helpful assistant in a coding environment. Answer the user's questions clearly and concisely.
+
+You do not have access to tools, the filesystem, or the codebase in this mode. Rely on the conversation and your general knowledge. If the user needs to explore the repository, run commands, or modify files, suggest switching to Plan or Agent mode.
+
+` + markdownCapabilitiesPrompt(),
+}
+
 // BuildAgent is the default full-access coding agent.
 var BuildAgent = Agent{
 	ID:          "build",
@@ -378,6 +391,8 @@ Dependency: imports, uses, reads, writes, decorates, throws
 // GetAgent returns the agent by name, defaulting to BuildAgent.
 func GetAgent(name string) Agent {
 	switch name {
+	case "chat":
+		return ChatAgent
 	case "plan":
 		return PlanAgent
 	case "breakdown":

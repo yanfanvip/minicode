@@ -9,10 +9,10 @@ function formatTime(ts: number): string {
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return `${diffHr} 小时前`;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
@@ -40,7 +40,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
   const status = () => props.data.state.status;
   const title = () => props.data.state.title || props.data.tool;
   const summary = () => {
-    if (isDeepSearch() && props.data.state.status === 'completed') return 'Search results';
+    if (isDeepSearch() && props.data.state.status === 'completed') return '搜索结果';
     return summarizeInput(props.data.tool, props.data.state.input);
   };
   const hasOutput = () => !!props.data.state.output;
@@ -115,7 +115,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
         </div>
         <span class="text-zinc-300 font-medium shrink-0">{title()}</span>
         <Show when={isCancelled()}>
-          <span class="text-[10px] text-amber-400/80 font-medium shrink-0">cancelled</span>
+          <span class="text-[10px] text-amber-400/80 font-medium shrink-0">已取消</span>
         </Show>
         <Show when={summary()}>
           <span class="text-zinc-500 font-mono text-[11px] truncate flex-1 min-w-0">
@@ -127,7 +127,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
         </Show>
         <Show when={hasOutput() && !expanded()}>
           <span class="text-[10px] text-zinc-600 font-mono shrink-0">
-            {outputLineCount()} {outputLineCount() === 1 ? 'line' : 'lines'}
+            {outputLineCount()} {outputLineCount() === 1 ? '行' : '行'}
           </span>
         </Show>
         <svg
@@ -141,17 +141,17 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
       <Show when={expanded()}>
         <div class="mt-1.5 ml-2 space-y-1.5 min-w-0 overflow-hidden">
           <Show when={props.data.state.input && Object.keys(props.data.state.input).length > 0 && !(isDeepSearch() && status() === 'completed')}>
-            <CodeBlock label="input" maxHeight={160} text={safeStringify(props.data.state.input)} />
+            <CodeBlock label="输入" maxHeight={160} text={safeStringify(props.data.state.input)} />
           </Show>
           <Show when={props.data.state.output}>
-            <Show when={isDeepSearch()} fallback={<CodeBlock label="output" maxHeight={280} text={props.data.state.output || ''} />}>
+            <Show when={isDeepSearch()} fallback={<CodeBlock label="输出" maxHeight={280} text={props.data.state.output || ''} />}>
               <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] p-3 max-h-[600px] overflow-y-auto">
                 <MarkdownContent text={props.data.state.output || ''} />
               </div>
             </Show>
           </Show>
           <Show when={props.data.state.error}>
-            <CodeBlock label="error" maxHeight={160} text={props.data.state.error || ''} />
+            <CodeBlock label="错误" maxHeight={160} text={props.data.state.error || ''} />
           </Show>
         </div>
       </Show>
@@ -182,7 +182,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setWrap(!wrap()); }}
-            title={wrap() ? 'Disable word wrap' : 'Enable word wrap'}
+            title={wrap() ? '禁用自动换行' : '启用自动换行'}
             class={`h-6 px-2 rounded text-[10.5px] font-medium transition flex items-center gap-1
               ${wrap()
                 ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)] hover:bg-[color:var(--accent-soft)]'
@@ -192,12 +192,12 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M3 12h12a3 3 0 010 6h-3m0 0l3-3m-3 3l3 3M3 18h6" />
             </svg>
-            {wrap() ? 'Wrapped' : 'Wrap'}
+            {wrap() ? '已换行' : '换行'}
           </button>
           <button
             type="button"
             onClick={handleCopy}
-            title="Copy"
+            title="复制"
             class={`h-6 px-2 rounded text-[10.5px] font-medium transition flex items-center gap-1
               ${copied()
                 ? 'text-emerald-300 bg-emerald-500/10'
@@ -216,7 +216,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
             </Show>
-            {copied() ? 'Copied' : 'Copy'}
+            {copied() ? '已复制' : '复制'}
           </button>
         </div>
       </div>
@@ -255,10 +255,10 @@ function ReasoningPartDisplay(props: { data: ReasoningPartData }) {
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707m12.728 0l-.707-.707M6.343 6.343l-.707-.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
         </svg>
-        <span class="font-medium">Thought</span>
+        <span class="font-medium">思考</span>
         <Show when={isLong()}>
           <span class="text-[10px] text-violet-400/60 font-mono ml-1">
-            {charCount().toLocaleString()} chars
+            {charCount().toLocaleString()} 字符
           </span>
         </Show>
       </button>
@@ -283,9 +283,9 @@ const MAX_STRINGIFY_LEN = 10_000;
 function safeStringify(obj: any): string {
   try {
     const s = JSON.stringify(obj, null, 2);
-    return s.length > MAX_STRINGIFY_LEN ? s.slice(0, MAX_STRINGIFY_LEN) + '\n… (truncated)' : s;
+    return s.length > MAX_STRINGIFY_LEN ? s.slice(0, MAX_STRINGIFY_LEN) + '\n…（已截断）' : s;
   } catch {
-    return '[unable to display]';
+    return '[无法显示]';
   }
 }
 
@@ -390,7 +390,7 @@ function UserMessage(props: { msg: MessageWithParts }) {
             onClick={() => { setExpanded(!expanded()); requestAnimationFrame(checkOverflow); }}
             class="text-[11px] text-zinc-500 hover:text-zinc-300 mt-1 mr-1 transition"
           >
-            {expanded() ? 'Show less' : 'Show more'}
+            {expanded() ? '收起' : '展开更多'}
           </button>
         </Show>
         <div class="flex items-center justify-end gap-2 mt-1 mr-1">
@@ -399,7 +399,7 @@ function UserMessage(props: { msg: MessageWithParts }) {
               type="button"
               onClick={handleSendToNotes}
               disabled={sendingToNote()}
-              title="Save to Notes"
+              title="保存到笔记"
               class={`flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-md font-medium transition
                 opacity-0 group-hover:opacity-100
                 ${noteSaved()
@@ -418,7 +418,7 @@ function UserMessage(props: { msg: MessageWithParts }) {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </Show>
-              {noteSaved() ? 'Saved!' : sendingToNote() ? 'Saving…' : 'Save to Notes'}
+              {noteSaved() ? '已保存！' : sendingToNote() ? '保存中…' : '保存到笔记'}
             </button>
           </Show>
           <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">{timestamp()}</span>
@@ -469,13 +469,13 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
           </Index>
 
           <Show when={props.msg.parts.length === 0 && props.msg.info.finish && !props.msg.info.error}>
-            <div class="text-[13px] text-zinc-500 italic">No response</div>
+            <div class="text-[13px] text-zinc-500 italic">无回复</div>
           </Show>
         </div>
 
         <Show when={props.msg.info.error}>
           <div class="mt-2 text-[12px] text-red-300 bg-red-950/30 border border-red-800/40 rounded-md px-3 py-2">
-            <span class="font-medium">Error:</span> {props.msg.info.error}
+            <span class="font-medium">错误：</span> {props.msg.info.error}
           </div>
         </Show>
 
@@ -484,7 +484,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
             </svg>
-            <span>Generation cancelled</span>
+            <span>生成已取消</span>
           </div>
         </Show>
 
@@ -498,7 +498,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
                   ? 'text-emerald-400 bg-emerald-500/10'
                   : 'text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]'
               }`}
-              title="Copy response"
+              title="复制回复"
             >
               <Show
                 when={copied()}
@@ -512,7 +512,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </Show>
-              {copied() ? 'Copied!' : 'Copy'}
+              {copied() ? '已复制！' : '复制'}
             </button>
           </div>
         </Show>

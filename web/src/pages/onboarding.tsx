@@ -14,8 +14,8 @@ const KEY_HINTS: Record<string, string> = {
   anthropic: 'sk-ant-...',
   openai: 'sk-...',
   openrouter: 'sk-or-...',
-  ollama: 'Optional — only for secured/remote Ollama',
-  openai_compat: 'Optional for some local endpoints',
+  ollama: '可选 — 仅用于受保护/远程 Ollama',
+  openai_compat: '部分本地端点可选',
 };
 
 // isCloudURL mirrors the backend (internal/provider.openai.go isCloudURL) so the
@@ -103,7 +103,7 @@ export default function Onboarding() {
   const testKey = async () => {
     setError('');
     if (keyRequired() && !apiKey().trim()) {
-      setError('Please enter your API key first.');
+      setError('请先输入 API key。');
       return;
     }
     setTesting(true);
@@ -117,11 +117,11 @@ export default function Onboarding() {
         setTestResult('ok');
       } else {
         setTestResult('fail');
-        setTestMessage(res.error || 'Connection failed.');
+        setTestMessage(res.error || '连接失败。');
       }
     } catch (e: any) {
       setTestResult('fail');
-      setTestMessage(e?.message || 'Connection failed.');
+      setTestMessage(e?.message || '连接失败。');
     } finally {
       setTesting(false);
     }
@@ -130,11 +130,11 @@ export default function Onboarding() {
   const saveAndContinue = async () => {
     setError('');
     if (keyRequired() && !apiKey().trim()) {
-      setError('Please enter your API key.');
+      setError('请输入 API key。');
       return;
     }
     if (baseRequired() && !baseUrl().trim()) {
-      setError('Please enter the API base URL.');
+      setError('请输入 API base URL。');
       return;
     }
     setSaving(true);
@@ -149,7 +149,7 @@ export default function Onboarding() {
       const models = providerModels();
       if (models.length === 0) {
         setError(
-          'Saved, but no models were found for this provider. Double-check your API key or base URL.',
+          '已保存，但未找到此提供商的模型。请检查 API key 或 base URL。',
         );
         return;
       }
@@ -160,7 +160,7 @@ export default function Onboarding() {
       setSelectedModelId(preferred.id);
       setStep(3);
     } catch (e: any) {
-      setError(e?.message || 'Failed to save provider configuration.');
+      setError(e?.message || '保存提供商配置失败。');
     } finally {
       setSaving(false);
     }
@@ -169,7 +169,7 @@ export default function Onboarding() {
   const finish = async () => {
     const modelId = selectedModelId();
     if (!modelId) {
-      setError('Please choose a model.');
+      setError('请选择一个模型。');
       return;
     }
     // Make sure the chosen model is enabled so it shows up in the model picker.
@@ -201,9 +201,9 @@ export default function Onboarding() {
       <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[color:var(--bg-elevated,#18181b)] p-8 shadow-xl">
         {/* Header + step indicator */}
         <div class="mb-6 text-center">
-          <h1 class="text-2xl font-semibold text-zinc-100">Welcome to Ogcode</h1>
+          <h1 class="text-2xl font-semibold text-zinc-100">欢迎使用 Ogcode</h1>
           <p class="mt-2 text-sm text-zinc-400">
-            Connect an AI provider to start coding. Takes about a minute.
+            连接 AI 提供商即可开始编码。大约需要一分钟。
           </p>
           <div class="mt-5 flex items-center justify-center gap-2">
             <For each={[1, 2, 3]}>
@@ -247,7 +247,7 @@ export default function Onboarding() {
             <Show when={showKey()}>
               <label class="block">
                 <span class="mb-1.5 block text-xs font-medium text-zinc-400">
-                  API key{keyRequired() ? '' : ' (optional)'}
+                  API key{keyRequired() ? '' : '（可选）'}
                 </span>
                 <input
                   type="password"
@@ -266,7 +266,7 @@ export default function Onboarding() {
             <Show when={def()?.hasBaseURL}>
               <label class="block">
                 <span class="mb-1.5 block text-xs font-medium text-zinc-400">
-                  Base URL{providerId() === 'ollama' ? '' : ' (optional)'}
+                  Base URL{providerId() === 'ollama' ? '' : '（可选）'}
                 </span>
                 <input
                   type="text"
@@ -285,8 +285,8 @@ export default function Onboarding() {
             <Show when={providerId() === 'ollama'}>
               <p class="text-xs text-zinc-500">
                 {isCloudURL(baseUrl())
-                  ? 'Cloud Ollama endpoint detected — enter your API key if the endpoint requires one, then confirm the base URL.'
-                  : 'Ollama runs locally — no API key needed. Just confirm the base URL.'}
+                  ? '检测到云端 Ollama 端点 — 若端点需要 API key 请输入，然后确认 base URL。'
+                  : 'Ollama 在本地运行 — 无需 API key。只需确认 base URL。'}
               </p>
             </Show>
 
@@ -297,10 +297,10 @@ export default function Onboarding() {
                 disabled={testing()}
                 class="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-100 disabled:opacity-50"
               >
-                {testing() ? 'Testing…' : 'Test connection'}
+                {testing() ? '测试中…' : '测试连接'}
               </button>
               <Show when={testResult() === 'ok'}>
-                <span class="text-xs text-emerald-400">✓ Connected</span>
+                <span class="text-xs text-emerald-400">✓ 已连接</span>
               </Show>
               <Show when={testResult() === 'fail'}>
                 <span class="truncate text-xs text-red-400" title={testMessage()}>
@@ -314,13 +314,13 @@ export default function Onboarding() {
         {/* Step 3 — choose default model */}
         <Show when={step() === 3}>
           <div class="space-y-3">
-            <p class="text-sm text-zinc-400">Choose your default model:</p>
+            <p class="text-sm text-zinc-400">选择默认模型：</p>
             <input
               type="text"
               autocomplete="off"
               value={modelQuery()}
               onInput={(e) => setModelQuery(e.currentTarget.value)}
-              placeholder="Search models…"
+              placeholder="搜索模型…"
               class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
             />
             <div class="max-h-64 space-y-1.5 overflow-y-auto pr-1">
@@ -347,7 +347,7 @@ export default function Onboarding() {
               </For>
               <Show when={filteredModels().length === 0}>
                 <p class="px-1 py-6 text-center text-xs text-zinc-500">
-                  No models match “{modelQuery()}”.
+                  没有匹配「{modelQuery()}」的模型。
                 </p>
               </Show>
             </div>
@@ -371,7 +371,7 @@ export default function Onboarding() {
                 onClick={skip}
                 class="text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-300"
               >
-                Skip for now
+                暂时跳过
               </button>
             }
           >
@@ -380,7 +380,7 @@ export default function Onboarding() {
               onClick={back}
               class="text-sm text-zinc-400 hover:text-zinc-200"
             >
-              ← Back
+              ← 返回
             </button>
           </Show>
 
@@ -391,7 +391,7 @@ export default function Onboarding() {
               disabled={saving()}
               class="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white disabled:opacity-50"
             >
-              {saving() ? 'Saving…' : 'Continue'}
+              {saving() ? '保存中…' : '继续'}
             </button>
           </Show>
 
@@ -401,7 +401,7 @@ export default function Onboarding() {
               onClick={finish}
               class="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white"
             >
-              Start coding
+              开始编码
             </button>
           </Show>
         </div>

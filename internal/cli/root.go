@@ -14,6 +14,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/docindex"
 	"github.com/prasenjeet-symon/ogcode/internal/indexer"
+	"github.com/prasenjeet-symon/ogcode/internal/paths"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/server"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
@@ -23,6 +24,7 @@ import (
 
 var port int
 var indexModel string
+var dataDir string
 
 var rootCmd = &cobra.Command{
 	Use:   "ogcode",
@@ -39,10 +41,12 @@ var serveCmd = &cobra.Command{
 }
 
 var planCmd = &cobra.Command{
-	Use:   "plan",
-	Short: "Start ogcode in Plan Mode",
+	Use:        "plan",
+	Short:      "Start ogcode (plan mode is now selected in the chat UI)",
+	Deprecated: "use `ogcode serve` and switch to Plan mode in the chat input",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return serveWithMode(cmd, args, server.ModePlan)
+		slog.Warn("ogcode plan is deprecated; use the Plan mode switch in the chat box instead")
+		return serveWithMode(cmd, args, server.ModeBuild)
 	},
 }
 
@@ -53,24 +57,36 @@ var indexCmd = &cobra.Command{
 }
 
 func init() {
+	dataDirUsage := "Unified data directory (config.db, ogcode.db, memory.db, notes, call graph, doc index)"
 	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	rootCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	serveCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	planCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	planCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	indexCmd.Flags().StringVar(&indexModel, "model", "", "Model to use for the IndexAgent (default: provider default)")
+	indexCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(planCmd)
 	rootCmd.AddCommand(indexCmd)
 }
 
 func runIndex(cmd *cobra.Command, args []string) error {
+	if err := initDataDir(); err != nil {
+		return err
+	}
+
 	dir, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	dbPath := filepath.Join(dir, ".ogcode", "ogcode.db")
+	dbPath := paths.WorkspaceDB(dir)
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
+	}
+	if err := paths.EnsureStateDirs(dir); err != nil {
+		return fmt.Errorf("create state dirs: %w", err)
 	}
 
 	database, err := db.Open(dbPath)
@@ -184,6 +200,10 @@ func serve(cmd *cobra.Command, args []string) error {
 }
 
 func serveWithMode(cmd *cobra.Command, args []string, mode server.ServerMode) error {
+	if err := initDataDir(); err != nil {
+		return err
+	}
+
 	dir, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)

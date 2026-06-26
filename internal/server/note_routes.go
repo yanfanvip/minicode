@@ -245,10 +245,10 @@ func (s *Server) handleTransformText(w http.ResponseWriter, r *http.Request) {
 	}
 
 	systemPrompts := map[string]string{
-		"improve": "You are a writing assistant. Improve the writing quality, clarity, and flow of the provided text. Maintain the same tone and intent. Return only the improved text with no explanations.",
-		"shorter": "You are a writing assistant. Make the provided text shorter and more concise while preserving the key information. Return only the condensed text with no explanations.",
-		"longer":  "You are a writing assistant. Expand the provided text with more detail, examples, and context while maintaining the same tone and intent. Return only the expanded text with no explanations.",
-		"grammar": "You are a writing assistant. Fix any grammar, spelling, and punctuation errors in the provided text. Return only the corrected text with no explanations.",
+		"improve": "You are a writing assistant. Improve the writing quality, clarity, and flow of the provided text. Maintain the same tone and intent. Return only the improved text in Simplified Chinese with no explanations.",
+		"shorter": "You are a writing assistant. Make the provided text shorter and more concise while preserving the key information. Return only the condensed text in Simplified Chinese with no explanations.",
+		"longer":  "You are a writing assistant. Expand the provided text with more detail, examples, and context while maintaining the same tone and intent. Return only the expanded text in Simplified Chinese with no explanations.",
+		"grammar": "You are a writing assistant. Fix any grammar, spelling, and punctuation errors in the provided text. Return only the corrected text in Simplified Chinese with no explanations.",
 	}
 	systemPrompt, ok := systemPrompts[input.Instruction]
 	if !ok {
@@ -399,7 +399,7 @@ func (s *Server) rewriteNoteQuery(sourceSessionID, originalQuery, model string) 
 	promptContent, _ := json.Marshal(promptText)
 	req := provider.StreamRequest{
 		Model:    rewriteModel,
-		System:   []string{"You rewrite short user queries into detailed, self-contained descriptions for a note-taking agent. Respond with only the rewritten text."},
+		System:   []string{"You rewrite short user queries into detailed, self-contained descriptions in Simplified Chinese for a note-taking agent. Respond with only the rewritten text."},
 		Messages: []provider.ModelMessage{{Role: "user", Content: promptContent}},
 		Abort:    ctx,
 	}

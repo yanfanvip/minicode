@@ -177,7 +177,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
         el.textContent = '';
         Plotly.newPlot(el, spec.data ?? [], spec.layout ?? {}, { responsive: true, displayModeBar: false, ...spec.config });
       } catch {
-        el.textContent = 'Invalid Plotly spec';
+        el.textContent = 'Plotly 规格无效';
       }
     });
 
@@ -189,7 +189,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
         el.textContent = '';
         renderRoughDiagram(el, spec);
       } catch {
-        el.textContent = 'Invalid Rough diagram spec';
+        el.textContent = 'Rough 图表规格无效';
       }
     });
 
@@ -198,7 +198,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
     htmlNodes.forEach(el => {
       const idx = parseInt(el.getAttribute('data-srcdoc-idx') || '-1', 10);
       if (idx < 0 || idx >= blocksData.length) {
-        el.textContent = 'Invalid HTML block';
+        el.textContent = 'HTML 代码块无效';
         return;
       }
 
@@ -254,7 +254,7 @@ img { max-width: 100%; height: auto; }
     latexNodes.forEach(el => {
       const idx = parseInt(el.getAttribute('data-srcdoc-idx') || '-1', 10);
       if (idx < 0 || idx >= blocksData.length) {
-        el.textContent = 'Invalid LaTeX block';
+        el.textContent = 'LaTeX 代码块无效';
         return;
       }
 
@@ -286,13 +286,13 @@ img { max-width: 100%; height: auto; }
           ${docTitle ? `<span class="latex-render-title">— ${docTitle}</span>` : ''}
         </div>
         <div class="latex-render-actions">
-          <button class="latex-src-toggle" title="Show/hide source code">
+          <button class="latex-src-toggle" title="显示/隐藏源代码">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="16 18 22 12 16 6"/>
               <polyline points="8 6 2 12 8 18"/>
             </svg>
           </button>
-          <button class="latex-download-btn" title="Download PDF">
+          <button class="latex-download-btn" title="下载 PDF">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
@@ -325,7 +325,7 @@ img { max-width: 100%; height: auto; }
       loadingDiv.className = 'latex-loading';
       loadingDiv.innerHTML = `
         <div class="latex-spinner"></div>
-        <span>Compiling LaTeX...</span>
+        <span>正在编译 LaTeX…</span>
       `;
 
       container.appendChild(header);
@@ -362,7 +362,7 @@ img { max-width: 100%; height: auto; }
           });
 
           if (!res.ok) {
-            let errorMsg = `Error ${res.status}`;
+            let errorMsg = `错误 ${res.status}`;
             try {
               const errData = await res.json();
               errorMsg = errData.error || errorMsg;
@@ -389,7 +389,7 @@ img { max-width: 100%; height: auto; }
 
               const img = document.createElement('img');
               img.src = `data:image/jpeg;base64,${page.image}`;
-              img.alt = `Page ${page.pageNum}`;
+              img.alt = `第 ${page.pageNum} 页`;
               img.className = 'latex-page-img';
               img.loading = 'lazy';
 
@@ -413,7 +413,7 @@ img { max-width: 100%; height: auto; }
             loadingDiv.style.display = 'none';
             statusDiv.className = 'latex-render-status latex-success';
             statusDiv.style.display = 'block';
-            statusDiv.textContent = '✓ PDF compiled (page rendering unavailable — download to view)';
+            statusDiv.textContent = '✓ PDF 已编译（页面渲染不可用 — 请下载查看）';
           }
         } catch (err) {
           loadingDiv.style.display = 'none';
@@ -460,7 +460,7 @@ img { max-width: 100%; height: auto; }
             <svg class="latex-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/>
             </svg>
-            Compiling...
+            编译中…
           `;
 
           try {
@@ -471,7 +471,7 @@ img { max-width: 100%; height: auto; }
             });
 
             if (!res.ok) {
-              let errorMsg = `Error ${res.status}`;
+              let errorMsg = `错误 ${res.status}`;
               try {
                 const errData = await res.json();
                 errorMsg = errData.error || errorMsg;
@@ -496,7 +496,7 @@ img { max-width: 100%; height: auto; }
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="20 6 9 17 4 12"/>
               </svg>
-              Done
+              完成
             `;
             setTimeout(() => {
               downloadBtn.removeAttribute('disabled');
@@ -521,7 +521,7 @@ img { max-width: 100%; height: auto; }
             `;
             statusDiv.className = 'latex-render-status latex-error';
             statusDiv.style.display = 'block';
-            statusDiv.textContent = `✗ Download failed: ${err instanceof Error ? err.message : String(err)}`;
+            statusDiv.textContent = `✗ 下载失败：${err instanceof Error ? err.message : String(err)}`;
           }
         });
       }
