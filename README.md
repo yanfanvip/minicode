@@ -150,6 +150,8 @@ minicode index --model gpt-4o-mini
 | `OPENROUTER_API_KEY` | OpenRouter                            |
 | `OLLAMA_BASE_URL`    | Ollama（如 `http://localhost:11434/v1`） |
 | `OLLAMA_API_KEY`     | Ollama API Key（可选）                   |
+| `OPENAI_COMPAT_API_KEY` | 自定义 OpenAI 兼容接口 Key（见 Web UI **设置 → 模型**） |
+| `OPENAI_COMPAT_BASE_URL` | 自定义 OpenAI 兼容接口 Base URL          |
 
 #### 数据目录
 
@@ -157,6 +159,8 @@ minicode index --model gpt-4o-mini
 | --------------------- | ------------------------------------------- |
 | `MINICODE_DATA_DIR`   | 统一数据目录（等同于 `--data-dir`）                     |
 | `MINICODE_EMBED_MODEL_DIR` | 覆盖内置 Embedding 模型缓存目录                   |
+| `MINICODE_EMBED_MODEL` | 覆盖远程 Embedding 模型名称（如 `text-embedding-3-large`） |
+| `MINICODE_MEMORY_DB_PATH` | 覆盖 Agent 记忆数据库路径（默认 `~/.minicode/memory.db`） |
 
 #### 日志
 
@@ -167,11 +171,33 @@ minicode index --model gpt-4o-mini
 
 #### 网页搜索（可选）
 
-| 变量                     | 说明         |
-| ---------------------- | ---------- |
-| `MINICODE_SEARCH_ENABLED` | `true` 启用网页搜索 |
+| 变量                          | 说明                          |
+| --------------------------- | --------------------------- |
+| `MINICODE_SEARCH_ENABLED`   | `true` 启用网页搜索               |
+| `MINICODE_SEARCH_BRIDGE_PORT` | Search Bridge 监听端口（默认 `7331`） |
+| `MINICODE_SEARCH_BRIDGE_DIR` | 覆盖 Search Bridge 目录路径        |
+| `MINICODE_SEARCH_USE_REAL_PROFILE` | `true` 使用真实 Chrome 用户配置（Chrome 需完全关闭） |
 
 需安装 Node.js，并配置 search-bridge 与 Playwright Chromium（见 [网页搜索配置](#网页搜索可选)）。
+
+#### MCP（Model Context Protocol，可选）
+
+通过 MCP 协议接入外部工具服务器（如 [ogden](https://github.com/nicholasgasior/ogden)），扩展 Agent 工具集。
+
+| 变量                        | 说明                                                 |
+| ------------------------- | -------------------------------------------------- |
+| `MINICODE_MCP_ENABLED`    | `true` 启用 MCP 工具桥接                                  |
+| `MINICODE_MCP_COMMAND`    | MCP 服务器命令（默认 `ogden`）                                |
+| `MINICODE_MCP_ARGS`       | MCP 服务器参数，空格分隔（默认 `mcp`）                            |
+| `MINICODE_MCP_ENV`        | 额外环境变量，空格分隔（如 `KEY1=val1 KEY2=val2`）                    |
+
+```bash
+# 启用 MCP
+MINICODE_MCP_ENABLED=true minicode serve
+
+# 使用自定义 MCP 服务器
+MINICODE_MCP_ENABLED=true MINICODE_MCP_COMMAND=my-tool MINICODE_MCP_ARGS="serve --port 8080" minicode serve
+```
 
 ---
 
