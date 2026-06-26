@@ -3,17 +3,45 @@ import { marked } from 'marked';
 import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
-import mermaid from 'mermaid';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
-import Plotly from 'plotly.js-dist-min';
-import { renderRoughDiagram, type RoughSpec } from './rough-renderer';
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  securityLevel: 'strict',
-});
+// Dynamic imports for heavy libraries (code-splitting)
+let mermaidModule: typeof import('mermaid') | null = null;
+let mermaidInitialized = false;
+
+async function getMermaid() {
+  if (!mermaidModule) {
+    mermaidModule = await import('mermaid');
+    if (!mermaidInitialized) {
+      mermaidModule.default.initialize({
+        startOnLoad: false,
+        theme: 'dark',
+        securityLevel: 'strict',
+      });
+      mermaidInitialized = true;
+    }
+  }
+  return mermaidModule.default;
+}
+
+let plotlyModule: typeof import('plotly.js-dist-min') | null = null;
+
+async function getPlotly() {
+  if (!plotlyModule) {
+    plotlyModule = await import('plotly.js-dist-min');
+  }
+  return plotlyModule.default;
+}
+
+let roughRendererModule: typeof import('./rough-renderer') | null = null;
+
+async function getRoughRenderer() {
+  if (!roughRendererModule) {
+    roughRendererModule = await import('./rough-renderer');
+  }
+  return roughRendererModule;
+}
 
 marked.use({
   extensions: [
@@ -164,34 +192,61 @@ export default function MarkdownContent(props: { text: string; class?: string })
     // Render mermaid diagrams
     const mermaidNodes = containerRef.querySelectorAll('.mermaid');
     if (mermaidNodes.length > 0) {
-      requestAnimationFrame(() => {
-        mermaid.run({ nodes: mermaidNodes }).catch(() => {});
+      requestAnimationFrame(async () => {
+        try {
+          const mermaid = await getMermaid();
+          await mermaid.run({ nodes: mermaidNodes });
+        } catch {
+          // Silently ignore mermaid rendering errors
+        }
       });
     }
 
     // Render Plotly charts
     const plotlyNodes = containerRef.querySelectorAll<HTMLElement>('.plotly-chart');
-    plotlyNodes.forEach(el => {
-      try {
-        const spec = JSON.parse(el.textContent || '{}');
-        el.textContent = '';
-        Plotly.newPlot(el, spec.data ?? [], spec.layout ?? {}, { responsive: true, displayModeBar: false, ...spec.config });
-      } catch {
-        el.textContent = 'Plotly 规格无效';
-      }
-    });
+    if (plotlyNodes.length > 0) {
+      (async () => {
+        try {
+          const Plotly = await getPlotly();
+          plotlyNodes.forEach(el => {
+            try {
+              const spec = JSON.parse(el.textContent || '{}');
+              el.textContent = '';
+              Plotly.newPlot(el, spec.data ?? [], spec.layout ?? {}, { responsive: true, displayModeBar: false, ...spec.config });
+            } catch {
+              el.textContent = 'Plotly 规格无效';
+            }
+          });
+        } catch {
+          plotlyNodes.forEach(el => {
+            el.textContent = 'Plotly 加载失败';
+          });
+        }
+      })();
+    }
 
     // Render Rough diagrams
     const roughNodes = containerRef.querySelectorAll<HTMLElement>('.rough-diagram');
-    roughNodes.forEach(el => {
-      try {
-        const spec = JSON.parse(el.textContent || '{}') as RoughSpec;
-        el.textContent = '';
-        renderRoughDiagram(el, spec);
-      } catch {
-        el.textContent = 'Rough 图表规格无效';
-      }
-    });
+    if (roughNodes.length > 0) {
+      (async () => {
+        try {
+          const { renderRoughDiagram } = await getRoughRenderer();
+          roughNodes.forEach(el => {
+            try {
+              const spec = JSON.parse(el.textContent || '{}') as import('./rough-renderer').RoughSpec;
+              el.textContent = '';
+              renderRoughDiagram(el, spec);
+            } catch {
+              el.textContent = 'Rough 图表规格无效';
+            }
+          });
+        } catch {
+          roughNodes.forEach(el => {
+            el.textContent = 'Rough 加载失败';
+          });
+        }
+      })();
+    }
 
     // Render HTML blocks in sandboxed iframes
     const htmlNodes = containerRef.querySelectorAll('.html-render');
