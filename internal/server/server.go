@@ -593,6 +593,12 @@ func fileExists(path string) bool {
 // forward/backward slashes, cleans redundant separators, resolves "."
 // and "..").
 func (s *Server) resolveDir(r *http.Request) string {
+	if dir := strings.TrimSpace(r.Header.Get("X-MiniCode-Directory")); dir != "" {
+		return NormalizePath(dir)
+	}
+	if dir := strings.TrimSpace(r.Header.Get("Workspace")); dir != "" {
+		return NormalizePath(dir)
+	}
 	dir := r.URL.Query().Get("workspace")
 	if dir == "" {
 		dir = r.URL.Query().Get("directory")

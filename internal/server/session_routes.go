@@ -79,11 +79,11 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	id := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, id)
 	if !ok {
 		return
 	}
-	id := session.SessionID(chi.URLParam(r, "sessionID"))
 	sess, err := ws.Store.Get(id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -97,11 +97,11 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	id := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, id)
 	if !ok {
 		return
 	}
-	id := session.SessionID(chi.URLParam(r, "sessionID"))
 	sess, err := ws.Store.Get(id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -147,11 +147,11 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	id := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, id)
 	if !ok {
 		return
 	}
-	id := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	// Abort any running agent loop for this session before deleting
 	s.mu.Lock()
@@ -201,21 +201,21 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
 	if !ok {
 		return
 	}
-	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	s.mu.Lock()
-	cancel, ok := s.running[sessionID]
-	if ok {
+	cancel, running := s.running[sessionID]
+	if running {
 		delete(s.running, sessionID)
 		delete(s.runningToken, sessionID)
 	}
 	s.mu.Unlock()
 
-	if ok {
+	if running {
 		cancel()
 		slog.Info("aborted session", "session", sessionID)
 	}
@@ -276,11 +276,11 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
 	if !ok {
 		return
 	}
-	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	before := session.MessageID(r.URL.Query().Get("before"))
 	limit := 300
 
@@ -296,11 +296,11 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
-	ws, ok := s.requestWorkspace(w, r)
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
 	if !ok {
 		return
 	}
-	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	var input struct {
 		Content        string `json:"content"`

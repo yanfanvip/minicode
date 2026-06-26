@@ -212,12 +212,31 @@ func (s *Server) requestWorkspace(w http.ResponseWriter, r *http.Request) (*Work
 	return ws, true
 }
 
+// requestWorkspaceForSession resolves the workspace that owns sessionID when possible,
+// falling back to the request workspace hint (query/header/default).
+func (s *Server) requestWorkspaceForSession(w http.ResponseWriter, r *http.Request, sessionID session.SessionID) (*WorkspaceHandle, bool) {
+	if sessionID != "" && s.pool != nil {
+		if h := s.pool.WorkspaceForSession(sessionID); h != nil {
+			return h, true
+		}
+	}
+	return s.requestWorkspace(w, r)
+}
+
 func (s *Server) mustWorkspace(dir string) (*WorkspaceHandle, error) {
 	return s.workspace(dir)
 }
 
 // StoreForSession finds the session store for an open workspace containing sessionID.
 func (p *WorkspacePool) StoreForSession(sessionID session.SessionID) *session.Store {
+	if h := p.WorkspaceForSession(sessionID); h != nil {
+		return h.Store
+	}
+	return nil
+}
+
+// WorkspaceForSession returns the workspace handle that owns sessionID, if any.
+func (p *WorkspacePool) WorkspaceForSession(sessionID session.SessionID) *WorkspaceHandle {
 	if p == nil || sessionID == "" {
 		return nil
 	}
@@ -230,7 +249,7 @@ func (p *WorkspacePool) StoreForSession(sessionID session.SessionID) *session.St
 	for _, h := range handles {
 		sess, err := h.Store.Get(sessionID)
 		if err == nil && sess != nil {
-			return h.Store
+			return h
 		}
 	}
 	return nil

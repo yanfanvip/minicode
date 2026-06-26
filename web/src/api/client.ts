@@ -1,4 +1,5 @@
 import { getAPIPath } from '../lib/webroot';
+import { getActiveWorkspace, withWorkspaceQuery } from '../lib/workspace';
 
 const BASE_URL = import.meta.env.VITE_API_URL || '';
 
@@ -7,34 +8,25 @@ function apiPath(): string {
   return getAPIPath();
 }
 
-// Workspace parameter support: reads "workspace" from the current page URL
-// and appends it to API requests. Works with both Windows and Linux paths.
-// Example: http://localhost:9595/?workspace=C:/Users/me/project
-//          http://localhost:9595/?workspace=/home/me/project
-function getWorkspaceParam(): string {
-  if (typeof window === 'undefined') return '';
-  const params = new URLSearchParams(window.location.search);
-  return params.get('workspace') || '';
+function workspaceHeaders(): Record<string, string> {
+  const ws = getActiveWorkspace();
+  if (!ws) return {};
+  return { 'X-MiniCode-Directory': ws };
 }
 
-// Append workspace query parameter to a URL path if present.
-function withWorkspace(path: string): string {
-  const ws = getWorkspaceParam();
-  if (!ws) return path;
-  const sep = path.includes('?') ? '&' : '?';
-  return `${path}${sep}workspace=${encodeURIComponent(ws)}`;
-}
-
-// Get the workspace directory from the URL query parameter.
-// Returns empty string if not present. Works with both Windows and Linux paths.
+// Get the active workspace directory (URL param, sessionStorage, or server default).
 export function getWorkspace(): string {
-  return getWorkspaceParam();
+  return getActiveWorkspace();
 }
 
 export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> {
-  const url = `${apiPath()}${withWorkspace(path)}`;
+  const url = `${apiPath()}${withWorkspaceQuery(path)}`;
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...opts?.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...workspaceHeaders(),
+      ...(opts?.headers as Record<string, string> | undefined),
+    },
     ...opts,
   });
   if (res.status === 204) return undefined as T;
@@ -61,14 +53,17 @@ export interface Session {
 }
 
 export function listSessions(directory?: string): Promise<Session[]> {
-  const dir = directory ? `?directory=${encodeURIComponent(directory)}` : '';
-  return fetchAPI(`/session${dir}`);
+  const path = withWorkspaceQuery('/session', directory);
+  const extra = directory && !getActiveWorkspace()
+    ? `${path.includes('?') ? '&' : '?'}directory=${encodeURIComponent(directory)}`
+    : '';
+  return fetchAPI(`${path}${extra}`);
 }
 
 export function createSession(directory?: string, model?: string, sessionType?: string): Promise<Session> {
   const body: Record<string, unknown> = { directory, model };
   if (sessionType) body.sessionType = sessionType;
-  return fetchAPI('/session', {
+  return fetchAPI(withWorkspaceQuery('/session', directory), {
     method: 'POST',
     body: JSON.stringify(body),
   });

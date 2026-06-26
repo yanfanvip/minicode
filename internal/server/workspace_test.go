@@ -60,6 +60,8 @@ func TestResolveDir(t *testing.T) {
 	tests := []struct {
 		name       string
 		url        string
+		header     string
+		headerVal  string
 		wantSuffix string
 	}{
 		{
@@ -82,11 +84,21 @@ func TestResolveDir(t *testing.T) {
 			url:        "/api/path?workspace=/workspace/dir&directory=/directory/dir",
 			wantSuffix: "workspace/dir",
 		},
+		{
+			name:       "x-minicode-directory header",
+			url:        "/api/path",
+			header:     "X-MiniCode-Directory",
+			headerVal:  "/custom/header",
+			wantSuffix: "custom/header",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			if tt.header != "" {
+				r.Header.Set(tt.header, tt.headerVal)
+			}
 			result := s.resolveDir(r)
 			if result == "" {
 				t.Errorf("resolveDir(%q) = empty, want non-empty", tt.url)

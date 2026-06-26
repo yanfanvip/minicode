@@ -2,6 +2,7 @@ import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal } from 'solid-js';
 import { getPath, getConfig, getVCS, getMode } from '../api/client';
 import { createSSE, type SSEEvent } from '../api/sse';
+import { getActiveWorkspace, setPersistedWorkspace } from '../lib/workspace';
 
 interface ServerContextValue {
   directory: () => string;
@@ -23,11 +24,8 @@ interface ServerContextValue {
 const ServerContext = createContext<ServerContextValue>();
 
 // Read workspace from URL query parameter. Works with both Windows and Linux paths.
-// Example: ?workspace=C:/Users/me/project or ?workspace=/home/me/project
 function getWorkspaceFromURL(): string {
-  if (typeof window === 'undefined') return '';
-  const params = new URLSearchParams(window.location.search);
-  return params.get('workspace') || '';
+  return getActiveWorkspace();
 }
 
 export const ServerProvider: ParentComponent = (props) => {
@@ -53,6 +51,7 @@ export const ServerProvider: ParentComponent = (props) => {
   if (!urlWorkspace) {
     getPath().then((info) => {
       setDirectory(info.directory);
+      setPersistedWorkspace(info.directory);
     }).catch(() => { /* ignore */ });
   } else {
     // Validate the URL-provided workspace by fetching /api/path with it.
@@ -60,6 +59,7 @@ export const ServerProvider: ParentComponent = (props) => {
     // (which means the workspace was resolved successfully).
     getPath().then((info) => {
       setDirectory(info.directory);
+      setPersistedWorkspace(info.directory);
     }).catch(() => {
       // If the path endpoint fails, keep using the URL-provided workspace.
       // The individual API calls will fail if the directory doesn't exist.

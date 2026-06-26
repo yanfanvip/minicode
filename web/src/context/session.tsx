@@ -22,6 +22,7 @@ import {
   loadStoredSessionMode,
   SESSION_MODE_STORAGE_KEY,
 } from '../lib/session-mode';
+import { setPersistedWorkspace } from '../lib/workspace';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -354,6 +355,9 @@ export const SessionProvider: ParentComponent = (props) => {
         : { id, projectId: '', directory: server.directory(), title: '加载中...', createdAt: Date.now(), updatedAt: Date.now() };
     }
     setActiveSession(session);
+    if (session.directory) {
+      setPersistedWorkspace(session.directory);
+    }
 
     // Clear pendingModel when switching sessions so the destination session's
     // own persisted model is used, not whatever was selected in the previous session.
@@ -411,6 +415,9 @@ export const SessionProvider: ParentComponent = (props) => {
     const session = await createSession(server.directory(), model || selectedModel(), mode);
     setSessions((prev) => [session, ...prev]);
     setActiveSession(session);
+    if (session.directory) {
+      setPersistedWorkspace(session.directory);
+    }
     setPendingMode(sessionTypeToMode(session.sessionType));
     setMessages([]);
     return session;

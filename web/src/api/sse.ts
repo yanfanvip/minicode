@@ -1,5 +1,6 @@
 import { onCleanup } from 'solid-js';
 import { getAPIPath } from '../lib/webroot';
+import { withWorkspaceQuery } from '../lib/workspace';
 
 export interface SSEEvent {
   type: string;
@@ -7,7 +8,7 @@ export interface SSEEvent {
 }
 
 export function createSSE(url: string, onEvent: (event: SSEEvent) => void) {
-  const es = new EventSource(`${getAPIPath()}${url}`);
+  const es = new EventSource(`${getAPIPath()}${withWorkspaceQuery(url)}`);
 
   es.onmessage = (e) => {
     try {
