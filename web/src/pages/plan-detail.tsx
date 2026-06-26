@@ -11,6 +11,7 @@ import TaskBoard from '../components/task-board';
 import Breadcrumb from '../components/breadcrumb';
 import NotificationBell from '../components/notification-bell';
 import TokenPill from '../components/token-pill';
+import { stripWebRoot } from '../lib/webroot';
 
 function formatTokens(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
@@ -156,7 +157,7 @@ function PlanDetailContent() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('/settings', { state: { from: location.pathname } })}
+              onClick={() => navigate('/settings', { state: { from: stripWebRoot(location.pathname) } })}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
               title="设置"
             >
