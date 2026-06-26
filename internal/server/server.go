@@ -46,6 +46,9 @@ type Server struct {
 	port       int
 	dir        string
 	mode       ServerMode
+	listenType ListenType
+	webRoot    string
+	socketPath string
 	db         *db.DB
 	globalDB   *db.DB // shared config DB (default ~/.minicode/config.db, or <data-dir>/config.db)
 	bus        *bus.Bus
@@ -84,8 +87,25 @@ type Server struct {
 	indexerProgress  *indexer.ProgressTracker // nil when not indexing
 }
 
-func New(port int, dir string, mode ServerMode) *Server {
-	return &Server{port: port, dir: dir, mode: mode, running: make(map[session.SessionID]context.CancelFunc), runningToken: make(map[session.SessionID]uint64)}
+// Options configures a Server instance.
+type Options struct {
+	Port       int
+	Dir        string
+	Mode       ServerMode
+	ListenType string // "tcp" (default) or "sockets"
+	WebRoot    string // e.g. "/app/minicode"
+}
+
+func New(opts Options) *Server {
+	return &Server{
+		port:       opts.Port,
+		dir:        opts.Dir,
+		mode:       opts.Mode,
+		listenType: normalizeListenType(opts.ListenType),
+		webRoot:    normalizeWebRoot(opts.WebRoot),
+		running:    make(map[session.SessionID]context.CancelFunc),
+		runningToken: make(map[session.SessionID]uint64),
+	}
 }
 
 func (s *Server) Start() error {
@@ -283,39 +303,55 @@ func (s *Server) Start() error {
 
 	r := s.routes()
 
-	// Try ports starting from the configured port, up to 50 attempts.
 	var listener net.Listener
-	tryPort := s.port
-	for i := 0; i < 50; i++ {
-		l, err := net.Listen("tcp", fmt.Sprintf(":%d", tryPort))
-		if err == nil {
-			listener = l
-			s.port = tryPort
-			break
+	var listenDesc string
+
+	switch s.listenType {
+	case ListenSocket:
+		s.socketPath = paths.SocketPath(s.dir)
+		ln, err := listenUnixSocket(s.socketPath)
+		if err != nil {
+			return err
 		}
-		if strings.Contains(err.Error(), "address already in use") {
-			slog.Info("port in use, trying next", "port", tryPort)
-			tryPort++
-			continue
+		listener = ln
+		listenDesc = "unix:" + s.socketPath
+	default:
+		tryPort := s.port
+		for i := 0; i < 50; i++ {
+			l, err := net.Listen("tcp", fmt.Sprintf(":%d", tryPort))
+			if err == nil {
+				listener = l
+				s.port = tryPort
+				break
+			}
+			if strings.Contains(err.Error(), "address already in use") {
+				slog.Info("port in use, trying next", "port", tryPort)
+				tryPort++
+				continue
+			}
+			return fmt.Errorf("bind port: %w", err)
 		}
-		return fmt.Errorf("bind port: %w", err)
-	}
-	if listener == nil {
-		return fmt.Errorf("no available port found (tried %d–%d)", s.port, tryPort-1)
+		if listener == nil {
+			return fmt.Errorf("no available port found (tried %d–%d)", s.port, tryPort-1)
+		}
+		listenDesc = fmt.Sprintf(":%d", s.port)
 	}
 
-	addr := fmt.Sprintf(":%d", s.port)
 	srv := &http.Server{
-		Addr:         addr,
 		Handler:      r,
 		ReadTimeout:  0,
 		WriteTimeout: 0,
 		IdleTimeout:  120 * time.Second,
 	}
 
-	url := fmt.Sprintf("http://localhost:%d", s.port)
-	slog.Info("starting MiniCode server", "addr", addr, "dir", s.dir)
-	go openBrowser(url)
+	switch s.listenType {
+	case ListenSocket:
+		slog.Info("starting MiniCode server", "listen", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
+	default:
+		url := s.publicURL()
+		slog.Info("starting MiniCode server", "addr", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
+		go openBrowser(url)
+	}
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -342,6 +378,13 @@ func (s *Server) Start() error {
 	// Close listener explicitly
 	if err := listener.Close(); err != nil {
 		slog.Warn("close listener", "err", err)
+	}
+
+	// Remove unix socket file on shutdown.
+	if s.listenType == ListenSocket && s.socketPath != "" {
+		if err := os.Remove(s.socketPath); err != nil && !os.IsNotExist(err) {
+			slog.Warn("remove unix socket", "path", s.socketPath, "err", err)
+		}
 	}
 
 	// Close MCP client
@@ -565,6 +608,21 @@ func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
 		"embedProvider", embedP.ID(),
 		"embedModel", embedModelName(embedP),
 	)
+}
+
+func (s *Server) webRootOrDefault() string {
+	if s.webRoot != "" {
+		return s.webRoot
+	}
+	return "/"
+}
+
+func (s *Server) publicURL() string {
+	base := fmt.Sprintf("http://localhost:%d", s.port)
+	if s.webRoot != "" {
+		return base + s.webRoot
+	}
+	return base
 }
 
 func openBrowser(url string) {

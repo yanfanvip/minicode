@@ -159,6 +159,9 @@ func (s *Server) configPayload() map[string]any {
 	return map[string]any{
 		"directory":        s.dir,
 		"port":             s.port,
+		"listenType":       string(s.listenType),
+		"webRoot":          s.webRoot,
+		"socketPath":       s.socketPath,
 		"stateDir":         paths.StateRoot(s.dir),
 		"dataDir":          paths.DataDir(),
 		"memoryEnabled":    memoryEnabled,

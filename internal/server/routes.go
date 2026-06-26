@@ -8,6 +8,20 @@ import (
 )
 
 func (s *Server) routes() http.Handler {
+	inner := s.routesHandler()
+	if s.webRoot == "" {
+		return inner
+	}
+
+	root := chi.NewRouter()
+	root.Mount(s.webRoot, inner)
+	root.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, s.webRoot+"/", http.StatusFound)
+	})
+	return root
+}
+
+func (s *Server) routesHandler() http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)

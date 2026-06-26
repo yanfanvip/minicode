@@ -25,6 +25,8 @@ import (
 var port int
 var indexModel string
 var dataDir string
+var listenType string
+var webRoot string
 
 var rootCmd = &cobra.Command{
 	Use:   "minicode",
@@ -58,12 +60,20 @@ var indexCmd = &cobra.Command{
 
 func init() {
 	dataDirUsage := "Unified data directory (config.db, minicode.db, memory.db, notes, call graph, doc index)"
-	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	listenTypeUsage := "Listen type: tcp (default) or sockets (unix domain socket under data-dir)"
+	webRootUsage := "Web UI and API base path prefix (e.g. /app/minicode → http://localhost:9595/app/minicode)"
+	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	rootCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
-	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	rootCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
+	rootCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
+	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	serveCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
-	planCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
+	serveCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
+	serveCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
+	planCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	planCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
+	planCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
+	planCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
 	indexCmd.Flags().StringVar(&indexModel, "model", "", "Model to use for the IndexAgent (default: provider default)")
 	indexCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.AddCommand(serveCmd)
@@ -208,7 +218,23 @@ func serveWithMode(cmd *cobra.Command, args []string, mode server.ServerMode) er
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
-	srv := server.New(port, dir, mode)
+
+	lt := listenType
+	if lt == "" {
+		lt = os.Getenv("MINICODE_TYPE")
+	}
+	wr := webRoot
+	if wr == "" {
+		wr = os.Getenv("MINICODE_WEBROOT")
+	}
+
+	srv := server.New(server.Options{
+		Port:       port,
+		Dir:        dir,
+		Mode:       mode,
+		ListenType: lt,
+		WebRoot:    wr,
+	})
 	return srv.Start()
 }
 

@@ -26,10 +26,12 @@ import GeneralSettings from './pages/settings/general';
 import ModelsSettings from './pages/settings/models';
 import AboutSettings from './pages/settings/about';
 import Onboarding from './pages/onboarding';
+import { getWebRoot } from './lib/webroot';
 
 export default function App() {
+  const base = getWebRoot();
   return (
-    <Router root={AppWrapper}>
+    <Router root={AppWrapper} base={base || undefined}>
       <Route path="/onboarding" component={Onboarding} />
       <Route path="/" component={Home} />
       <Route path="/session/:id" component={Chat} />

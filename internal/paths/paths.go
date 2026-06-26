@@ -164,3 +164,13 @@ func EnsureStateDirs(workspace string) error {
 	}
 	return nil
 }
+
+// SocketPath returns the Unix domain socket file path.
+// When a unified data directory is configured, the socket lives under it;
+// otherwise it falls back to the workspace state root (.minicode/minicode.sock).
+func SocketPath(workspace string) string {
+	if d := DataDir(); d != "" {
+		return filepath.Join(d, "minicode.sock")
+	}
+	return filepath.Join(StateRoot(workspace), "minicode.sock")
+}

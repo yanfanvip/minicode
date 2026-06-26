@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"io/fs"
 	"net/http"
+	"strings"
 
 	"github.com/prasenjeet-symon/minicode/web"
 )
@@ -29,6 +31,7 @@ func (s *Server) serveStatic(r chiRouter) {
 	if err != nil {
 		indexHTML = []byte("<!DOCTYPE html><html><body><h1>MiniCode</h1></body></html>")
 	}
+	indexHTML = s.injectWebRootHTML(indexHTML)
 
 	fileServer := http.FileServer(http.FS(sub))
 
@@ -47,6 +50,18 @@ func (s *Server) serveStatic(r chiRouter) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write(indexHTML)
 	})
+}
+
+func (s *Server) injectWebRootHTML(indexHTML []byte) []byte {
+	if s.webRoot == "" {
+		return indexHTML
+	}
+	inject := `<base href="` + s.webRoot + `/"><script>window.__MINICODE_WEBROOT__="` + s.webRoot + `";</script>`
+	html := string(indexHTML)
+	if strings.Contains(html, "<head>") {
+		return []byte(strings.Replace(html, "<head>", "<head>"+inject, 1))
+	}
+	return bytes.Join([][]byte{indexHTML, []byte(inject)}, nil)
 }
 
 type chiRouter interface {

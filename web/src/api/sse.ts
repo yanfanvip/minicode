@@ -1,4 +1,5 @@
 import { onCleanup } from 'solid-js';
+import { getAPIPath } from '../lib/webroot';
 
 export interface SSEEvent {
   type: string;
@@ -6,8 +7,7 @@ export interface SSEEvent {
 }
 
 export function createSSE(url: string, onEvent: (event: SSEEvent) => void) {
-  const BASE_URL = import.meta.env.VITE_API_URL || '';
-  const es = new EventSource(`${BASE_URL}/api${url}`);
+  const es = new EventSource(`${getAPIPath()}${url}`);
 
   es.onmessage = (e) => {
     try {

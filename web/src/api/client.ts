@@ -1,5 +1,11 @@
+import { getAPIPath } from '../lib/webroot';
+
 const BASE_URL = import.meta.env.VITE_API_URL || '';
-const API = `${BASE_URL}/api`;
+
+function apiPath(): string {
+  if (BASE_URL) return `${BASE_URL.replace(/\/+$/, '')}/api`;
+  return getAPIPath();
+}
 
 // Workspace parameter support: reads "workspace" from the current page URL
 // and appends it to API requests. Works with both Windows and Linux paths.
@@ -26,7 +32,7 @@ export function getWorkspace(): string {
 }
 
 export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> {
-  const url = `${API}${withWorkspace(path)}`;
+  const url = `${apiPath()}${withWorkspace(path)}`;
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...opts?.headers },
     ...opts,
@@ -468,7 +474,7 @@ export function abortPlan(id: string): Promise<void> {
 }
 
 export async function downloadPlanExport(id: string): Promise<void> {
-  const res = await fetch(`${API}/plans/${id}/export`);
+  const res = await fetch(`${apiPath()}/plans/${id}/export`);
   if (!res.ok) throw new Error(`Export failed: ${res.status}`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -601,7 +607,7 @@ export function listNoteVersions(noteId: string): Promise<NoteVersion[]> {
 }
 
 export async function downloadNoteExport(noteId: string): Promise<void> {
-  const res = await fetch(`${API}/notes/${noteId}/export`);
+  const res = await fetch(`${apiPath()}/notes/${noteId}/export`);
   if (!res.ok) throw new Error(`Export failed: ${res.status}`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

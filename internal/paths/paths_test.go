@@ -21,6 +21,9 @@ func TestLegacyLayout(t *testing.T) {
 	if got := NotesGlobPattern(workspace); got != ".minicode/notes/*.md" {
 		t.Fatalf("NotesGlobPattern = %q", got)
 	}
+	if got := SocketPath(workspace); got != filepath.Join(workspace, ".minicode", "minicode.sock") {
+		t.Fatalf("SocketPath = %q", got)
+	}
 }
 
 func TestCustomDataDir(t *testing.T) {
@@ -44,6 +47,9 @@ func TestCustomDataDir(t *testing.T) {
 	}
 	if got := EmbedModelDir(); got != filepath.Join(root, "embed-model") {
 		t.Fatalf("EmbedModelDir = %q", got)
+	}
+	if got := SocketPath(workspace); got != filepath.Join(root, "minicode.sock") {
+		t.Fatalf("SocketPath = %q", got)
 	}
 
 	notesGlob := NotesGlobPattern(workspace)
