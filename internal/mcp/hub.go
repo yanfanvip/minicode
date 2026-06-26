@@ -37,7 +37,7 @@ func (h *Hub) ConnectAll(ctx context.Context, servers []ResolvedServer) error {
 	for _, s := range servers {
 		cfg, err := PrepareServerConfig(s.Config)
 		if err != nil {
-			slog.Warn("mcp server skipped", "id", s.ID, "err", err)
+			slog.Debug("mcp server skipped", "id", s.ID, "err", err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", s.ID, err)
 			}
@@ -45,7 +45,7 @@ func (h *Hub) ConnectAll(ctx context.Context, servers []ResolvedServer) error {
 		}
 		client, err := NewClient(ctx, cfg)
 		if err != nil {
-			slog.Warn("mcp server connect failed", "id", s.ID, "err", err)
+			slog.Debug("mcp server connect failed", "id", s.ID, "err", err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", s.ID, err)
 			}

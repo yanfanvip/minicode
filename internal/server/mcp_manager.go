@@ -99,12 +99,17 @@ func (m *mcpManager) LoadMergedConfig(directory string) (*mcp.FileConfig, string
 		if legacy, err := session.GetMCPConfig(m.db, directory); err == nil && legacy.Enabled {
 			projectCfg = mcp.LegacySingleToFile(legacy.Command, legacy.Args, legacy.ExtraEnv)
 			if err := mcp.SaveFile(projectPath, projectCfg); err == nil {
-				slog.Info("migrated legacy mcp db config to file", "path", projectPath)
+				slog.Info("migrated legacy mcp db config to file (servers start disabled)", "path", projectPath)
 			}
 		}
 	}
 
+	if mcp.SanitizeAutoDisable(projectCfg) {
+		_ = mcp.SaveFile(projectPath, projectCfg)
+	}
+
 	merged := mcp.MergeConfigs(globalCfg, projectCfg)
+	mcp.SanitizeAutoDisable(merged)
 	return merged, projectPath, nil
 }
 

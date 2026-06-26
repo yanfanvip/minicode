@@ -263,11 +263,8 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Per-workspace MCP manager (DB config + env fallback).
+	// Per-workspace MCP manager (Cursor-style mcp.json; connects lazily on first use).
 	s.mcpManager = newMCPManager(s.db)
-	if _, _, err := s.mcpManager.ensureHub(context.Background(), s.dir); err != nil {
-		slog.Warn("mcp warmup failed for default workspace", "dir", s.dir, "err", err)
-	}
 
 	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
 	if err != nil {

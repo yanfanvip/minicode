@@ -179,6 +179,26 @@ func FormatRaw(cfg *FileConfig) (string, error) {
 	return string(append(data, '\n')), nil
 }
 
+// SanitizeAutoDisable marks servers disabled when their command cannot be resolved.
+// Returns true if any entry was changed.
+func SanitizeAutoDisable(cfg *FileConfig) bool {
+	if cfg == nil || len(cfg.MCPServers) == 0 {
+		return false
+	}
+	changed := false
+	for id, entry := range cfg.MCPServers {
+		if entry.Disabled || strings.TrimSpace(entry.Command) == "" {
+			continue
+		}
+		if _, err := ResolveCommand(entry.Command); err != nil {
+			entry.Disabled = true
+			cfg.MCPServers[id] = entry
+			changed = true
+		}
+	}
+	return changed
+}
+
 // LegacySingleToFile converts old DB single-server config to file format.
 func LegacySingleToFile(command, args, extraEnv string) *FileConfig {
 	entry := ServerEntry{
@@ -201,6 +221,8 @@ func LegacySingleToFile(command, args, extraEnv string) *FileConfig {
 			entry.Env[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	}
+	// Migrated legacy entries start disabled until the user fixes the command path.
+	entry.Disabled = true
 	return &FileConfig{
 		MCPServers: map[string]ServerEntry{
 			"default": entry,

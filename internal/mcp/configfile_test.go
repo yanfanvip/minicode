@@ -96,10 +96,37 @@ func TestLegacySingleToFile(t *testing.T) {
 	if cfg.MCPServers["default"].Command != "C:\\tools\\ogden.exe" {
 		t.Fatalf("command = %q", cfg.MCPServers["default"].Command)
 	}
+	if !cfg.MCPServers["default"].Disabled {
+		t.Fatal("legacy migration should start disabled")
+	}
 	if cfg.MCPServers["default"].Env["A"] != "1" {
 		t.Fatalf("env = %v", cfg.MCPServers["default"].Env)
 	}
 	data, _ := json.Marshal(cfg)
 	_ = data
 	_ = os.Getenv
+}
+
+func TestSanitizeAutoDisable(t *testing.T) {
+	cfg := &FileConfig{
+		MCPServers: map[string]ServerEntry{
+			"missing": {Command: "definitely-not-a-real-binary-xyz"},
+			"ok":      {Command: os.Getenv("COMSPEC")},
+		},
+	}
+	if os.Getenv("COMSPEC") == "" {
+		t.Skip("COMSPEC not set")
+	}
+	if !SanitizeAutoDisable(cfg) {
+		t.Fatal("expected changes")
+	}
+	if !cfg.MCPServers["missing"].Disabled {
+		t.Fatal("missing command should be disabled")
+	}
+	if cfg.MCPServers["ok"].Disabled {
+		t.Fatal("valid command should stay enabled")
+	}
+	if len(cfg.EnabledServers()) != 1 {
+		t.Fatalf("enabled = %+v", cfg.EnabledServers())
+	}
 }
