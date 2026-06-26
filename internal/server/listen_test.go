@@ -44,13 +44,19 @@ func TestNormalizeWebRoot(t *testing.T) {
 
 func TestInjectWebRootHTML(t *testing.T) {
 	s := &Server{webRoot: "/app/minicode"}
-	raw := []byte("<!DOCTYPE html><html><head><title>MiniCode</title></head><body></body></html>")
+	raw := []byte(`<!DOCTYPE html><html><head><title>MiniCode</title><script src="/assets/index.js"></script><link href="/assets/index.css"></head><body></body></html>`)
 	got := string(s.injectWebRootHTML(raw))
 	if !strings.Contains(got, `<base href="/app/minicode/">`) {
 		t.Fatalf("missing base tag: %q", got)
 	}
 	if !strings.Contains(got, `window.__MINICODE_WEBROOT__="/app/minicode"`) {
 		t.Fatalf("missing webroot script: %q", got)
+	}
+	if !strings.Contains(got, `src="/app/minicode/assets/index.js"`) {
+		t.Fatalf("asset src not rewritten: %q", got)
+	}
+	if !strings.Contains(got, `href="/app/minicode/assets/index.css"`) {
+		t.Fatalf("asset href not rewritten: %q", got)
 	}
 }
 

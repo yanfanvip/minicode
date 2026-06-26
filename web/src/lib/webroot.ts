@@ -8,8 +8,10 @@ declare global {
 export function getWebRoot(): string {
   if (typeof window === 'undefined') return '';
   const root = window.__MINICODE_WEBROOT__?.trim();
-  if (!root) return '';
-  return root.replace(/\/+$/, '');
+  if (root) return root.replace(/\/+$/, '');
+  const base = document.querySelector('base[href]')?.getAttribute('href')?.trim();
+  if (base && base !== '/') return base.replace(/\/+$/, '');
+  return '';
 }
 
 /** Base URL for API and SSE requests (no trailing slash). */

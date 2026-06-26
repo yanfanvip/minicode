@@ -4,6 +4,7 @@ import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import { getAPIPath } from '../lib/webroot';
 import 'katex/dist/katex.min.css';
 
 // Dynamic imports for heavy libraries (code-splitting)
@@ -402,7 +403,7 @@ img { max-width: 100%; height: auto; }
       }
 
       // Compile and render inline
-      const baseURL = import.meta.env.VITE_API_URL || '';
+      const apiPath = getAPIPath();
 
       const compileAndRender = async () => {
         loadingDiv.style.display = 'flex';
@@ -410,7 +411,7 @@ img { max-width: 100%; height: auto; }
         statusDiv.className = 'latex-render-status';
 
         try {
-          const res = await fetch(`${baseURL}/api/latex/pages`, {
+          const res = await fetch(`${apiPath}/latex/pages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ source: rawLatex }),
@@ -519,7 +520,7 @@ img { max-width: 100%; height: auto; }
           `;
 
           try {
-            const res = await fetch(`${baseURL}/api/latex`, {
+            const res = await fetch(`${apiPath}/latex`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ source: rawLatex }),
