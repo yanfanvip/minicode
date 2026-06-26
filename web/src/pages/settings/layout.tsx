@@ -46,7 +46,6 @@ function SettingsShell(props: { children?: any }) {
   const location = useLocation();
   const server = useServer();
 
-  // Read the route we came from (passed as router state by each navigate('/settings') call site).
   const from = (location.state as Record<string, unknown> | null)?.from;
   if (typeof from === 'string' && !from.startsWith('/settings')) {
     storedPreviousRoute = from;
@@ -55,25 +54,24 @@ function SettingsShell(props: { children?: any }) {
   const goBack = () => navigate(storedPreviousRoute);
 
   return (
-    <div class="flex h-screen w-full">
-      <aside class="w-[260px] shrink-0 border-r border-[color:var(--border-subtle)] flex flex-col" style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}>
-        {/* Header: back + title */}
-        <div class="h-12 shrink-0 px-3 flex items-center gap-2">
+    <div class="flex flex-col h-full min-h-0 w-full">
+      {/* Mobile header + horizontal tabs */}
+      <div class="md:hidden shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] safe-top">
+        <div class="h-12 px-3 flex items-center gap-2">
           <button
             type="button"
             onClick={goBack}
             title="返回"
-            class="w-7 h-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0"
+            class="w-10 h-10 -ml-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0"
           >
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
             </svg>
           </button>
-          <span class="text-[13px] font-semibold text-zinc-100">设置</span>
+          <span class="text-[14px] font-semibold text-zinc-100">设置</span>
+          <span class={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${server.connected() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
         </div>
-
-        {/* Nav */}
-        <nav class="flex-1 px-2 pt-1 space-y-0.5 overflow-y-auto">
+        <nav class="flex gap-1.5 px-3 pb-3 overflow-x-auto">
           <For each={NAV}>
             {(item) => {
               const active = () => item.match(location.pathname);
@@ -81,37 +79,78 @@ function SettingsShell(props: { children?: any }) {
                 <button
                   type="button"
                   onClick={() => navigate(item.href)}
-                  class={`relative w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-left transition
+                  class={`shrink-0 h-8 px-3 rounded-full text-[12px] font-medium transition
                     ${active()
-                      ? 'bg-[color:var(--bg-hover)] text-zinc-50'
-                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]/50'
+                      ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
+                      : 'text-zinc-400 bg-[color:var(--bg-elevated)] hover:text-zinc-200'
                     }`}
                 >
-                  <Show when={active()}>
-                    <span class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[color:var(--accent)]" />
-                  </Show>
-                  <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
-                  </svg>
-                  <span class="text-[13px] font-medium">{item.label}</span>
+                  {item.label}
                 </button>
               );
             }}
           </For>
         </nav>
+      </div>
 
-        {/* Footer */}
-        <div class="border-t border-[color:var(--border-subtle)] h-10 px-3 flex items-center gap-2">
-          <span class={`w-1.5 h-1.5 rounded-full shrink-0 ${server.connected() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
-          <span class="text-[11px] text-zinc-500 truncate">
-            {server.connected() ? '已连接' : '离线'}
-          </span>
-        </div>
-      </aside>
+      <div class="flex flex-1 min-h-0">
+        <aside
+          class="hidden md:flex w-[260px] shrink-0 border-r border-[color:var(--border-subtle)] flex-col"
+          style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}
+        >
+          <div class="h-12 shrink-0 px-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={goBack}
+              title="返回"
+              class="w-7 h-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <span class="text-[13px] font-semibold text-zinc-100">设置</span>
+          </div>
 
-      <main class="flex-1 min-w-0 overflow-y-auto bg-[color:var(--bg-base)]">
-        {props.children}
-      </main>
+          <nav class="flex-1 px-2 pt-1 space-y-0.5 overflow-y-auto">
+            <For each={NAV}>
+              {(item) => {
+                const active = () => item.match(location.pathname);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => navigate(item.href)}
+                    class={`relative w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-left transition
+                      ${active()
+                        ? 'bg-[color:var(--bg-hover)] text-zinc-50'
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]/50'
+                      }`}
+                  >
+                    <Show when={active()}>
+                      <span class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[color:var(--accent)]" />
+                    </Show>
+                    <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+                    </svg>
+                    <span class="text-[13px] font-medium">{item.label}</span>
+                  </button>
+                );
+              }}
+            </For>
+          </nav>
+
+          <div class="border-t border-[color:var(--border-subtle)] h-10 px-3 flex items-center gap-2">
+            <span class={`w-1.5 h-1.5 rounded-full shrink-0 ${server.connected() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
+            <span class="text-[11px] text-zinc-500 truncate">
+              {server.connected() ? '已连接' : '离线'}
+            </span>
+          </div>
+        </aside>
+
+        <main class="flex-1 min-w-0 overflow-y-auto bg-[color:var(--bg-base)]">
+          {props.children}
+        </main>
+      </div>
     </div>
   );
 }

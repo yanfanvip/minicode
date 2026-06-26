@@ -3,6 +3,7 @@ import { createSignal, createEffect, For, Show, onMount } from 'solid-js';
 import { useSession } from '../context/session';
 import { useServer } from '../context/server';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 import ModelSelector from '../components/model-selector';
 import ModeSelector from '../components/mode-selector';
 
@@ -76,13 +77,14 @@ function HomeContent() {
   const canSend = () => !submitting() && text().trim().length > 0;
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader title="MiniCode" />
 
         <div class="relative flex-1 overflow-y-auto flex flex-col">
-          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-6 pb-24">
+          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-4 sm:px-6 pb-20 sm:pb-24">
             {/* Brand */}
             <div class="mb-8 flex flex-col items-center">
               <div class="w-11 h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-4">
@@ -111,7 +113,7 @@ function HomeContent() {
                          placeholder-zinc-500 focus:outline-none disabled:opacity-60
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
-                <div class="flex items-center gap-2 px-3 pb-2.5 pt-1">
+                <div class="flex flex-wrap items-center gap-2 px-3 pb-2.5 pt-1">
                   <ModeSelector
                     selectedMode={session.sessionMode}
                     onSelect={(mode) => session.selectMode(mode)}
@@ -169,7 +171,7 @@ function HomeContent() {
           </div>
 
           {/* Tiny status footer */}
-          <div class="relative pb-5 px-6 flex items-center justify-center gap-3 text-[10.5px] text-zinc-600">
+          <div class="relative pb-5 px-4 sm:px-6 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[10.5px] text-zinc-600">
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
               发送

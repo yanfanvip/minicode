@@ -107,7 +107,7 @@ export default function ModelsSettings() {
   };
 
   return (
-    <div class="max-w-4xl mx-auto px-8 py-10">
+    <div class="page-shell-wide">
       {/* Page header */}
       <header class="mb-8 flex items-start justify-between gap-4">
         <div>

@@ -3,6 +3,7 @@ import { useSession } from '../context/session';
 import { useServer } from '../context/server';
 import { createSignal, createMemo, For, Show } from 'solid-js';
 import { deleteSession } from '../api/client';
+import { useMobileNav } from '../context/mobile-nav';
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -32,17 +33,30 @@ export default function SessionSidebar() {
   const server = useServer();
   const navigate = useNavigate();
   const location = useLocation();
+  const mobile = useMobileNav();
   const [query, setQuery] = createSignal('');
   const [collapsed, setCollapsed] = createSignal(false);
 
+  const closeIfMobile = () => {
+    if (mobile.isMobile()) mobile.closeSidebar();
+  };
+
+  const navTo = (path: string, options?: Parameters<typeof navigate>[1]) => {
+    navigate(path, options);
+    closeIfMobile();
+  };
+
+  const showExpanded = () => (mobile.isMobile() ? mobile.sidebarOpen() : !collapsed());
+  const showCollapsedRail = () => !mobile.isMobile() && collapsed();
+
   const handleNew = async () => {
     const s = await session.newSession();
-    navigate(`/session/${s.id}`);
+    navTo(`/session/${s.id}`);
   };
 
   const handleSelect = (id: string) => {
     session.selectSession(id);
-    navigate(`/session/${id}`);
+    navTo(`/session/${id}`);
   };
 
   const handleDelete = async (e: MouseEvent, id: string) => {
@@ -52,7 +66,7 @@ export default function SessionSidebar() {
       await deleteSession(id);
       await session.refresh();
       if (session.activeSession()?.id === id) {
-        navigate('/');
+        navTo('/');
       }
     } catch (err) {
       console.error('delete session failed:', err);
@@ -70,9 +84,8 @@ export default function SessionSidebar() {
   });
 
   return (
-    <Show
-      when={!collapsed()}
-      fallback={
+    <>
+    <Show when={showCollapsedRail()}>
         <div class="w-12 border-r border-[color:var(--border-subtle)] flex flex-col items-center py-2 gap-1 bg-[color:var(--bg-surface)]">
           <button
             onClick={() => setCollapsed(false)}
@@ -94,7 +107,7 @@ export default function SessionSidebar() {
           </button>
           <div class="flex-1" />
           <button
-            onClick={() => navigate('/plan')}
+            onClick={() => navTo('/plan')}
             title="计划看板"
             class={`w-8 h-8 rounded-lg flex items-center justify-center transition
               ${location.pathname.startsWith('/plan')
@@ -107,7 +120,7 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <button
-            onClick={() => navigate('/notes')}
+            onClick={() => navTo('/notes')}
             title="笔记"
             class={`w-8 h-8 rounded-lg flex items-center justify-center transition
               ${location.pathname.startsWith('/notes')
@@ -120,7 +133,7 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <button
-            onClick={() => navigate('/callgraph')}
+            onClick={() => navTo('/callgraph')}
             title="调用图"
             class={`w-8 h-8 rounded-lg flex items-center justify-center transition
               ${location.pathname.startsWith('/callgraph')
@@ -133,7 +146,7 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <button
-            onClick={() => navigate('/docindex')}
+            onClick={() => navTo('/docindex')}
             title="文档索引"
             class={`w-8 h-8 rounded-lg flex items-center justify-center transition
               ${location.pathname.startsWith('/docindex')
@@ -146,7 +159,7 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <button
-            onClick={() => navigate('/settings', { state: { from: location.pathname } })}
+            onClick={() => navTo('/settings', { state: { from: location.pathname } })}
             title="设置"
             class="w-8 h-8 rounded-lg text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
           >
@@ -155,13 +168,28 @@ export default function SessionSidebar() {
             </svg>
           </button>
         </div>
-      }
+    </Show>
+
+    <Show when={showExpanded()}>
+      <Show when={mobile.isMobile()}>
+        <div
+          class="fixed inset-0 z-40 bg-black/60 md:hidden"
+          onClick={() => mobile.closeSidebar()}
+          aria-hidden="true"
+        />
+      </Show>
+    <div
+      class={`flex flex-col max-h-[100dvh] ${
+        mobile.isMobile()
+          ? 'fixed inset-y-0 left-0 z-50 w-[min(280px,85vw)] shadow-2xl animate-fade-in-left safe-top safe-bottom'
+          : 'w-[260px] shrink-0 border-r border-[color:var(--border-subtle)]'
+      }`}
+      style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}
     >
-    <div class="w-[260px] shrink-0 border-r border-[color:var(--border-subtle)] flex flex-col" style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}>
       {/* Header: brand + collapse + new */}
       <div class="h-12 shrink-0 px-3 flex items-center gap-2">
         <button
-          onClick={() => navigate('/')}
+          onClick={() => navTo('/')}
           title="首页"
           class="flex items-center gap-2 flex-1 min-w-0 group"
         >
@@ -181,15 +209,30 @@ export default function SessionSidebar() {
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
           </svg>
         </button>
-        <button
-          onClick={() => setCollapsed(true)}
-          title="收起侧边栏"
-          class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
+        <Show
+          when={mobile.isMobile()}
+          fallback={
+            <button
+              onClick={() => setCollapsed(true)}
+              title="收起侧边栏"
+              class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+              </svg>
+            </button>
+          }
         >
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
-          </svg>
-        </button>
+          <button
+            onClick={() => mobile.closeSidebar()}
+            title="关闭菜单"
+            class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </Show>
       </div>
 
       {/* Search */}
@@ -261,7 +304,7 @@ export default function SessionSidebar() {
       <div class="shrink-0 px-2 pb-1">
         <button
           type="button"
-          onClick={() => navigate('/plan')}
+          onClick={() => navTo('/plan')}
           class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
             ${location.pathname.startsWith('/plan')
               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
@@ -275,7 +318,7 @@ export default function SessionSidebar() {
         </button>
         <button
           type="button"
-          onClick={() => navigate('/notes')}
+          onClick={() => navTo('/notes')}
           class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
             ${location.pathname.startsWith('/notes')
               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
@@ -289,7 +332,7 @@ export default function SessionSidebar() {
         </button>
         <button
           type="button"
-          onClick={() => navigate('/callgraph')}
+          onClick={() => navTo('/callgraph')}
           class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
             ${location.pathname.startsWith('/callgraph')
               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
@@ -303,7 +346,7 @@ export default function SessionSidebar() {
         </button>
         <button
           type="button"
-          onClick={() => navigate('/docindex')}
+          onClick={() => navTo('/docindex')}
           class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
             ${location.pathname.startsWith('/docindex')
               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
@@ -321,7 +364,7 @@ export default function SessionSidebar() {
       <div class="border-t border-[color:var(--border-subtle)] h-10 px-2 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => navigate('/settings', { state: { from: location.pathname } })}
+          onClick={() => navTo('/settings', { state: { from: location.pathname } })}
           title="设置"
           class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0"
         >
@@ -339,5 +382,6 @@ export default function SessionSidebar() {
       </div>
     </div>
     </Show>
+    </>
   );
 }

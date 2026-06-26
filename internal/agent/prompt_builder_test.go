@@ -363,7 +363,7 @@ func TestGetAgent(t *testing.T) {
 		{"note", "note"},
 		{"build", "build"},
 		{"unknown", "build"}, // default
-		{"", "build"},         // default
+		{"", "build"},        // default
 	}
 	for _, tc := range tests {
 		agent := GetAgent(tc.name)

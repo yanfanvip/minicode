@@ -6,6 +6,7 @@ import { createEffect, on, createSignal, Show, onCleanup } from 'solid-js';
 import MessageList from '../components/message-list';
 import PromptInput from '../components/prompt-input';
 import Breadcrumb from '../components/breadcrumb';
+import MobileHeader from '../components/mobile-header';
 import { getTask } from '../api/client';
 
 function getModelLabel(model: string | undefined): string {
@@ -161,10 +162,14 @@ function TaskExecutionContent() {
   };
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+        <MobileHeader
+          title={taskData()?.title || '任务执行'}
+          showMenu={false}
+        />
         {/* Header */}
-        <header class="h-12 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
+        <header class="hidden md:flex h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <Breadcrumb items={breadcrumbs()} />
 

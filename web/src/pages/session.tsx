@@ -5,6 +5,7 @@ import { createEffect, createSignal, on, Show } from 'solid-js';
 import MessageList from '../components/message-list';
 import PromptInput from '../components/prompt-input';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 import TokenPill from '../components/token-pill';
 import { getProviderPricing } from '../api/client';
 
@@ -85,11 +86,15 @@ function ChatContent() {
   }));
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
       <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+        <MobileHeader
+          title={session.activeSession()?.title || '新会话'}
+          trailing={<TokenPill />}
+        />
         {/* Header */}
-        <header class="h-12 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-4 backdrop-blur-sm overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
+        <header class="hidden md:flex h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <svg class="w-4 h-4 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />

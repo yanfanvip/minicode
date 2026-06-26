@@ -3,6 +3,7 @@ import { createSignal, createEffect, onMount, For, Show } from 'solid-js';
 import { usePlan } from '../context/plan';
 import { useServer } from '../context/server';
 import PlanSidebar from '../components/plan-sidebar';
+import MobileHeader from '../components/mobile-header';
 import ModelSelector from '../components/model-selector';
 
 const SUGGESTIONS: string[] = [
@@ -79,13 +80,14 @@ function PlanListContent() {
   const canSend = () => !submitting() && text().trim().length > 0;
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <PlanSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader title="计划" />
 
         <div class="relative flex-1 overflow-y-auto flex flex-col">
-          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-6 pb-24">
+          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-4 sm:px-6 pb-20 sm:pb-24">
             {/* Brand */}
             <div class="mb-8 flex flex-col items-center">
               <div class="w-11 h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-4">

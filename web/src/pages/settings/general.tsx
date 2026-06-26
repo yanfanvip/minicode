@@ -51,7 +51,7 @@ export default function GeneralSettings() {
   };
 
   return (
-    <div class="max-w-3xl mx-auto px-8 py-10">
+    <div class="page-shell">
       {/* Page header */}
       <header class="mb-10">
         <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">通用</h1>
@@ -134,7 +134,7 @@ export default function GeneralSettings() {
             </button>
           }
         >
-          <div class="grid grid-cols-4 gap-px rounded-lg overflow-hidden bg-[color:var(--border-subtle)]">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-lg overflow-hidden bg-[color:var(--border-subtle)]">
             <Stat label="已启用" value={stats().enabled} />
             <Stat label="可用" value={stats().total} />
             <Stat label="提供商" value={stats().providers} />

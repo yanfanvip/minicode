@@ -483,7 +483,7 @@ export default function PlanTasksPage() {
   };
 
   return (
-    <div class="flex flex-col h-screen bg-[color:var(--bg-base)]">
+    <div class="flex flex-col h-full min-h-0 bg-[color:var(--bg-base)]">
 
       {/* ── header ── */}
       <header

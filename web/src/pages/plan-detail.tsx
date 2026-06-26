@@ -4,6 +4,7 @@ import { useServer } from '../context/server';
 import { downloadPlanExport } from '../api/client';
 import { createEffect, on, Show, createSignal } from 'solid-js';
 import PlanSidebar from '../components/plan-sidebar';
+import MobileHeader from '../components/mobile-header';
 import PlanMessageList from '../components/plan-message-list';
 import PlanPromptInput from '../components/plan-prompt-input';
 import TaskBoard from '../components/task-board';
@@ -58,12 +59,16 @@ function PlanDetailContent() {
   };
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <PlanSidebar />
 
       <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+        <MobileHeader
+          title={plan.activePlan()?.title || '计划'}
+          trailing={<TokenPill />}
+        />
         {/* Header */}
-        <header class="h-12 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
+        <header class="hidden md:flex h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <Breadcrumb items={breadcrumbs()} />
             <Show when={plan.activePlan()?.status === 'locked'}>

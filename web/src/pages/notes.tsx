@@ -2,6 +2,7 @@ import { createSignal, For, Show, onCleanup } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useNote } from '../context/note';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 import type { Note } from '../api/client';
 
 function formatTime(ts: number): string {
@@ -193,13 +194,43 @@ export default function NotesPage() {
   };
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader
+          title="项目笔记"
+          trailing={
+            <button
+              onClick={handleNewNote}
+              disabled={creatingManual()}
+              class="h-8 px-2.5 flex items-center gap-1 rounded-md text-[12px] font-medium
+                     bg-[color:var(--accent)] text-white disabled:opacity-50 hover:opacity-90 transition md:hidden"
+            >
+              新建
+            </button>
+          }
+        />
+
+        <div class="md:hidden shrink-0 px-3 py-2 border-b border-[color:var(--border-subtle)]">
+          <div class="relative">
+            <svg class="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              type="text"
+              value={search()}
+              onInput={(e) => setSearch(e.currentTarget.value)}
+              placeholder="搜索笔记…"
+              class="h-9 w-full pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-lg
+                     text-[13px] text-zinc-200 placeholder-zinc-600
+                     focus:outline-none focus:border-[color:var(--border-default)] transition"
+            />
+          </div>
+        </div>
 
         {/* Header */}
-        <div class="shrink-0 border-b border-[color:var(--border-subtle)] px-6 py-4 flex items-center justify-between">
+        <div class="hidden md:flex shrink-0 border-b border-[color:var(--border-subtle)] px-6 py-4 items-center justify-between">
           <div>
             <h1 class="text-[15px] font-semibold text-zinc-100">项目笔记</h1>
             <p class="text-[11px] text-zinc-500 mt-0.5">

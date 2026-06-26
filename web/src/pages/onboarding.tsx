@@ -197,7 +197,7 @@ export default function Onboarding() {
   };
 
   return (
-    <div class="flex h-screen w-full items-center justify-center bg-[color:var(--bg-base)] px-6">
+    <div class="flex h-full min-h-0 w-full items-center justify-center bg-[color:var(--bg-base)] px-4 sm:px-6">
       <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[color:var(--bg-elevated,#18181b)] p-8 shadow-xl">
         {/* Header + step indicator */}
         <div class="mb-6 text-center">

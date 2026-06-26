@@ -6,6 +6,7 @@ import type { CallNode, CallNodeDetail, CallNodeSummary } from '../api/client';
 import { getCallGraphNodeDetail, searchCallGraph } from '../api/client';
 import { providerColor, providerLabel, selectableModels } from '../lib/models';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 
 // ─── D3 force graph ───
 
@@ -572,12 +573,13 @@ export default function CallGraphExplorer() {
   };
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <Sidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader title="调用图" />
         {/* Header */}
-        <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 flex items-center gap-3">
+        <div class="hidden md:flex shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 items-center gap-3">
           {/* Title */}
           <div class="flex items-center gap-2 shrink-0">
             <svg class="w-4 h-4 text-[color:var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

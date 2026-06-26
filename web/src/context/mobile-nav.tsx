@@ -1,5 +1,5 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
-import { createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 
 interface MobileNavContextValue {
   isMobile: () => boolean;
@@ -19,10 +19,18 @@ export const MobileNavProvider: ParentComponent = (props) => {
 
   onMount(() => {
     const mq = window.matchMedia(MOBILE_QUERY);
-    const update = () => setIsMobile(mq.matches);
+    const update = () => {
+      setIsMobile(mq.matches);
+      if (!mq.matches) setSidebarOpen(false);
+    };
     update();
     mq.addEventListener('change', update);
     onCleanup(() => mq.removeEventListener('change', update));
+  });
+
+  createEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.style.overflow = isMobile() && sidebarOpen() ? 'hidden' : '';
   });
 
   const value: MobileNavContextValue = {

@@ -2,6 +2,7 @@ import { createSignal, Show, For, onMount, createMemo } from 'solid-js';
 import { useDocIndex } from '../context/docindex';
 import { type DocSummary } from '../api/client';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 
 function docBasename(docPath: string): string {
   return docPath.split('/').pop() || docPath;
@@ -142,12 +143,13 @@ export default function DocIndexPage() {
   };
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader title="文档索引" />
         {/* Header */}
-        <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 flex items-center gap-3">
+        <div class="hidden md:flex shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 items-center gap-3">
           <div class="flex items-center gap-2 shrink-0">
             <svg class="w-4 h-4 text-[color:var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />

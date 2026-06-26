@@ -6,6 +6,7 @@ import MarkdownContent from '../components/markdown-content';
 import NoteEditor from '../components/note-editor';
 import ModelSelector from '../components/model-selector';
 import SessionSidebar from '../components/session-sidebar';
+import MobileHeader from '../components/mobile-header';
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString('zh-CN', {
@@ -163,10 +164,11 @@ export default function NoteDetailPage() {
   const displayContent = () => previewVersion()?.content ?? currentNote()?.content ?? '';
 
   return (
-    <div class="flex h-screen w-full">
+    <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+        <MobileHeader title={currentNote()?.title || '笔记'} showMenu={true} />
         <Show when={notFound()}>
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-[14px]">
             未找到笔记。{' '}
