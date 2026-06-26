@@ -9,6 +9,7 @@ import { CallGraphProvider } from './context/callgraph';
 import { DocIndexProvider } from './context/docindex';
 import { NotificationProvider } from './context/notification';
 import { ThemeProvider } from './context/theme';
+import { MobileNavProvider } from './context/mobile-nav';
 import UpdateNotification from './components/update-notification';
 import Home from './pages/home';
 import Chat from './pages/session';
@@ -54,6 +55,7 @@ function AppWrapper(props: { children?: any }) {
     <ServerProvider>
       <OnboardingProvider>
         <ThemeProvider>
+          <MobileNavProvider>
           <SessionProvider>
             <PlanProvider>
               <NoteProvider>
@@ -61,7 +63,7 @@ function AppWrapper(props: { children?: any }) {
                   <DocIndexProvider>
                     <NotificationProvider>
                       <OnboardingGate />
-                      <div class="flex h-screen bg-[color:var(--bg-base)] text-zinc-100 antialiased">
+                      <div class="flex h-[100dvh] min-h-screen w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
                         {props.children}
                       </div>
                       <UpdateNotification />
@@ -71,6 +73,7 @@ function AppWrapper(props: { children?: any }) {
               </NoteProvider>
             </PlanProvider>
           </SessionProvider>
+          </MobileNavProvider>
         </ThemeProvider>
       </OnboardingProvider>
     </ServerProvider>

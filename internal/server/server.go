@@ -62,9 +62,6 @@ type Server struct {
 	mcpCfg     mcp.ServerConfig
 	mem        *memory.Memory
 
-	// Version check manager
-	versionManager *version.Manager
-
 	// Search bridge (optional — enabled via OGCODE_SEARCH_ENABLED=true)
 	searchBridge *search.BridgeProcess
 
