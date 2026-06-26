@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 // Store provides persistence operations for Plan entities.

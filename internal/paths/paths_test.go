@@ -9,16 +9,16 @@ func TestLegacyLayout(t *testing.T) {
 	SetDataDir("")
 	workspace := filepath.FromSlash("/home/user/project")
 
-	if got := StateRoot(workspace); got != filepath.Join(workspace, ".ogcode") {
+	if got := StateRoot(workspace); got != filepath.Join(workspace, ".minicode") {
 		t.Fatalf("StateRoot = %q", got)
 	}
-	if got := WorkspaceDB(workspace); got != filepath.Join(workspace, ".ogcode", "ogcode.db") {
+	if got := WorkspaceDB(workspace); got != filepath.Join(workspace, ".minicode", "minicode.db") {
 		t.Fatalf("WorkspaceDB = %q", got)
 	}
-	if got := NotesDir(workspace); got != filepath.Join(workspace, ".ogcode", "notes") {
+	if got := NotesDir(workspace); got != filepath.Join(workspace, ".minicode", "notes") {
 		t.Fatalf("NotesDir = %q", got)
 	}
-	if got := NotesGlobPattern(workspace); got != ".ogcode/notes/*.md" {
+	if got := NotesGlobPattern(workspace); got != ".minicode/notes/*.md" {
 		t.Fatalf("NotesGlobPattern = %q", got)
 	}
 }
@@ -36,7 +36,7 @@ func TestCustomDataDir(t *testing.T) {
 	if got := GlobalConfigDB(); got != filepath.Join(root, "config.db") {
 		t.Fatalf("GlobalConfigDB = %q", got)
 	}
-	if got := WorkspaceDB(workspace); got != filepath.Join(root, "ogcode.db") {
+	if got := WorkspaceDB(workspace); got != filepath.Join(root, "minicode.db") {
 		t.Fatalf("WorkspaceDB = %q", got)
 	}
 	if got := MemoryDB(); got != filepath.Join(root, "memory.db") {

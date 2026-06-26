@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 
-	"github.com/prasenjeet-symon/ogcode/web"
+	"github.com/prasenjeet-symon/minicode/web"
 )
 
 func (s *Server) serveStatic(r chiRouter) {

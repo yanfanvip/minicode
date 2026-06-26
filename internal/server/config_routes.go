@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 func (s *Server) handlePath(w http.ResponseWriter, r *http.Request) {

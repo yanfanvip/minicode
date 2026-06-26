@@ -89,7 +89,7 @@ export const PlanProvider: ParentComponent = (props) => {
 
   const [models, setModels] = createSignal<any[]>([]);
   // Persisted model selection for the home/plan-list page — survives app restarts.
-  const STORAGE_KEY = 'ogcode-selected-model';
+  const STORAGE_KEY = 'minicode-selected-model';
   const [pendingModel, setPendingModel] = createSignal<string>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) || '' : ''
   );

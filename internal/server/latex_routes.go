@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/pdfrender"
+	"github.com/prasenjeet-symon/minicode/internal/pdfrender"
 )
 
 var (
@@ -60,7 +60,7 @@ type latexPageImage struct {
 // Returns the path to the generated PDF, a cleanup function, and any error.
 func compileLatex(source string) (pdfPath string, cleanup func(), err error) {
 	// Create a temp directory for compilation
-	tmpDir, mkdirErr := os.MkdirTemp("", "ogcode-latex-api-*")
+	tmpDir, mkdirErr := os.MkdirTemp("", "minicode-latex-api-*")
 	if mkdirErr != nil {
 		return "", nil, fmt.Errorf("create temp dir: %w", mkdirErr)
 	}

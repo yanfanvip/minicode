@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // providerEnvVars maps each built-in provider ID to env vars for key/base URL.

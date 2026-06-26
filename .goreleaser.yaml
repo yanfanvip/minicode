@@ -1,9 +1,9 @@
-# GoReleaser configuration for ogcode
+# GoReleaser configuration for minicode
 # See: https://goreleaser.com
 
 version: 2
 
-project_name: ogcode
+project_name: minicode
 
 before:
   hooks:
@@ -13,9 +13,9 @@ before:
     - go mod verify
 
 builds:
-  - id: ogcode
+  - id: minicode
     main: .
-    binary: ogcode
+    binary: minicode
     goos:
       - darwin
       - linux
@@ -29,14 +29,14 @@ builds:
       - CGO_ENABLED=0
     ldflags:
       - -s -w
-      - -X github.com/prasenjeet-symon/ogcode/internal/cli.version={{.Version}}
-      - -X github.com/prasenjeet-symon/ogcode/internal/cli.commit={{.Commit}}
-      - -X github.com/prasenjeet-symon/ogcode/internal/cli.date={{.Date}}
+      - -X github.com/prasenjeet-symon/minicode/internal/cli.version={{.Version}}
+      - -X github.com/prasenjeet-symon/minicode/internal/cli.commit={{.Commit}}
+      - -X github.com/prasenjeet-symon/minicode/internal/cli.date={{.Date}}
 
 archives:
-  - id: ogcode
+  - id: minicode
     ids:
-      - ogcode
+      - minicode
     name_template: >-
       {{ .ProjectName }}_
       {{- .Version }}_
@@ -58,13 +58,13 @@ archives:
         dst: search-bridge
 
 winget:
-  - name: ogcode
+  - name: minicode
     publisher: prasenjeet-symon
     license: MIT
-    license_url: "https://github.com/prasenjeet-symon/ogcode/blob/main/LICENSE"
+    license_url: "https://github.com/prasenjeet-symon/minicode/blob/main/LICENSE"
     short_description: "Agentic coding assistant with web UI"
-    description: "ogcode is an agentic coding assistant with a web UI that helps you write, review, and manage code."
-    homepage: "https://github.com/prasenjeet-symon/ogcode"
+    description: "minicode is an agentic coding assistant with a web UI that helps you write, review, and manage code."
+    homepage: "https://github.com/prasenjeet-symon/minicode"
     publisher_url: "https://github.com/prasenjeet-symon"
     repository:
       owner: prasenjeet-symon
@@ -75,17 +75,17 @@ winget:
       name: Prasenjeet Symon
       email: prasenjeet-symon@users.noreply.github.com
     commit_msg_template: "{{ .PackageIdentifier }} {{ .Version }}"
-    path: manifests/p/prasenjeet-symon/ogcode/{{.Version}}
+    path: manifests/p/prasenjeet-symon/minicode/{{.Version}}
     ids:
-      - ogcode
+      - minicode
     tags:
-      - ogcode
+      - minicode
       - coding-assistant
-    publisher_support_url: "https://github.com/prasenjeet-symon/ogcode/issues"
-    release_notes_url: "https://github.com/prasenjeet-symon/ogcode/releases/tag/{{.Tag}}"
+    publisher_support_url: "https://github.com/prasenjeet-symon/minicode/issues"
+    release_notes_url: "https://github.com/prasenjeet-symon/minicode/releases/tag/{{.Tag}}"
 
 brews:
-  - name: ogcode
+  - name: minicode
     repository:
       owner: prasenjeet-symon
       name: homebrew-tap
@@ -94,33 +94,33 @@ brews:
     commit_author:
       name: Prasenjeet Symon
       email: prasenjeet-symon@users.noreply.github.com
-    commit_msg_template: "ogcode {{ .Version }}"
+    commit_msg_template: "minicode {{ .Version }}"
     directory: Formula
-    homepage: "https://github.com/prasenjeet-symon/ogcode"
+    homepage: "https://github.com/prasenjeet-symon/minicode"
     description: "Agentic coding assistant with web UI"
     license: MIT
     test: |
-      system "#{bin}/ogcode", "--help"
+      system "#{bin}/minicode", "--help"
     caveats: |
-      ogcode installed! Run `ogcode --help` to get started.
+      minicode installed! Run `minicode --help` to get started.
 
       Web Search Agent (optional):
         Requires Node.js. To enable after install:
-          cd #{HOMEBREW_PREFIX}/share/ogcode/search-bridge
+          cd #{HOMEBREW_PREFIX}/share/minicode/search-bridge
           npm install
           npx playwright install chromium
-        Then enable search in ogcode Settings → General.
+        Then enable search in minicode Settings → General.
     install: |
-      bin.install "ogcode"
-      (share/"ogcode/search-bridge").mkpath
-      (share/"ogcode/search-bridge").install "search-bridge/server.js"
-      (share/"ogcode/search-bridge").install "search-bridge/package.json"
+      bin.install "minicode"
+      (share/"minicode/search-bridge").mkpath
+      (share/"minicode/search-bridge").install "search-bridge/server.js"
+      (share/"minicode/search-bridge").install "search-bridge/package.json"
     post_install: |
-      bridge_dir = share/"ogcode/search-bridge"
+      bridge_dir = share/"minicode/search-bridge"
       if which("node") && which("npm")
         system "npm", "install", "--legacy-peer-deps", "--prefix", bridge_dir.to_s, "--silent"
         system "npx", "playwright", "install", "chromium"
-        ohai "Web search agent ready. Enable it in ogcode Settings → General."
+        ohai "Web search agent ready. Enable it in minicode Settings → General."
       end
 
 checksum:
@@ -143,7 +143,7 @@ changelog:
 release:
   github:
     owner: prasenjeet-symon
-    name: ogcode
+    name: minicode
   draft: false
   prerelease: auto
 

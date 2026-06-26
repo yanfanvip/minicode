@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 func openTestDB(t *testing.T) *db.DB {

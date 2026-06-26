@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 )
 
 // CallGraphTool lets the agent read and query the call graph store.

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
 
 // newTestServer builds a Server backed by temp DBs and an empty registry,
@@ -27,7 +27,7 @@ func newTestServer(t *testing.T) *Server {
 	}
 
 	tmp := t.TempDir()
-	pdb, err := db.Open(filepath.Join(tmp, "ogcode.db"))
+	pdb, err := db.Open(filepath.Join(tmp, "minicode.db"))
 	if err != nil {
 		t.Fatalf("open project db: %v", err)
 	}

@@ -1,9 +1,9 @@
 # Binaries
-ogcode
+minicode
 *.exe
 
 # Data directory
-.ogcode/
+.minicode/
 
 # Downloaded embedding model cache (one-time download of ~90 MB ONNX weights)
 embed-model/

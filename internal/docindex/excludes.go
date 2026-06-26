@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/id"
 )
 
 // ExcludeEntry is a pattern that the indexer skips during a walk.
@@ -24,7 +24,7 @@ var defaultExcludePatterns = []string{
 	// Build output dirs
 	"dist", "build", "out", "target", ".next", ".nuxt", ".cache",
 	// VCS / tooling dirs
-	".git", "__pycache__", ".venv", "venv", "env", "coverage", ".ogcode",
+	".git", "__pycache__", ".venv", "venv", "env", "coverage", ".minicode",
 	// Misc temp dirs
 	"tmp", "temp", "logs",
 	// Generated / lock files

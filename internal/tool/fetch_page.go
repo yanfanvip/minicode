@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/prasenjeet-symon/ogcode/internal/search"
+	"github.com/prasenjeet-symon/minicode/internal/search"
 )
 
 // FetchPageTool retrieves the text content of a URL via the Playwright bridge.

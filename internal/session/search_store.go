@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 // SearchConfig holds the global toggle for the web search feature.

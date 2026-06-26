@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/prasenjeet-symon/ogcode/internal/agent"
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/agent"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -20,7 +20,7 @@ import (
 var skipDirs = map[string]struct{}{
 	"node_modules": {}, "vendor": {}, ".git": {}, "dist": {}, "build": {},
 	"out": {}, "target": {}, "__pycache__": {}, ".venv": {}, "venv": {},
-	"env": {}, "coverage": {}, ".next": {}, ".nuxt": {}, ".cache": {}, ".ogcode": {},
+	"env": {}, "coverage": {}, ".next": {}, ".nuxt": {}, ".cache": {}, ".minicode": {},
 }
 
 // Indexer scans a workspace directory for PDF and text/code files and runs the

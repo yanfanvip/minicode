@@ -12,14 +12,14 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/agent"
-	"github.com/prasenjeet-symon/ogcode/internal/git"
-	"github.com/prasenjeet-symon/ogcode/internal/id"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/plan"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/task"
+	"github.com/prasenjeet-symon/minicode/internal/agent"
+	"github.com/prasenjeet-symon/minicode/internal/git"
+	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/plan"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/task"
 )
 
 func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
@@ -974,7 +974,7 @@ func (s *Server) handleExportPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 // tryArchivePlan checks whether all tasks in the plan are completed and, if so,
-// writes the plan as a markdown file to <projectDir>/.ogcode/archives/<planID>.md.
+// writes the plan as a markdown file to <projectDir>/.minicode/archives/<planID>.md.
 // The file is written only once — subsequent calls are no-ops when the file exists.
 func (s *Server) tryArchivePlan(planID string) error {
 	p, err := s.planStore.Get(planID)
@@ -1026,7 +1026,7 @@ func (s *Server) tryArchivePlan(planID string) error {
 }
 
 // planArchivePaths returns absolute paths to all completed plan archives in
-// <directory>/.ogcode/archives/, excluding the current plan's own file.
+// <directory>/.minicode/archives/, excluding the current plan's own file.
 func (s *Server) planArchivePaths(directory, excludePlanID string) []string {
 	// Use the DB to filter only plans that are locked and have been archived.
 	plans, err := s.planStore.ListArchived(directory)

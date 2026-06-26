@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/agent"
-	"github.com/prasenjeet-symon/ogcode/internal/bus"
-	"github.com/prasenjeet-symon/ogcode/internal/callgraph"
-	"github.com/prasenjeet-symon/ogcode/internal/db"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/tool"
+	"github.com/prasenjeet-symon/minicode/internal/agent"
+	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 	"github.com/spf13/cobra"
 )
 
@@ -31,9 +31,9 @@ var (
 var runCmd = &cobra.Command{
 	Use:   "run [prompt]",
 	Short: "Run a one-shot agent prompt non-interactively (prints to stdout)",
-	Example: `  ogcode run "add unit tests for auth.go"
-  echo "explain this codebase" | ogcode run
-  git diff | ogcode run --agent plan "review these changes"`,
+	Example: `  minicode run "add unit tests for auth.go"
+  echo "explain this codebase" | minicode run
+  git diff | minicode run --agent plan "review these changes"`,
 	RunE: runPrompt,
 }
 
@@ -42,7 +42,7 @@ func init() {
 	runCmd.Flags().StringVarP(&runOutputFormat, "output-format", "o", "text", "Output format: text or json")
 	runCmd.Flags().IntVar(&runMaxTurns, "max-turns", 100, "Maximum agent loop iterations")
 	runCmd.Flags().StringVar(&runModel, "model", "", "Model ID override (e.g. claude-sonnet-4-5)")
-	runCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", "Unified data directory (config.db, ogcode.db, memory.db, notes, call graph, doc index)")
+	runCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", "Unified data directory (config.db, minicode.db, memory.db, notes, call graph, doc index)")
 	rootCmd.AddCommand(runCmd)
 }
 

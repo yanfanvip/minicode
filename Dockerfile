@@ -14,13 +14,13 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
 COPY --from=web-builder /app/web/dist /app/web/dist
-RUN CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/prasenjeet-symon/ogcode/internal/cli.version=$(git describe --tags --always) -X github.com/prasenjeet-symon/ogcode/internal/cli.commit=$(git rev-parse --short HEAD) -X github.com/prasenjeet-symon/ogcode/internal/cli.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o ogcode .
+RUN CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/prasenjeet-symon/minicode/internal/cli.version=$(git describe --tags --always) -X github.com/prasenjeet-symon/minicode/internal/cli.commit=$(git rev-parse --short HEAD) -X github.com/prasenjeet-symon/minicode/internal/cli.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o minicode .
 
 # Final stage
 FROM alpine:latest
 RUN apk --no-cache add ca-certificates
 WORKDIR /root/
-COPY --from=go-builder /app/ogcode /usr/local/bin/ogcode
+COPY --from=go-builder /app/minicode /usr/local/bin/minicode
 EXPOSE 9595
-ENTRYPOINT ["ogcode"]
+ENTRYPOINT ["minicode"]
 CMD ["serve"]

@@ -48,7 +48,7 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 		Params: mcp.InitializeParams{
 			ProtocolVersion: "2024-11-05",
 			ClientInfo: mcp.Implementation{
-				Name:    "ogcode",
+				Name:    "minicode",
 				Version: "0.1.0",
 			},
 		},

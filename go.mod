@@ -1,4 +1,4 @@
-module github.com/prasenjeet-symon/ogcode
+module github.com/prasenjeet-symon/minicode
 
 go 1.26.1
 

@@ -6,14 +6,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
-// initDataDir applies --data-dir / OGCODE_DATA_DIR and prepares the directory tree.
+// initDataDir applies --data-dir / MINICODE_DATA_DIR and prepares the directory tree.
 func initDataDir() error {
 	dir := dataDir
 	if dir == "" {
-		dir = os.Getenv("OGCODE_DATA_DIR")
+		dir = os.Getenv("MINICODE_DATA_DIR")
 	}
 	if dir == "" {
 		paths.SetDataDir("")

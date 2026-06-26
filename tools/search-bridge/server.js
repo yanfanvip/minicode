@@ -5,23 +5,23 @@ const express = require('express');
 const os = require('os');
 const path = require('path');
 
-const PORT = parseInt(process.env.OGCODE_SEARCH_BRIDGE_PORT || '7331', 10);
-const USE_REAL_PROFILE = process.env.OGCODE_SEARCH_USE_REAL_PROFILE === 'true';
+const PORT = parseInt(process.env.MINICODE_SEARCH_BRIDGE_PORT || '7331', 10);
+const USE_REAL_PROFILE = process.env.MINICODE_SEARCH_USE_REAL_PROFILE === 'true';
 
 // Max pages open at once. Capping concurrency prevents Chrome from thrashing
 // under a burst of parallel fetch_page calls — fewer simultaneous tabs finish
 // faster overall than many contending for the browser's main thread.
 // 8 is a good balance: enough parallelism to keep network utilization high,
 // but low enough to avoid Chrome Memory/JS-heap pressure.
-const MAX_CONCURRENCY = parseInt(process.env.OGCODE_SEARCH_MAX_CONCURRENCY || '15', 10);
+const MAX_CONCURRENCY = parseInt(process.env.MINICODE_SEARCH_MAX_CONCURRENCY || '15', 10);
 
 // Real Chrome profile — user's actual Chrome data directory (cookies, logins).
-// Chrome must be fully closed before ogcode starts when this is enabled.
-const REAL_CHROME_PROFILE = process.env.OGCODE_SEARCH_CHROME_PROFILE ||
+// Chrome must be fully closed before minicode starts when this is enabled.
+const REAL_CHROME_PROFILE = process.env.MINICODE_SEARCH_CHROME_PROFILE ||
   path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
 
 // Isolated profile — safe default, no login state shared.
-const ISOLATED_PROFILE = path.join(os.homedir(), '.local', 'share', 'ogcode', 'search-profile');
+const ISOLATED_PROFILE = path.join(os.homedir(), '.local', 'share', 'minicode', 'search-profile');
 
 const userDataDir = USE_REAL_PROFILE ? REAL_CHROME_PROFILE : ISOLATED_PROFILE;
 console.log(`search bridge: profile=${USE_REAL_PROFILE ? 'real Chrome' : 'isolated'} (${userDataDir})`);

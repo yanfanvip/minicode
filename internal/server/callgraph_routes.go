@@ -8,8 +8,8 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/callgraph"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // ─── Call Graph Model Preference ───

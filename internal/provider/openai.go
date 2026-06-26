@@ -37,8 +37,8 @@ func (p *OpenAIProvider) Embed(ctx context.Context, inputs []string) ([][]float3
 	model := p.model
 	// Prefer an embedding model if the current model is a chat model.
 	// For OpenAI, users typically use text-embedding-3-small/large.
-	// Allow override via OGCODE_EMBED_MODEL env var.
-	if embedModel := os.Getenv("OGCODE_EMBED_MODEL"); embedModel != "" {
+	// Allow override via MINICODE_EMBED_MODEL env var.
+	if embedModel := os.Getenv("MINICODE_EMBED_MODEL"); embedModel != "" {
 		model = embedModel
 	} else if !isEmbeddingModel(model) {
 		model = "text-embedding-3-small"
@@ -105,7 +105,7 @@ func (p *OpenAIProvider) Embed(ctx context.Context, inputs []string) ([][]float3
 }
 
 func (p *OpenAIProvider) EmbedModel() string {
-	if embedModel := os.Getenv("OGCODE_EMBED_MODEL"); embedModel != "" {
+	if embedModel := os.Getenv("MINICODE_EMBED_MODEL"); embedModel != "" {
 		return embedModel
 	}
 	if isEmbeddingModel(p.model) {
@@ -664,8 +664,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		httpReq.Header.Set("Authorization", token)
 	}
 	if p.id == "openrouter" {
-		httpReq.Header.Set("HTTP-Referer", "https://ogcode.xyz")
-		httpReq.Header.Set("X-Title", "ogcode")
+		httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
+		httpReq.Header.Set("X-Title", "minicode")
 	}
 
 	client := &http.Client{Timeout: 600 * time.Second}
@@ -720,8 +720,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			httpReq.Header.Set("Authorization", token)
 		}
 		if p.id == "openrouter" {
-			httpReq.Header.Set("HTTP-Referer", "https://ogcode.xyz")
-			httpReq.Header.Set("X-Title", "ogcode")
+			httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
+			httpReq.Header.Set("X-Title", "minicode")
 		}
 	}
 

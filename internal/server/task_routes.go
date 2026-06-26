@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/git"
-	"github.com/prasenjeet-symon/ogcode/internal/id"
-	"github.com/prasenjeet-symon/ogcode/internal/plan"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/task"
+	"github.com/prasenjeet-symon/minicode/internal/git"
+	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/plan"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/task"
 )
 
 const taskExecutionTimeout = 30 * time.Minute

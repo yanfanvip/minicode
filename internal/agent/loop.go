@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/bus"
-	"github.com/prasenjeet-symon/ogcode/internal/id"
-	"github.com/prasenjeet-symon/ogcode/internal/mcp"
-	"github.com/prasenjeet-symon/ogcode/internal/memory"
-	"github.com/prasenjeet-symon/ogcode/internal/note"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/tool"
+	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/mcp"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
 // LoopRunner orchestrates the agent loop for a session.

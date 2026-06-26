@@ -45,29 +45,29 @@ This release adds a **first-run onboarding wizard** that walks new users through
 
 **macOS/Linux:**
 ```bash
-curl -fsSL http://ogcode.xyz/install.sh | sh
+curl -fsSL http://minicode.xyz/install.sh | sh
 ```
 
 **Windows:**
 ```powershell
-irm http://ogcode.xyz/install.ps1 | iex
+irm http://minicode.xyz/install.ps1 | iex
 ```
 
 **Homebrew:**
 ```bash
-brew install prasenjeet-symon/tap/ogcode
+brew install prasenjeet-symon/tap/minicode
 ```
 
 **Winget:**
 ```powershell
-winget install prasenjeet-symon.ogcode
+winget install prasenjeet-symon.minicode
 ```
 
 **Go Install:**
 ```bash
-go install github.com/prasenjeet-symon/ogcode@latest
+go install github.com/prasenjeet-symon/minicode@latest
 ```
 
 ---
 
-*Full changelog: https://github.com/prasenjeet-symon/ogcode/compare/v0.9.2...v0.10.0*
+*Full changelog: https://github.com/prasenjeet-symon/minicode/compare/v0.9.2...v0.10.0*

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/ledongthuc/pdf"
-	"github.com/prasenjeet-symon/ogcode/internal/pdfrender"
+	"github.com/prasenjeet-symon/minicode/internal/pdfrender"
 )
 
 // imageFallbackWordThreshold is the word count below which a page is treated as

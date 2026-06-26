@@ -9,9 +9,9 @@ Built for a future where every token counts. MiniCode curates the *relevant* con
 <br/>
 
 [![Discord](https://img.shields.io/discord/1373677337985056828?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/JQP9t8y2Zv)
-[![Release](https://img.shields.io/github/v/release/prasenjeet-symon/ogcode?label=Release&style=flat)](https://github.com/prasenjeet-symon/ogcode/releases)
-[![License](https://img.shields.io/github/license/prasenjeet-symon/ogcode?label=License&color=green)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/prasenjeet-symon/ogcode?style=social)](https://github.com/prasenjeet-symon/ogcode)
+[![Release](https://img.shields.io/github/v/release/prasenjeet-symon/minicode?label=Release&style=flat)](https://github.com/prasenjeet-symon/minicode/releases)
+[![License](https://img.shields.io/github/license/prasenjeet-symon/minicode?label=License&color=green)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/prasenjeet-symon/minicode?style=social)](https://github.com/prasenjeet-symon/minicode)
 
 [![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2F2E82?logo=solidjs&logoColor=white)](https://www.solidjs.com)
@@ -19,11 +19,11 @@ Built for a future where every token counts. MiniCode curates the *relevant* con
 
 <br/>
 
-![MiniCode Demo](assets/ogcode_intro.gif)
+![MiniCode Demo](assets/minicode_intro.gif)
 
 <br/>
 
-[Context Engineering](#context-engineering--the-real-differentiator) · [Infinite Context](#infinite-context--never-hit-a-models-limit) · [Plan Mode & Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions) · [Quick Start](#quick-start) · [Why MiniCode](#why-ogcode) · [Documentation](docs/OUTLINE.md) · [Discord](https://discord.gg/JQP9t8y2Zv)
+[Context Engineering](#context-engineering--the-real-differentiator) · [Infinite Context](#infinite-context--never-hit-a-models-limit) · [Plan Mode & Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions) · [Quick Start](#quick-start) · [Why MiniCode](#why-minicode) · [Documentation](docs/OUTLINE.md) · [Discord](https://discord.gg/JQP9t8y2Zv)
 
 </div>
 
@@ -129,7 +129,7 @@ MiniCode is an agentic coding assistant that runs entirely on your machine — a
 Unlike IDE-locked assistants (Cursor, Copilot) or cloud-only services (Claude Code), MiniCode is **browser-native, self-hosted, and model-agnostic**. Use Claude, GPT, OpenRouter, or local Ollama models, and switch anytime from the UI. No subscriptions. No vendor lock-in. Nothing leaves your machine except the prompts you send to your chosen provider.
 
 ```bash
-curl -fsSL http://ogcode.xyz/install.sh | sh && ogcode
+curl -fsSL http://minicode.xyz/install.sh | sh && minicode
 ```
 
 ---
@@ -177,7 +177,7 @@ MiniCode is the only agentic coding assistant that combines a **browser-native U
 - [Infinite Context — never hit a model's limit](#infinite-context--never-hit-a-models-limit)
 - [Plan Mode + Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions)
 - [Quick Start](#quick-start)
-- [Why MiniCode](#why-ogcode)
+- [Why MiniCode](#why-minicode)
 - [Token Efficiency](#token-efficiency)
 - [System Requirements](#system-requirements)
 - [Installation](#installation)
@@ -198,13 +198,13 @@ MiniCode is the only agentic coding assistant that combines a **browser-native U
 
 ```bash
 # macOS / Linux — one-line install
-curl -fsSL http://ogcode.xyz/install.sh | sh
+curl -fsSL http://minicode.xyz/install.sh | sh
 
 # Set your API key (or use Ollama for local models)
 export ANTHROPIC_API_KEY=sk-ant-...
 
 # Start coding
-ogcode
+minicode
 ```
 
 Opens at `http://localhost:9595`. That's it — no config files, no Docker, no IDE extension.
@@ -260,7 +260,7 @@ In real session testing, MiniCode saves **over 70% of tokens** on long-running s
 Enable it with:
 
 ```bash
-export OGCODE_AGENTIC_MEMORY_MODE=true
+export MINICODE_AGENTIC_MEMORY_MODE=true
 ```
 
 See [Agentic Session Memory](#agentic-session-memory) for the technical deep dive.
@@ -288,14 +288,14 @@ An LLM API key or a local Ollama installation is required. See [Configuration](#
 Via Homebrew (recommended):
 
 ```bash
-brew tap prasenjeet-symon/ogcode
-brew install ogcode
+brew tap prasenjeet-symon/minicode
+brew install minicode
 ```
 
 Via curl (one-liner):
 
 ```bash
-curl -fsSL http://ogcode.xyz/install.sh | sh
+curl -fsSL http://minicode.xyz/install.sh | sh
 ```
 
 Auto-detects your platform, downloads the latest release, and installs to `/usr/local/bin`.
@@ -303,27 +303,27 @@ Auto-detects your platform, downloads the latest release, and installs to `/usr/
 ### Windows
 
 ```powershell
-irm http://ogcode.xyz/install.ps1 | iex
+irm http://minicode.xyz/install.ps1 | iex
 ```
 
-Downloads the latest release, extracts to `%LOCALAPPDATA%\ogcode`, and adds it to your PATH.
+Downloads the latest release, extracts to `%LOCALAPPDATA%\minicode`, and adds it to your PATH.
 
 Via winget:
 
 ```powershell
-winget install prasenjeet-symon.ogcode
+winget install prasenjeet-symon.minicode
 ```
 
 ### Go Install
 
 ```bash
-go install github.com/prasenjeet-symon/ogcode@latest
+go install github.com/prasenjeet-symon/minicode@latest
 ```
 
 ### Docker
 
 ```bash
-docker run -p 9595:9595 -v $(pwd):/workspace -w /workspace ghcr.io/prasenjeet-symon/ogcode:latest
+docker run -p 9595:9595 -v $(pwd):/workspace -w /workspace ghcr.io/prasenjeet-symon/minicode:latest
 ```
 
 ---
@@ -348,11 +348,11 @@ Set at least one API key (or use Ollama):
 ```bash
 # macOS / Linux — auto-detected if ollama is installed
 ollama serve
-ogcode
+minicode
 
 # Or explicit on any OS:
 export OLLAMA_BASE_URL=http://localhost:11434/v1
-ogcode
+minicode
 ```
 
 Available models: `qwen3`, `codellama`, `llama3.1`, `deepseek-coder-v2`, `mistral`, and any model you've pulled.
@@ -362,7 +362,7 @@ Available models: `qwen3`, `codellama`, `llama3.1`, `deepseek-coder-v2`, `mistra
 Enable infinite-context memory across sessions:
 
 ```bash
-export OGCODE_AGENTIC_MEMORY_MODE=true
+export MINICODE_AGENTIC_MEMORY_MODE=true
 ```
 
 ### Web Search (optional)
@@ -370,7 +370,7 @@ export OGCODE_AGENTIC_MEMORY_MODE=true
 Give your agent the ability to research current documentation:
 
 ```bash
-export OGCODE_SEARCH_ENABLED=true
+export MINICODE_SEARCH_ENABLED=true
 ```
 
 ---
@@ -380,7 +380,7 @@ export OGCODE_SEARCH_ENABLED=true
 ### Build Mode (default)
 
 ```bash
-ogcode
+minicode
 ```
 
 Chat with the agent — ask it to read files, write code, run commands, or search the codebase.
@@ -388,16 +388,16 @@ Chat with the agent — ask it to read files, write code, run commands, or searc
 ### Plan Mode
 
 ```bash
-ogcode plan
+minicode plan
 ```
 
-Describe what you want to build. The planning agent reads your codebase, discusses the approach, and breaks it into tasks with dependencies and effort estimates. Lock the plan, and the tasks become a Kanban board you can execute in parallel. Completed plans are archived as markdown in `.ogcode/archives/`.
+Describe what you want to build. The planning agent reads your codebase, discusses the approach, and breaks it into tasks with dependencies and effort estimates. Lock the plan, and the tasks become a Kanban board you can execute in parallel. Completed plans are archived as markdown in `.minicode/archives/`.
 
 ### Custom port
 
 ```bash
-ogcode -p 3000
-ogcode plan -p 3000
+minicode -p 3000
+minicode plan -p 3000
 ```
 
 ---
@@ -410,9 +410,9 @@ MiniCode is just an HTTP server — host it on a remote machine and reach it fro
 
 ```bash
 docker run -p 9595:9595 \
-  -v ~/.ogcode:/root/.ogcode \
+  -v ~/.minicode:/root/.minicode \
   -v $(pwd):/workspace -w /workspace \
-  ghcr.io/prasenjeet-symon/ogcode:latest
+  ghcr.io/prasenjeet-symon/minicode:latest
 ```
 
 Then open `http://<your-server-ip>:9595` from any browser.
@@ -423,7 +423,7 @@ Then open `http://<your-server-ip>:9595` from any browser.
 # nginx config
 server {
     listen 443 ssl;
-    server_name ogcode.yourdomain.com;
+    server_name minicode.yourdomain.com;
 
     location / {
         proxy_pass http://127.0.0.1:9595;
@@ -433,16 +433,16 @@ server {
 }
 ```
 
-Access via `https://ogcode.yourdomain.com` — encrypted and clean.
+Access via `https://minicode.yourdomain.com` — encrypted and clean.
 
 ### Docker Compose
 
 ```yaml
 services:
-  ogcode:
-    image: ghcr.io/prasenjeet-symon/ogcode:latest
+  minicode:
+    image: ghcr.io/prasenjeet-symon/minicode:latest
     volumes:
-      - ~/.ogcode:/root/.ogcode
+      - ~/.minicode:/root/.minicode
     ports:
       - "127.0.0.1:9595:9595"   # only localhost — nginx handles public access
     restart: unless-stopped
@@ -517,7 +517,7 @@ Topic: "MiniCode Authentication"
 Enable it with:
 
 ```bash
-export OGCODE_AGENTIC_MEMORY_MODE=true
+export MINICODE_AGENTIC_MEMORY_MODE=true
 ```
 
 ---
@@ -612,6 +612,6 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 **Made with care by the MiniCode team and contributors.**
 
-[Star on GitHub](https://github.com/prasenjeet-symon/ogcode) · [Discord](https://discord.gg/JQP9t8y2Zv) · [Docs](docs/OUTLINE.md)
+[Star on GitHub](https://github.com/prasenjeet-symon/minicode) · [Discord](https://discord.gg/JQP9t8y2Zv) · [Docs](docs/OUTLINE.md)
 
 </div>

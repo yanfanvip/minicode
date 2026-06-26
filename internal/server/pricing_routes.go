@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // providerPriceCache is an in-memory cache for one provider's pricing data.

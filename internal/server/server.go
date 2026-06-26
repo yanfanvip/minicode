@@ -15,23 +15,23 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/agent"
-	"github.com/prasenjeet-symon/ogcode/internal/bus"
-	"github.com/prasenjeet-symon/ogcode/internal/callgraph"
-	"github.com/prasenjeet-symon/ogcode/internal/db"
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
-	"github.com/prasenjeet-symon/ogcode/internal/git"
-	"github.com/prasenjeet-symon/ogcode/internal/indexer"
-	"github.com/prasenjeet-symon/ogcode/internal/mcp"
-	"github.com/prasenjeet-symon/ogcode/internal/memory"
-	"github.com/prasenjeet-symon/ogcode/internal/note"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/plan"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/search"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/task"
-	"github.com/prasenjeet-symon/ogcode/internal/tool"
+	"github.com/prasenjeet-symon/minicode/internal/agent"
+	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/git"
+	"github.com/prasenjeet-symon/minicode/internal/indexer"
+	"github.com/prasenjeet-symon/minicode/internal/mcp"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/plan"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/search"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/task"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
 // ServerMode determines the operational mode of the server.
@@ -47,7 +47,7 @@ type Server struct {
 	dir        string
 	mode       ServerMode
 	db         *db.DB
-	globalDB   *db.DB // shared config DB (default ~/.ogcode/config.db, or <data-dir>/config.db)
+	globalDB   *db.DB // shared config DB (default ~/.minicode/config.db, or <data-dir>/config.db)
 	bus        *bus.Bus
 	store      *session.Store
 	planStore  *plan.Store
@@ -62,7 +62,7 @@ type Server struct {
 	mcpCfg     mcp.ServerConfig
 	mem        *memory.Memory
 
-	// Search bridge (optional — enabled via OGCODE_SEARCH_ENABLED=true)
+	// Search bridge (optional — enabled via MINICODE_SEARCH_ENABLED=true)
 	searchBridge *search.BridgeProcess
 
 	// Track running agent loops so they can be cancelled on abort
@@ -170,9 +170,9 @@ func (s *Server) Start() error {
 	toolRegistry.Register(tool.NewProjectIndexTool(s.docindexStore))
 	toolRegistry.Register(tool.LatexToPdfTool{})
 
-	// Search bridge — opt-in via OGCODE_SEARCH_ENABLED=true env var OR the settings UI.
+	// Search bridge — opt-in via MINICODE_SEARCH_ENABLED=true env var OR the settings UI.
 	// Must be started before loopRunner is built so RunSearchSession can be wired in.
-	searchEnabledEnv := strings.EqualFold(os.Getenv("OGCODE_SEARCH_ENABLED"), "true")
+	searchEnabledEnv := strings.EqualFold(os.Getenv("MINICODE_SEARCH_ENABLED"), "true")
 	searchEnabledDB := false
 	if dbSearchCfg, err := session.GetSearchConfig(globalDatabase); err != nil {
 		slog.Warn("failed to read search config from DB", "err", err)
@@ -187,7 +187,7 @@ func (s *Server) Start() error {
 				cfg.UseRealProfile = cfg.UseRealProfile || dbSearchCfg.UseRealProfile
 			}
 		}
-		bridgeDir := os.Getenv("OGCODE_SEARCH_BRIDGE_DIR") // empty → auto-detect from binary
+		bridgeDir := os.Getenv("MINICODE_SEARCH_BRIDGE_DIR") // empty → auto-detect from binary
 		proc, err := search.StartBridge(context.Background(), cfg, bridgeDir)
 		if err != nil {
 			slog.Warn("search bridge unavailable; search tools disabled", "err", err)
@@ -245,7 +245,7 @@ func (s *Server) Start() error {
 	}
 
 	// Initialize MCP client (for tool exposure, unrelated to agentic memory
-	if strings.EqualFold(os.Getenv("OGCODE_MCP_ENABLED"), "true") {
+	if strings.EqualFold(os.Getenv("MINICODE_MCP_ENABLED"), "true") {
 		cfg := mcp.ConfigFromEnv()
 		s.mcpCfg = cfg
 		mcpClient, err := mcp.NewClient(context.Background(), cfg)

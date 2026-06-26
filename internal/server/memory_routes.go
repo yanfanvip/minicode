@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
 )
 
 // ---------- helpers ----------

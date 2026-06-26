@@ -180,13 +180,13 @@ func TestProjectNotesPrompt_CanWrite(t *testing.T) {
 	if !strings.Contains(prompt, "## Project notes") {
 		t.Error("expected 'Project notes' heading when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, ".ogcode/notes/*.md") {
-		t.Error("expected '.ogcode/notes/*.md' mention when canWriteFiles=true")
+	if !strings.Contains(prompt, ".minicode/notes/*.md") {
+		t.Error("expected '.minicode/notes/*.md' mention when canWriteFiles=true")
 	}
 	if !strings.Contains(prompt, "managed exclusively by the NoteAgent") {
 		t.Error("expected NoteAgent restriction when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "Do not create, modify, or delete any files in .ogcode/notes/") {
+	if !strings.Contains(prompt, "Do not create, modify, or delete any files in .minicode/notes/") {
 		t.Error("expected explicit read-only restriction for notes dir when canWriteFiles=true")
 	}
 	if !strings.Contains(prompt, "You may only read notes") {
@@ -200,8 +200,8 @@ func TestProjectNotesPrompt_ReadOnly(t *testing.T) {
 	if !strings.Contains(prompt, "## Project notes") {
 		t.Error("expected 'Project notes' heading when canWriteFiles=false")
 	}
-	if !strings.Contains(prompt, ".ogcode/notes/*.md") {
-		t.Error("expected '.ogcode/notes/*.md' mention when canWriteFiles=false")
+	if !strings.Contains(prompt, ".minicode/notes/*.md") {
+		t.Error("expected '.minicode/notes/*.md' mention when canWriteFiles=false")
 	}
 	// Read-only agents should NOT see the NoteAgent restriction since they can't write anyway
 	if strings.Contains(prompt, "managed exclusively by the NoteAgent") {
@@ -218,7 +218,7 @@ func TestProjectNotesPrompt_CommonSections(t *testing.T) {
 		prompt := projectNotesPrompt(canWrite)
 		for _, sub := range []string{
 			"## Project notes",
-			".ogcode/notes/",
+			".minicode/notes/",
 			"don't repeat what is already documented",
 		} {
 			if !strings.Contains(prompt, sub) {
@@ -348,11 +348,11 @@ func TestBuildAgent_SystemPrompt_ContainsSharedSections(t *testing.T) {
 		t.Error("BuildAgent system prompt should mention project notes")
 	}
 	// BuildAgent has write/edit tools, so its project notes section must include
-	// the read-only restriction for .ogcode/notes/
+	// the read-only restriction for .minicode/notes/
 	if !strings.Contains(BuildAgent.System, "managed exclusively by the NoteAgent") {
 		t.Error("BuildAgent system prompt should include NoteAgent restriction for notes directory")
 	}
-	if !strings.Contains(BuildAgent.System, "Do not create, modify, or delete any files in .ogcode/notes/") {
+	if !strings.Contains(BuildAgent.System, "Do not create, modify, or delete any files in .minicode/notes/") {
 		t.Error("BuildAgent system prompt should include read-only restriction for notes directory")
 	}
 }

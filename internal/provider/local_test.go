@@ -7,22 +7,22 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/prasenjeet-symon/ogcode/internal/provider/embedmodel"
+	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
 )
 
-// setCacheDir returns a temp directory and sets OGCODE_EMBED_MODEL_DIR so that
+// setCacheDir returns a temp directory and sets MINICODE_EMBED_MODEL_DIR so that
 // NewLocalEmbedder("") materializes the model there. It restores the previous
 // value on cleanup.
 func setCacheDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	prev, hadPrev := os.LookupEnv("OGCODE_EMBED_MODEL_DIR")
-	os.Setenv("OGCODE_EMBED_MODEL_DIR", dir)
+	prev, hadPrev := os.LookupEnv("MINICODE_EMBED_MODEL_DIR")
+	os.Setenv("MINICODE_EMBED_MODEL_DIR", dir)
 	t.Cleanup(func() {
 		if hadPrev {
-			os.Setenv("OGCODE_EMBED_MODEL_DIR", prev)
+			os.Setenv("MINICODE_EMBED_MODEL_DIR", prev)
 		} else {
-			os.Unsetenv("OGCODE_EMBED_MODEL_DIR")
+			os.Unsetenv("MINICODE_EMBED_MODEL_DIR")
 		}
 	})
 	return dir
@@ -47,12 +47,12 @@ func TestLocalEmbedderEmbedModelAndID(t *testing.T) {
 }
 
 // TestLocalEmbedderCacheDirEnvOverride verifies that NewLocalEmbedder("") honors
-// the OGCODE_EMBED_MODEL_DIR environment variable.
+// the MINICODE_EMBED_MODEL_DIR environment variable.
 func TestLocalEmbedderCacheDirEnvOverride(t *testing.T) {
 	dir := setCacheDir(t)
 	e := NewLocalEmbedder("")
 	if e.baseDir != dir {
-		t.Fatalf("baseDir = %q, want %q (from OGCODE_EMBED_MODEL_DIR)", e.baseDir, dir)
+		t.Fatalf("baseDir = %q, want %q (from MINICODE_EMBED_MODEL_DIR)", e.baseDir, dir)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestLocalEmbedderPrepareModelCachedShortCircuit(t *testing.T) {
 	if err := os.WriteFile(modelPath, []byte("FAKE-WEIGHTS"), 0o644); err != nil {
 		t.Fatalf("seed model file: %v", err)
 	}
-	markerPath := filepath.Join(dir, ".ogcode-model.sha256")
+	markerPath := filepath.Join(dir, ".minicode-model.sha256")
 	if err := os.WriteFile(markerPath, []byte(embedmodel.ModelSHA256), 0o644); err != nil {
 		t.Fatalf("seed marker: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestLocalEmbedderEnsureModelDownloadedCached(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, embedmodel.ModelFileName), []byte("FAKE"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".ogcode-model.sha256"), []byte(embedmodel.ModelSHA256), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".minicode-model.sha256"), []byte(embedmodel.ModelSHA256), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := EnsureLocalEmbedderModel(context.Background()); err != nil {
@@ -130,13 +130,13 @@ func TestLocalEmbedderEnsureModelDownloadedCached(t *testing.T) {
 
 // --- Integration test: downloads the real ~90 MB model and runs inference. ---
 //
-// This is gated behind OGCODE_EMBED_INTEGRATION=1 so the default `go test ./...`
+// This is gated behind MINICODE_EMBED_INTEGRATION=1 so the default `go test ./...`
 // (including CI) stays fast and offline. To run it locally:
 //
-//	OGCODE_EMBED_INTEGRATION=1 go test ./internal/provider/ -run TestLocalEmbedderIntegration -v -timeout 10m
+//	MINICODE_EMBED_INTEGRATION=1 go test ./internal/provider/ -run TestLocalEmbedderIntegration -v -timeout 10m
 func TestLocalEmbedderIntegration(t *testing.T) {
-	if os.Getenv("OGCODE_EMBED_INTEGRATION") != "1" {
-		t.Skip("set OGCODE_EMBED_INTEGRATION=1 to run the local embedder integration test (downloads ~90 MB model)")
+	if os.Getenv("MINICODE_EMBED_INTEGRATION") != "1" {
+		t.Skip("set MINICODE_EMBED_INTEGRATION=1 to run the local embedder integration test (downloads ~90 MB model)")
 	}
 
 	dir := setCacheDir(t)
@@ -181,7 +181,7 @@ func TestLocalEmbedderIntegration(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, embedmodel.ModelFileName)); err != nil {
 		t.Fatalf("model not persisted to cache dir: %v", err)
 	}
-	marker, err := os.ReadFile(filepath.Join(dir, ".ogcode-model.sha256"))
+	marker, err := os.ReadFile(filepath.Join(dir, ".minicode-model.sha256"))
 	if err != nil {
 		t.Fatalf("marker not written: %v", err)
 	}

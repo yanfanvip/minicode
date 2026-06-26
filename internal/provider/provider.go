@@ -271,7 +271,7 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 
 // LocalEmbedderProvider is the provider ID for the inbuilt, no-dependency
 // embedder that runs a sentence-embedding model in-process. It needs no API
-// key and no network access. It is the only embedder ogcode supports —
+// key and no network access. It is the only embedder minicode supports —
 // agentic memory embeddings are always produced locally.
 const LocalEmbedderProvider = "local"
 

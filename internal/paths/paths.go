@@ -1,12 +1,12 @@
-// Package paths resolves ogcode state, config, and data file locations.
+// Package paths resolves minicode state, config, and data file locations.
 //
-// By default workspace data lives under <workspace>/.ogcode/ and global config
-// under ~/.ogcode/. When SetDataDir is called (via --data-dir or OGCODE_DATA_DIR),
+// By default workspace data lives under <workspace>/.minicode/ and global config
+// under ~/.minicode/. When SetDataDir is called (via --data-dir or MINICODE_DATA_DIR),
 // everything is consolidated under a single root:
 //
 //	<data-dir>/
 //	  config.db      — global settings (providers, memory, search, …)
-//	  ogcode.db      — workspace DB (sessions, call graph, doc index, notes, plans)
+//	  minicode.db      — workspace DB (sessions, call graph, doc index, notes, plans)
 //	  memory.db      — agentic memory graph
 //	  notes/         — note markdown files
 //	  archives/      — archived plans
@@ -52,7 +52,7 @@ func StateRoot(workspace string) string {
 	if d := DataDir(); d != "" {
 		return d
 	}
-	return filepath.Join(workspace, ".ogcode")
+	return filepath.Join(workspace, ".minicode")
 }
 
 // GlobalConfigDB returns the path to the global configuration database.
@@ -64,17 +64,17 @@ func GlobalConfigDB() string {
 	if home == "" {
 		home = os.TempDir()
 	}
-	return filepath.Join(home, ".ogcode", "config.db")
+	return filepath.Join(home, ".minicode", "config.db")
 }
 
 // WorkspaceDB returns the path to the workspace SQLite database.
 func WorkspaceDB(workspace string) string {
-	return filepath.Join(StateRoot(workspace), "ogcode.db")
+	return filepath.Join(StateRoot(workspace), "minicode.db")
 }
 
 // MemoryDB returns the path to the agentic memory database.
 func MemoryDB() string {
-	if p := strings.TrimSpace(os.Getenv("OGCODE_MEMORY_DB_PATH")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("MINICODE_MEMORY_DB_PATH")); p != "" {
 		return p
 	}
 	if d := DataDir(); d != "" {
@@ -84,7 +84,7 @@ func MemoryDB() string {
 	if home == "" {
 		home = os.TempDir()
 	}
-	return filepath.Join(home, ".ogcode", "memory.db")
+	return filepath.Join(home, ".minicode", "memory.db")
 }
 
 // NotesDir returns the directory for note markdown files.
@@ -109,7 +109,7 @@ func ChainMergesDir(workspace string) string {
 
 // EmbedModelDir returns the cache directory for the local embedding model.
 func EmbedModelDir() string {
-	if env := strings.TrimSpace(os.Getenv("OGCODE_EMBED_MODEL_DIR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("MINICODE_EMBED_MODEL_DIR")); env != "" {
 		return env
 	}
 	if d := DataDir(); d != "" {
@@ -117,9 +117,9 @@ func EmbedModelDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	if home == "" {
-		return filepath.Join(os.TempDir(), "ogcode-embed-model")
+		return filepath.Join(os.TempDir(), "minicode-embed-model")
 	}
-	return filepath.Join(home, ".ogcode", "embed-model")
+	return filepath.Join(home, ".minicode", "embed-model")
 }
 
 // NotesGlobPattern returns a glob pattern (for the glob tool) covering note files.

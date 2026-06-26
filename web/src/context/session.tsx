@@ -182,7 +182,7 @@ export const SessionProvider: ParentComponent = (props) => {
   // Model selection chosen before any session exists (e.g. on the home page).
   // Used as the default for `newSession()` and read by `selectedModel()`.
   // Persisted to localStorage so the user's last model choice survives app restarts.
-  const STORAGE_KEY = 'ogcode-selected-model';
+  const STORAGE_KEY = 'minicode-selected-model';
   const [pendingModel, setPendingModel] = createSignal<string>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) || '' : ''
   );

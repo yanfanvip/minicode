@@ -3,7 +3,7 @@ package provider
 import (
 	"testing"
 
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 func TestBuildEmbedder_Local(t *testing.T) {

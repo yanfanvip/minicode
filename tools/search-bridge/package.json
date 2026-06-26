@@ -1,7 +1,7 @@
 {
-  "name": "ogcode-search-bridge",
+  "name": "minicode-search-bridge",
   "version": "1.0.0",
-  "description": "Playwright headless Chrome bridge for ogcode search agent",
+  "description": "Playwright headless Chrome bridge for minicode search agent",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

@@ -15,8 +15,8 @@ import (
 
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/pipelines"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider/embedmodel"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
 )
 
 // httpClient is the shared HTTP client used for the one-time model download.
@@ -31,7 +31,7 @@ var httpClient = &http.Client{Timeout: 10 * time.Minute}
 // internal/provider/embedmodel) and lazily materialized to a cache directory
 // on first use. The large ONNX weight file (~90 MB) is downloaded from
 // hf-mirror.com on first use rather than embedded, so the distributable binary
-// stays small — mirroring ogcode's search-bridge download pattern.
+// stays small — mirroring minicode's search-bridge download pattern.
 //
 // It uses Hugot's pure-Go backend (GoMLX simplego), so the binary stays
 // CGO-free and self-contained. The default model is BAAI/bge-small-zh-v1.5,
@@ -54,7 +54,7 @@ const EmbedModelID = "bge-small-zh-v1.5"
 const localProviderID = "local"
 
 // NewLocalEmbedder creates a LocalEmbedder. cacheDir overrides the default
-// materialization location (~/.ogcode/embed-model) when non-empty.
+// materialization location (~/.minicode/embed-model) when non-empty.
 func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
 	if cacheDir == "" {
 		cacheDir = paths.EmbedModelDir()
@@ -147,7 +147,7 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 	// subsequent runs skip both the download and the (relatively expensive)
 	// full-file hash check.
 	modelPath := filepath.Join(e.baseDir, embedmodel.ModelFileName)
-	markerPath := filepath.Join(e.baseDir, ".ogcode-model.sha256")
+	markerPath := filepath.Join(e.baseDir, ".minicode-model.sha256")
 	if existing, err := os.ReadFile(markerPath); err == nil &&
 		string(existing) == embedmodel.ModelSHA256 {
 		if _, statErr := os.Stat(modelPath); statErr == nil {
@@ -226,7 +226,7 @@ func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
 
 	pipeline, err := hugot.NewPipeline(session, hugot.FeatureExtractionConfig{
 		ModelPath: e.baseDir,
-		Name:      "ogcode-embeddings",
+		Name:      "minicode-embeddings",
 	})
 	if err != nil {
 		_ = session.Destroy()

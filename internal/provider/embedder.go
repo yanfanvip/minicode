@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // embedEnvVars maps provider IDs to env vars used when DB credentials are absent.

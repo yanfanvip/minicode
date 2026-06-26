@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
 
 // Memory provides the agentic memory lifecycle: read, recall, and write.

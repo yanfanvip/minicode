@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 // ProviderConfig holds credentials for a single LLM provider stored in the DB.

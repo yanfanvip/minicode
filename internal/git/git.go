@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
 // TaskWorktree holds the result of creating a worktree for a task.
@@ -20,7 +20,7 @@ type TaskWorktree struct {
 
 // CreateTaskWorktree creates a git worktree for a task. Each worktree is an
 // independent checkout on its own branch, so multiple agents can work in parallel
-// without interfering with each other. The worktree lives under <repo>/.ogcode/worktrees/<branchName>.
+// without interfering with each other. The worktree lives under <repo>/.minicode/worktrees/<branchName>.
 // If baseBranch is non-empty the new branch is created from that branch instead of HEAD,
 // enabling stacked PRs for dependent tasks.
 func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch string) (*TaskWorktree, error) {
@@ -61,8 +61,8 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 	}
 
 	// Configure local git identity so the agent can commit without global git config.
-	_ = runGit(worktreeDir, "config", "user.name", "ogcode")
-	_ = runGit(worktreeDir, "config", "user.email", "ogcode@local")
+	_ = runGit(worktreeDir, "config", "user.name", "minicode")
+	_ = runGit(worktreeDir, "config", "user.email", "minicode@local")
 
 	return &TaskWorktree{BranchName: branchName, Path: worktreeDir}, nil
 }
@@ -149,7 +149,7 @@ func removeWorktreeDir(repoDir string, branchName string) {
 		_ = runGit(repoDir, "worktree", "prune")
 	}
 	// Clean up any empty parent directories left by the branch name's path
-	// separator (e.g., ".ogcode/worktrees/task/" after all task/ worktrees
+	// separator (e.g., ".minicode/worktrees/task/" after all task/ worktrees
 	// are removed). Ignore errors — the directory may not be empty yet.
 	_ = os.Remove(filepath.Dir(worktreeDir))
 }
@@ -175,8 +175,8 @@ func CommitAllChanges(worktreeDir, commitMsg string) error {
 		return fmt.Errorf("git add: %w", err)
 	}
 	cmd := exec.Command("git",
-		"-c", "user.name=ogcode",
-		"-c", "user.email=ogcode@local",
+		"-c", "user.name=minicode",
+		"-c", "user.email=minicode@local",
 		"commit", "-m", commitMsg)
 	cmd.Dir = worktreeDir
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -391,7 +391,7 @@ func ensureRepoHasCommits(repoDir string) error {
 	if err == nil && strings.TrimSpace(out) != "0" {
 		return nil
 	}
-	cmd := exec.Command("git", "-c", "user.name=ogcode", "-c", "user.email=ogcode@local",
+	cmd := exec.Command("git", "-c", "user.name=minicode", "-c", "user.email=minicode@local",
 		"commit", "--allow-empty", "-m", "Initial commit")
 	cmd.Dir = repoDir
 	if out, err := cmd.CombinedOutput(); err != nil {

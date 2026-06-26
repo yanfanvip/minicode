@@ -1,4 +1,4 @@
-# 🚀 Ogcode v0.7.0 Release
+# 🚀 Minicode v0.7.0 Release
 
 ## 📋 Executive Summary
 
@@ -32,29 +32,29 @@ This release adds **codebase-wide source code indexing** — the indexer now wal
 
 **macOS/Linux:**
 ```bash
-curl -fsSL http://ogcode.xyz/install.sh | sh
+curl -fsSL http://minicode.xyz/install.sh | sh
 ```
 
 **Windows:**
 ```powershell
-irm http://ogcode.xyz/install.ps1 | iex
+irm http://minicode.xyz/install.ps1 | iex
 ```
 
 **Homebrew:**
 ```bash
-brew install prasenjeet-symon/tap/ogcode
+brew install prasenjeet-symon/tap/minicode
 ```
 
 **Winget:**
 ```powershell
-winget install prasenjeet-symon.ogcode
+winget install prasenjeet-symon.minicode
 ```
 
 **Go Install:**
 ```bash
-go install github.com/prasenjeet-symon/ogcode@latest
+go install github.com/prasenjeet-symon/minicode@latest
 ```
 
 ---
 
-*Full changelog: https://github.com/prasenjeet-symon/ogcode/compare/v0.6.0...v0.7.0*
+*Full changelog: https://github.com/prasenjeet-symon/minicode/compare/v0.6.0...v0.7.0*

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 )
 
 // PdfIndexTool returns the stored semantic map for a PDF — page labels and
@@ -23,7 +23,7 @@ func NewPdfIndexTool(store *docindex.Store) PdfIndexTool {
 func (PdfIndexTool) ID() string { return "pdf_index" }
 
 func (PdfIndexTool) Description() string {
-	return "Return the semantic index for a PDF file: for each page, the topic labels and keyword corpus produced by ogcode index. Use this to understand document structure and locate relevant pages before reading them with read_pdf_page."
+	return "Return the semantic index for a PDF file: for each page, the topic labels and keyword corpus produced by minicode index. Use this to understand document structure and locate relevant pages before reading them with read_pdf_page."
 }
 
 func (PdfIndexTool) Parameters() json.RawMessage {
@@ -62,7 +62,7 @@ func (t PdfIndexTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 	if len(entries) == 0 {
 		return Result{
 			Title:  "PDF Index",
-			Output: fmt.Sprintf("no index found for %s — run `ogcode index` first to build the semantic map", filepath.Base(path)),
+			Output: fmt.Sprintf("no index found for %s — run `minicode index` first to build the semantic map", filepath.Base(path)),
 		}, nil
 	}
 

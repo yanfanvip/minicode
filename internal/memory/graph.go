@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
 
 // ChatClient is the minimal interface the Graph needs to call an LLM.
@@ -962,7 +962,7 @@ func cosine(a, b []float32) float32 {
 	return dot / (sqrt(magA) * sqrt(magB))
 }
 
-// chatClient adapts an ogcode streaming Provider into a blocking ChatClient.
+// chatClient adapts an minicode streaming Provider into a blocking ChatClient.
 type chatClient struct {
 	provider provider.Provider
 	model    string
@@ -996,13 +996,13 @@ func (c *chatClient) Chat(ctx context.Context, system, prompt string) (string, e
 	return strings.Join(parts, ""), nil
 }
 
-// NewChatClient creates a blocking ChatClient from an ogcode Provider.
+// NewChatClient creates a blocking ChatClient from an minicode Provider.
 // model is the specific model ID to use; if empty the provider's default (Models()[0]) is used.
 func NewChatClient(p provider.Provider, model string) ChatClient {
 	return &chatClient{provider: p, model: model}
 }
 
-// embedClient wraps an ogcode provider.Embedder as an EmbedClient.
+// embedClient wraps an minicode provider.Embedder as an EmbedClient.
 type embedClient struct {
 	e provider.Embedder
 }
@@ -1011,7 +1011,7 @@ func (c *embedClient) Embed(ctx context.Context, inputs []string) ([][]float32, 
 	return c.e.Embed(ctx, inputs)
 }
 
-// NewEmbedClient creates an EmbedClient from an ogcode Embedder.
+// NewEmbedClient creates an EmbedClient from an minicode Embedder.
 func NewEmbedClient(e provider.Embedder) EmbedClient {
 	return &embedClient{e: e}
 }

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 type Store struct {

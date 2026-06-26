@@ -593,7 +593,7 @@ function SearchConfigForm() {
             fallback={
               <div class="flex items-center gap-2 text-[11.5px] text-red-400 bg-red-400/10 rounded-md px-3 py-2">
                 <span class="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                Bridge 启动失败。请确认已安装 Node.js，并在 <code class="font-mono bg-zinc-800 px-1 rounded">~/.local/share/ogcode/search-bridge/</code> 中运行 <code class="font-mono bg-zinc-800 px-1 rounded">npx playwright install chromium</code>，然后重启。
+                Bridge 启动失败。请确认已安装 Node.js，并在 <code class="font-mono bg-zinc-800 px-1 rounded">~/.local/share/minicode/search-bridge/</code> 中运行 <code class="font-mono bg-zinc-800 px-1 rounded">npx playwright install chromium</code>，然后重启。
               </div>
             }
           >

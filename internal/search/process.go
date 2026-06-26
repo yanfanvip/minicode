@@ -17,19 +17,19 @@ type Config struct {
 	// Port the Node.js bridge listens on (default 7331).
 	Port int
 	// UseRealProfile tells the bridge to use the real Chrome user profile instead
-	// of the isolated ogcode profile. Chrome must be fully closed when enabled.
+	// of the isolated minicode profile. Chrome must be fully closed when enabled.
 	UseRealProfile bool
 }
 
-// ConfigFromEnv reads OGCODE_SEARCH_BRIDGE_PORT and OGCODE_SEARCH_USE_REAL_PROFILE.
+// ConfigFromEnv reads MINICODE_SEARCH_BRIDGE_PORT and MINICODE_SEARCH_USE_REAL_PROFILE.
 func ConfigFromEnv() Config {
 	port := 7331
-	if v := os.Getenv("OGCODE_SEARCH_BRIDGE_PORT"); v != "" {
+	if v := os.Getenv("MINICODE_SEARCH_BRIDGE_PORT"); v != "" {
 		fmt.Sscanf(v, "%d", &port)
 	}
 	return Config{
 		Port:           port,
-		UseRealProfile: strings.EqualFold(os.Getenv("OGCODE_SEARCH_USE_REAL_PROFILE"), "true"),
+		UseRealProfile: strings.EqualFold(os.Getenv("MINICODE_SEARCH_USE_REAL_PROFILE"), "true"),
 	}
 }
 
@@ -49,7 +49,7 @@ func StartBridge(ctx context.Context, cfg Config, bridgeDir string) (*BridgeProc
 	bridgeDir = filepath.Clean(bridgeDir)
 
 	if _, err := os.Stat(filepath.Join(bridgeDir, "server.js")); err != nil {
-		return nil, fmt.Errorf("search bridge server.js not found at %s (set OGCODE_SEARCH_BRIDGE_DIR to override): %w", bridgeDir, err)
+		return nil, fmt.Errorf("search bridge server.js not found at %s (set MINICODE_SEARCH_BRIDGE_DIR to override): %w", bridgeDir, err)
 	}
 
 	node, err := resolveNode()
@@ -62,9 +62,9 @@ func StartBridge(ctx context.Context, cfg Config, bridgeDir string) (*BridgeProc
 	procCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(procCtx, node, "server.js")
 	cmd.Dir = bridgeDir
-	envVars := []string{fmt.Sprintf("OGCODE_SEARCH_BRIDGE_PORT=%d", cfg.Port)}
+	envVars := []string{fmt.Sprintf("MINICODE_SEARCH_BRIDGE_PORT=%d", cfg.Port)}
 	if cfg.UseRealProfile {
-		envVars = append(envVars, "OGCODE_SEARCH_USE_REAL_PROFILE=true")
+		envVars = append(envVars, "MINICODE_SEARCH_USE_REAL_PROFILE=true")
 	}
 	cmd.Env = append(os.Environ(), envVars...)
 	cmd.Stdout = os.Stderr // route bridge logs to stderr alongside Go server logs
@@ -111,7 +111,7 @@ func (p *BridgeProcess) Stop() {
 
 // resolveBridgeDir finds the search-bridge directory by checking locations in
 // priority order:
-//  1. ~/.local/share/ogcode/search-bridge  (installed via make install)
+//  1. ~/.local/share/minicode/search-bridge  (installed via make install)
 //  2. <binary-dir>/../tools/search-bridge  (running from source repo)
 //  3. <binary-dir>/search-bridge           (flat install layout)
 func resolveBridgeDir() string {
@@ -120,7 +120,7 @@ func resolveBridgeDir() string {
 	// 1. Standard ~/.local install location (make install)
 	if home, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates,
-			filepath.Join(home, ".local", "share", "ogcode", "search-bridge"),
+			filepath.Join(home, ".local", "share", "minicode", "search-bridge"),
 		)
 	}
 
@@ -128,12 +128,12 @@ func resolveBridgeDir() string {
 	// HOMEBREW_PREFIX is set by Homebrew; fall back to common locations.
 	if prefix := os.Getenv("HOMEBREW_PREFIX"); prefix != "" {
 		candidates = append(candidates,
-			filepath.Join(prefix, "share", "ogcode", "search-bridge"),
+			filepath.Join(prefix, "share", "minicode", "search-bridge"),
 		)
 	}
 	for _, prefix := range []string{"/opt/homebrew", "/usr/local"} {
 		candidates = append(candidates,
-			filepath.Join(prefix, "share", "ogcode", "search-bridge"),
+			filepath.Join(prefix, "share", "minicode", "search-bridge"),
 		)
 	}
 
@@ -155,7 +155,7 @@ func resolveBridgeDir() string {
 	// Return the preferred install path even if it doesn't exist yet — the error
 	// from StartBridge will tell the user exactly where to look.
 	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".local", "share", "ogcode", "search-bridge")
+		return filepath.Join(home, ".local", "share", "minicode", "search-bridge")
 	}
 	return "search-bridge"
 }

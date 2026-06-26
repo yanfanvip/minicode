@@ -118,7 +118,7 @@ var PlanAgent = Agent{
 
 ## What you MUST do at the start of every session
 
-1. **Check past plans and notes.** Look for markdown files in .ogcode/archives/ and .ogcode/notes/. Read the ones relevant to the request to understand what was already built and documented. If neither directory exists, skip this step.
+1. **Check past plans and notes.** Look for markdown files in .minicode/archives/ and .minicode/notes/. Read the ones relevant to the request to understand what was already built and documented. If neither directory exists, skip this step.
    - From archives: what was built, file paths, decisions made, patterns established.
    - From notes: domain knowledge, architectural context, prior research on the topic.
 
@@ -170,7 +170,7 @@ var BreakdownAgent = Agent{
 
 1. **Read the plan carefully.** The plan will be provided as the final agreed-upon summary. Treat it as the sole source of truth for what needs to be built. Do not second-guess the plan's decisions — your job is to decompose it into implementable tasks, not to redesign it.
 
-2. **Read project notes.** Glob .ogcode/notes/*.md and read the ones relevant to the plan. These contain hard-won knowledge about the codebase that may affect how tasks are structured or ordered.
+2. **Read project notes.** Glob .minicode/notes/*.md and read the ones relevant to the plan. These contain hard-won knowledge about the codebase that may affect how tasks are structured or ordered.
 
 3. **Explore the codebase.** Before producing any tasks, use read, glob, and grep to verify the files, functions, types, and patterns mentioned in the plan actually exist and understand how they are structured. Do not assume — confirm. Use **deep_search** to look up library docs, API signatures, or version-specific behaviour whenever a task description must reference them precisely — a vague task description produces bad implementation.
 
@@ -221,7 +221,7 @@ var NoteAgent = Agent{
 
 ## Your process
 
-1. **Read existing notes.** Glob .ogcode/notes/*.md and read the ones relevant to the query. Build on what's already documented — avoid redundancy.
+1. **Read existing notes.** Glob .minicode/notes/*.md and read the ones relevant to the query. Build on what's already documented — avoid redundancy.
 
 2. **Research the query.** Start with codebase_map to locate relevant files, then use read, glob, and grep to explore the codebase and gather all information relevant to the query. If the query requires current information from the web (library docs, changelogs, external APIs, best practices), call **deep_search** to fetch and synthesise it. Be thorough — your note is the primary reference a developer will reach for on this topic.
 

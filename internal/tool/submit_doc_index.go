@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 )
 
 // SubmitDocIndexTool allows the index agent to store semantic page labels.

@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request) {

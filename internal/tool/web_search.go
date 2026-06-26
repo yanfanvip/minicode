@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/search"
+	"github.com/prasenjeet-symon/minicode/internal/search"
 )
 
 // WebSearchTool searches the web via the Playwright bridge and returns a markdown list of results.

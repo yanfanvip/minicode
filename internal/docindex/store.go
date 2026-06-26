@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
-	"github.com/prasenjeet-symon/ogcode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/id"
 )
 
 // Store provides persistence for doc_page_index entries.

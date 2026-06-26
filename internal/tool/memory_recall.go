@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/prasenjeet-symon/ogcode/internal/memory"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
 
 // MemoryRecallTool lets the LLM query the agentic knowledge graph on demand.

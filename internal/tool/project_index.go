@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 )
 
 // ProjectIndexTool returns a labeled JSON tree of all indexed text/code files

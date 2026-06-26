@@ -1,6 +1,6 @@
 # Build artifacts
-ogcode
-ogcode-test
+minicode
+minicode-test
 *.db
 
 # Web build dependencies

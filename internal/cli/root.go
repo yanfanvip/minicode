@@ -9,16 +9,16 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
-	"github.com/prasenjeet-symon/ogcode/internal/agent"
-	"github.com/prasenjeet-symon/ogcode/internal/bus"
-	"github.com/prasenjeet-symon/ogcode/internal/db"
-	"github.com/prasenjeet-symon/ogcode/internal/docindex"
-	"github.com/prasenjeet-symon/ogcode/internal/indexer"
-	"github.com/prasenjeet-symon/ogcode/internal/paths"
-	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/server"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
-	"github.com/prasenjeet-symon/ogcode/internal/tool"
+	"github.com/prasenjeet-symon/minicode/internal/agent"
+	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/indexer"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/server"
+	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +27,7 @@ var indexModel string
 var dataDir string
 
 var rootCmd = &cobra.Command{
-	Use:   "ogcode",
+	Use:   "minicode",
 	Short: "MiniCode — agentic coding assistant with web UI",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return serve(cmd, args)
@@ -43,9 +43,9 @@ var serveCmd = &cobra.Command{
 var planCmd = &cobra.Command{
 	Use:        "plan",
 	Short:      "Start MiniCode (plan mode is now selected in the chat UI)",
-	Deprecated: "use `ogcode serve` and switch to Plan mode in the chat input",
+	Deprecated: "use `minicode serve` and switch to Plan mode in the chat input",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		slog.Warn("ogcode plan is deprecated; use the Plan mode switch in the MiniCode chat box instead")
+		slog.Warn("minicode plan is deprecated; use the Plan mode switch in the MiniCode chat box instead")
 		return serveWithMode(cmd, args, server.ModeBuild)
 	},
 }
@@ -57,7 +57,7 @@ var indexCmd = &cobra.Command{
 }
 
 func init() {
-	dataDirUsage := "Unified data directory (config.db, ogcode.db, memory.db, notes, call graph, doc index)"
+	dataDirUsage := "Unified data directory (config.db, minicode.db, memory.db, notes, call graph, doc index)"
 	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
 	rootCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on")
@@ -169,7 +169,7 @@ func fileExists(path string) bool {
 
 func setupLogging() {
 	level := slog.LevelInfo
-	levelStr := strings.ToLower(strings.TrimSpace(os.Getenv("OGCODE_LOG_LEVEL")))
+	levelStr := strings.ToLower(strings.TrimSpace(os.Getenv("MINICODE_LOG_LEVEL")))
 	switch levelStr {
 	case "debug":
 		level = slog.LevelDebug
@@ -179,7 +179,7 @@ func setupLogging() {
 		level = slog.LevelError
 	}
 
-	format := strings.ToLower(strings.TrimSpace(os.Getenv("OGCODE_LOG_FORMAT")))
+	format := strings.ToLower(strings.TrimSpace(os.Getenv("MINICODE_LOG_FORMAT")))
 	var handler slog.Handler
 	opts := &slog.HandlerOptions{Level: level, AddSource: level <= slog.LevelDebug}
 

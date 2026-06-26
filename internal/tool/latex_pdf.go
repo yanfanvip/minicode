@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prasenjeet-symon/ogcode/internal/pdfrender"
+	"github.com/prasenjeet-symon/minicode/internal/pdfrender"
 )
 
 // LatexToPdfTool compiles LaTeX source to PDF using pdflatex.
@@ -89,7 +89,7 @@ func (LatexToPdfTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 	}
 
 	// Create a temp directory for compilation
-	tmpDir, err := os.MkdirTemp("", "ogcode-latex-*")
+	tmpDir, err := os.MkdirTemp("", "minicode-latex-*")
 	if err != nil {
 		return Result{}, fmt.Errorf("create temp dir: %w", err)
 	}

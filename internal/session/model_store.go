@@ -3,7 +3,7 @@ package session
 import (
 	"database/sql"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 func modelStore() *ModelPreferenceStore {
