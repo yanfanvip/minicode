@@ -3,8 +3,9 @@ minicode
 *.exe
 dist/
 
-# Data directory
+# Data directories
 .minicode/
+.global/
 
 # Downloaded embedding model cache (one-time download of ~90 MB ONNX weights)
 embed-model/
@@ -32,3 +33,4 @@ MEMORY.md
 .claude/
 
 workspaces/
+package-lock.json

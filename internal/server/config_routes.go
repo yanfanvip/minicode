@@ -44,7 +44,7 @@ func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
-	prefs, _ := session.GetModelPreferences(s.db)
+	prefs, _ := session.GetModelPreferences(s.globalDB)
 	prefMap := make(map[string]*session.ModelPreference)
 	for _, p := range prefs {
 		prefMap[p.ID] = p
@@ -79,7 +79,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			defaultEnabled = pref.Enabled
 		}
 		supportsImages := m.SupportsImages
-		if cap, ok, err := session.GetModelCapability(s.db, m.ID); err == nil && ok {
+		if cap, ok, err := session.GetModelCapability(s.globalDB, m.ID); err == nil && ok {
 			supportsImages = cap.SupportsImages
 		}
 		byID[m.ID] = ModelEntry{
@@ -135,10 +135,11 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) configPayload() map[string]any {
-	memoryEnabled := s.mem != nil && s.mem.Enabled()
+	memCfg, memCfgErr := session.GetMemoryConfig(s.globalDB)
+	memoryEnabled := memCfgErr == nil && memCfg != nil && memCfg.Enabled
 	memoryProvider := ""
 	memoryEmbedModel := ""
-	if memCfg, err := session.GetMemoryConfig(s.globalDB); err == nil && memCfg.Enabled {
+	if memoryEnabled {
 		memoryProvider = memCfg.EmbedProviderID
 		memoryEmbedModel = memCfg.EmbedModel
 		if memoryProvider == "" {
@@ -147,9 +148,6 @@ func (s *Server) configPayload() map[string]any {
 		if memoryEmbedModel == "" && memoryProvider == provider.LocalEmbedderProvider {
 			memoryEmbedModel = provider.EmbedModelID
 		}
-	} else if s.mem != nil && s.mem.Graph != nil && s.mem.Graph.Embed != nil {
-		memoryProvider = "local"
-		memoryEmbedModel = provider.EmbedModelID
 	}
 	mcpEnabled, mcpToolCount, mcpProvider := false, 0, ""
 	if s.mcpManager != nil {
@@ -220,11 +218,11 @@ func (s *Server) handleSetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 
 	s.applyAgenticMemory(&incoming)
 
-	if embedChanged && s.mem != nil {
+	if embedChanged && s.pool != nil {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			defer cancel()
-			if err := s.mem.RefreshAll(ctx); err != nil {
+			if err := s.pool.refreshAllMemories(ctx); err != nil {
 				slog.Warn("reindex embeddings after provider change", "err", err)
 			} else {
 				slog.Info("reindexed embeddings after provider/model change")

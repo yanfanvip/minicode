@@ -67,7 +67,7 @@ func (s *Server) handleOpenRouterPricing(w http.ResponseWriter, r *http.Request)
 
 	// Resolve API key: DB config takes precedence over env var.
 	apiKey := os.Getenv("OPENROUTER_API_KEY")
-	if cfg, err := session.GetProviderConfig(s.db, "openrouter"); err == nil && cfg.APIKey != "" {
+	if cfg, err := session.GetProviderConfig(s.globalDB, "openrouter"); err == nil && cfg.APIKey != "" {
 		apiKey = cfg.APIKey
 	}
 

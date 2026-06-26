@@ -110,7 +110,7 @@ minicode serve [选项]
 | 选项           | 短写   | 默认值    | 说明                                     |
 | ------------ | ---- | ------ | -------------------------------------- |
 | `--port`     | `-p` | `9595` | TCP 监听端口（`--type=sockets` 时忽略）         |
-| `--data-dir` | `-D` | 空      | 统一数据目录（见下方 [统一数据目录](#统一数据目录)）          |
+| `--data-dir` | `-D` | `<cwd>/.global` | 全局配置与缓存目录（见 [全局数据目录](#全局数据目录-data-dir)） |
 | `--type`     |      | `tcp`  | 监听方式：`tcp`（HTTP）或 `sockets`（Unix 域套接字） |
 | `--webroot`  |      | 空      | Web UI 与 API 的路径前缀（如 `/app/minicode`）  |
 
@@ -126,8 +126,8 @@ minicode serve -p 3000
 minicode serve --data-dir /var/lib/minicode
 
 # Unix 域套接字模式（不监听 TCP 端口）
-# 套接字路径：<data-dir>/minicode.sock，未指定 data-dir 时为 <工作区>/.minicode/minicode.sock
-minicode serve --type sockets --data-dir /var/lib/minicode
+# 套接字路径：<global-root>/minicode.sock（默认 ./.global/minicode.sock）
+minicode serve --type sockets
 
 # 挂载到路径前缀（适合反向代理子路径部署）
 # 访问地址示例：http://localhost:9595/app/minicode
@@ -255,15 +255,11 @@ minicode index --model gpt-4o-mini
 通过 MCP 协议接入外部工具服务器，扩展 Agent 工具集。配置格式与 **Cursor** 相同，支持**多台 MCP 服务器**；推荐在 Web **设置 → MCP** 中编辑，或直接编辑 JSON 文件。
 
 
-| 配置文件                         | 说明                        |
-| ---------------------------- | ------------------------- |
-| `<工作区>/.minicode/mcp.json`   | 项目级配置（未指定 `--data-dir` 时） |
-| `<data-dir>/mcp.json`        | 项目级配置（工作区使用统一数据目录时）       |
-| `~/.minicode/mcp.json`       | 全局配置（未指定 `--data-dir` 时）  |
-| `<data-dir>/global-mcp.json` | 全局配置（指定 `--data-dir` 时）   |
+| 配置文件 | 说明 |
+| -------- | ---- |
+| `<global-root>/mcp.json` | 全局 MCP 配置（默认 `<cwd>/.global/mcp.json`） |
 
-
-项目级与全局配置会合并，**同名服务器以项目配置为准**。Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
+Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
 
 > 内置 **Web 搜索**（`web_search`，每条用户消息 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
 
@@ -351,7 +347,7 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 2. 与规划 Agent 讨论方案，满意后**锁定计划**。
 3. 系统自动拆解为带依赖与工作量（S/M/L/XL）的任务，展示在 Kanban 看板。
 4. 并行或按依赖执行任务；完成后自动 commit、push 并创建 GitHub PR。
-5. 已归档计划保存在 `.minicode/archives/`（或 `--data-dir` 下的 `archives/`）。
+5. 已归档计划保存在 `<项目>/.minicode/archives/`。
 
 并行任务遵循**文件归属**规则：不并行修改同一文件，链式任务共享分支以减少冲突。
 
@@ -359,54 +355,53 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 
 
-## 统一数据目录（`--data-dir`）
+## 全局数据目录（`--data-dir`）
 
-通过启动参数 `--data-dir` 或环境变量 `MINICODE_DATA_DIR` 指定 MiniCode 的**统一数据根目录**，将全局配置、数据库与业务数据集中存放，便于 Docker 挂载、备份与迁移。
+全局配置与共享缓存默认保存在**启动目录下的 `.global/`**（可用 `--data-dir` 或 `MINICODE_DATA_DIR` 覆盖）。**项目数据**（会话、Call Graph、笔记、Agent 记忆等）始终保存在各知识库的 `<项目>/.minicode/` 下。
 
 ### 用法
 
 ```bash
-# 启动服务
-minicode serve --data-dir /var/lib/minicode
+# 默认：全局数据在 ./.global/，项目数据在当前目录/.minicode/
+minicode serve
 
-# 或使用环境变量
-export MINICODE_DATA_DIR=/var/lib/minicode
+# 自定义全局目录
+minicode serve --data-dir /var/lib/minicode/global
+
+export MINICODE_DATA_DIR=/var/lib/minicode/global
 minicode serve
 
 # 其他子命令同样支持
-minicode run --data-dir /var/lib/minicode "explain this repo"
-minicode index --data-dir /var/lib/minicode
+minicode run "explain this repo"
+minicode index
 ```
 
+### 目录结构
 
-
-### 默认行为（未指定 `--data-dir`）
-
-
-| 数据       | 路径                      |
-| -------- | ----------------------- |
-| 工作区数据    | `<项目>/.minicode/`       |
-| 全局配置     | `~/.minicode/config.db` |
-| Agent 记忆 | `~/.minicode/memory.db` |
-
-
-
-
-### 目录结构（指定 `--data-dir` 时）
+**全局（`<cwd>/.global/` 或 `--data-dir`）**
 
 ```
-<data-dir>/
-  config.db         # 全局配置（Provider API Key、Memory、Search、Call Graph Agent 等）
-  minicode.db       # 工作区数据库（会话、Call Graph、Doc Index、Notes、Plan、Task）
-  memory.db         # Agent 记忆知识图谱
-  notes/            # 笔记 Markdown 文件
-  archives/         # 已归档计划
-  worktrees/        # Plan 模式 Git worktree
-  chain-merges/     # 链式合并临时 worktree
-  embed-model/      # 本地 Embedding 模型缓存
+.global/
+  config.db         # 全局配置（Provider API Key、模型开关、Memory/Search 设置等）
+  mcp.json            # MCP 服务器配置（全局）
+  embed-model/        # 本地 Embedding 模型缓存
+  lightpanda/         # Lightpanda 浏览器缓存
+  minicode.sock       # Unix socket 模式下的套接字
 ```
 
+**按项目（`<workspace>/.minicode/`）**
 
+```
+<workspace>/.minicode/
+  minicode.db         # 会话、Call Graph、Doc Index、Notes、Plan、Task
+  memory.db           # Agent 记忆知识图谱
+  notes/              # 笔记 Markdown
+  archives/           # 已归档计划
+  worktrees/          # Plan 模式 Git worktree
+  chain-merges/       # 链式合并临时 worktree
+```
+
+单进程可通过 `?workspace=` 切换多个知识库；全局设置与 MCP 对所有 workspace 生效，业务数据各自隔离。
 
 ### Embedding 配置
 

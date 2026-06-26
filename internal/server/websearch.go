@@ -43,10 +43,17 @@ func (s *Server) runWebSearch(ctx context.Context, sessionID session.SessionID, 
 }
 
 func (s *Server) latestUserMessageID(sessionID session.SessionID) session.MessageID {
-	if sessionID == "" || s.store == nil {
+	if sessionID == "" {
 		return ""
 	}
-	msgs, err := s.store.GetMessages(sessionID, "", 1000)
+	store := s.pool.StoreForSession(sessionID)
+	if store == nil {
+		store = s.storeForDir(s.dir)
+	}
+	if store == nil {
+		return ""
+	}
+	msgs, err := store.GetMessages(sessionID, "", 1000)
 	if err != nil {
 		return ""
 	}

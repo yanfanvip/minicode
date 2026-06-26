@@ -23,9 +23,13 @@ import (
 )
 
 func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	directory := ws.Dir
 
-	plans, err := s.planStore.List(directory)
+	plans, err := ws.PlanStore.List(directory)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -37,7 +41,7 @@ func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
 	// Compute AllTasksCompleted and Archived for each plan
 	for _, p := range plans {
 		if p.Status == plan.StatusLocked {
-			tasks, err := s.taskStore.ListByPlan(p.ID)
+			tasks, err := ws.TaskStore.ListByPlan(p.ID)
 			if err == nil && len(tasks) > 0 {
 				allDone := true
 				for _, t := range tasks {
@@ -56,6 +60,10 @@ func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Directory string `json:"directory"`
 		Title     string `json:"title,omitempty"`
@@ -83,7 +91,7 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := s.store.Create(sess); err != nil {
+	if err := ws.Store.Create(sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -101,7 +109,7 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := s.planStore.Create(p); err != nil {
+	if err := ws.PlanStore.Create(p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -111,8 +119,12 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -125,8 +137,12 @@ func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdatePlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -153,7 +169,7 @@ func (s *Server) handleUpdatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	p.UpdatedAt = plan.Now()
 
-	if err := s.planStore.Update(p); err != nil {
+	if err := ws.PlanStore.Update(p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -163,23 +179,28 @@ func (s *Server) handleUpdatePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
+	repoDir := ws.Dir
 
 	// Clean up any task worktrees before deleting the plan.
 	// The DB cascade delete handles task/session rows, but worktree directories
 	// and git branches must be cleaned up explicitly.
-	tasks, _ := s.taskStore.ListByPlan(planID)
+	tasks, _ := ws.TaskStore.ListByPlan(planID)
 	for _, t := range tasks {
 		if t.WorktreePath != "" {
-			go func(branch string) {
-				if err := git.RemoveTaskWorktree(s.dir, branch); err != nil {
+			go func(branch, dir string) {
+				if err := git.RemoveTaskWorktree(dir, branch); err != nil {
 					slog.Warn("delete plan: remove worktree", "plan", planID, "branch", branch, "err", err)
 				}
-			}(t.BranchName)
+			}(t.BranchName, repoDir)
 		}
 	}
 
-	if err := s.planStore.Delete(planID); err != nil {
+	if err := ws.PlanStore.Delete(planID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -188,9 +209,13 @@ func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLockPlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
 
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -212,11 +237,11 @@ func (s *Server) handleLockPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.planStore.Lock(planID); err != nil {
+	if err := ws.PlanStore.Lock(planID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	p, _ = s.planStore.Get(planID)
+	p, _ = ws.PlanStore.Get(planID)
 
 	if p != nil {
 		go s.runBreakdown(p)
@@ -235,6 +260,10 @@ const finalPlanPrompt = "The planning phase is now complete. " +
 // runs the agent loop synchronously (3-minute timeout) so the LLM's response is
 // persisted as the last message before the plan is locked.
 func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		return err
+	}
 	sessionID := session.SessionID(p.SessionID)
 
 	userMsg := &session.MessageInfo{
@@ -244,7 +273,7 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 		Agent:     "plan",
 		CreatedAt: session.Now(),
 	}
-	if err := s.store.CreateMessage(userMsg); err != nil {
+	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		return fmt.Errorf("create finalization message: %w", err)
 	}
 
@@ -258,7 +287,7 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := s.store.CreatePart(userPart); err != nil {
+	if err := ws.Store.CreatePart(userPart); err != nil {
 		return fmt.Errorf("create finalization message part: %w", err)
 	}
 
@@ -267,12 +296,16 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	return s.loopRunner.RunLoop(ctx, sessionID, "plan", 0, 0)
+	return s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0)
 }
 
 func (s *Server) handleAbortPlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -285,6 +318,11 @@ func (s *Server) handleAbortPlan(w http.ResponseWriter, r *http.Request) {
 // cancelPlanLoop cancels any running agent loop for the plan's session
 // and marks unfinished assistant messages and in-progress tool calls as aborted.
 func (s *Server) cancelPlanLoop(p *plan.Plan) {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		slog.Error("cancel plan loop: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
 	sessionID := session.SessionID(p.SessionID)
 
 	// Cancel the running loop
@@ -302,7 +340,7 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 	}
 
 	// Mark unfinished assistant messages as aborted and cancel in-progress tool calls
-	messages, err := s.store.GetMessages(sessionID, "", 100)
+	messages, err := ws.Store.GetMessages(sessionID, "", 100)
 	if err != nil {
 		return
 	}
@@ -314,7 +352,7 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 		// Mark first unfinished assistant message as aborted
 		if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
 			m.Info.Finish = &abortedReason
-			if err := s.store.UpdateMessage(&m.Info); err != nil {
+			if err := ws.Store.UpdateMessage(&m.Info); err != nil {
 				slog.Error("update aborted message", "err", err)
 			}
 			slog.Info("marked plan message as aborted", "session", sessionID, "message", m.Info.ID)
@@ -337,7 +375,7 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 							part.Data = updatedData
 							part.UpdatedAt = session.Now()
 
-							if err := s.store.UpdatePart(&part); err != nil {
+							if err := ws.Store.UpdatePart(&part); err != nil {
 								slog.Error("update cancelled tool part", "err", err)
 							}
 							slog.Info("cancelled tool call", "session", sessionID, "tool", toolData.Tool, "callId", toolData.CallID)
@@ -357,16 +395,22 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 // It loads the plan conversation, sends it to the breakdown agent, parses the result,
 // creates task records, and creates git branches.
 func (s *Server) runBreakdown(p *plan.Plan) {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		slog.Error("run breakdown: workspace unavailable", "plan", p.ID, "err", err)
+		s.failBreakdown(p, "workspace unavailable")
+		return
+	}
 	// Update plan breakdown status to in_progress
 	p.BreakdownStatus = plan.BreakdownInProgress
 	p.UpdatedAt = plan.Now()
-	if err := s.planStore.Update(p); err != nil {
+	if err := ws.PlanStore.Update(p); err != nil {
 		slog.Error("update plan breakdown status", "plan", p.ID, "err", err)
 	}
 	s.bus.Publish("plan.breakdown.started", map[string]string{"planId": p.ID})
 
 	// Load the plan conversation
-	messages, err := s.store.GetMessages(session.SessionID(p.SessionID), "", 1000)
+	messages, err := ws.Store.GetMessages(session.SessionID(p.SessionID), "", 1000)
 	if err != nil {
 		slog.Error("load plan messages for breakdown", "plan", p.ID, "err", err)
 		s.failBreakdown(p, "failed to load plan messages")
@@ -390,7 +434,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := s.store.Create(breakdownSession); err != nil {
+	if err := ws.Store.Create(breakdownSession); err != nil {
 		slog.Error("create breakdown session", "plan", p.ID, "err", err)
 		s.failBreakdown(p, "failed to create breakdown session")
 		return
@@ -404,7 +448,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		Agent:     "breakdown",
 		CreatedAt: session.Now(),
 	}
-	if err := s.store.CreateMessage(userMsg); err != nil {
+	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		slog.Error("create breakdown message", "plan", p.ID, "err", err)
 		s.failBreakdown(p, "failed to create breakdown message")
 		return
@@ -420,7 +464,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := s.store.CreatePart(userPart); err != nil {
+	if err := ws.Store.CreatePart(userPart); err != nil {
 		slog.Error("create breakdown part", "plan", p.ID, "err", err)
 		s.failBreakdown(p, "failed to create breakdown part")
 		return
@@ -435,7 +479,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	defer cancel()
 
 	slog.Info("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
-	if err := s.loopRunner.RunLoop(ctx, breakdownSession.ID, "breakdown", 0, 0); err != nil {
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Error("breakdown agent loop timed out", "plan", p.ID, "timeout", breakdownTimeout)
 			s.failBreakdown(p, fmt.Sprintf("breakdown timed out after %s — try locking the plan again", breakdownTimeout))
@@ -447,7 +491,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	}
 
 	// Load the breakdown session messages and find the assistant's response
-	breakdownMessages, err := s.store.GetMessages(breakdownSession.ID, "", 100)
+	breakdownMessages, err := ws.Store.GetMessages(breakdownSession.ID, "", 100)
 	if err != nil {
 		slog.Error("load breakdown messages", "plan", p.ID, "err", err)
 		s.failBreakdown(p, "failed to load breakdown result")
@@ -566,7 +610,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
-		if err := s.taskStore.Create(newTask); err != nil {
+		if err := ws.TaskStore.Create(newTask); err != nil {
 			slog.Error("create task", "plan", p.ID, "task", td.Title, "err", err)
 			failures++
 			continue
@@ -580,7 +624,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	assignChainBranches(createdTasks, p.ID)
 	for _, t := range createdTasks {
 		if t.ChainBranch != "" {
-			if err := s.taskStore.Update(t); err != nil {
+			if err := ws.TaskStore.Update(t); err != nil {
 				slog.Warn("save chain branch", "task", t.ID, "err", err)
 			}
 		}
@@ -602,7 +646,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	p.BreakdownStatus = plan.BreakdownCompleted
 	p.BreakdownWarnings = warningMsg
 	p.UpdatedAt = plan.Now()
-	if err := s.planStore.Update(p); err != nil {
+	if err := ws.PlanStore.Update(p); err != nil {
 		slog.Error("update plan breakdown completed", "plan", p.ID, "err", err)
 	}
 
@@ -678,10 +722,15 @@ func assignChainBranches(tasks []*task.Task, planID string) {
 
 // failBreakdown sets the plan's breakdown status to failed and publishes an event.
 func (s *Server) failBreakdown(p *plan.Plan, reason string) {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		slog.Error("fail breakdown: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
 	p.BreakdownStatus = plan.BreakdownFailed
 	p.BreakdownWarnings = ""
 	p.UpdatedAt = plan.Now()
-	if err := s.planStore.Update(p); err != nil {
+	if err := ws.PlanStore.Update(p); err != nil {
 		slog.Error("update plan breakdown failed status", "plan", p.ID, "err", err)
 	}
 	s.bus.Publish("plan.breakdown.failed", map[string]string{"planId": p.ID, "reason": reason})
@@ -689,8 +738,12 @@ func (s *Server) failBreakdown(p *plan.Plan, reason string) {
 }
 
 func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -716,12 +769,12 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 	// Update session and plan model if provided and different
 	if input.Model != "" {
 		slog.Info("updating plan model", "plan", p.ID, "newModel", input.Model)
-		sess, err := s.store.Get(sessionID)
+		sess, err := ws.Store.Get(sessionID)
 		if err == nil && sess != nil && sess.Model != input.Model {
 			slog.Info("updating session model", "session", sessionID, "oldModel", sess.Model, "newModel", input.Model)
 			sess.Model = input.Model
 			sess.UpdatedAt = session.Now()
-			if err := s.store.Update(sess); err != nil {
+			if err := ws.Store.Update(sess); err != nil {
 				slog.Error("update plan session model", "err", err)
 			}
 		}
@@ -730,7 +783,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 			slog.Info("updating plan object model", "plan", p.ID, "oldModel", p.Model, "newModel", input.Model)
 			p.Model = input.Model
 			p.UpdatedAt = plan.Now()
-			if err := s.planStore.Update(p); err != nil {
+			if err := ws.PlanStore.Update(p); err != nil {
 				slog.Error("update plan model", "err", err)
 			}
 		}
@@ -744,7 +797,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		Agent:     "plan",
 		CreatedAt: session.Now(),
 	}
-	if err := s.store.CreateMessage(userMsg); err != nil {
+	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -759,7 +812,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := s.store.CreatePart(userPart); err != nil {
+	if err := ws.Store.CreatePart(userPart); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -775,12 +828,12 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Mark any unfinished assistant messages as aborted
-	if orphans, err := s.store.GetMessages(sessionID, "", 100); err == nil {
+	if orphans, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
 		abortedReason := "aborted"
 		for _, m := range orphans {
 			if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
 				m.Info.Finish = &abortedReason
-				if updateErr := s.store.UpdateMessage(&m.Info); updateErr == nil {
+				if updateErr := ws.Store.UpdateMessage(&m.Info); updateErr == nil {
 					s.bus.Publish("message.updated", &m.Info)
 				}
 			}
@@ -809,7 +862,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 		}()
-		if err := s.loopRunner.RunLoop(ctx, sessionID, "plan", input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", input.ViewportWidth, input.ViewportHeight); err != nil {
 			slog.Error("plan agent loop error", "plan", planID, "err", err)
 		}
 	}()
@@ -818,8 +871,12 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -829,7 +886,7 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 	before := session.MessageID(r.URL.Query().Get("before"))
 	limit := 300
 
-	messages, err := s.store.GetMessages(sessionID, before, limit)
+	messages, err := ws.Store.GetMessages(sessionID, before, limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -843,11 +900,15 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 // generatePlanMarkdown renders a plan archive: title, dates, the final plan
 // summary, and a rich task list with branch, PR, and description per task.
 func (s *Server) generatePlanMarkdown(p *plan.Plan) (string, error) {
-	messages, err := s.store.GetMessages(session.SessionID(p.SessionID), "", 1000)
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		return "", err
+	}
+	messages, err := ws.Store.GetMessages(session.SessionID(p.SessionID), "", 1000)
 	if err != nil {
 		return "", fmt.Errorf("get messages: %w", err)
 	}
-	tasks, err := s.taskStore.ListByPlan(p.ID)
+	tasks, err := ws.TaskStore.ListByPlan(p.ID)
 	if err != nil {
 		return "", fmt.Errorf("list tasks: %w", err)
 	}
@@ -940,8 +1001,12 @@ func (s *Server) generatePlanMarkdown(p *plan.Plan) (string, error) {
 }
 
 func (s *Server) handleExportPlan(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -976,13 +1041,17 @@ func (s *Server) handleExportPlan(w http.ResponseWriter, r *http.Request) {
 // tryArchivePlan checks whether all tasks in the plan are completed and, if so,
 // writes the plan as a markdown file to <projectDir>/.minicode/archives/<planID>.md.
 // The file is written only once — subsequent calls are no-ops when the file exists.
-func (s *Server) tryArchivePlan(planID string) error {
-	p, err := s.planStore.Get(planID)
+func (s *Server) tryArchivePlan(repoDir, planID string) error {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		return err
+	}
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil || p.Status != plan.StatusLocked {
 		return err
 	}
 
-	tasks, err := s.taskStore.ListByPlan(planID)
+	tasks, err := ws.TaskStore.ListByPlan(planID)
 	if err != nil || len(tasks) == 0 {
 		return err
 	}
@@ -1017,7 +1086,7 @@ func (s *Server) tryArchivePlan(planID string) error {
 		return err
 	}
 	// Mark as archived in DB only after file write succeeds.
-	if err := s.planStore.Archive(planID); err != nil {
+	if err := ws.PlanStore.Archive(planID); err != nil {
 		slog.Error("set archived flag", "plan", planID, "err", err)
 	}
 	slog.Info("plan archived", "plan", planID, "path", archivePath)
@@ -1028,8 +1097,12 @@ func (s *Server) tryArchivePlan(planID string) error {
 // planArchivePaths returns absolute paths to all completed plan archives in
 // <directory>/.minicode/archives/, excluding the current plan's own file.
 func (s *Server) planArchivePaths(directory, excludePlanID string) []string {
+	ws, err := s.workspace(directory)
+	if err != nil {
+		return nil
+	}
 	// Use the DB to filter only plans that are locked and have been archived.
-	plans, err := s.planStore.ListArchived(directory)
+	plans, err := ws.PlanStore.ListArchived(directory)
 	if err != nil || len(plans) == 0 {
 		return nil
 	}
@@ -1051,6 +1124,11 @@ func (s *Server) planArchivePaths(directory, excludePlanID string) []string {
 // autoNamePlan generates a short descriptive title for the plan from the user's
 // first message, then updates the plan and publishes an event.
 func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		slog.Error("auto-name plan: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
 	slog.Info("auto-name plan: starting", "plan", p.ID, "model", p.Model)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -1111,18 +1189,18 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 
 	p.Title = title
 	p.UpdatedAt = plan.Now()
-	if err := s.planStore.Update(p); err != nil {
+	if err := ws.PlanStore.Update(p); err != nil {
 		slog.Error("auto-name plan: update failed", "plan", p.ID, "err", err)
 		return
 	}
 
 	// Also update the session title
 	sessionID := session.SessionID(p.SessionID)
-	sess, err := s.store.Get(sessionID)
+	sess, err := ws.Store.Get(sessionID)
 	if err == nil && sess != nil {
 		sess.Title = "Plan: " + title
 		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
+		if err := ws.Store.Update(sess); err != nil {
 			slog.Error("auto-name plan: update session title", "plan", p.ID, "err", err)
 		}
 	} else if err != nil {

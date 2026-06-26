@@ -1,18 +1,10 @@
 // Package paths resolves minicode state, config, and data file locations.
 //
-// By default workspace data lives under <workspace>/.minicode/ and global config
-// under ~/.minicode/. When SetDataDir is called (via --data-dir or MINICODE_DATA_DIR),
-// everything is consolidated under a single root:
+// Global settings (providers, models, MCP, caches) live under GlobalRoot()
+// (default: <cwd>/.global, overridable via --data-dir).
 //
-//	<data-dir>/
-//	  config.db      — global settings (providers, memory, search, …)
-//	  minicode.db      — workspace DB (sessions, call graph, doc index, notes, plans)
-//	  memory.db      — agentic memory graph
-//	  notes/         — note markdown files
-//	  archives/      — archived plans
-//	  worktrees/     — git worktrees for plan tasks
-//	  chain-merges/  — temporary merge worktrees
-//	  embed-model/   — local embedding model cache
+// Workspace-scoped data (sessions, call graph, notes, agent memory, plans)
+// lives under <workspace>/.minicode/.
 package paths
 
 import (
@@ -24,67 +16,61 @@ import (
 
 var (
 	mu      sync.RWMutex
-	dataDir string // absolute; empty → legacy split layout
+	dataDir string // absolute global root; empty before init → legacy ~/.minicode
 )
 
-// SetDataDir configures a unified data root. Pass an absolute path; callers
-// should resolve and create the directory before calling this.
+// SetDataDir configures the global data root (API keys, MCP, model caches, …).
 func SetDataDir(dir string) {
 	mu.Lock()
 	defer mu.Unlock()
 	dataDir = dir
 }
 
-// DataDir returns the configured unified data root, or "" for legacy layout.
+// DataDir returns the global data root, or "" before initialization.
 func DataDir() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return dataDir
 }
 
-// UsingCustomDataDir reports whether a unified data directory is active.
+// GlobalRoot returns the directory for global configuration and shared caches.
+func GlobalRoot() string {
+	if d := DataDir(); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		home = os.TempDir()
+	}
+	return filepath.Join(home, ".minicode")
+}
+
+// UsingCustomDataDir reports whether an explicit global root was configured.
 func UsingCustomDataDir() bool {
 	return DataDir() != ""
 }
 
-// StateRoot returns the directory holding workspace-scoped state files.
+// StateRoot returns the per-workspace state directory (<workspace>/.minicode).
 func StateRoot(workspace string) string {
-	if d := DataDir(); d != "" {
-		return d
-	}
 	return filepath.Join(workspace, ".minicode")
 }
 
 // GlobalConfigDB returns the path to the global configuration database.
 func GlobalConfigDB() string {
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "config.db")
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".minicode", "config.db")
+	return filepath.Join(GlobalRoot(), "config.db")
 }
 
-// WorkspaceDB returns the path to the workspace SQLite database.
+// WorkspaceDB returns the path to a workspace SQLite database.
 func WorkspaceDB(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "minicode.db")
 }
 
-// MemoryDB returns the path to the agentic memory database.
-func MemoryDB() string {
+// MemoryDB returns the agentic memory database for a workspace.
+func MemoryDB(workspace string) string {
 	if p := strings.TrimSpace(os.Getenv("MINICODE_MEMORY_DB_PATH")); p != "" {
 		return p
 	}
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "memory.db")
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".minicode", "memory.db")
+	return filepath.Join(StateRoot(workspace), "memory.db")
 }
 
 // NotesDir returns the directory for note markdown files.
@@ -112,14 +98,7 @@ func EmbedModelDir() string {
 	if env := strings.TrimSpace(os.Getenv("MINICODE_EMBED_MODEL_DIR")); env != "" {
 		return env
 	}
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "embed-model")
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return filepath.Join(os.TempDir(), "minicode-embed-model")
-	}
-	return filepath.Join(home, ".minicode", "embed-model")
+	return filepath.Join(GlobalRoot(), "embed-model")
 }
 
 // LightpandaDir returns the cache directory for the Lightpanda browser binary.
@@ -127,14 +106,7 @@ func LightpandaDir() string {
 	if env := strings.TrimSpace(os.Getenv("MINICODE_LIGHTPANDA_DIR")); env != "" {
 		return env
 	}
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "lightpanda")
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return filepath.Join(os.TempDir(), "minicode-lightpanda")
-	}
-	return filepath.Join(home, ".minicode", "lightpanda")
+	return filepath.Join(GlobalRoot(), "lightpanda")
 }
 
 // NotesGlobPattern returns a glob pattern (for the glob tool) covering note files.
@@ -169,7 +141,7 @@ func relToWorkspace(workspace, target string) (string, bool) {
 	return rel, true
 }
 
-// EnsureStateDirs creates standard subdirectories under the state root.
+// EnsureStateDirs creates standard subdirectories under the workspace state root.
 func EnsureStateDirs(workspace string) error {
 	root := StateRoot(workspace)
 	for _, sub := range []string{"notes", "archives", "worktrees", "chain-merges"} {
@@ -180,29 +152,17 @@ func EnsureStateDirs(workspace string) error {
 	return nil
 }
 
-// MCPConfigPath returns the project-level MCP config file (Cursor-style mcp.json).
-func MCPConfigPath(workspace string) string {
-	return filepath.Join(StateRoot(workspace), "mcp.json")
-}
-
-// GlobalMCPConfigPath returns the user-level MCP config file.
+// GlobalMCPConfigPath returns the global MCP config file (Cursor-style mcp.json).
 func GlobalMCPConfigPath() string {
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "global-mcp.json")
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".minicode", "mcp.json")
+	return filepath.Join(GlobalRoot(), "mcp.json")
 }
 
-// SocketPath returns the Unix domain socket file path.
-// When a unified data directory is configured, the socket lives under it;
-// otherwise it falls back to the workspace state root (.minicode/minicode.sock).
-func SocketPath(workspace string) string {
-	if d := DataDir(); d != "" {
-		return filepath.Join(d, "minicode.sock")
-	}
-	return filepath.Join(StateRoot(workspace), "minicode.sock")
+// MCPConfigPath is an alias for GlobalMCPConfigPath (MCP is global-only).
+func MCPConfigPath(_ string) string {
+	return GlobalMCPConfigPath()
+}
+
+// SocketPath returns the Unix domain socket file path under the global root.
+func SocketPath(_ string) string {
+	return filepath.Join(GlobalRoot(), "minicode.sock")
 }

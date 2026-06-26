@@ -17,8 +17,11 @@ import (
 )
 
 func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
-	notes, err := s.noteStore.List(directory)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	notes, err := ws.NoteStore.List(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -51,6 +54,12 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
+	ws, err := s.workspace(dir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// Manual note: create blank note immediately, no AI loop
 	if input.Source == note.SourceManual {
 		title := input.Query
@@ -69,7 +78,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: note.Now(),
 			UpdatedAt: note.Now(),
 		}
-		if err := s.noteStore.Create(n); err != nil {
+		if err := ws.NoteStore.Create(n); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -105,7 +114,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := s.store.Create(sess); err != nil {
+	if err := ws.Store.Create(sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -123,7 +132,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: note.Now(),
 		UpdatedAt: note.Now(),
 	}
-	if err := s.noteStore.Create(n); err != nil {
+	if err := ws.NoteStore.Create(n); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -131,7 +140,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	s.bus.Publish("note.created", n)
 
 	// Fire agent loop with the (potentially rewritten) query as the first user message
-	go func() {
+	go func(store *session.Store) {
 		userMsg := &session.MessageInfo{
 			ID:        session.NewMessageID(),
 			SessionID: sess.ID,
@@ -139,7 +148,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			Agent:     "note",
 			CreatedAt: session.Now(),
 		}
-		if err := s.store.CreateMessage(userMsg); err != nil {
+		if err := store.CreateMessage(userMsg); err != nil {
 			slog.Error("create note user message", "err", err)
 			return
 		}
@@ -153,7 +162,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: session.Now(),
 			UpdatedAt: session.Now(),
 		}
-		if err := s.store.CreatePart(userPart); err != nil {
+		if err := store.CreatePart(userPart); err != nil {
 			slog.Error("create note user part", "err", err)
 			return
 		}
@@ -176,15 +185,19 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 		}()
 
-		if err := s.loopRunner.RunLoop(ctx, sess.ID, "note", input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "note", input.ViewportWidth, input.ViewportHeight); err != nil {
 			slog.Error("note agent loop error", "session", sess.ID, "err", err)
 		}
-	}()
+	}(ws.Store)
 
 	writeJSON(w, http.StatusCreated, n)
 }
 
 func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	noteID := chi.URLParam(r, "noteID")
 	var input struct {
 		Title   string `json:"title"`
@@ -194,17 +207,17 @@ func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	n, err := s.noteStore.Get(noteID)
+	n, err := ws.NoteStore.Get(noteID)
 	if err != nil || n == nil {
 		http.Error(w, "note not found", http.StatusNotFound)
 		return
 	}
 	title := noteTitle(input.Title, input.Content, n.Query)
-	if err := s.noteStore.SaveContent(noteID, title, input.Content); err != nil {
+	if err := ws.NoteStore.SaveContent(noteID, title, input.Content); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	updated, err := s.noteStore.Get(noteID)
+	updated, err := ws.NoteStore.Get(noteID)
 	if err != nil || updated == nil {
 		http.Error(w, "failed to retrieve updated note", http.StatusInternalServerError)
 		return
@@ -310,8 +323,15 @@ func (s *Server) handleTransformText(w http.ResponseWriter, r *http.Request) {
 // a short user query into a detailed, self-contained description that the Note
 // Agent can understand without the full conversation history.
 func (s *Server) rewriteNoteQuery(sourceSessionID, originalQuery, model string) (string, error) {
+	store := s.pool.StoreForSession(session.SessionID(sourceSessionID))
+	if store == nil {
+		store = s.storeForDir(s.dir)
+	}
+	if store == nil {
+		return originalQuery, fmt.Errorf("session store unavailable")
+	}
 	// Fetch the last 15 user messages from the source session
-	msgs, err := s.store.GetMessages(session.SessionID(sourceSessionID), "", 50)
+	msgs, err := store.GetMessages(session.SessionID(sourceSessionID), "", 50)
 	if err != nil {
 		return "", fmt.Errorf("fetch messages: %w", err)
 	}
@@ -427,8 +447,12 @@ func (s *Server) rewriteNoteQuery(sourceSessionID, originalQuery, model string) 
 }
 
 func (s *Server) handleGetNote(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	noteID := chi.URLParam(r, "noteID")
-	n, err := s.noteStore.Get(noteID)
+	n, err := ws.NoteStore.Get(noteID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -441,8 +465,12 @@ func (s *Server) handleGetNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListNoteVersions(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	noteID := chi.URLParam(r, "noteID")
-	versions, err := s.noteStore.ListVersions(noteID)
+	versions, err := ws.NoteStore.ListVersions(noteID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -454,8 +482,12 @@ func (s *Server) handleListNoteVersions(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleExportNote(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	noteID := chi.URLParam(r, "noteID")
-	n, err := s.noteStore.Get(noteID)
+	n, err := ws.NoteStore.Get(noteID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -486,8 +518,12 @@ func (s *Server) handleExportNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	noteID := chi.URLParam(r, "noteID")
-	if err := s.noteStore.Delete(noteID); err != nil {
+	if err := ws.NoteStore.Delete(noteID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

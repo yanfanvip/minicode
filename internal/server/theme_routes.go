@@ -199,10 +199,14 @@ func deriveTheme(primaryHex, directory string) Theme {
 }
 
 func (s *Server) handleGetTheme(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	directory := ws.Dir
 
 	var t Theme
-	err := s.db.QueryRow(
+	err := ws.DB.QueryRow(
 		"SELECT directory, primary_color, accent, accent_hover, accent_soft, accent_ring, on_primary, glow, tint FROM theme WHERE directory = ?",
 		directory,
 	).Scan(&t.Directory, &t.PrimaryColor, &t.Accent, &t.AccentHover, &t.AccentSoft, &t.AccentRing, &t.OnPrimary, &t.Glow, &t.Tint)
@@ -233,10 +237,16 @@ func (s *Server) handleSetTheme(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
+	ws, err := s.workspace(dir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	t := deriveTheme(input.PrimaryColor, dir)
 
 	now := session.Now()
-	_, err := s.db.Exec(
+	_, err = ws.DB.Exec(
 		`INSERT INTO theme (directory, primary_color, accent, accent_hover, accent_soft, accent_ring, on_primary, glow, tint, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(directory) DO UPDATE SET
@@ -265,7 +275,12 @@ func (s *Server) handleDeleteTheme(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "directory is required", http.StatusBadRequest)
 		return
 	}
-	_, err := s.db.Exec("DELETE FROM theme WHERE directory = ?", directory)
+	ws, err := s.workspace(NormalizePath(directory))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	_, err = ws.DB.Exec("DELETE FROM theme WHERE directory = ?", ws.Dir)
 	if err != nil {
 		http.Error(w, "failed to delete theme", http.StatusInternalServerError)
 		return

@@ -38,7 +38,12 @@ func newTestServer(t *testing.T) *Server {
 	}
 	t.Cleanup(func() { gdb.Close() })
 
-	return &Server{db: pdb, globalDB: gdb, registry: provider.NewRegistry(), dir: tmp}
+	return &Server{
+		globalDB: gdb,
+		pool:     NewWorkspacePool(nil),
+		registry: provider.NewRegistry(),
+		dir:      tmp,
+	}
 }
 
 func modelCount(t *testing.T, h http.Handler) int {

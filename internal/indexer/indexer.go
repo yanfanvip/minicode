@@ -376,7 +376,7 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := idx.loopRunner.Store.Create(sess); err != nil {
+	if err := idx.loopRunner.StoreForDir(idx.dir).Create(sess); err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
 
@@ -387,7 +387,11 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		Agent:     "index",
 		CreatedAt: session.Now(),
 	}
-	if err := idx.loopRunner.Store.CreateMessage(userMsg); err != nil {
+	store := idx.loopRunner.StoreForDir(idx.dir)
+	if store == nil {
+		return fmt.Errorf("session store unavailable")
+	}
+	if err := store.CreateMessage(userMsg); err != nil {
 		return fmt.Errorf("create user message: %w", err)
 	}
 	textData, _ := json.Marshal(session.TextPartData{Text: userText})
@@ -400,10 +404,11 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := idx.loopRunner.Store.CreatePart(userPart); err != nil {
+	if err := store.CreatePart(userPart); err != nil {
 		return fmt.Errorf("create user part: %w", err)
 	}
 
+	ctx = idx.loopRunner.WithWorkspace(ctx, idx.dir)
 	if err := idx.loopRunner.RunLoop(ctx, sess.ID, "index", 0, 0); err != nil {
 		// Log but don't fail the entire indexing run — other batches can still succeed.
 		slog.Warn("index agent loop failed", "title", title, "err", err)

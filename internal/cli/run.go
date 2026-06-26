@@ -42,7 +42,7 @@ func init() {
 	runCmd.Flags().StringVarP(&runOutputFormat, "output-format", "o", "text", "Output format: text or json")
 	runCmd.Flags().IntVar(&runMaxTurns, "max-turns", 100, "Maximum agent loop iterations")
 	runCmd.Flags().StringVar(&runModel, "model", "", "Model ID override (e.g. claude-sonnet-4-5)")
-	runCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", "Unified data directory (config.db, minicode.db, memory.db, notes, call graph, doc index)")
+	runCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.AddCommand(runCmd)
 }
 

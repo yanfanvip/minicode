@@ -159,9 +159,9 @@ func (m *Memory) WriteMemory(ctx context.Context, sessionID, question, response 
 	}()
 }
 
-// DefaultDBPath returns the default path for the memory database.
-func DefaultDBPath() string {
-	return paths.MemoryDB()
+// DefaultDBPath returns the memory database path for a workspace.
+func DefaultDBPath(workspace string) string {
+	return paths.MemoryDB(workspace)
 }
 
 // DocumentDefaultCollection is the fallback collection name.

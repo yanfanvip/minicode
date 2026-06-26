@@ -9,15 +9,23 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
-// initDataDir applies --data-dir / MINICODE_DATA_DIR and prepares the directory tree.
+const defaultGlobalDirName = ".global"
+
+// dataDirUsage describes the --data-dir flag for CLI help text.
+const dataDirUsage = "Global data directory for settings, MCP, and caches (default: <cwd>/.global)"
+
+// initDataDir applies --data-dir / MINICODE_DATA_DIR (default: <cwd>/.global).
 func initDataDir() error {
 	dir := dataDir
 	if dir == "" {
 		dir = os.Getenv("MINICODE_DATA_DIR")
 	}
 	if dir == "" {
-		paths.SetDataDir("")
-		return nil
+		cwd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("resolve working directory: %w", err)
+		}
+		dir = filepath.Join(cwd, defaultGlobalDirName)
 	}
 
 	abs, err := filepath.Abs(dir)
@@ -28,6 +36,6 @@ func initDataDir() error {
 		return fmt.Errorf("create data dir: %w", err)
 	}
 	paths.SetDataDir(abs)
-	slog.Info("using unified data directory", "path", abs)
+	slog.Info("using global data directory", "path", abs)
 	return nil
 }

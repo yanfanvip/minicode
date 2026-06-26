@@ -17,19 +17,14 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
-	"github.com/prasenjeet-symon/minicode/internal/docindex"
-	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
-	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
-	"github.com/prasenjeet-symon/minicode/internal/task"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
@@ -48,20 +43,13 @@ type Server struct {
 	listenType ListenType
 	webRoot    string
 	socketPath string
-	db         *db.DB
-	globalDB   *db.DB // shared config DB (default ~/.minicode/config.db, or <data-dir>/config.db)
+	globalDB   *db.DB // global config (providers, models, memory/search settings, …)
+	pool       *WorkspacePool
 	bus        *bus.Bus
-	store      *session.Store
-	planStore  *plan.Store
-	taskStore      *task.Store
-	noteStore      *note.Store
-	callgraphStore *callgraph.Store
-	docindexStore  *docindex.Store
 	registry   *provider.Registry
 	defaultProvider provider.Provider
 	loopRunner  *agent.LoopRunner
 	mcpManager  *mcpManager
-	mem         *memory.Memory
 
 	// Track running agent loops so they can be cancelled on abort
 	mu           sync.Mutex
@@ -108,20 +96,6 @@ func New(opts Options) *Server {
 }
 
 func (s *Server) Start() error {
-	dbPath := paths.WorkspaceDB(s.dir)
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return fmt.Errorf("create data dir: %w", err)
-	}
-	if err := paths.EnsureStateDirs(s.dir); err != nil {
-		return fmt.Errorf("create state dirs: %w", err)
-	}
-
-	database, err := db.Open(dbPath)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	s.db = database
-
 	globalDBPath := paths.GlobalConfigDB()
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
@@ -132,38 +106,12 @@ func (s *Server) Start() error {
 	}
 	s.globalDB = globalDatabase
 
+	s.pool = NewWorkspacePool(s.openWorkspaceMemory)
+	if _, err := s.pool.Open(s.dir); err != nil {
+		return fmt.Errorf("open default workspace: %w", err)
+	}
+
 	s.bus = bus.New(256)
-	s.store = session.NewStore(database)
-	s.planStore = plan.NewStore(database)
-	s.taskStore = task.NewStore(database)
-	s.noteStore = note.NewStore(database)
-	s.callgraphStore = callgraph.NewStore(database)
-	s.docindexStore = docindex.NewStore(database)
-
-	// Recover notes stuck in "generating" status from a previous server crash.
-	if stuck, err := s.noteStore.RecoverStuckNotes(); err != nil {
-		slog.Warn("recover stuck notes", "err", err)
-	} else if len(stuck) > 0 {
-		slog.Info("recovered stuck notes", "count", len(stuck))
-	}
-
-	// Recover tasks that were in_progress when the server last stopped.
-	failedTasks, err := s.taskStore.FailStuckTasks()
-	if err != nil {
-		slog.Warn("recover stuck tasks", "err", err)
-	} else if len(failedTasks) > 0 {
-		slog.Info("marked stuck tasks as failed", "count", len(failedTasks))
-		// Clean up orphaned worktrees from crashed tasks
-		for _, t := range failedTasks {
-			if t.BranchName != "" {
-				s.gitMu.Lock()
-				if err := git.RemoveTaskWorktree(s.dir, t.BranchName); err != nil {
-					slog.Warn("cleanup orphaned worktree", "task", t.ID, "branch", t.BranchName, "err", err)
-				}
-				s.gitMu.Unlock()
-			}
-		}
-	}
 
 	// Initialize provider registry from DB-stored credentials + environment
 	// variables (env takes precedence). Built here at startup and rebuilt in
@@ -173,24 +121,11 @@ func (s *Server) Start() error {
 		registry.Register(p)
 	}
 
-	// Initialize tools
+	// Initialize global tools (web search) — workspace tools are per-project in the pool.
 	toolRegistry := tool.NewRegistry()
-	toolRegistry.Register(tool.BashTool{})
-	toolRegistry.Register(tool.ReadTool{})
-	toolRegistry.Register(tool.WriteTool{})
-	toolRegistry.Register(tool.EditTool{})
-	toolRegistry.Register(tool.GlobTool{})
-	toolRegistry.Register(tool.GrepTool{})
-	toolRegistry.Register(tool.BreakdownTool{})
-	toolRegistry.Register(tool.NewCallGraphTool(s.callgraphStore))
-	toolRegistry.Register(tool.NewSubmitDocIndexTool(s.docindexStore))
-	toolRegistry.Register(tool.ReadPdfPageTool{})
-	toolRegistry.Register(tool.NewPdfIndexTool(s.docindexStore))
-	toolRegistry.Register(tool.NewProjectIndexTool(s.docindexStore))
-	toolRegistry.Register(tool.LatexToPdfTool{})
+	toolRegistry.Register(tool.WebSearchTool{Run: s.runWebSearch})
 
-	// Per-workspace MCP manager (Cursor-style mcp.json; connects lazily on first use).
-	s.mcpManager = newMCPManager(s.db)
+	s.mcpManager = newMCPManager()
 
 	if s.webSearchEnabled(globalDatabase) {
 		if err := mcp.RemoveGlobalWebsearch(); err != nil {
@@ -198,7 +133,7 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// memory_recall will be registered below after mem is initialized
+	// memory_recall is registered per workspace when memory is enabled
 
 	// Determine default provider with stable priority
 	var defaultProvider provider.Provider
@@ -217,8 +152,8 @@ func (s *Server) Start() error {
 	s.registry = registry
 	s.defaultProvider = defaultProvider
 
-	// Load custom model preferences from DB
-	prefs, err := session.GetModelPreferences(s.db)
+	// Load custom model preferences from global DB
+	prefs, err := session.GetModelPreferences(s.globalDB)
 	if err != nil {
 		slog.Warn("failed to load model preferences", "err", err)
 	} else {
@@ -236,9 +171,8 @@ func (s *Server) Start() error {
 		slog.Warn("failed to read memory config from DB", "err", err)
 	} else if memCfg.Enabled {
 		s.applyAgenticMemory(memCfg)
-		mem = s.mem
-		if mem != nil {
-			toolRegistry.Register(tool.NewMemoryRecallTool(mem, registry))
+		if ws, wsErr := s.pool.Open(s.dir); wsErr == nil {
+			mem = s.pool.Memory(ws)
 		}
 	}
 
@@ -249,25 +183,24 @@ func (s *Server) Start() error {
 	}
 
 	s.loopRunner = &agent.LoopRunner{
-		Store:            s.store,
 		Bus:              s.bus,
 		Registry:         registry,
 		DefaultProvider:  defaultProvider,
 		Tools:            toolRegistry,
 		Dir:              s.dir,
 		Memory:           mem,
+		StoreFor:         s.storeForDir,
+		NoteStoreFor:     s.noteStoreForDir,
+		MemoryFor:        s.memoryForDir,
+		ToolsFor:         s.toolsForDir,
 		MCPFor: func(ctx context.Context, directory string) mcp.ToolProvider {
 			if s.mcpManager == nil {
 				return nil
 			}
 			return s.mcpManager.ClientFor(ctx, directory)
 		},
-		NoteStore:        s.noteStore,
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
-
-	// Web search: one web_search per user message (20 ranked hits + top 3 page fetches).
-	toolRegistry.Register(tool.WebSearchTool{Run: s.runWebSearch})
 
 	r := s.routes()
 
@@ -359,19 +292,10 @@ func (s *Server) Start() error {
 		s.mcpManager.CloseAll()
 	}
 
-	// Close memory store
-	if s.mem != nil {
-		if err := s.mem.Store.Close(); err != nil {
-			slog.Warn("close memory store", "err", err)
-		}
+	if s.pool != nil {
+		s.pool.CloseAll()
 	}
 
-	// Close database
-	if s.db != nil {
-		if err := s.db.Close(); err != nil {
-			slog.Warn("close database", "err", err)
-		}
-	}
 	if s.globalDB != nil {
 		if err := s.globalDB.Close(); err != nil {
 			slog.Warn("close global config database", "err", err)
@@ -525,12 +449,14 @@ func embedModelName(p provider.Provider) string {
 }
 
 // applyAgenticMemory (re)initializes agentic memory from the given config.
-// When disabled, memory and the loop runner reference are cleared.
+// Memory databases are per-workspace under <project>/.minicode/memory.db.
 func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
 	if cfg == nil || !cfg.Enabled {
-		s.mem = nil
 		if s.loopRunner != nil {
 			s.loopRunner.Memory = nil
+		}
+		if s.pool != nil {
+			s.pool.InvalidateMemory()
 		}
 		slog.Info("agentic memory disabled")
 		return
@@ -539,35 +465,90 @@ func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
 	embedP, err := provider.BuildEmbedder(cfg, s.providerConfigMap())
 	if err != nil {
 		slog.Warn("agentic memory disabled: embedder unavailable", "err", err)
-		s.mem = nil
 		if s.loopRunner != nil {
 			s.loopRunner.Memory = nil
 		}
-		return
-	}
-
-	memStore, err := memory.Open(paths.MemoryDB())
-	if err != nil {
-		slog.Warn("agentic memory disabled: store unavailable", "err", err)
-		s.mem = nil
-		if s.loopRunner != nil {
-			s.loopRunner.Memory = nil
+		if s.pool != nil {
+			s.pool.InvalidateMemory()
 		}
 		return
 	}
+	_ = embedP
 
-	mem := memory.New(memStore, &memory.GraphOpts{EmbedProvider: embedP})
-	s.mem = mem
-	if s.loopRunner != nil {
-		s.loopRunner.Memory = mem
-		if s.loopRunner.Tools != nil && s.registry != nil {
-			s.loopRunner.Tools.Register(tool.NewMemoryRecallTool(mem, s.registry))
+	if s.pool != nil {
+		s.pool.InvalidateMemory()
+	}
+	if s.loopRunner != nil && s.dir != "" {
+		if ws, err := s.pool.Open(s.dir); err == nil {
+			s.loopRunner.Memory = s.pool.Memory(ws)
 		}
 	}
 	slog.Info("agentic memory enabled",
-		"embedProvider", embedP.ID(),
-		"embedModel", embedModelName(embedP),
+		"embedProvider", cfg.EmbedProviderID,
+		"embedModel", cfg.EmbedModel,
 	)
+}
+
+func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
+	cfg, err := session.GetMemoryConfig(s.globalDB)
+	if err != nil || cfg == nil || !cfg.Enabled {
+		return nil, nil
+	}
+	embedP, err := provider.BuildEmbedder(cfg, s.providerConfigMap())
+	if err != nil {
+		return nil, err
+	}
+	memStore, err := memory.Open(paths.MemoryDB(dir))
+	if err != nil {
+		return nil, err
+	}
+	mem := memory.New(memStore, &memory.GraphOpts{EmbedProvider: embedP})
+	if s.registry != nil {
+		if ws, err := s.pool.Open(dir); err == nil && ws.Tools != nil {
+			ws.Tools.Register(tool.NewMemoryRecallTool(mem, s.registry))
+		}
+	}
+	return mem, nil
+}
+
+func (s *Server) storeForDir(dir string) *session.Store {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.Store
+}
+
+func (s *Server) noteStoreForDir(dir string) *note.Store {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.NoteStore
+}
+
+func (s *Server) memoryForDir(dir string) *memory.Memory {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return s.pool.Memory(ws)
+}
+
+func (s *Server) toolsForDir(dir string) *tool.Registry {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.Tools
+}
+
+func (s *Server) memoryForRequest(r *http.Request) *memory.Memory {
+	ws, err := s.workspaceForRequest(r)
+	if err != nil {
+		return nil
+	}
+	return s.pool.Memory(ws)
 }
 
 func (s *Server) webRootOrDefault() string {

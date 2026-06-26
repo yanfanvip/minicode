@@ -15,8 +15,11 @@ func TestWebSearchClaimPerUserMessage(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	store := session.NewStore(database)
-	s := &Server{store: store}
+	pool := NewWorkspacePool(nil)
+	dir := t.TempDir()
+	ws := &WorkspaceHandle{Dir: dir, Store: session.NewStore(database)}
+	pool.handles = map[string]*WorkspaceHandle{dir: ws}
+	s := &Server{dir: dir, pool: pool}
 
 	sid := session.NewSessionID()
 	user1 := session.NewMessageID()
@@ -46,11 +49,15 @@ func TestWebSearchLatestUserMessageID(t *testing.T) {
 	t.Cleanup(func() { database.Close() })
 
 	store := session.NewStore(database)
-	s := &Server{store: store}
+	dir := t.TempDir()
+	pool := NewWorkspacePool(nil)
+	ws := &WorkspaceHandle{Dir: dir, Store: store}
+	pool.handles = map[string]*WorkspaceHandle{dir: ws}
+	s := &Server{dir: dir, pool: pool}
 
 	sid := session.NewSessionID()
 	if err := store.Create(&session.Session{
-		ID: sid, ProjectID: "/tmp", Directory: "/tmp", Title: "t",
+		ID: sid, ProjectID: dir, Directory: dir, Title: "t",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}); err != nil {
 		t.Fatal(err)

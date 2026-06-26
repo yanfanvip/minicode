@@ -15,9 +15,13 @@ import (
 // ─── Call Graph Model Preference ───
 
 func (s *Server) handleGetCallGraphModel(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	directory := ws.Dir
 	var model string
-	row := s.db.QueryRow(`SELECT model FROM callgraph_config WHERE directory = ?`, directory)
+	row := ws.DB.QueryRow(`SELECT model FROM callgraph_config WHERE directory = ?`, directory)
 	_ = row.Scan(&model)
 	writeJSON(w, http.StatusOK, map[string]string{"model": model})
 }
@@ -36,7 +40,12 @@ func (s *Server) handleSetCallGraphModel(w http.ResponseWriter, r *http.Request)
 	} else {
 		input.Directory = NormalizePath(input.Directory)
 	}
-	_, err := s.db.Exec(
+	ws, err := s.workspace(input.Directory)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	_, err = ws.DB.Exec(
 		`INSERT INTO callgraph_config (directory, model) VALUES (?, ?)
 		 ON CONFLICT(directory) DO UPDATE SET model = excluded.model`,
 		input.Directory, input.Model,
@@ -79,6 +88,12 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
+	ws, err := s.workspace(dir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// Reject if a build is already running
 	s.mu.Lock()
 	if s.cgBuildSessID != "" {
@@ -96,7 +111,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 
 	// Clear existing graph data if this is a rebuild
 	if input.Rebuild {
-		if err := s.callgraphStore.DeleteNodesByDirectory(dir); err != nil {
+		if err := ws.CallgraphStore.DeleteNodesByDirectory(dir); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -113,7 +128,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := s.store.Create(sess); err != nil {
+	if err := ws.Store.Create(sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -123,7 +138,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 	s.cgBuildSessID = sess.ID
 	s.mu.Unlock()
 
-	go func() {
+	go func(store *session.Store) {
 		// Seed the conversation with a user message describing the task
 		userMsg := &session.MessageInfo{
 			ID:        session.NewMessageID(),
@@ -132,7 +147,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 			Agent:     "callgraph",
 			CreatedAt: session.Now(),
 		}
-		if err := s.store.CreateMessage(userMsg); err != nil {
+		if err := store.CreateMessage(userMsg); err != nil {
 			slog.Error("callgraph build: create user message", "err", err)
 			return
 		}
@@ -147,7 +162,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: session.Now(),
 			UpdatedAt: session.Now(),
 		}
-		if err := s.store.CreatePart(userPart); err != nil {
+		if err := store.CreatePart(userPart); err != nil {
 			slog.Error("callgraph build: create user part", "err", err)
 			return
 		}
@@ -170,10 +185,10 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 		}()
 
-		if err := s.loopRunner.RunLoop(ctx, sess.ID, "callgraph", 0, 0); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "callgraph", 0, 0); err != nil {
 			slog.Error("callgraph build loop error", "session", sess.ID, "err", err)
 		}
-	}()
+	}(ws.Store)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"sessionId": string(sess.ID),
@@ -183,8 +198,11 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 // ─── Call Graph API ───
 
 func (s *Server) handleCallGraphStats(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
-	nodes, edges, err := s.callgraphStore.Stats(directory)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	nodes, edges, err := ws.CallgraphStore.Stats(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -196,11 +214,14 @@ func (s *Server) handleCallGraphStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCallGraphNodes(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	pkg := r.URL.Query().Get("package")
 	kind := r.URL.Query().Get("kind")
 
-	nodes, err := s.callgraphStore.ListNodesByDirectory(directory, pkg, callgraph.NodeKind(kind))
+	nodes, err := ws.CallgraphStore.ListNodesByDirectory(ws.Dir, pkg, callgraph.NodeKind(kind))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -217,8 +238,11 @@ func (s *Server) handleCallGraphNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCallGraphEdges(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
-	rawEdges, err := s.callgraphStore.ListEdgesByDirectory(directory)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	rawEdges, err := ws.CallgraphStore.ListEdgesByDirectory(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -236,6 +260,10 @@ func (s *Server) handleCallGraphEdges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCallGraphNodeDetail(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	nodeIDStr := chi.URLParam(r, "nodeID")
 	nodeID, err := strconv.ParseInt(nodeIDStr, 10, 64)
 	if err != nil {
@@ -243,7 +271,7 @@ func (s *Server) handleCallGraphNodeDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	node, err := s.callgraphStore.GetNode(nodeID)
+	node, err := ws.CallgraphStore.GetNode(nodeID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -253,8 +281,8 @@ func (s *Server) handleCallGraphNodeDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	callees, _ := s.callgraphStore.CalleesOf(nodeID)
-	callers, _ := s.callgraphStore.CallersOf(nodeID)
+	callees, _ := ws.CallgraphStore.CalleesOf(nodeID)
+	callers, _ := ws.CallgraphStore.CallersOf(nodeID)
 
 	var calleeList []CallNodeSummary
 	for _, c := range callees {
@@ -298,14 +326,17 @@ func (s *Server) handleCallGraphNodeDetail(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleCallGraphSearch(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	query := r.URL.Query().Get("q")
 	if query == "" {
 		http.Error(w, "q parameter is required", http.StatusBadRequest)
 		return
 	}
 
-	nodes, err := s.callgraphStore.SearchNodes(directory, query, 50)
+	nodes, err := ws.CallgraphStore.SearchNodes(ws.Dir, query, 50)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

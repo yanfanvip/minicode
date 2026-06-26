@@ -34,6 +34,10 @@ type LoopRunner struct {
 	Memory           *memory.Memory
 	MCP              mcp.ToolProvider // legacy fallback; prefer MCPFor
 	MCPFor           func(ctx context.Context, directory string) mcp.ToolProvider
+	StoreFor         func(directory string) *session.Store
+	NoteStoreFor     func(directory string) *note.Store
+	MemoryFor        func(directory string) *memory.Memory
+	ToolsFor         func(directory string) *tool.Registry
 	NoteStore        *note.Store
 	CallGraphEnabled bool
 }
@@ -58,10 +62,33 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		})
 	}()
 
-	// Resolve provider based on session's model
-	sess, err := lr.Store.Get(sessionID)
+	// Resolve workspace-scoped stores. Server mode leaves LoopRunner.Store nil and
+	// uses StoreFor; callers should pass WithWorkspace(ctx, workDir) when known.
+	workDir := lr.Dir
+	if _, ok := ctx.Value(loopScopeKey{}).(loopScope); !ok {
+		ctx = lr.bindScope(ctx, workDir)
+	}
+	store := lr.storeOf(ctx)
+	if store == nil {
+		return fmt.Errorf("session store unavailable")
+	}
+	sess, err := store.Get(sessionID)
 	if err != nil {
 		return fmt.Errorf("get session: %w", err)
+	}
+	if sess == nil {
+		return fmt.Errorf("session not found")
+	}
+	if sess.Directory != "" {
+		workDir = sess.Directory
+		ctx = lr.bindScope(ctx, workDir)
+		sess, err = lr.storeOf(ctx).Get(sessionID)
+		if err != nil {
+			return fmt.Errorf("get session: %w", err)
+		}
+		if sess == nil {
+			return fmt.Errorf("session not found")
+		}
 	}
 
 	// Warn if the agent name doesn't match the session type — catches accidental
@@ -75,10 +102,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 
 	// Load AGENT.md and MEMORY.md files from session directory
-	workDir := lr.Dir
-	if sess != nil && sess.Directory != "" {
-		workDir = sess.Directory
-	}
 	agentMDContent := LoadAgentMD(workDir)
 	memoryMDContent := LoadMemoryMD(workDir)
 	activeMCP := lr.resolveMCP(ctx, workDir)
@@ -98,10 +121,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// For note sessions: save the final assistant message as note content when the loop exits.
 	// This defer runs before the loop.done publish (LIFO) so the note is persisted before
 	// the frontend is notified.
-	if lr.NoteStore != nil && sess != nil && sess.SessionType == "note" {
+	if lr.noteStoreOf(ctx) != nil && sess != nil && sess.SessionType == "note" {
 		capturedSessionID := string(sessionID)
 		defer func() {
-			msgs, err := lr.Store.GetMessages(sessionID, "", 1000)
+			msgs, err := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
 			if err != nil {
 				slog.Warn("note finalize: failed to load messages", "session", capturedSessionID, "err", err)
 				return
@@ -123,7 +146,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					break
 				}
 			}
-			if err := lr.NoteStore.FinalizeBySession(capturedSessionID, content, exitReason); err != nil {
+			if err := lr.noteStoreOf(ctx).FinalizeBySession(capturedSessionID, content, exitReason); err != nil {
 				slog.Warn("note finalize: failed to save note", "session", capturedSessionID, "err", err)
 				return
 			}
@@ -132,7 +155,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}()
 	}
 
-	memoryEnabled := lr.Memory != nil && lr.Memory.Enabled()
+	mem := lr.memoryOf(ctx)
+	memoryEnabled := mem != nil && mem.Enabled()
 
 	var p provider.Provider
 	var modelID string
@@ -174,12 +198,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// Agentic memory: read graph context before the loop
 	var memoryText string
 	if memoryEnabled {
-		graphText := lr.Memory.ReadMemory(ctx, string(sessionID))
+		graphText := mem.ReadMemory(ctx, string(sessionID))
 		if graphText != "" {
 			memoryText = graphText
 		}
 
-		messages, _ := lr.Store.GetMessages(sessionID, "", 1000)
+		messages, _ := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
 
 		// Append the last non-tool assistant response so the LLM has continuity
 		// without needing to recall it. Targeted recall for specific facts is done
@@ -224,7 +248,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					"sessionId":   string(sessionID),
 					"savedTokens": netSaved,
 				})
-				if err := lr.Store.UpdateMemoryTokensSaved(sessionID, netSaved); err != nil {
+				if err := lr.storeOf(ctx).UpdateMemoryTokensSaved(sessionID, netSaved); err != nil {
 					slog.Warn("persist memory tokens saved", "err", err)
 				}
 			}
@@ -247,7 +271,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// Load all messages for this session (retry on DB contention)
 		var messages []*session.MessageWithParts
 		for dbAttempt := 0; dbAttempt < 3; dbAttempt++ {
-			messages, err = lr.Store.GetMessages(sessionID, "", 1000)
+			messages, err = lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
 			if err == nil {
 				break
 			}
@@ -285,12 +309,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			ParentID:  lastUserMessageID(messages),
 			CreatedAt: session.Now(),
 		}
-		if err := lr.Store.CreateMessage(assistantMsg); err != nil {
+		if err := lr.storeOf(ctx).CreateMessage(assistantMsg); err != nil {
 			return fmt.Errorf("create assistant message: %w", err)
 		}
 
 		// Resolve tools for this agent
-		agentTools := lr.Tools.ForAgent(agent.Tools)
+		toolsReg := lr.toolsOf(ctx)
+		if toolsReg == nil {
+			toolsReg = lr.Tools
+		}
+		agentTools := toolsReg.ForAgent(agent.Tools)
 		providerTools := make([]provider.ToolDefinition, 0, len(agentTools))
 		for _, t := range agentTools {
 			providerTools = append(providerTools, provider.ToolDefinition{
@@ -370,7 +398,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if summaryAddendum != "" {
 				streamReq.System = append(streamReq.System, summaryAddendum)
 				compactionSummary = summaryAddendum
-				if err := lr.Store.UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
+				if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
 					slog.Error("persist compaction summary", "err", err)
 				}
 			}
@@ -408,7 +436,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					// Use the column-specific updater to avoid overwriting concurrent
 					// changes to other session fields (title, model, etc.).
 					compactionSummary = summaryAddendum
-					if err := lr.Store.UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
+					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
 						slog.Error("persist compaction summary", "err", err)
 					}
 				}
@@ -434,7 +462,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			assistantMsg.Error = &errStr
 			finish := "error"
 			assistantMsg.Finish = &finish
-			lr.Store.UpdateMessage(assistantMsg)
+			lr.storeOf(ctx).UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
 			return fmt.Errorf("stream chat: %w", streamErr)
 		}
@@ -444,7 +472,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			assistantMsg.Error = &errStr
 			finish := "error"
 			assistantMsg.Finish = &finish
-			lr.Store.UpdateMessage(assistantMsg)
+			lr.storeOf(ctx).UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
 			return fmt.Errorf("stream chat: %w", streamErr)
 		}
@@ -484,7 +512,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			reasonData, _ := json.Marshal(session.ReasoningPartData{Text: text})
 			streamReasoningPart.Data = reasonData
 			streamReasoningPart.UpdatedAt = session.Now()
-			lr.Store.UpdatePart(streamReasoningPart)
+			lr.storeOf(ctx).UpdatePart(streamReasoningPart)
 			lastReasoningFlush = time.Now()
 			lr.Bus.Publish("message.part.updated", map[string]string{
 				"sessionId": string(sessionID),
@@ -502,7 +530,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			textData, _ := json.Marshal(session.TextPartData{Text: currentText.String()})
 			streamTextPart.Data = textData
 			streamTextPart.UpdatedAt = session.Now()
-			lr.Store.UpdatePart(streamTextPart)
+			lr.storeOf(ctx).UpdatePart(streamTextPart)
 			lastTextFlush = time.Now()
 			lr.Bus.Publish("message.part.updated", map[string]string{
 				"sessionId": string(sessionID),
@@ -519,7 +547,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// Mark the assistant message as aborted
 				abortedReason := "aborted"
 				assistantMsg.Finish = &abortedReason
-				lr.Store.UpdateMessage(assistantMsg)
+				lr.storeOf(ctx).UpdateMessage(assistantMsg)
 				lr.Bus.Publish("message.updated", assistantMsg)
 				exitReason = "aborted"
 				return ctx.Err()
@@ -540,7 +568,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						CreatedAt: session.Now(),
 						UpdatedAt: session.Now(),
 					}
-					if err := lr.Store.CreatePart(newTextPart); err != nil {
+					if err := lr.storeOf(ctx).CreatePart(newTextPart); err != nil {
 						slog.Error("create streaming text part", "err", err)
 					} else {
 						streamTextPart = newTextPart
@@ -590,7 +618,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CreatedAt: session.Now(),
 					UpdatedAt: session.Now(),
 				}
-				if err := lr.Store.CreatePart(toolPart); err != nil {
+				if err := lr.storeOf(ctx).CreatePart(toolPart); err != nil {
 					slog.Error("create tool part", "err", err)
 				}
 				tc.PartID = toolPart.ID
@@ -637,7 +665,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						CreatedAt: session.Now(),
 						UpdatedAt: session.Now(),
 					}
-					if err := lr.Store.CreatePart(newReasoningPart); err != nil {
+					if err := lr.storeOf(ctx).CreatePart(newReasoningPart); err != nil {
 						slog.Error("create streaming reasoning part", "err", err)
 					} else {
 						streamReasoningPart = newReasoningPart
@@ -661,7 +689,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				assistantMsg.Error = &errStr
 				finish := "error"
 				assistantMsg.Finish = &finish
-				lr.Store.UpdateMessage(assistantMsg)
+				lr.storeOf(ctx).UpdateMessage(assistantMsg)
 				lr.Bus.Publish("message.updated", assistantMsg)
 				return fmt.Errorf("stream error: %s", evt.Error)
 			}
@@ -684,7 +712,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CreatedAt: session.Now(),
 					UpdatedAt: session.Now(),
 				}
-				if err := lr.Store.CreatePart(textPart); err != nil {
+				if err := lr.storeOf(ctx).CreatePart(textPart); err != nil {
 					slog.Error("create text part", "err", err)
 				}
 			}
@@ -710,7 +738,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CreatedAt: session.Now(),
 					UpdatedAt: session.Now(),
 				}
-				if err := lr.Store.CreatePart(reasonPart); err != nil {
+				if err := lr.storeOf(ctx).CreatePart(reasonPart); err != nil {
 					slog.Error("create reasoning part", "err", err)
 				}
 			}
@@ -759,7 +787,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 			assistantMsg.Tokens = &tc
 		}
-		if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+		if err := lr.storeOf(ctx).UpdateMessage(assistantMsg); err != nil {
 			slog.Error("update message finish", "err", err)
 		}
 		lr.Bus.Publish("message.updated", assistantMsg)
@@ -798,7 +826,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// Mark all ready tool parts as "running" first (sequential — fast DB ops)
 			execInfos := make([]toolExecInfo, len(readyCalls))
 			for i, tc := range readyCalls {
-				part, _ := lr.Store.GetPart(tc.PartID)
+				part, _ := lr.storeOf(ctx).GetPart(tc.PartID)
 				if part != nil {
 					var toolData session.ToolPartData
 					json.Unmarshal(part.Data, &toolData)
@@ -813,7 +841,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					updatedData, _ := json.Marshal(toolData)
 					part.Data = updatedData
 					part.UpdatedAt = session.Now()
-					lr.Store.UpdatePart(part)
+					lr.storeOf(ctx).UpdatePart(part)
 					lr.Bus.Publish("message.part.updated", map[string]string{
 						"sessionId": string(sessionID),
 						"partId":    string(part.ID),
@@ -839,7 +867,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// Update all tool parts with results (sequential — DB writes)
 			for _, info := range execInfos {
 				tc := info.tc
-				part, perr := lr.Store.GetPart(tc.PartID)
+				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
 				if perr != nil {
 					slog.Error("get tool part", "err", perr)
 					continue
@@ -887,7 +915,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				updatedData, _ := json.Marshal(toolData)
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
-				if err := lr.Store.UpdatePart(part); err != nil {
+				if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
 					slog.Error("update tool part", "err", err)
 				}
 
@@ -928,14 +956,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			ParentID:  &assistantID,
 			CreatedAt: session.Now(),
 		}
-		if err := lr.Store.CreateMessage(toolResultMsg); err != nil {
+		if err := lr.storeOf(ctx).CreateMessage(toolResultMsg); err != nil {
 			slog.Error("create tool result message", "err", err)
 		} else {
 			for _, tc := range pendingToolCalls {
 				if !tc.Ready {
 					continue
 				}
-				part, perr := lr.Store.GetPart(tc.PartID)
+				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
 				if perr != nil || part == nil {
 					continue
 				}
@@ -957,7 +985,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CreatedAt: session.Now(),
 					UpdatedAt: session.Now(),
 				}
-				if err := lr.Store.CreatePart(resultPart); err != nil {
+				if err := lr.storeOf(ctx).CreatePart(resultPart); err != nil {
 					slog.Error("create tool result part", "err", err)
 				}
 			}
@@ -977,7 +1005,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 // chatProvider/chatModel are the session's resolved LLM — memory synthesis uses
 // the same model the user is chatting with, captured here at dispatch time.
 func (lr *LoopRunner) writeMemory(ctx context.Context, sessionID session.SessionID, chatProvider provider.Provider, chatModel string) {
-	messages, err := lr.Store.GetMessages(sessionID, "", 1000)
+	messages, err := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
 	if err != nil {
 		slog.Warn("writeMemory: failed to load messages", "err", err)
 		return
@@ -1022,7 +1050,9 @@ func (lr *LoopRunner) writeMemory(ctx context.Context, sessionID session.Session
 	if chatProvider != nil {
 		chat = memory.NewChatClient(chatProvider, chatModel)
 	}
-	lr.Memory.WriteMemory(ctx, string(sessionID), userText, responseText, chat)
+	if mem := lr.memoryOf(ctx); mem != nil {
+		mem.WriteMemory(ctx, string(sessionID), userText, responseText, chat)
+	}
 }
 
 // buildTurnResponse serializes all assistant messages after a given user message
@@ -1082,7 +1112,7 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 	if modelID == "" || p == nil {
 		return false
 	}
-	database := lr.Store.DB()
+	database := lr.storeOf(ctx).DB()
 
 	if cap, ok, err := session.GetModelCapability(database, modelID); err == nil && ok {
 		return cap.SupportsImages
@@ -1138,8 +1168,15 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		return tool.Result{Output: fmt.Sprintf("tool %q is not available to the %s agent", tc.Name, a.ID)}, nil
 	}
 
-	// Try built-in tools first
-	t := lr.Tools.Get(tc.Name)
+	// Try built-in tools first (workspace registry, then global extras like web_search)
+	toolsReg := lr.toolsOf(ctx)
+	if toolsReg == nil {
+		toolsReg = lr.Tools
+	}
+	t := toolsReg.Get(tc.Name)
+	if t == nil && lr.Tools != nil && toolsReg != lr.Tools {
+		t = lr.Tools.Get(tc.Name)
+	}
 	if t != nil {
 		slog.Info("executing built-in tool", "tool", tc.Name)
 		tctx := tool.Context{
@@ -1561,21 +1598,21 @@ Working directory: %s
 Platform: %s/%s
 Current date: %s`, a.System, dir, runtime.GOOS, runtime.GOARCH, now)
 
-	if paths.UsingCustomDataDir() {
-		prompt += fmt.Sprintf(`
+	prompt += fmt.Sprintf(`
 
-## Data directory
+## Project data
 
-Application state (global config, databases, notes, call graph, doc index) is stored under:
+Workspace-scoped state for this repository is stored under:
 %s
 
 - Notes: glob %q
-- Past plan archives: %s`,
-			paths.StateRoot(dir),
-			paths.NotesGlobPattern(dir),
-			paths.ArchivesRelDir(dir),
-		)
-	}
+- Past plan archives: %s
+- Global settings (providers, MCP, caches): %s`,
+		paths.StateRoot(dir),
+		paths.NotesGlobPattern(dir),
+		paths.ArchivesRelDir(dir),
+		paths.GlobalRoot(),
+	)
 
 	if agentMDContent != "" {
 		prompt += agentMDContent
@@ -1923,6 +1960,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	if dir == "" {
 		dir = lr.Dir
 	}
+	ctx = lr.bindScope(ctx, dir)
 	if model == "" {
 		dp := lr.Registry.Default()
 		if dp == nil {
@@ -1946,13 +1984,13 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := lr.Store.Create(sess); err != nil {
+	if err := lr.storeOf(ctx).Create(sess); err != nil {
 		return "", fmt.Errorf("create search session: %w", err)
 	}
 
 	// Always clean up the ephemeral session when done.
 	defer func() {
-		if err := lr.Store.Delete(sess.ID); err != nil {
+		if err := lr.storeOf(ctx).Delete(sess.ID); err != nil {
 			slog.Warn("delete ephemeral search session", "session", sess.ID, "err", err)
 		}
 	}()
@@ -1965,7 +2003,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		Agent:     "search",
 		CreatedAt: session.Now(),
 	}
-	if err := lr.Store.CreateMessage(userMsg); err != nil {
+	if err := lr.storeOf(ctx).CreateMessage(userMsg); err != nil {
 		return "", fmt.Errorf("create search user message: %w", err)
 	}
 	textData, _ := json.Marshal(session.TextPartData{Text: query})
@@ -1978,7 +2016,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := lr.Store.CreatePart(userPart); err != nil {
+	if err := lr.storeOf(ctx).CreatePart(userPart); err != nil {
 		return "", fmt.Errorf("create search user part: %w", err)
 	}
 
@@ -1993,7 +2031,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	}
 
 	// Extract the final synthesised assistant text.
-	msgs, err := lr.Store.GetMessages(sess.ID, "", 1000)
+	msgs, err := lr.storeOf(ctx).GetMessages(sess.ID, "", 1000)
 	if err != nil {
 		return "", fmt.Errorf("load search messages: %w", err)
 	}

@@ -21,7 +21,7 @@ export default function MCPSettings() {
       </header>
 
       <div class="space-y-6">
-        <Card title="工作区" description="项目级配置保存在 .minicode/mcp.json；用户级配置可放在 ~/.minicode/mcp.json。">
+        <Card title="工作区" description="MCP 为全局配置，保存在 .global/mcp.json（或 --data-dir 指定目录）。">
           <Row label="目录">
             <span class="font-mono text-[12px] text-zinc-200 break-all text-right">
               {server.directory() || '—'}
@@ -140,7 +140,6 @@ function MCPConfigEditor() {
       <div class="space-y-4">
         <Show when={configPath()}>
           <div class="text-[11px] text-zinc-500 space-y-1">
-            <div>项目配置：<code class="font-mono text-zinc-400 break-all">{configPath()}</code></div>
             <Show when={globalPath()}>
               <div>全局配置：<code class="font-mono text-zinc-400 break-all">{globalPath()}</code></div>
             </Show>
@@ -222,8 +221,7 @@ function MCPConfigEditor() {
         </div>
 
         <div class="pt-2 border-t border-[color:var(--border-subtle)] text-[11px] text-zinc-500 leading-relaxed space-y-2">
-          <p>可同时配置多台 MCP 服务器；项目级与全局配置会合并，同名服务器以项目配置为准。</p>
-          <p>格式与 Cursor 相同：<code class="font-mono bg-zinc-800 px-1 rounded">mcpServers</code> 下每个 key 为一台服务器。</p>
+          <p>MCP 为全局配置，对所有 workspace 生效。格式与 Cursor 相同：<code class="font-mono bg-zinc-800 px-1 rounded">mcpServers</code> 下每个 key 为一台服务器。</p>
           <p>Windows 上若命令不在 PATH 中，请写完整路径，例如 <code class="font-mono bg-zinc-800 px-1 rounded">C:\\tools\\ogden.exe</code>，或使用 <code class="font-mono bg-zinc-800 px-1 rounded">npx -y @package/name</code>。</p>
           <p>Agent 中工具名格式为 <code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>（如 <code class="font-mono bg-zinc-800 px-1 rounded">bing-search__bing_search</code>）。内置 Web 搜索请在 <strong class="text-zinc-400">设置 → 通用</strong> 中启用，与项目 MCP 配置独立。</p>
         </div>

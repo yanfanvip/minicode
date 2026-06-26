@@ -59,7 +59,6 @@ var indexCmd = &cobra.Command{
 }
 
 func init() {
-	dataDirUsage := "Unified data directory (config.db, minicode.db, memory.db, notes, call graph, doc index)"
 	listenTypeUsage := "Listen type: tcp (default) or sockets (unix domain socket under data-dir)"
 	webRootUsage := "Web UI and API base path prefix (e.g. /app/minicode → http://localhost:9595/app/minicode)"
 	rootCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")

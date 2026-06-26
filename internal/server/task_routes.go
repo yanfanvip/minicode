@@ -20,8 +20,12 @@ import (
 const taskExecutionTimeout = 30 * time.Minute
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
-	tasks, err := s.taskStore.ListByPlan(planID)
+	tasks, err := ws.TaskStore.ListByPlan(planID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -33,9 +37,13 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateTasks(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	planID := chi.URLParam(r, "planID")
 
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -81,7 +89,7 @@ func (s *Server) handleCreateTasks(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
-		if err := s.taskStore.Create(newTask); err != nil {
+		if err := ws.TaskStore.Create(newTask); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -93,8 +101,12 @@ func (s *Server) handleCreateTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -107,8 +119,12 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -186,7 +202,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t.UpdatedAt = task.Now()
 
-	if err := s.taskStore.Update(t); err != nil {
+	if err := ws.TaskStore.Update(t); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -196,8 +212,12 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -212,7 +232,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, _ := s.planStore.Get(t.PlanID)
+	p, _ := ws.PlanStore.Get(t.PlanID)
 	if p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
@@ -223,7 +243,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, depID := range t.Dependencies {
-		dep, err := s.taskStore.Get(depID)
+		dep, err := ws.TaskStore.Get(depID)
 		if err != nil {
 			http.Error(w, "dependency not found", http.StatusBadRequest)
 			return
@@ -244,6 +264,12 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 // executeTask creates a worktree, session, and starts an agent loop for the task.
 // It uses an atomic DB claim to prevent double-starts under concurrent auto-start.
 func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		return fmt.Errorf("open workspace: %w", err)
+	}
+	repoDir := ws.Dir
+
 	// In-memory fast guard (reduces DB load in the common case)
 	if t.SessionID != nil {
 		return fmt.Errorf("task already has a session")
@@ -263,14 +289,14 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 	s.gitMu.Lock()
 	if baseBranch != "" {
 		// Create chain branch from current HEAD on first use; no-op if it exists.
-		if err := git.CreateChainBranch(s.dir, baseBranch); err != nil {
+		if err := git.CreateChainBranch(repoDir, baseBranch); err != nil {
 			slog.Warn("could not create chain branch, falling back to HEAD",
 				"branch", baseBranch, "err", err)
 			baseBranch = ""
 		}
 	}
 	slug := git.Slugify(t.Title)
-	wt, wtErr := git.CreateTaskWorktree(s.dir, t.ID, slug, baseBranch)
+	wt, wtErr := git.CreateTaskWorktree(repoDir, t.ID, slug, baseBranch)
 	s.gitMu.Unlock()
 
 	if wtErr != nil {
@@ -279,7 +305,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   s.dir,
+		ProjectID:   repoDir,
 		Directory:   wt.Path,
 		Title:       "Task: " + t.Title,
 		Model:       "",
@@ -290,27 +316,27 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 	if p.Model != "" {
 		sess.Model = p.Model
 	}
-	if err := s.store.Create(sess); err != nil {
+	if err := ws.Store.Create(sess); err != nil {
 		s.gitMu.Lock()
-		_ = git.RemoveTaskWorktreeKeepBranch(s.dir, wt.BranchName)
+		_ = git.RemoveTaskWorktreeKeepBranch(repoDir, wt.BranchName)
 		s.gitMu.Unlock()
 		return fmt.Errorf("create session: %w", err)
 	}
 
 	// Atomic DB claim — only one goroutine wins when auto-start races with itself.
-	claimed, err := s.taskStore.Claim(t.ID, string(sess.ID), wt.BranchName, wt.Path)
+	claimed, err := ws.TaskStore.Claim(t.ID, string(sess.ID), wt.BranchName, wt.Path)
 	if err != nil {
 		s.gitMu.Lock()
-		_ = git.RemoveTaskWorktreeKeepBranch(s.dir, wt.BranchName)
+		_ = git.RemoveTaskWorktreeKeepBranch(repoDir, wt.BranchName)
 		s.gitMu.Unlock()
-		_ = s.store.Delete(sess.ID)
+		_ = ws.Store.Delete(sess.ID)
 		return fmt.Errorf("claim task: %w", err)
 	}
 	if !claimed {
 		s.gitMu.Lock()
-		_ = git.RemoveTaskWorktreeKeepBranch(s.dir, wt.BranchName)
+		_ = git.RemoveTaskWorktreeKeepBranch(repoDir, wt.BranchName)
 		s.gitMu.Unlock()
-		_ = s.store.Delete(sess.ID)
+		_ = ws.Store.Delete(sess.ID)
 		slog.Info("task already claimed by another goroutine, skipping", "task", t.ID)
 		return fmt.Errorf("task already started")
 	}
@@ -342,7 +368,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 		Role:      session.RoleUser,
 		CreatedAt: session.Now(),
 	}
-	if err := s.store.CreateMessage(userMsg); err != nil {
+	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		return fmt.Errorf("create message: %w", err)
 	}
 
@@ -356,7 +382,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := s.store.CreatePart(userPart); err != nil {
+	if err := ws.Store.CreatePart(userPart); err != nil {
 		return fmt.Errorf("create part: %w", err)
 	}
 
@@ -383,7 +409,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 				slog.Error("task agent loop panicked", "task", taskSnapshot.ID, "panic", r)
 				func() {
 					defer func() { _ = recover() }()
-					s.autoFailTask(&taskSnapshot)
+					s.autoFailTask(&taskSnapshot, repoDir)
 				}()
 			}
 		}()
@@ -397,7 +423,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 			cancel()
 		}()
 
-		loopErr := s.loopRunner.RunLoop(ctx, sess.ID, "build", 0, 0)
+		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "build", 0, 0)
 
 		switch ctx.Err() {
 		case context.Canceled:
@@ -405,15 +431,15 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 			return
 		case context.DeadlineExceeded:
 			slog.Warn("task agent loop timed out", "task", taskSnapshot.ID, "timeout", taskExecutionTimeout)
-			s.autoFailTask(&taskSnapshot)
+			s.autoFailTask(&taskSnapshot, repoDir)
 			return
 		}
 
 		if loopErr != nil {
 			slog.Error("task agent loop error", "task", taskSnapshot.ID, "err", loopErr)
-			s.autoFailTask(&taskSnapshot)
+			s.autoFailTask(&taskSnapshot, repoDir)
 		} else {
-			s.autoCompleteTask(&taskSnapshot)
+			s.autoCompleteTask(&taskSnapshot, repoDir)
 		}
 	}()
 
@@ -425,7 +451,12 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 // and handleCompleteTask: auto-commit any leftover changes, push the branch,
 // open a PR via gh, and clean up the worktree.
 // Any reason a PR was not created is stored in t.PRError so the UI can surface it.
-func (s *Server) completeTaskWithPR(t *task.Task) {
+func (s *Server) completeTaskWithPR(t *task.Task, repoDir string) {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("complete task with PR: workspace unavailable", "task", t.ID, "err", err)
+		return
+	}
 	// Auto-commit any changes the agent left uncommitted.
 	if t.WorktreePath != "" {
 		msg := fmt.Sprintf("chore: 完成 %s", t.Title)
@@ -447,7 +478,7 @@ func (s *Server) completeTaskWithPR(t *task.Task) {
 		prErr = "no branch name assigned to task"
 	} else {
 		var pushErr error
-		pushed, pushErr = git.PushBranch(prCtx, s.dir, t.BranchName)
+		pushed, pushErr = git.PushBranch(prCtx, repoDir, t.BranchName)
 		switch {
 		case pushErr != nil:
 			prErr = fmt.Sprintf("push failed: %s", pushErr.Error())
@@ -461,7 +492,7 @@ func (s *Server) completeTaskWithPR(t *task.Task) {
 	if pushed {
 		prTitle := t.Title
 		prBody := standalonePRBody(t)
-		pr, err := git.CreatePR(prCtx, s.dir, t.BranchName, prTitle, prBody, "")
+		pr, err := git.CreatePR(prCtx, repoDir, t.BranchName, prTitle, prBody, "")
 		if err != nil {
 			prErr = fmt.Sprintf("PR creation failed: %s", err.Error())
 			slog.Warn("create PR failed", "task", t.ID, "err", err)
@@ -474,7 +505,7 @@ func (s *Server) completeTaskWithPR(t *task.Task) {
 	// Persist PR outcome (URL on success, error reason on failure).
 	t.PRError = prErr
 	t.UpdatedAt = task.Now()
-	if err := s.taskStore.Update(t); err != nil {
+	if err := ws.TaskStore.Update(t); err != nil {
 		slog.Error("save PR info", "task", t.ID, "err", err)
 	}
 
@@ -483,14 +514,15 @@ func (s *Server) completeTaskWithPR(t *task.Task) {
 	// through gitMu so it doesn't race with concurrent worktree-add calls.
 	if t.WorktreePath != "" {
 		branchName := t.BranchName
+		dir := repoDir
 		go func() {
 			s.gitMu.Lock()
 			defer s.gitMu.Unlock()
 			var err error
 			if pushed {
-				err = git.RemoveTaskWorktree(s.dir, branchName)
+				err = git.RemoveTaskWorktree(dir, branchName)
 			} else {
-				err = git.RemoveTaskWorktreeKeepBranch(s.dir, branchName)
+				err = git.RemoveTaskWorktreeKeepBranch(dir, branchName)
 			}
 			if err != nil {
 				slog.Warn("remove worktree", "task", t.ID, "err", err)
@@ -501,8 +533,13 @@ func (s *Server) completeTaskWithPR(t *task.Task) {
 
 // autoStartDependentTasks finds all pending tasks whose dependencies are all
 // completed and starts them automatically. Called after a task completes.
-func (s *Server) autoStartDependentTasks(planID string) {
-	ready, err := s.taskStore.GetReadyTasks(planID)
+func (s *Server) autoStartDependentTasks(planID, repoDir string) {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("auto-start dependent tasks: workspace unavailable", "plan", planID, "err", err)
+		return
+	}
+	ready, err := ws.TaskStore.GetReadyTasks(planID)
 	if err != nil {
 		slog.Error("get ready tasks for auto-start", "plan", planID, "err", err)
 		return
@@ -511,7 +548,7 @@ func (s *Server) autoStartDependentTasks(planID string) {
 		return
 	}
 
-	p, err := s.planStore.Get(planID)
+	p, err := ws.PlanStore.Get(planID)
 	if err != nil || p == nil || p.Status != plan.StatusLocked {
 		return
 	}
@@ -525,8 +562,13 @@ func (s *Server) autoStartDependentTasks(planID string) {
 	}
 }
 
-func (s *Server) autoCompleteTask(t *task.Task) {
-	if err := s.taskStore.UpdateStatus(t.ID, task.StatusCompleted); err != nil {
+func (s *Server) autoCompleteTask(t *task.Task, repoDir string) {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("auto-complete: workspace unavailable", "task", t.ID, "err", err)
+		return
+	}
+	if err := ws.TaskStore.UpdateStatus(t.ID, task.StatusCompleted); err != nil {
 		slog.Error("auto-complete: update task status", "task", t.ID, "err", err)
 		return
 	}
@@ -537,18 +579,18 @@ func (s *Server) autoCompleteTask(t *task.Task) {
 	// that share a chain branch need this task's branch ref to still exist locally
 	// when CreateTaskWorktree runs. The cleanup goroutine inside completeTask will
 	// block on gitMu until after the dependent's worktree is created.
-	s.autoStartDependentTasks(t.PlanID)
+	s.autoStartDependentTasks(t.PlanID, repoDir)
 
-	p, _ := s.planStore.Get(t.PlanID)
+	p, _ := ws.PlanStore.Get(t.PlanID)
 	s.completeTask(t, p)
 
-	fresh, err := s.taskStore.Get(t.ID)
+	fresh, err := ws.TaskStore.Get(t.ID)
 	if err == nil && fresh != nil {
 		t = fresh
 	}
 	s.bus.Publish("task.completed", t)
 
-	if err := s.tryArchivePlan(t.PlanID); err != nil {
+	if err := s.tryArchivePlan(repoDir, t.PlanID); err != nil {
 		slog.Error("archive plan failed", "plan", t.PlanID, "err", err)
 		s.bus.Publish("plan.archive.failed", map[string]any{"planId": t.PlanID, "error": err.Error()})
 	}
@@ -559,6 +601,10 @@ func (s *Server) autoCompleteTask(t *task.Task) {
 // one PR only when the whole chain is done. Standalone tasks open a PR immediately,
 // preserving the original behaviour.
 func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
+	if p == nil {
+		return
+	}
+	repoDir := p.Directory
 	if t.WorktreePath != "" {
 		msg := fmt.Sprintf("chore: 完成 %s", t.Title)
 		if err := git.CommitAllChanges(t.WorktreePath, msg); err != nil {
@@ -568,33 +614,40 @@ func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 
 	if t.ChainBranch == "" {
 		// Standalone task — raise a PR immediately, same as before.
-		s.completeTaskWithPR(t)
+		s.completeTaskWithPR(t, repoDir)
+		return
+	}
+
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("complete chain task: workspace unavailable", "task", t.ID, "err", err)
 		return
 	}
 
 	// Chain task — merge into the shared branch and clean up the task worktree.
 	s.gitMu.Lock()
-	mergeErr := git.MergeTaskBranch(s.dir, t.ChainBranch, t.BranchName, t.Title)
+	mergeErr := git.MergeTaskBranch(repoDir, t.ChainBranch, t.BranchName, t.Title)
 	s.gitMu.Unlock()
 
 	if mergeErr != nil {
 		slog.Error("merge task into chain branch", "task", t.ID, "chain", t.ChainBranch, "err", mergeErr)
 		t.PRError = fmt.Sprintf("chain merge failed: %s", mergeErr.Error())
 		t.UpdatedAt = task.Now()
-		_ = s.taskStore.Update(t)
+		_ = ws.TaskStore.Update(t)
 	}
 
 	if t.WorktreePath != "" {
 		branchName := t.BranchName
+		dir := repoDir
 		go func() {
 			s.gitMu.Lock()
 			defer s.gitMu.Unlock()
-			_ = git.RemoveTaskWorktree(s.dir, branchName)
+			_ = git.RemoveTaskWorktree(dir, branchName)
 		}()
 	}
 
 	// Open one PR for the whole chain once every task in it has completed.
-	if p != nil && s.isChainTail(t, p) {
+	if s.isChainTail(t, p) {
 		go s.openChainPR(t.ChainBranch, p)
 	}
 }
@@ -602,7 +655,11 @@ func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 // isChainTail returns true when t is the last incomplete task in its chain,
 // i.e. all other tasks sharing the same ChainBranch are already completed.
 func (s *Server) isChainTail(t *task.Task, p *plan.Plan) bool {
-	allTasks, err := s.taskStore.ListByPlan(p.ID)
+	ws, err := s.workspace(p.Directory)
+	if err != nil {
+		return false
+	}
+	allTasks, err := ws.TaskStore.ListByPlan(p.ID)
 	if err != nil {
 		return false
 	}
@@ -620,10 +677,16 @@ func (s *Server) isChainTail(t *task.Task, p *plan.Plan) bool {
 // openChainPR pushes the shared chain branch and opens a single PR for the
 // entire dependency chain. Called once after the last task in the chain completes.
 func (s *Server) openChainPR(chainBranch string, p *plan.Plan) {
+	repoDir := p.Directory
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("open chain PR: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	pushed, err := git.PushBranch(ctx, s.dir, chainBranch)
+	pushed, err := git.PushBranch(ctx, repoDir, chainBranch)
 	if err != nil {
 		slog.Warn("chain PR: push failed", "branch", chainBranch, "plan", p.ID, "err", err)
 		return
@@ -636,12 +699,12 @@ func (s *Server) openChainPR(chainBranch string, p *plan.Plan) {
 	// Re-fetch the plan so we get the latest title — autoNamePlan may have
 	// updated it asynchronously after the snapshot passed to this function
 	// was taken in autoCompleteTask.
-	if fresh, err := s.planStore.Get(p.ID); err == nil && fresh != nil {
+	if fresh, err := ws.PlanStore.Get(p.ID); err == nil && fresh != nil {
 		p = fresh
 	}
 
 	// Collect tasks in this chain in order so the PR body lists them correctly.
-	allTasks, _ := s.taskStore.ListByPlan(p.ID)
+	allTasks, _ := ws.TaskStore.ListByPlan(p.ID)
 	var chainTasks []*task.Task
 	for _, t := range allTasks {
 		if t.ChainBranch == chainBranch {
@@ -652,7 +715,7 @@ func (s *Server) openChainPR(chainBranch string, p *plan.Plan) {
 	title := chainPRTitle(p.Title, chainBranch)
 	body := chainPRBody(title, chainTasks)
 
-	pr, err := git.CreatePR(ctx, s.dir, chainBranch, title, body, "")
+	pr, err := git.CreatePR(ctx, repoDir, chainBranch, title, body, "")
 	if err != nil {
 		slog.Warn("chain PR: create failed", "branch", chainBranch, "plan", p.ID, "err", err)
 		return
@@ -734,8 +797,13 @@ func chainPRBody(title string, chainTasks []*task.Task) string {
 	return b.String()
 }
 
-func (s *Server) autoFailTask(t *task.Task) {
-	if err := s.taskStore.UpdateStatus(t.ID, task.StatusFailed); err != nil {
+func (s *Server) autoFailTask(t *task.Task, repoDir string) {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("auto-fail: workspace unavailable", "task", t.ID, "err", err)
+		return
+	}
+	if err := ws.TaskStore.UpdateStatus(t.ID, task.StatusFailed); err != nil {
 		slog.Error("auto-fail: update task status", "task", t.ID, "err", err)
 		return
 	}
@@ -743,14 +811,16 @@ func (s *Server) autoFailTask(t *task.Task) {
 	t.UpdatedAt = task.Now()
 
 	if t.WorktreePath != "" {
+		dir := repoDir
+		branchName := t.BranchName
 		go func() {
-			if err := git.RemoveTaskWorktreeKeepBranch(s.dir, t.BranchName); err != nil {
+			if err := git.RemoveTaskWorktreeKeepBranch(dir, branchName); err != nil {
 				slog.Warn("auto-fail: remove worktree", "task", t.ID, "err", err)
 			}
 		}()
 	}
 
-	fresh, err := s.taskStore.Get(t.ID)
+	fresh, err := ws.TaskStore.Get(t.ID)
 	if err == nil && fresh != nil {
 		t = fresh
 	}
@@ -758,8 +828,12 @@ func (s *Server) autoFailTask(t *task.Task) {
 }
 
 func (s *Server) handleCompleteTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -773,33 +847,41 @@ func (s *Server) handleCompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.taskStore.UpdateStatus(taskID, task.StatusCompleted); err != nil {
+	if err := ws.TaskStore.UpdateStatus(taskID, task.StatusCompleted); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	t.Status = task.StatusCompleted
 	t.UpdatedAt = task.Now()
 
-	p, _ := s.planStore.Get(t.PlanID)
+	p, _ := ws.PlanStore.Get(t.PlanID)
 	s.completeTask(t, p)
 
-	fresh, dbErr := s.taskStore.Get(t.ID)
+	fresh, dbErr := ws.TaskStore.Get(t.ID)
 	if dbErr == nil && fresh != nil {
 		t = fresh
 	}
 	s.bus.Publish("task.completed", t)
 	writeJSON(w, http.StatusOK, t)
 
-	go s.autoStartDependentTasks(t.PlanID)
-	if err := s.tryArchivePlan(t.PlanID); err != nil {
+	repoDir := ws.Dir
+	if p != nil {
+		repoDir = p.Directory
+	}
+	go s.autoStartDependentTasks(t.PlanID, repoDir)
+	if err := s.tryArchivePlan(repoDir, t.PlanID); err != nil {
 		slog.Error("archive plan failed", "plan", t.PlanID, "err", err)
 		s.bus.Publish("plan.archive.failed", map[string]any{"planId": t.PlanID, "error": err.Error()})
 	}
 }
 
 func (s *Server) handleFailTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -813,7 +895,7 @@ func (s *Server) handleFailTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.taskStore.UpdateStatus(taskID, task.StatusFailed); err != nil {
+	if err := ws.TaskStore.UpdateStatus(taskID, task.StatusFailed); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -821,14 +903,20 @@ func (s *Server) handleFailTask(w http.ResponseWriter, r *http.Request) {
 	t.UpdatedAt = task.Now()
 
 	if t.WorktreePath != "" {
+		repoDir := ws.Dir
+		if p, _ := ws.PlanStore.Get(t.PlanID); p != nil {
+			repoDir = p.Directory
+		}
+		branchName := t.BranchName
+		dir := repoDir
 		go func() {
-			if err := git.RemoveTaskWorktreeKeepBranch(s.dir, t.BranchName); err != nil {
+			if err := git.RemoveTaskWorktreeKeepBranch(dir, branchName); err != nil {
 				slog.Warn("fail: remove worktree", "task", t.ID, "err", err)
 			}
 		}()
 	}
 
-	fresh, dbErr := s.taskStore.Get(t.ID)
+	fresh, dbErr := ws.TaskStore.Get(t.ID)
 	if dbErr == nil && fresh != nil {
 		t = fresh
 	}
@@ -840,8 +928,12 @@ func (s *Server) handleFailTask(w http.ResponseWriter, r *http.Request) {
 // branch, resets all runtime fields in the DB, then re-executes immediately if
 // the plan is locked and all dependencies are still completed.
 func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	taskID := chi.URLParam(r, "taskID")
-	t, err := s.taskStore.Get(taskID)
+	t, err := ws.TaskStore.Get(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -857,16 +949,20 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 
 	// Remove the stale branch so the next execution starts from a clean slate.
 	// Serialize through gitMu to prevent races with concurrent git operations.
+	repoDir := ws.Dir
+	if p, _ := ws.PlanStore.Get(t.PlanID); p != nil {
+		repoDir = p.Directory
+	}
 	if t.BranchName != "" {
 		s.gitMu.Lock()
-		err := git.DeleteBranch(s.dir, t.BranchName)
+		err := git.DeleteBranch(repoDir, t.BranchName)
 		s.gitMu.Unlock()
 		if err != nil {
 			slog.Warn("retry: delete stale branch", "task", t.ID, "branch", t.BranchName, "err", err)
 		}
 	}
 
-	if err := s.taskStore.ResetFailed(t.ID); err != nil {
+	if err := ws.TaskStore.ResetFailed(t.ID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -877,11 +973,11 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 	t.PRURL = ""
 	t.PRNumber = nil
 
-	p, _ := s.planStore.Get(t.PlanID)
+	p, _ := ws.PlanStore.Get(t.PlanID)
 	if p != nil && p.Status == plan.StatusLocked {
 		depsOK := true
 		for _, depID := range t.Dependencies {
-			dep, _ := s.taskStore.Get(depID)
+			dep, _ := ws.TaskStore.Get(depID)
 			if dep == nil || dep.Status != task.StatusCompleted {
 				depsOK = false
 				break
@@ -895,7 +991,7 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	fresh, _ := s.taskStore.Get(t.ID)
+	fresh, _ := ws.TaskStore.Get(t.ID)
 	if fresh != nil {
 		t = fresh
 	}

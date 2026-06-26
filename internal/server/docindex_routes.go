@@ -49,6 +49,12 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
+	ws, err := s.workspace(dir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	s.docindexMu.Lock()
 	if s.docindexRunning {
 		s.docindexMu.Unlock()
@@ -59,7 +65,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 	s.docindexMu.Unlock()
 
 	if input.Rebuild {
-		if err := s.docindexStore.DeleteAllByPrefix(dir); err != nil {
+		if err := ws.DocindexStore.DeleteAllByPrefix(dir); err != nil {
 			s.docindexMu.Lock()
 			s.docindexRunning = false
 			s.docindexMu.Unlock()
@@ -68,7 +74,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	excludes, err := s.docindexStore.ListExcludes(dir)
+	excludes, err := ws.DocindexStore.ListExcludes(dir)
 	if err != nil {
 		slog.Warn("fetch excludes failed, indexing without them", "err", err)
 	}
@@ -77,6 +83,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		excludePatterns = append(excludePatterns, e.Pattern)
 	}
 
+	docStore := ws.DocindexStore
 	go func() {
 		defer func() {
 			s.docindexMu.Lock()
@@ -86,7 +93,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			s.bus.Publish("docindex.built", map[string]string{"directory": dir})
 		}()
 
-		idx := indexer.New(dir, s.docindexStore, s.loopRunner).WithExcludes(excludePatterns)
+		idx := indexer.New(dir, docStore, s.loopRunner).WithExcludes(excludePatterns)
 		if input.Model != "" {
 			idx = idx.WithModel(input.Model)
 		}
@@ -105,8 +112,11 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListIndexedDocs(w http.ResponseWriter, r *http.Request) {
-	dir := s.resolveDir(r)
-	docs, err := s.docindexStore.ListDocsSummary(dir)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	docs, err := ws.DocindexStore.ListDocsSummary(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -118,11 +128,14 @@ func (s *Server) handleListIndexedDocs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListExcludes(w http.ResponseWriter, r *http.Request) {
-	dir := s.resolveDir(r)
-	if err := s.docindexStore.SeedDefaultExcludes(dir); err != nil {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if err := ws.DocindexStore.SeedDefaultExcludes(ws.Dir); err != nil {
 		slog.Warn("seed excludes failed", "err", err)
 	}
-	entries, err := s.docindexStore.ListExcludes(dir)
+	entries, err := ws.DocindexStore.ListExcludes(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -151,7 +164,12 @@ func (s *Server) handleAddExclude(w http.ResponseWriter, r *http.Request) {
 	} else {
 		input.Directory = NormalizePath(input.Directory)
 	}
-	e, err := s.docindexStore.AddExclude(input.Directory, input.Pattern)
+	ws, err := s.workspace(input.Directory)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	e, err := ws.DocindexStore.AddExclude(input.Directory, input.Pattern)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -160,7 +178,11 @@ func (s *Server) handleAddExclude(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteExclude(w http.ResponseWriter, r *http.Request) {
-	if err := s.docindexStore.DeleteExclude(chi.URLParam(r, "id")); err != nil {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if err := ws.DocindexStore.DeleteExclude(chi.URLParam(r, "id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

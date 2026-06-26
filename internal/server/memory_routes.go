@@ -16,10 +16,15 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+func (s *Server) requestMemory(w http.ResponseWriter, r *http.Request) *memory.Memory {
+	return s.memoryForRequest(r)
+}
+
 // ---------- agentic memory routes ----------
 
 func (s *Server) handleMemoryStatus(w http.ResponseWriter, r *http.Request) {
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled":    false,
 			"collection": 0,
@@ -29,7 +34,7 @@ func (s *Server) handleMemoryStatus(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	c, d, n, e, err := s.mem.Stats(r.Context())
+	c, d, n, e, err := mem.Stats(r.Context())
 	if err != nil {
 		slog.Warn("memory stats", "err", err)
 		writeError(w, http.StatusInternalServerError, "memory stats: "+err.Error())
@@ -45,11 +50,12 @@ func (s *Server) handleMemoryStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMemoryCollections(w http.ResponseWriter, r *http.Request) {
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
-	rows, err := s.mem.Store.DB().QueryContext(r.Context(), `SELECT id, name FROM memory_collection ORDER BY name`)
+	rows, err := mem.Store.DB().QueryContext(r.Context(), `SELECT id, name FROM memory_collection ORDER BY name`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "collections: "+err.Error())
 		return
@@ -73,11 +79,12 @@ func (s *Server) handleMemoryCreateCollection(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "collection name required")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	id, err := s.mem.CreateCollection(r.Context(), req.Name)
+	id, err := mem.CreateCollection(r.Context(), req.Name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -91,11 +98,12 @@ func (s *Server) handleMemoryDeleteCollection(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "collection name required")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	if err := s.mem.DeleteCollection(r.Context(), name); err != nil {
+	if err := mem.DeleteCollection(r.Context(), name); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -113,11 +121,12 @@ func (s *Server) handleMemoryDocuments(w http.ResponseWriter, r *http.Request) {
 			limit = v
 		}
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
-	rows, err := s.mem.Store.DB().QueryContext(r.Context(),
+	rows, err := mem.Store.DB().QueryContext(r.Context(),
 		`SELECT id, content, created_at FROM memory_document WHERE collection = ? ORDER BY created_at DESC LIMIT ?`,
 		name, limit)
 	if err != nil {
@@ -147,11 +156,12 @@ func (s *Server) handleMemoryAddDocument(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "content required")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	if _, err := s.mem.UpsertDocument(r.Context(), req.Collection, req.Content); err != nil {
+	if _, err := mem.UpsertDocument(r.Context(), req.Collection, req.Content); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -165,11 +175,12 @@ func (s *Server) handleMemoryDeleteDocument(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid document id")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	if _, err := s.mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_document WHERE id = ?`, id); err != nil {
+	if _, err := mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_document WHERE id = ?`, id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -186,11 +197,12 @@ func (s *Server) handleMemoryChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "query required")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	docs, err := s.mem.SemanticSearch(r.Context(), req.Collection, req.Query, req.TopK)
+	docs, err := mem.SemanticSearch(r.Context(), req.Collection, req.Query, req.TopK)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -223,11 +235,12 @@ func (s *Server) handleMemorySimilar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "query parameter required")
 		return
 	}
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	docs, err := s.mem.SemanticSearch(r.Context(), coll, query, topK)
+	docs, err := mem.SemanticSearch(r.Context(), coll, query, topK)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -245,11 +258,12 @@ func (s *Server) handleMemorySimilar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMemoryReindex(w http.ResponseWriter, r *http.Request) {
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	if err := s.mem.RefreshAll(r.Context()); err != nil {
+	if err := mem.RefreshAll(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -257,23 +271,24 @@ func (s *Server) handleMemoryReindex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMemoryReset(w http.ResponseWriter, r *http.Request) {
-	if s.mem == nil {
+	mem := s.requestMemory(w, r)
+	if mem == nil {
 		writeError(w, http.StatusServiceUnavailable, "agentic memory not enabled")
 		return
 	}
-	if _, err := s.mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_document`); err != nil {
+	if _, err := mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_document`); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := s.mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_node`); err != nil {
+	if _, err := mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_node`); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := s.mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_edge`); err != nil {
+	if _, err := mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_edge`); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := s.mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_collection`); err != nil {
+	if _, err := mem.Store.DB().ExecContext(r.Context(), `DELETE FROM memory_collection`); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

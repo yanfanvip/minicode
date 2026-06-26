@@ -28,7 +28,7 @@ func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	var hub *mcp.Hub
 	var probeErrors map[string]string
 	if connected {
-		if h, _, _ := s.mcpManager.ensureHub(r.Context(), dir); h != nil {
+		if h, _, _ := s.mcpManager.ensureHub(r.Context()); h != nil {
 			hub = h
 		}
 	} else if merged != nil && len(merged.EnabledServers()) > 0 {
@@ -75,10 +75,15 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	reloadErr := s.mcpManager.Reload(ctx, dir)
 	connected, toolCount, summary := s.mcpManager.Status(dir)
 
-	merged, projectPath, _ := s.mcpManager.LoadMergedConfig(dir)
+	merged, err := s.mcpManager.LoadConfig()
+	if err != nil {
+		http.Error(w, "failed to load mcp config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	configPath, _ := s.mcpManager.ConfigPaths(dir)
 	var hub *mcp.Hub
 	var probeErrors map[string]string
-	if h, _, _ := s.mcpManager.ensureHub(ctx, dir); h != nil {
+	if h, _, _ := s.mcpManager.ensureHub(ctx); h != nil {
 		hub = h
 	}
 	if merged != nil && len(merged.EnabledServers()) > 0 && (reloadErr != nil || !connected) {
@@ -87,7 +92,7 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 
 	resp := map[string]any{
 		"directory":        dir,
-		"configPath":       projectPath,
+		"configPath":       configPath,
 		"raw":              body.Raw,
 		"connected":        connected,
 		"toolCount":        toolCount,
