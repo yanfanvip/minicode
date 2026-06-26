@@ -1,10 +1,10 @@
 <div align="center">
 
-# Ogcode
+# MiniCode
 
 **The token-efficient agentic coding workbench.**
 
-Built for a future where every token counts. Ogcode curates the *relevant* context for each turn — not the full transcript — so it cuts 70%+ of tokens on long sessions, sharpens accuracy, and lets even lower-end models outperform frontier ones. And because it *recalls* instead of *replays*, your conversations run **effectively forever — you never hit a model's context limit**, on any model, frontier or local. All while planning with you, remembering your codebase, and shipping features in parallel from a single binary that never leaves your machine.
+Built for a future where every token counts. MiniCode curates the *relevant* context for each turn — not the full transcript — so it cuts 70%+ of tokens on long sessions, sharpens accuracy, and lets even lower-end models outperform frontier ones. And because it *recalls* instead of *replays*, your conversations run **effectively forever — you never hit a model's context limit**, on any model, frontier or local. All while planning with you, remembering your codebase, and shipping features in parallel from a single binary that never leaves your machine.
 
 <br/>
 
@@ -19,11 +19,11 @@ Built for a future where every token counts. Ogcode curates the *relevant* conte
 
 <br/>
 
-![Ogcode Demo](assets/ogcode_intro.gif)
+![MiniCode Demo](assets/ogcode_intro.gif)
 
 <br/>
 
-[Context Engineering](#context-engineering--the-real-differentiator) · [Infinite Context](#infinite-context--never-hit-a-models-limit) · [Plan Mode & Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions) · [Quick Start](#quick-start) · [Why Ogcode](#why-ogcode) · [Documentation](docs/OUTLINE.md) · [Discord](https://discord.gg/JQP9t8y2Zv)
+[Context Engineering](#context-engineering--the-real-differentiator) · [Infinite Context](#infinite-context--never-hit-a-models-limit) · [Plan Mode & Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions) · [Quick Start](#quick-start) · [Why MiniCode](#why-ogcode) · [Documentation](docs/OUTLINE.md) · [Discord](https://discord.gg/JQP9t8y2Zv)
 
 </div>
 
@@ -31,7 +31,7 @@ Built for a future where every token counts. Ogcode curates the *relevant* conte
 
 ## Context Engineering — the real differentiator
 
-> **Every other coding agent resends your entire conversation history on every turn. Ogcode doesn't.**
+> **Every other coding agent resends your entire conversation history on every turn. MiniCode doesn't.**
 
 Most coding agents operate on a naive replay loop: each turn, they bundle up the **full transcript so far** — every prior message, every tool result, every tangent — and ship it back to the model. That has two costs, and only one of them is money.
 
@@ -39,33 +39,33 @@ Most coding agents operate on a naive replay loop: each turn, they bundle up the
 
 **2. It *hurts accuracy* — and this matters more than the money.** An LLM can only act on what's in its context window. When you flood that window with stale, unrelated chatter from earlier in the session, the signal gets buried in noise: the model loses sight of the current task, drifts toward half-remembered earlier decisions, and reasons against context that was relevant *then* but isn't relevant *now*. The older the conversation, the more the historical turns actively *distract* from the turn in front of the model.
 
-Ogcode does the opposite. For each turn it **extracts only the context that is actually relevant to the task at hand** — pulling precise facts from a persistent knowledge graph and call graph via `memory_recall`, fetching code-structure context on demand, and compacting stale history instead of replaying it verbatim. The model receives a short, sharp, on-point context window. Less history, fewer tokens — and *better* outcomes, because the model isn't wading through a hundred old messages to find the three facts it needs right now.
+MiniCode does the opposite. For each turn it **extracts only the context that is actually relevant to the task at hand** — pulling precise facts from a persistent knowledge graph and call graph via `memory_recall`, fetching code-structure context on demand, and compacting stale history instead of replaying it verbatim. The model receives a short, sharp, on-point context window. Less history, fewer tokens — and *better* outcomes, because the model isn't wading through a hundred old messages to find the three facts it needs right now.
 
 **Saving tokens isn't only about cost — it's about accuracy.** A smaller, more relevant context window lets the model focus, so it produces more correct, more on-target results per turn. The two goals reinforce each other.
 
-### This is unique to Ogcode
+### This is unique to MiniCode
 
-No other coding agent on the market does this. Claude Code, Cursor, Copilot, Aider — every one of them replays the full conversation every turn. Token efficiency, in those tools, is an afterthought at best. Ogcode is the only agent engineered, **at the agent-loop level**, to conserve tokens *and* to curate context per turn — because it believes the real lever is **context engineering**: how efficiently and how relevantly you prepare the context for a given task.
+No other coding agent on the market does this. Claude Code, Cursor, Copilot, Aider — every one of them replays the full conversation every turn. Token efficiency, in those tools, is an afterthought at best. MiniCode is the only agent engineered, **at the agent-loop level**, to conserve tokens *and* to curate context per turn — because it believes the real lever is **context engineering**: how efficiently and how relevantly you prepare the context for a given task.
 
 ### Context engineering lets smaller models punch above their weight
 
 This is the deeper payoff. If the only thing context engineering did was save money, it would still be worth it — but it does more: it **extracts capability even from lower-end models**. Keep the context relevant, limited, and short, and a mid-tier model (Claude Sonnet, a local Llama, a smaller GPT) can reason just as clearly — and sometimes *outperform* — a frontier model that's been handed a bloated, noisy transcript. The frontier model isn't smarter *about your code*; it just has more raw capacity to dig itself out of the irrelevant history you buried it under. Give either model a clean, on-point context window and the gap narrows dramatically — often to zero.
 
-In the end, it's all about context engineering. Ogcode is brilliant at this, which is why it simultaneously **cuts token cost** and **increases the accuracy of the task outcome**. Cheaper *and* better — not a tradeoff.
+In the end, it's all about context engineering. MiniCode is brilliant at this, which is why it simultaneously **cuts token cost** and **increases the accuracy of the task outcome**. Cheaper *and* better — not a tradeoff.
 
 ---
 
 ## Infinite Context — never hit a model's limit
 
-> **Every model has a context window. Every other agent eventually slams into it. With Ogcode you never do — chat forever, on any model, no matter how small its window.**
+> **Every model has a context window. Every other agent eventually slams into it. With MiniCode you never do — chat forever, on any model, no matter how small its window.**
 
-This is the part that genuinely changes the game. Every LLM ships with a fixed context limit — 8K, 128K, 200K, a million tokens — and every other coding agent creeps toward that wall as the session grows, until the model starts dropping the start of the conversation or simply refuses to continue. **Ogcode removes the ceiling entirely.**
+This is the part that genuinely changes the game. Every LLM ships with a fixed context limit — 8K, 128K, 200K, a million tokens — and every other coding agent creeps toward that wall as the session grows, until the model starts dropping the start of the conversation or simply refuses to continue. **MiniCode removes the ceiling entirely.**
 
-The reason is **Agentic Session Memory**. Because Ogcode *recalls* the few facts relevant to the current turn from a persistent knowledge graph — instead of *replaying* the entire transcript — the prompt it sends stays flat no matter how long the conversation runs. A session that's 50 messages deep and one that's 5,000 messages deep hand the model the *same* compact, on-point context window. **The conversation is unbounded; the per-turn context is not.** So you can talk to a model forever and never reach its limit — and that holds for *any* model, whatever the size of its native window.
+The reason is **Agentic Session Memory**. Because MiniCode *recalls* the few facts relevant to the current turn from a persistent knowledge graph — instead of *replaying* the entire transcript — the prompt it sends stays flat no matter how long the conversation runs. A session that's 50 messages deep and one that's 5,000 messages deep hand the model the *same* compact, on-point context window. **The conversation is unbounded; the per-turn context is not.** So you can talk to a model forever and never reach its limit — and that holds for *any* model, whatever the size of its native window.
 
 ### Three wins from one idea
 
-- **Infinite conversations, on any model.** Drive Ogcode with a frontier model or a tiny local Llama with an 8K window — it makes no difference. The knowledge graph keeps every turn small, so the model's own context limit is never the bottleneck. You get effectively *limitless* session length even on models that could never sustain it alone.
+- **Infinite conversations, on any model.** Drive MiniCode with a frontier model or a tiny local Llama with an 8K window — it makes no difference. The knowledge graph keeps every turn small, so the model's own context limit is never the bottleneck. You get effectively *limitless* session length even on models that could never sustain it alone.
 - **Far lower cost.** A flat per-turn prompt means you stop paying the linearly-growing bill of full-transcript replay — over **70% fewer tokens** on long sessions. See [Context Engineering](#context-engineering--the-real-differentiator) and [Token Efficiency](#token-efficiency).
 - **Higher accuracy.** The model reasons over only the facts that matter for the turn in front of it, not a wall of stale history — so it drifts less and stays on-target. Cleaner context is *more* accurate, not just cheaper.
 
@@ -75,9 +75,9 @@ Never hit a context limit, spend far fewer tokens, and get more accurate results
 
 ## Plan Mode + Parallel PRs — ship features, not just suggestions
 
-> **Other agents suggest code. Ogcode plans the feature, decomposes it, executes the pieces in parallel, and raises the pull requests for you.**
+> **Other agents suggest code. MiniCode plans the feature, decomposes it, executes the pieces in parallel, and raises the pull requests for you.**
 
-Most coding agents stop at "here's the code for the file you asked about." Ogcode's **Plan Mode** turns a one-line goal into a shipping feature. You describe what you want to build; the planning agent reads your codebase, discusses the approach with you, and — once you lock the plan — **it becomes Ogcode's responsibility** to break that feature into smaller, implementation-ready tasks, run them, and open the pull requests.
+Most coding agents stop at "here's the code for the file you asked about." MiniCode's **Plan Mode** turns a one-line goal into a shipping feature. You describe what you want to build; the planning agent reads your codebase, discusses the approach with you, and — once you lock the plan — **it becomes MiniCode's responsibility** to break that feature into smaller, implementation-ready tasks, run them, and open the pull requests.
 
 ### Plan once, ship the whole feature
 
@@ -95,15 +95,15 @@ Most coding agents stop at "here's the code for the file you asked about." Ogcod
 ```
 
 1. **Describe** — Open a plan and describe your goal. The planning agent reads your codebase and refines the approach with you in conversation.
-2. **Lock** — When you're happy, lock the plan. Ogcode runs a **breakdown agent** that turns the agreed plan into a structured task list with effort estimates (S/M/L/XL), complexity scores, and a dependency graph.
+2. **Lock** — When you're happy, lock the plan. MiniCode runs a **breakdown agent** that turns the agreed plan into a structured task list with effort estimates (S/M/L/XL), complexity scores, and a dependency graph.
 3. **Review** — Tasks land on a **visual Kanban board**. Inspect, reorder, or kick off tasks individually.
 4. **Execute** — Each task gets its **own git branch and isolated agent session**. Tasks with no dependency on each other run **in parallel** — multiple agents coding at the same time.
 5. **Complete** — Finished tasks auto-commit, push, and open **pull requests directly against your GitHub repo**.
 6. **Retry** — A failed task is retried from a clean slate: the stale branch is deleted and the task starts fresh.
 
-### How Ogcode breaks the feature down
+### How MiniCode breaks the feature down
 
-The breakdown is deliberate about **parallelism and conflict-free merges** — this is the part most agents get wrong and Ogcode gets right:
+The breakdown is deliberate about **parallelism and conflict-free merges** — this is the part most agents get wrong and MiniCode gets right:
 
 - **File-ownership rule.** The breakdown agent is instructed that parallel tasks **must not touch the same files**. If two tasks would edit the same file, the agent adds a dependency between them so they run sequentially instead. This is what keeps the auto-PRs **merge-conflict-free**.
 - **Strictly linear dependency chains.** Each task may depend on at most one other task, producing clean A→B→C chains rather than tangled fan-in graphs. Cycles are detected and rejected before execution ever starts.
@@ -112,21 +112,21 @@ The breakdown is deliberate about **parallelism and conflict-free merges** — t
 
 ### Why this matters
 
-The payoff is end-to-end **parallel feature completion**: you plan one feature, and Ogcode ships it as a set of clean, reviewable pull requests that don't fight each other. It does this because **git is baked into the Ogcode core**, not bolted on as an afterthought:
+The payoff is end-to-end **parallel feature completion**: you plan one feature, and MiniCode ships it as a set of clean, reviewable pull requests that don't fight each other. It does this because **git is baked into the MiniCode core**, not bolted on as an afterthought:
 
 - **Git worktrees at the core.** Every task runs in an isolated `git worktree` — a real, independent working checkout on its own branch. Multiple agents work simultaneously without clobbering each other's files or your main branch.
-- **Auto-commit, push, and PR.** When a task finishes, Ogcode commits any leftover changes, pushes the branch to `origin`, and opens a pull request via the `gh` CLI — idempotently (re-running won't create duplicate PRs), and with a generated PR body.
-- **Stacked PRs, handled gracefully.** Dependent tasks branch from their predecessor's branch, not from HEAD. If a stacked base branch was already merged and deleted, Ogcode **falls back to the repo's default branch** automatically so the PR is still created correctly.
-- **Merge-conflict-safe by construction.** Because parallel tasks own disjoint files (enforced at breakdown time) and chained tasks share a branch they merge into sequentially, the PRs Ogcode raises are designed to merge **without conflicts**.
+- **Auto-commit, push, and PR.** When a task finishes, MiniCode commits any leftover changes, pushes the branch to `origin`, and opens a pull request via the `gh` CLI — idempotently (re-running won't create duplicate PRs), and with a generated PR body.
+- **Stacked PRs, handled gracefully.** Dependent tasks branch from their predecessor's branch, not from HEAD. If a stacked base branch was already merged and deleted, MiniCode **falls back to the repo's default branch** automatically so the PR is still created correctly.
+- **Merge-conflict-safe by construction.** Because parallel tasks own disjoint files (enforced at breakdown time) and chained tasks share a branch they merge into sequentially, the PRs MiniCode raises are designed to merge **without conflicts**.
 - **Beautiful cleanup.** Worktrees, branches, and stale directories are pruned automatically — on success, on failure, on retry, and on plan deletion. Crashed sessions are recovered and cleaned up on the next server start.
 
-In short: you describe the feature, Ogcode plans it, splits it into parallel-safe tasks, executes them across isolated branches, and opens the PRs — **directly to your upstream GitHub repo**, with no merge conflicts and no manual git wrangling. That's parallel task completion *and* parallel feature completion, from a single binary that manages the GitHub repo and its git worktrees natively because git is part of the Ogcode core.
+In short: you describe the feature, MiniCode plans it, splits it into parallel-safe tasks, executes them across isolated branches, and opens the PRs — **directly to your upstream GitHub repo**, with no merge conflicts and no manual git wrangling. That's parallel task completion *and* parallel feature completion, from a single binary that manages the GitHub repo and its git worktrees natively because git is part of the MiniCode core.
 
 ---
 
-Ogcode is an agentic coding assistant that runs entirely on your machine — a single Go binary with an embedded SolidJS web UI. It doesn't just suggest code. It **understands your whole codebase**, **plans complex features with you**, and **executes them across parallel git branches** — while your code stays local and private.
+MiniCode is an agentic coding assistant that runs entirely on your machine — a single Go binary with an embedded SolidJS web UI. It doesn't just suggest code. It **understands your whole codebase**, **plans complex features with you**, and **executes them across parallel git branches** — while your code stays local and private.
 
-Unlike IDE-locked assistants (Cursor, Copilot) or cloud-only services (Claude Code), Ogcode is **browser-native, self-hosted, and model-agnostic**. Use Claude, GPT, OpenRouter, or local Ollama models, and switch anytime from the UI. No subscriptions. No vendor lock-in. Nothing leaves your machine except the prompts you send to your chosen provider.
+Unlike IDE-locked assistants (Cursor, Copilot) or cloud-only services (Claude Code), MiniCode is **browser-native, self-hosted, and model-agnostic**. Use Claude, GPT, OpenRouter, or local Ollama models, and switch anytime from the UI. No subscriptions. No vendor lock-in. Nothing leaves your machine except the prompts you send to your chosen provider.
 
 ```bash
 curl -fsSL http://ogcode.xyz/install.sh | sh && ogcode
@@ -134,9 +134,9 @@ curl -fsSL http://ogcode.xyz/install.sh | sh && ogcode
 
 ---
 
-## How Ogcode Compares
+## How MiniCode Compares
 
-|                       | Ogcode                        | Cursor          | Claude Code   | Copilot       | Aider          |
+|                       | MiniCode                        | Cursor          | Claude Code   | Copilot       | Aider          |
 | --------------------- | ----------------------------- | --------------- | ------------- | ------------- | -------------- |
 | **Interface**         | Web UI (any editor)           | VS Code fork    | Terminal      | IDE extension | Terminal       |
 | **Self-Hosted**       | Single binary, zero deps      | Cloud-required  | Cloud-only    | Cloud-only    | Open source    |
@@ -148,13 +148,13 @@ curl -fsSL http://ogcode.xyz/install.sh | sh && ogcode
 | **Cost**              | BYOK (tokens only)            | $20–$40/mo      | $20–$100/mo   | $19–$39/mo    | Free (BYOK)    |
 | **License**           | **MIT**                       | Proprietary     | Proprietary   | Proprietary   | Apache-2.0     |
 
-Ogcode is the only agentic coding assistant that combines a **browser-native UI** (works with Vim, Emacs, VS Code, JetBrains, or any editor), a **formal Plan Mode** with a visual Kanban board and parallel execution that raises conflict-free PRs directly against your upstream GitHub repo, **git-native parallel execution** that gives every task its own isolated worktree branch with auto-commits and auto-PRs, a **persistent knowledge graph** for long-term memory, **loop-level token optimization** that keeps long-session token use over 70% lower than naive replay *and* sharpens per-turn accuracy, **context engineering** that lets lower-end models match or beat frontier models on clean context, and **single-binary self-hosting** with zero cloud dependencies.
+MiniCode is the only agentic coding assistant that combines a **browser-native UI** (works with Vim, Emacs, VS Code, JetBrains, or any editor), a **formal Plan Mode** with a visual Kanban board and parallel execution that raises conflict-free PRs directly against your upstream GitHub repo, **git-native parallel execution** that gives every task its own isolated worktree branch with auto-commits and auto-PRs, a **persistent knowledge graph** for long-term memory, **loop-level token optimization** that keeps long-session token use over 70% lower than naive replay *and* sharpens per-turn accuracy, **context engineering** that lets lower-end models match or beat frontier models on clean context, and **single-binary self-hosting** with zero cloud dependencies.
 
 ---
 
 ## Features
 
-- **Build Mode + Plan Mode** — Chat with a coding agent in real time, or collaboratively plan complex features with effort estimates and dependency graphs, then let Ogcode decompose them into parallel tasks and raise the PRs.
+- **Build Mode + Plan Mode** — Chat with a coding agent in real time, or collaboratively plan complex features with effort estimates and dependency graphs, then let MiniCode decompose them into parallel tasks and raise the PRs.
 - **Token-Efficient by Design** — Token optimization is built into the agent loop: the knowledge graph recalls only relevant context per turn, call-graph facts are fetched on demand, and stale history is compacted instead of re-sent — saving 70%+ of tokens on long sessions *and* sharpening accuracy by keeping the context window focused on the task at hand.
 - **Parallel Task Execution** — Independent tasks run simultaneously across isolated git worktree branches and open pull requests directly against your upstream GitHub repo. Ship entire features in parallel, with conflict-free PRs by construction.
 - **Agentic Session Memory** — Infinite context via a persistent knowledge graph, with ~70% token savings on long sessions.
@@ -177,7 +177,7 @@ Ogcode is the only agentic coding assistant that combines a **browser-native UI*
 - [Infinite Context — never hit a model's limit](#infinite-context--never-hit-a-models-limit)
 - [Plan Mode + Parallel PRs](#plan-mode--parallel-prs--ship-features-not-just-suggestions)
 - [Quick Start](#quick-start)
-- [Why Ogcode](#why-ogcode)
+- [Why MiniCode](#why-ogcode)
 - [Token Efficiency](#token-efficiency)
 - [System Requirements](#system-requirements)
 - [Installation](#installation)
@@ -211,7 +211,7 @@ Opens at `http://localhost:9595`. That's it — no config files, no Docker, no I
 
 ---
 
-## Why Ogcode
+## Why MiniCode
 
 **Cursor** is great, but it's a fork of VS Code. If you use Vim, Emacs, or JetBrains, you're out of luck — and its parallel agents run in the cloud, not on your machine.
 
@@ -221,7 +221,7 @@ Opens at `http://localhost:9595`. That's it — no config files, no Docker, no I
 
 **Aider** is excellent, but it's terminal-only and sequential, with no persistent memory graph or visual planning board.
 
-Ogcode gives you what none of the above do:
+MiniCode gives you what none of the above do:
 
 - **Context engineering** — only the relevant context is sent per turn, so tokens fall *and* accuracy rises; smaller models can match or beat frontier models on clean context
 - A **web UI** that works with *any* editor
@@ -236,9 +236,9 @@ Ogcode gives you what none of the above do:
 
 > Nobody else is thinking about token optimization. They burn tokens like water — Claude Code, OpenCode, GitHub Copilot, every coding agent out there — because none of them are designed, at the core loop level, to actually conserve tokens. And because they resend the whole transcript every turn, they also hand the model a noisier, less accurate context window.
 
-As the cost of using frontier AI climbs with every intelligence leap, tokens are becoming a budgeted resource. In the near future, a team — or a solo developer — will have a fixed monthly token allowance and have to ship software, features, and fixes within it. Ogcode is built for that future: token efficiency is designed into the **agent loop itself**, not bolted on after the fact — and it doubles as an **accuracy** win, because the model reasons over a curated, on-point context window instead of a wall of stale chat.
+As the cost of using frontier AI climbs with every intelligence leap, tokens are becoming a budgeted resource. In the near future, a team — or a solo developer — will have a fixed monthly token allowance and have to ship software, features, and fixes within it. MiniCode is built for that future: token efficiency is designed into the **agent loop itself**, not bolted on after the fact — and it doubles as an **accuracy** win, because the model reasons over a curated, on-point context window instead of a wall of stale chat.
 
-### How Ogcode saves tokens
+### How MiniCode saves tokens
 
 | Mechanism | What it does | Token impact |
 | --------- | ------------ | ------------ |
@@ -249,9 +249,9 @@ As the cost of using frontier AI climbs with every intelligence leap, tokens are
 
 ### Real session results
 
-In real session testing, Ogcode saves **over 70% of tokens** on long-running sessions versus a naive full-replay loop — meaning a fixed monthly budget goes further, a team stays under its limit, and frontier-model cost increases hurt less. And because the model sees only the relevant facts for the current turn rather than the entire transcript, **task accuracy improves at the same time**: less drift, fewer half-remembered earlier decisions, more on-target results.
+In real session testing, MiniCode saves **over 70% of tokens** on long-running sessions versus a naive full-replay loop — meaning a fixed monthly budget goes further, a team stays under its limit, and frontier-model cost increases hurt less. And because the model sees only the relevant facts for the current turn rather than the entire transcript, **task accuracy improves at the same time**: less drift, fewer half-remembered earlier decisions, more on-target results.
 
-| Session Length | Traditional (full replay) | With Ogcode memory | Savings |
+| Session Length | Traditional (full replay) | With MiniCode memory | Savings |
 | -------------- | ------------------------ | ------------------ | ------- |
 | 50 messages    | ~25K tokens              | ~8K tokens         | **68%** |
 | 200 messages   | ~100K tokens             | ~28K tokens        | **72%** |
@@ -330,7 +330,7 @@ docker run -p 9595:9595 -v $(pwd):/workspace -w /workspace ghcr.io/prasenjeet-sy
 
 ## Configuration
 
-Ogcode auto-detects available AI providers from environment variables. No config files required.
+MiniCode auto-detects available AI providers from environment variables. No config files required.
 
 ### AI Provider
 
@@ -404,7 +404,7 @@ ogcode plan -p 3000
 
 ## Remote Deployment
 
-Ogcode is just an HTTP server — host it on a remote machine and reach it from any browser.
+MiniCode is just an HTTP server — host it on a remote machine and reach it from any browser.
 
 ### Expose the port
 
@@ -450,7 +450,7 @@ services:
 
 ### Security considerations
 
-Ogcode is a coding agent that can execute shell commands, read and write files, and modify your system. **Never expose it to the public internet without authentication.**
+MiniCode is a coding agent that can execute shell commands, read and write files, and modify your system. **Never expose it to the public internet without authentication.**
 
 | Risk                          | Mitigation                                   |
 | ----------------------------- | -------------------------------------------- |
@@ -493,7 +493,7 @@ HTML blocks render in a **sandboxed iframe** — scripts run in isolation with n
 
 ![Agentic Memory Demo](assets/agentic_memory.gif)
 
-Traditional assistants send the *entire conversation history* to the LLM every turn — expensive, and quick to hit token limits. Ogcode's **Agentic Session Memory** extracts, stores, and retrieves only the context relevant to each query.
+Traditional assistants send the *entire conversation history* to the LLM every turn — expensive, and quick to hit token limits. MiniCode's **Agentic Session Memory** extracts, stores, and retrieves only the context relevant to each query.
 
 | Benefit              | Impact                                              |
 | -------------------- | --------------------------------------------------- |
@@ -503,10 +503,10 @@ Traditional assistants send the *entire conversation history* to the LLM every t
 
 ### How it works
 
-Ogcode maintains a persistent **Topic → Concept → Fact** hierarchy with vector embeddings, plus a **function-level Call Graph** for codebase navigation. This knowledge graph survives across sessions, so your agent remembers your codebase structure, your conventions, and your past decisions.
+MiniCode maintains a persistent **Topic → Concept → Fact** hierarchy with vector embeddings, plus a **function-level Call Graph** for codebase navigation. This knowledge graph survives across sessions, so your agent remembers your codebase structure, your conventions, and your past decisions.
 
 ```
-Topic: "Ogcode Authentication"
+Topic: "MiniCode Authentication"
   └─ Concept: "JWT Middleware"
      └─ Fact: "Token validation lives in internal/auth/jwt.go:47"
      └─ Fact: "Refresh tokens expire after 7 days (config: AUTH_REFRESH_TTL)"
@@ -524,7 +524,7 @@ export OGCODE_AGENTIC_MEMORY_MODE=true
 
 ## Architecture
 
-Ogcode is a single Go binary that embeds a SolidJS web UI and runs its own HTTP server.
+MiniCode is a single Go binary that embeds a SolidJS web UI and runs its own HTTP server.
 
 ```
 ┌─────────────┐     REST + SSE      ┌──────────────┐
@@ -570,11 +570,11 @@ Ogcode is a single Go binary that embeds a SolidJS web UI and runs its own HTTP 
 
 ## Community
 
-Join the Ogcode community on Discord to ask questions, share feedback and feature ideas, and stay up to date with releases.
+Join the MiniCode community on Discord to ask questions, share feedback and feature ideas, and stay up to date with releases.
 
 [**Join us on Discord →**](https://discord.gg/JQP9t8y2Zv)
 
-If Ogcode is useful to you, **starring the repo** helps more developers discover it.
+If MiniCode is useful to you, **starring the repo** helps more developers discover it.
 
 ---
 
@@ -610,7 +610,7 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 <div align="center">
 
-**Made with care by the Ogcode team and contributors.**
+**Made with care by the MiniCode team and contributors.**
 
 [Star on GitHub](https://github.com/prasenjeet-symon/ogcode) · [Discord](https://discord.gg/JQP9t8y2Zv) · [Docs](docs/OUTLINE.md)
 

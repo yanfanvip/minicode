@@ -28,7 +28,7 @@ var dataDir string
 
 var rootCmd = &cobra.Command{
 	Use:   "ogcode",
-	Short: "Agentic coding assistant with web UI",
+	Short: "MiniCode — agentic coding assistant with web UI",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return serve(cmd, args)
 	},
@@ -36,16 +36,16 @@ var rootCmd = &cobra.Command{
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
-	Short: "Start the ogcode server",
+	Short: "Start the MiniCode server",
 	RunE:  serve,
 }
 
 var planCmd = &cobra.Command{
 	Use:        "plan",
-	Short:      "Start ogcode (plan mode is now selected in the chat UI)",
+	Short:      "Start MiniCode (plan mode is now selected in the chat UI)",
 	Deprecated: "use `ogcode serve` and switch to Plan mode in the chat input",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		slog.Warn("ogcode plan is deprecated; use the Plan mode switch in the chat box instead")
+		slog.Warn("ogcode plan is deprecated; use the Plan mode switch in the MiniCode chat box instead")
 		return serveWithMode(cmd, args, server.ModeBuild)
 	},
 }

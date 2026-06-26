@@ -2,7 +2,7 @@
 
 ## 用途
 
-通过启动参数 `--data-dir` 或环境变量 `OGCODE_DATA_DIR` 指定 ogcode 的统一数据根目录，将全局配置、数据库与业务数据集中存放，便于 Docker 挂载、备份与迁移。
+通过启动参数 `--data-dir` 或环境变量 `OGCODE_DATA_DIR` 指定 MiniCode 的统一数据根目录，将全局配置、数据库与业务数据集中存放，便于 Docker 挂载、备份与迁移。
 
 ## 用法
 

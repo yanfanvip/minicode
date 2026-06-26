@@ -32,7 +32,6 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 	"github.com/prasenjeet-symon/ogcode/internal/task"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
-	"github.com/prasenjeet-symon/ogcode/internal/version"
 )
 
 // ServerMode determines the operational mode of the server.
@@ -285,9 +284,6 @@ func (s *Server) Start() error {
 		slog.Info("deep_search tool registered")
 	}
 
-	// Initialize version manager
-	s.versionManager = version.New()
-
 	r := s.routes()
 
 	// Try ports starting from the configured port, up to 50 attempts.
@@ -321,7 +317,7 @@ func (s *Server) Start() error {
 	}
 
 	url := fmt.Sprintf("http://localhost:%d", s.port)
-	slog.Info("starting ogcode server", "addr", addr, "dir", s.dir)
+	slog.Info("starting MiniCode server", "addr", addr, "dir", s.dir)
 	go openBrowser(url)
 
 	quit := make(chan os.Signal, 1)

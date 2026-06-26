@@ -104,7 +104,7 @@ export default function AboutSettings() {
               </svg>
             </div>
           </div>
-          <h1 class="text-3xl font-semibold tracking-tight text-zinc-50">ogcode</h1>
+          <h1 class="text-3xl font-semibold tracking-tight text-zinc-50">MiniCode</h1>
           <p class="text-[14px] text-zinc-400 mt-2 max-w-md leading-relaxed">
             一款扎根于终端的编码 Agent — 搭配快速、现代的 Web UI 驱动。
           </p>

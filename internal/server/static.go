@@ -14,9 +14,9 @@ func (s *Server) serveStatic(r chiRouter) {
 			w.Header().Set("Content-Type", "text/html")
 			w.Write([]byte(`<!DOCTYPE html>
 <html>
-<head><title>ogcode</title></head>
+<head><title>MiniCode</title></head>
 <body>
-<h1>ogcode</h1>
+<h1>MiniCode</h1>
 <p>Server is running. Web UI not built.</p>
 </body>
 </html>`))
@@ -27,7 +27,7 @@ func (s *Server) serveStatic(r chiRouter) {
 	// Read index.html once for SPA fallback
 	indexHTML, err := fs.ReadFile(sub, "index.html")
 	if err != nil {
-		indexHTML = []byte("<!DOCTYPE html><html><body><h1>ogcode</h1></body></html>")
+		indexHTML = []byte("<!DOCTYPE html><html><body><h1>MiniCode</h1></body></html>")
 	}
 
 	fileServer := http.FileServer(http.FS(sub))

@@ -107,8 +107,6 @@ func (s *Server) routes() http.Handler {
 		})
 
 		r.Get("/vcs", s.handleVCS)
-		r.Get("/version", s.handleVersion)
-		r.Post("/version/check", s.handleVersionCheck)
 
 		// Call graph explorer
 		r.Route("/callgraph", func(r chi.Router) {

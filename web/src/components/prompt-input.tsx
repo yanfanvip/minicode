@@ -149,7 +149,7 @@ export default function PromptInput() {
               取消
             </span>
           </Show>
-          <span class="text-zinc-700">ogcode 可能会出错 — 请核实重要输出。</span>
+          <span class="text-zinc-700">MiniCode 可能会出错 — 请核实重要输出。</span>
         </div>
       </form>
     </div>

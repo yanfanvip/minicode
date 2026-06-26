@@ -614,44 +614,6 @@ export async function downloadNoteExport(noteId: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-// Version API
-export interface VersionInfo {
-  version: string;
-  commit: string;
-  date: string;
-  goVersion: string;
-}
-
-export interface UpdateInfo {
-  latestVersion: string;
-  updateAvailable: boolean;
-  releaseUrl: string;
-  publishedAt: string;
-  releaseNotes: string;
-  installCommand: string;
-}
-
-export interface VersionResponse {
-  version: string;
-  commit: string;
-  date: string;
-  goVersion: string;
-  latestVersion: string;
-  updateAvailable: boolean;
-  releaseUrl: string;
-  publishedAt: string;
-  releaseNotes: string;
-  installCommand: string;
-}
-
-export function getVersion(): Promise<VersionResponse> {
-  return fetchAPI('/version');
-}
-
-export function checkForUpdate(): Promise<UpdateInfo> {
-  return fetchAPI('/version/check', { method: 'POST' });
-}
-
 // Call Graph API
 export interface CallNode {
   id: number;

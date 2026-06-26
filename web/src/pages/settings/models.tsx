@@ -113,7 +113,7 @@ export default function ModelsSettings() {
         <div>
           <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">模型</h1>
           <p class="text-[13px] text-zinc-500 mt-1.5">
-            选择在模型选择器中显示的模型。可从任意提供商添加自定义模型。
+            选择在模型选择器中显示的模型。可从任意提供商添加自定义模型，并将任一已启用模型设为默认。
           </p>
         </div>
         <button
@@ -325,13 +325,24 @@ export default function ModelsSettings() {
 }
 
 function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () => void }) {
+  const session = useSession();
   const hasPrice = () => props.model.inputPricePerM > 0 || props.model.outputPricePerM > 0;
+  const isUserDefault = () => props.model.id === session.selectedModel();
+
+  const handleSetDefault = async () => {
+    if (isUserDefault()) return;
+    if (!props.model.enabled) {
+      await session.toggleModel(props.model, true);
+    }
+    await session.selectModel(props.model.id);
+  };
+
   return (
     <div class={`group px-4 py-3 flex items-center gap-3 transition ${props.model.enabled ? '' : 'opacity-60'}`}>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-[13px] text-zinc-100 font-medium">{props.model.name}</span>
-          <Show when={props.model.default}>
+          <Show when={isUserDefault()}>
             <Badge tone="blue">默认</Badge>
           </Show>
           <Show when={props.model.isCustom}>
@@ -350,6 +361,19 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
           </Show>
         </div>
       </div>
+
+      <Show when={props.model.enabled && !isUserDefault()}>
+        <button
+          type="button"
+          onClick={handleSetDefault}
+          class="h-8 px-2.5 rounded-md text-[11.5px] font-medium text-zinc-400
+                 opacity-0 group-hover:opacity-100 hover:text-[color:var(--accent)]
+                 hover:bg-[color:var(--accent-soft)] transition shrink-0"
+          title="设为默认模型"
+        >
+          设为默认
+        </button>
+      </Show>
 
       <Show when={props.model.isCustom}>
         <button

@@ -104,7 +104,7 @@ function HomeContent() {
                   value={text()}
                   onInput={(e) => setText(e.currentTarget.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="向 ogcode 发送消息…"
+                  placeholder="向 MiniCode 发送消息…"
                   disabled={submitting()}
                   rows={2}
                   class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-100

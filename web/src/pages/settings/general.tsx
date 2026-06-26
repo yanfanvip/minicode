@@ -5,15 +5,7 @@ import { useSession } from '../../context/session';
 import { useTheme } from '../../context/theme';
 import { getCallGraphAgentConfig, setCallGraphAgentConfig, getSearchConfig, setSearchConfig, getMemoryConfig, setMemoryConfig, getProviderConfigs, type MemoryConfig } from '../../api/client';
 import { EMBED_PROVIDERS, providerDefsFromConfigs } from '../../lib/providers';
-
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  google: 'Google',
-  mistral: 'Mistral',
-};
+import { enabledSelectableModels, PROVIDER_LABELS } from '../../lib/models';
 
 export default function GeneralSettings() {
   const server = useServer();
@@ -34,10 +26,29 @@ export default function GeneralSettings() {
     };
   });
 
-  const defaultModel = createMemo(() => {
-    const all = session.models();
-    return all.find((m) => m.default && m.enabled) || all.find((m) => m.enabled);
+  const defaultModelOptions = createMemo(() => {
+    const enabled = enabledSelectableModels(session.models());
+    const currentId = session.selectedModel();
+    if (currentId && !enabled.some((m) => m.id === currentId)) {
+      const current = session.models().find((m) => m.id === currentId);
+      if (current) return [current, ...enabled];
+    }
+    return enabled;
   });
+
+  const currentDefaultModel = createMemo(() => {
+    const id = session.selectedModel();
+    return defaultModelOptions().find((m) => m.id === id) || defaultModelOptions()[0];
+  });
+
+  const handleDefaultModelChange = async (modelId: string) => {
+    if (!modelId || modelId === session.selectedModel()) return;
+    const model = session.models().find((m) => m.id === modelId);
+    if (model && !model.enabled) {
+      await session.toggleModel(model, true);
+    }
+    await session.selectModel(modelId);
+  };
 
   return (
     <div class="max-w-3xl mx-auto px-8 py-10">
@@ -51,7 +62,7 @@ export default function GeneralSettings() {
 
       <div class="space-y-6">
         {/* Workspace card */}
-        <Card title="工作区" description="Ogcode 当前操作的项目目录。">
+        <Card title="工作区" description="MiniCode 当前操作的项目目录。">
           <Row label="目录">
             <span class="font-mono text-[12px] text-zinc-200 break-all">
               {server.directory() || '—'}
@@ -129,15 +140,43 @@ export default function GeneralSettings() {
             <Stat label="提供商" value={stats().providers} />
             <Stat label="自定义" value={stats().customs} />
           </div>
-          <Show when={defaultModel()}>
+          <Show when={defaultModelOptions().length > 0}>
             <div class="pt-3 mt-3 border-t border-[color:var(--border-subtle)]">
-              <div class="text-[11px] text-zinc-500 mb-1">默认模型</div>
-              <div class="flex items-center gap-2">
-                <span class="text-[13px] text-zinc-100 font-medium">{defaultModel()!.name}</span>
-                <span class="text-[11px] text-zinc-500">
-                  {PROVIDER_LABELS[defaultModel()!.providerId] || defaultModel()!.providerId}
-                </span>
-              </div>
+              <label class="block text-[11px] text-zinc-500 mb-1.5">默认模型</label>
+              <select
+                value={currentDefaultModel()?.id || session.selectedModel() || ''}
+                onChange={(e) => handleDefaultModelChange(e.currentTarget.value)}
+                class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                       text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)] transition"
+              >
+                <For each={defaultModelOptions()}>
+                  {(m) => (
+                    <option value={m.id}>
+                      {m.name} ({PROVIDER_LABELS[m.providerId] || m.providerId}){m.enabled ? '' : ' — 未启用'}
+                    </option>
+                  )}
+                </For>
+              </select>
+              <p class="text-[11px] text-zinc-500 mt-1.5">
+                用于首页与新会话的默认模型，可在聊天框中随时切换。
+              </p>
+            </div>
+          </Show>
+          <Show when={defaultModelOptions().length === 0}>
+            <div class="pt-3 mt-3 border-t border-[color:var(--border-subtle)]">
+              <p class="text-[12px] text-zinc-500">
+                暂无可用模型。请先在
+                {' '}
+                <button
+                  type="button"
+                  onClick={() => navigate('/settings/models')}
+                  class="text-[color:var(--accent)] hover:underline"
+                >
+                  模型设置
+                </button>
+                {' '}
+                中配置提供商并启用模型。
+              </p>
             </div>
           </Show>
         </Card>
@@ -580,7 +619,7 @@ function SearchConfigForm() {
               <div class="min-w-0">
                 <div class="text-[13px] text-zinc-100 font-medium">使用真实 Chrome 配置文件</div>
                 <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-                  使用 Chrome 的 Cookie 与登录信息以获得更好的搜索结果。启动 Ogcode 前必须<strong class="text-zinc-400">完全关闭</strong> Chrome。
+                  使用 Chrome 的 Cookie 与登录信息以获得更好的搜索结果。启动 MiniCode 前必须<strong class="text-zinc-400">完全关闭</strong> Chrome。
                 </div>
               </div>
               <button
@@ -604,7 +643,7 @@ function SearchConfigForm() {
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
                 </svg>
-                重启 Ogcode 前请完全关闭 Chrome。Chrome 会锁定其配置文件 — 两个进程无法同时共享。
+                重启 MiniCode 前请完全关闭 Chrome。Chrome 会锁定其配置文件 — 两个进程无法同时共享。
               </div>
             </Show>
           </div>
@@ -720,7 +759,7 @@ function ThemePicker() {
 
       <div class="pt-3 mt-1 border-t border-[color:var(--border-subtle)]">
         <p class="text-[11px] text-zinc-500 leading-relaxed">
-          主题按项目目录保存。从此路径重新打开 Ogcode 将自动恢复您的配色。
+          主题按项目目录保存。从此路径重新打开 MiniCode 将自动恢复您的配色。
         </p>
       </div>
     </div>

@@ -170,7 +170,7 @@ export default function SessionSidebar() {
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </span>
-          <span class="text-[13px] font-semibold text-zinc-100 group-hover:text-white truncate">ogcode</span>
+          <span class="text-[13px] font-semibold text-zinc-100 group-hover:text-white truncate">MiniCode</span>
         </button>
         <button
           onClick={handleNew}

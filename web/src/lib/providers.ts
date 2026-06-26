@@ -47,7 +47,7 @@ export function providerDefsFromConfigs(configs: Array<{
   return configs.map((c) => providerDefFromConfig(c));
 }
 
-// Inbuilt embedder — runs a sentence model inside the ogcode binary. No API
+// Inbuilt embedder — runs a sentence model inside the MiniCode binary. No API
 // key, base URL, or model selection required; always available.
 export const LOCAL_EMBED_PROVIDER = {
   id: 'local',

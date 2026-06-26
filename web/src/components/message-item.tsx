@@ -457,7 +457,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
 
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 mb-1">
-          <span class="text-[12px] font-semibold text-[color:var(--accent)]">ogcode</span>
+          <span class="text-[12px] font-semibold text-[color:var(--accent)]">MiniCode</span>
           <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">
             {timestamp()}
           </span>

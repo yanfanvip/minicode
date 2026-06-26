@@ -201,7 +201,7 @@ export default function Onboarding() {
       <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[color:var(--bg-elevated,#18181b)] p-8 shadow-xl">
         {/* Header + step indicator */}
         <div class="mb-6 text-center">
-          <h1 class="text-2xl font-semibold text-zinc-100">欢迎使用 Ogcode</h1>
+          <h1 class="text-2xl font-semibold text-zinc-100">欢迎使用 MiniCode</h1>
           <p class="mt-2 text-sm text-zinc-400">
             连接 AI 提供商即可开始编码。大约需要一分钟。
           </p>
