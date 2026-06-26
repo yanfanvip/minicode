@@ -9,6 +9,7 @@
 ---
 
 ## 本地开发
+
 ```bash
 go run . serve --port 9595
 ```
@@ -29,6 +30,7 @@ make build
 
 ## 功能概览
 
+
 | 能力                   | 说明                                                                             |
 | -------------------- | ------------------------------------------------------------------------------ |
 | **Chat / Agent 双模式** | 首页与会话页提供 **Chat**（只读，可查阅代码库）与 **Agent**（完整读写与执行）。Plan 不在编码会话中切换，见下方 Plan 模式。   |
@@ -40,22 +42,31 @@ make build
 | **权限与安全**            | 写文件、编辑、bash 等危险操作需逐项批准；只读工具自动放行。                                               |
 | **单二进制自托管**          | 内嵌 SolidJS 前端，无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。                        |
 
+
 ---
+
+
 
 ## 系统要求
 
-| 项目   | 要求                              |
-| ---- | ------------------------------- |
-| 操作系统 | macOS、Linux、Windows             |
-| Go   | 1.26+（仅源码构建时需要）                |
-| Node.js | 18+（仅源码构建前端时需要）               |
-| Git  | 2.34+（Plan 模式 worktree 需要）      |
-| 内存   | 建议 ≥ 512 MB 可用                  |
-| LLM  | 至少一个 API Key，或本地 Ollama         |
+
+| 项目      | 要求                         |
+| ------- | -------------------------- |
+| 操作系统    | macOS、Linux、Windows        |
+| Go      | 1.26+（仅源码构建时需要）            |
+| Node.js | 18+（仅源码构建前端时需要）            |
+| Git     | 2.34+（Plan 模式 worktree 需要） |
+| 内存      | 建议 ≥ 512 MB 可用             |
+| LLM     | 至少一个 API Key，或本地 Ollama    |
+
 
 ---
 
+
+
 ## 命令行参数
+
+
 
 ### 命令总览
 
@@ -63,12 +74,16 @@ make build
 minicode [命令] [选项]
 ```
 
-| 命令       | 说明                               |
-| -------- | -------------------------------- |
-| `serve`  | 启动 MiniCode 服务（默认命令）               |
-| `index`  | 扫描工作区 PDF 与源码并建立语义索引              |
-| `run`    | 非交互式一次性执行 Agent prompt（输出到 stdout） |
-| `plan`   | 已废弃，请在 Web UI 的 Plan 页面使用          |
+
+| 命令      | 说明                                 |
+| ------- | ---------------------------------- |
+| `serve` | 启动 MiniCode 服务（默认命令）               |
+| `index` | 扫描工作区 PDF 与源码并建立语义索引               |
+| `run`   | 非交互式一次性执行 Agent prompt（输出到 stdout） |
+| `plan`  | 已废弃，请在 Web UI 的 Plan 页面使用          |
+
+
+
 
 ### `minicode serve`
 
@@ -78,13 +93,17 @@ minicode [命令] [选项]
 minicode serve [选项]
 ```
 
-| 选项              | 短写   | 默认值   | 说明                               |
-| --------------- | ----- | ----- | -------------------------------- |
-| `--port`        | `-p`  | `9595` | 服务监听端口                            |
-| `--data-dir`    | `-D`  | 空     | 统一数据目录（见下方 [统一数据目录](#统一数据目录)） |
+
+| 选项           | 短写   | 默认值    | 说明                                     |
+| ------------ | ---- | ------ | -------------------------------------- |
+| `--port`     | `-p` | `9595` | TCP 监听端口（`--type=sockets` 时忽略）         |
+| `--data-dir` | `-D` | 空      | 统一数据目录（见下方 [统一数据目录](#统一数据目录)）          |
+| `--type`     |      | `tcp`  | 监听方式：`tcp`（HTTP）或 `sockets`（Unix 域套接字） |
+| `--webroot`  |      | 空      | Web UI 与 API 的路径前缀（如 `/app/minicode`）  |
+
 
 ```bash
-# 默认启动
+# 默认启动（TCP，http://localhost:9595）
 minicode serve
 
 # 指定端口
@@ -92,7 +111,17 @@ minicode serve -p 3000
 
 # 指定数据目录
 minicode serve --data-dir /var/lib/minicode
+
+# Unix 域套接字模式（不监听 TCP 端口）
+# 套接字路径：<data-dir>/minicode.sock，未指定 data-dir 时为 <工作区>/.minicode/minicode.sock
+minicode serve --type sockets --data-dir /var/lib/minicode
+
+# 挂载到路径前缀（适合反向代理子路径部署）
+# 访问地址示例：http://localhost:9595/app/minicode
+minicode serve --webroot /app/minicode
 ```
+
+
 
 ### `minicode run`
 
@@ -102,13 +131,15 @@ minicode serve --data-dir /var/lib/minicode
 minicode run [选项] [prompt]
 ```
 
-| 选项                | 短写   | 默认值     | 说明                           |
-| ----------------- | ----- | ------- | ---------------------------- |
-| `--agent`         | `-a`  | `build` | Agent 类型：`build` 或 `plan`       |
-| `--output-format` | `-o`  | `text`  | 输出格式：`text` 或 `json`          |
-| `--max-turns`     |       | `100`   | Agent 循环最大迭代次数               |
-| `--model`         |       | 空       | 模型 ID 覆盖（如 `claude-sonnet-4-5`） |
-| `--data-dir`      | `-D`  | 空       | 统一数据目录                       |
+
+| 选项                | 短写   | 默认值     | 说明                              |
+| ----------------- | ---- | ------- | ------------------------------- |
+| `--agent`         | `-a` | `build` | Agent 类型：`build` 或 `plan`       |
+| `--output-format` | `-o` | `text`  | 输出格式：`text` 或 `json`            |
+| `--max-turns`     |      | `100`   | Agent 循环最大迭代次数                  |
+| `--model`         |      | 空       | 模型 ID 覆盖（如 `claude-sonnet-4-5`） |
+| `--data-dir`      | `-D` | 空       | 统一数据目录                          |
+
 
 ```bash
 # 基本用法
@@ -122,6 +153,8 @@ echo "审查最近的改动" | minicode run
 git diff | minicode run --agent plan "审查这些变更"
 ```
 
+
+
 ### `minicode index`
 
 扫描工作区 PDF 与源码文件，使用 LLM 建立语义索引。
@@ -130,10 +163,12 @@ git diff | minicode run --agent plan "审查这些变更"
 minicode index [选项]
 ```
 
-| 选项           | 说明                              |
-| ------------ | ------------------------------- |
-| `--model`    | 指定索引使用的模型（默认使用提供商默认模型）         |
-| `--data-dir` | 统一数据目录                          |
+
+| 选项           | 说明                     |
+| ------------ | ---------------------- |
+| `--model`    | 指定索引使用的模型（默认使用提供商默认模型） |
+| `--data-dir` | 统一数据目录                 |
+
 
 ```bash
 # 使用默认模型索引
@@ -147,66 +182,115 @@ minicode index --model gpt-4o-mini
 
 ### 环境变量
 
+
+
 #### LLM 提供商
 
-| 变量                   | 提供商                                   |
-| -------------------- | ------------------------------------- |
-| `ANTHROPIC_API_KEY`  | Anthropic（Claude）                     |
-| `OPENAI_API_KEY`     | OpenAI（GPT）                           |
-| `OPENAI_BASE_URL`    | OpenAI 自定义兼容接口地址                    |
-| `OPENROUTER_API_KEY` | OpenRouter                            |
-| `OLLAMA_BASE_URL`    | Ollama（如 `http://localhost:11434/v1`） |
-| `OLLAMA_API_KEY`     | Ollama API Key（可选）                   |
-| `OPENAI_COMPAT_API_KEY` | 自定义 OpenAI 兼容接口 Key（见 Web UI **设置 → 模型**） |
-| `OPENAI_COMPAT_BASE_URL` | 自定义 OpenAI 兼容接口 Base URL          |
+
+| 变量                       | 提供商                                       |
+| ------------------------ | ----------------------------------------- |
+| `ANTHROPIC_API_KEY`      | Anthropic（Claude）                         |
+| `OPENAI_API_KEY`         | OpenAI（GPT）                               |
+| `OPENAI_BASE_URL`        | OpenAI 自定义兼容接口地址                          |
+| `OPENROUTER_API_KEY`     | OpenRouter                                |
+| `OLLAMA_BASE_URL`        | Ollama（如 `http://localhost:11434/v1`）     |
+| `OLLAMA_API_KEY`         | Ollama API Key（可选）                        |
+| `OPENAI_COMPAT_API_KEY`  | 自定义 OpenAI 兼容接口 Key（见 Web UI **设置 → 模型**） |
+| `OPENAI_COMPAT_BASE_URL` | 自定义 OpenAI 兼容接口 Base URL                  |
+
+
+
 
 #### 数据目录
 
-| 变量                    | 说明                                          |
-| --------------------- | ------------------------------------------- |
-| `MINICODE_DATA_DIR`   | 统一数据目录（等同于 `--data-dir`）                     |
-| `MINICODE_EMBED_MODEL_DIR` | 覆盖内置 Embedding 模型缓存目录                   |
-| `MINICODE_EMBED_MODEL` | 覆盖远程 Embedding 模型名称（如 `text-embedding-3-large`） |
-| `MINICODE_MEMORY_DB_PATH` | 覆盖 Agent 记忆数据库路径（默认 `~/.minicode/memory.db`） |
+
+| 变量                         | 说明                                              |
+| -------------------------- | ----------------------------------------------- |
+| `MINICODE_DATA_DIR`        | 统一数据目录（等同于 `--data-dir`）                        |
+| `MINICODE_EMBED_MODEL_DIR` | 覆盖内置 Embedding 模型缓存目录                           |
+| `MINICODE_EMBED_MODEL`     | 覆盖远程 Embedding 模型名称（如 `text-embedding-3-large`） |
+| `MINICODE_MEMORY_DB_PATH`  | 覆盖 Agent 记忆数据库路径（默认 `~/.minicode/memory.db`）    |
+
+
+
 
 #### 日志
+
 
 | 变量                    | 说明                                  |
 | --------------------- | ----------------------------------- |
 | `MINICODE_LOG_LEVEL`  | `debug` / `info` / `warn` / `error` |
 | `MINICODE_LOG_FORMAT` | `json` 或文本                          |
 
+
+
+
 #### 网页搜索（可选）
 
-| 变量                          | 说明                          |
-| --------------------------- | --------------------------- |
-| `MINICODE_SEARCH_ENABLED`   | `true` 启用网页搜索               |
-| `MINICODE_SEARCH_BRIDGE_PORT` | Search Bridge 监听端口（默认 `7331`） |
-| `MINICODE_SEARCH_BRIDGE_DIR` | 覆盖 Search Bridge 目录路径        |
-| `MINICODE_SEARCH_USE_REAL_PROFILE` | `true` 使用真实 Chrome 用户配置（Chrome 需完全关闭） |
+启用后通过内置联网检索（**百度 / 搜狗 / Bing**）提供搜索能力，Agent 可使用 `deep_search` 工具。无需单独安装外部命令或配置 MCP。
 
-需安装 Node.js，并配置 search-bridge 与 Playwright Chromium（见 [网页搜索配置](#网页搜索可选)）。
+| 变量 | 说明 |
+| --- | --- |
+| `MINICODE_SEARCH_ENABLED` | `true` 启用 Web 搜索（等同 **设置 → 通用 → 启用 Web 搜索**） |
+
+在 **设置 → 通用** 中打开开关即可。详见 [网页搜索配置](#网页搜索可选)。
 
 #### MCP（Model Context Protocol，可选）
 
-通过 MCP 协议接入外部工具服务器（如 [ogden](https://github.com/nicholasgasior/ogden)），扩展 Agent 工具集。
+通过 MCP 协议接入外部工具服务器，扩展 Agent 工具集。配置格式与 **Cursor** 相同，支持**多台 MCP 服务器**；推荐在 Web **设置 → MCP** 中编辑，或直接编辑 JSON 文件。
 
-| 变量                        | 说明                                                 |
-| ------------------------- | -------------------------------------------------- |
-| `MINICODE_MCP_ENABLED`    | `true` 启用 MCP 工具桥接                                  |
-| `MINICODE_MCP_COMMAND`    | MCP 服务器命令（默认 `ogden`）                                |
-| `MINICODE_MCP_ARGS`       | MCP 服务器参数，空格分隔（默认 `mcp`）                            |
-| `MINICODE_MCP_ENV`        | 额外环境变量，空格分隔（如 `KEY1=val1 KEY2=val2`）                    |
+
+| 配置文件                         | 说明                        |
+| ---------------------------- | ------------------------- |
+| `<工作区>/.minicode/mcp.json`   | 项目级配置（未指定 `--data-dir` 时） |
+| `<data-dir>/mcp.json`        | 项目级配置（工作区使用统一数据目录时）       |
+| `~/.minicode/mcp.json`       | 全局配置（未指定 `--data-dir` 时）  |
+| `<data-dir>/global-mcp.json` | 全局配置（指定 `--data-dir` 时）   |
+
+
+项目级与全局配置会合并，**同名服务器以项目配置为准**。Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
+
+> 内置 **Web 搜索**（`deep_search`）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
+
+```json
+{
+  "mcpServers": {
+    "bing-search": {
+      "command": "npx",
+      "args": ["-y", "bing-cn-mcp"]
+    },
+    "ogden": {
+      "command": "C:\\path\\to\\ogden.exe",
+      "args": ["mcp"],
+      "disabled": true
+    }
+  }
+}
+```
+
+Windows 上若命令不在 PATH 中，请使用完整路径（如 `C:\\tools\\ogden.exe`），或通过 `npx -y @package/name` 运行 npm 包。MCP 在首次使用时按需连接，不会在启动时阻塞服务。
+
+以下为**旧版环境变量**兜底（无已启用的 `mcp.json` 服务器时生效）：
+
+
+| 变量                     | 说明                                   |
+| ---------------------- | ------------------------------------ |
+| `MINICODE_MCP_ENABLED` | `true` 启用 MCP 工具桥接                   |
+| `MINICODE_MCP_COMMAND` | MCP 服务器命令（默认 `ogden`）                |
+| `MINICODE_MCP_ARGS`    | MCP 服务器参数，空格分隔（默认 `mcp`）             |
+| `MINICODE_MCP_ENV`     | 额外环境变量，空格分隔（如 `KEY1=val1 KEY2=val2`） |
+
 
 ```bash
-# 启用 MCP
+# 环境变量方式（单服务器，兼容旧配置）
 MINICODE_MCP_ENABLED=true minicode serve
 
-# 使用自定义 MCP 服务器
 MINICODE_MCP_ENABLED=true MINICODE_MCP_COMMAND=my-tool MINICODE_MCP_ARGS="serve --port 8080" minicode serve
 ```
 
 ---
+
+
 
 ## 配置
 
@@ -220,21 +304,17 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 ### 网页搜索（可选）
 
-在 **设置 → 通用** 中启用，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。
+在 **设置 → 通用 → 启用 Web 搜索** 中打开开关，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。
 
-需安装 Node.js，并安装 search-bridge 依赖与 Playwright Chromium：
-
-```bash
-# 如果通过 make install 安装，会自动配置
-# 手动配置时：
-cd ~/.local/share/minicode/search-bridge   # macOS/Linux
-npm install
-npx playwright install chromium
-```
+Web 搜索已内置 [mcp-websearch-server](https://github.com/liliang-cn/mcp-websearch-server) 库，使用 **百度、搜狗、Bing** 三引擎并发检索（已去除 DuckDuckGo、Brave 等）。编译 MiniCode 时一并打包，无需 `go install` 或 PATH 配置。构建、计划、笔记等 Agent 可通过 `deep_search` 进行联网调研。
 
 ---
 
+
+
 ## 使用方式
+
+
 
 ### Chat 与 Agent
 
@@ -242,6 +322,8 @@ npx playwright install chromium
 
 - **Chat** — 对话问答，可读代码库（read / glob / grep / codebase_map 等），不可写入或执行 shell。
 - **Agent** — 完整编码 Agent，可读写文件、运行命令、调用全部工具。
+
+
 
 ### Plan 模式
 
@@ -254,6 +336,8 @@ npx playwright install chromium
 并行任务遵循**文件归属**规则：不并行修改同一文件，链式任务共享分支以减少冲突。
 
 ---
+
+
 
 ## 统一数据目录（`--data-dir`）
 
@@ -274,13 +358,19 @@ minicode run --data-dir /var/lib/minicode "explain this repo"
 minicode index --data-dir /var/lib/minicode
 ```
 
+
+
 ### 默认行为（未指定 `--data-dir`）
 
-| 数据     | 路径                         |
-| ------ | -------------------------- |
-| 工作区数据 | `<项目>/.minicode/`           |
-| 全局配置  | `~/.minicode/config.db`    |
-| Agent 记忆 | `~/.minicode/memory.db`    |
+
+| 数据       | 路径                      |
+| -------- | ----------------------- |
+| 工作区数据    | `<项目>/.minicode/`       |
+| 全局配置     | `~/.minicode/config.db` |
+| Agent 记忆 | `~/.minicode/memory.db` |
+
+
+
 
 ### 目录结构（指定 `--data-dir` 时）
 
@@ -296,6 +386,8 @@ minicode index --data-dir /var/lib/minicode
   embed-model/      # 本地 Embedding 模型缓存
 ```
 
+
+
 ### Embedding 配置
 
 启动时**不会**预下载 ONNX 模型。在 **设置 → 通用 → Agent 记忆** 中选择 Embedding 提供商：
@@ -306,7 +398,11 @@ minicode index --data-dir /var/lib/minicode
 
 ---
 
+
+
 ## 编译构建
+
+
 
 ### 完整构建
 
@@ -336,11 +432,15 @@ CGO_ENABLED=1 go build \
 make build-web
 ```
 
+
+
 ### 仅构建后端
 
 ```bash
 make build-server
 ```
+
+
 
 ### 安装到系统路径
 
@@ -367,11 +467,15 @@ goreleaser release --clean
 
 支持的平台：
 
-| OS      | 架构       |
-| ------- | -------- |
+
+| OS      | 架构           |
+| ------- | ------------ |
 | macOS   | amd64, arm64 |
 | Linux   | amd64, arm64 |
-| Windows | amd64       |
+| Windows | amd64        |
+
+
+
 
 ### Docker 构建
 
@@ -385,7 +489,11 @@ docker run -p 9595:9595 -v /path/to/data:/root/.minicode minicode
 
 ---
 
+
+
 ## 开发调试
+
+
 
 ### 后端开发
 
@@ -394,6 +502,8 @@ docker run -p 9595:9595 -v /path/to/data:/root/.minicode minicode
 make dev
 # 等价于：go run . serve --port 9595
 ```
+
+
 
 ### 前端开发
 
@@ -412,6 +522,8 @@ make test
 # 等价于：go test ./...
 ```
 
+
+
 ### 调试技巧
 
 ```bash
@@ -426,6 +538,8 @@ echo "ANTHROPIC_API_KEY=sk-xxx" > .env
 minicode serve
 ```
 
+
+
 ### 清理构建产物
 
 ```bash
@@ -433,6 +547,8 @@ make clean
 ```
 
 ---
+
+
 
 ## 架构概览
 
@@ -454,6 +570,7 @@ make clean
     Graph      (代码关系)    (网页搜索)
 ```
 
+
 | 组件              | 职责                                                                      |
 | --------------- | ----------------------------------------------------------------------- |
 | Agent Loop      | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、deep_search 等） |
@@ -461,13 +578,17 @@ make clean
 | Git Worktrees   | Plan 任务隔离分支，支持并行与自动 PR                                                  |
 | Knowledge Graph | Agent 记忆与向量检索                                                           |
 | Call Graph      | 函数级调用关系                                                                 |
-| Search Bridge   | Playwright 无头浏览器网页检索（可选）                                                |
+| Search          | 内置百度/搜狗/Bing 联网检索（可选，`deep_search`）                                |
+
 
 ---
+
+
 
 ## 富文本输出
 
 Agent 可在对话中渲染：
+
 
 | 格式          | 用途               |
 | ----------- | ---------------- |
@@ -476,7 +597,10 @@ Agent 可在对话中渲染：
 | Plotly      | 交互图表             |
 | HTML/CSS/JS | 沙箱 iframe 内的交互内容 |
 
+
 ---
+
+
 
 ## 许可证
 

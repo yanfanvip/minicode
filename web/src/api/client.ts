@@ -676,6 +676,7 @@ export interface SearchConfig {
   enabled: boolean;
   useRealProfile: boolean;
   updatedAt?: number;
+  connected?: boolean;
 }
 
 export function getSearchConfig(): Promise<SearchConfig> {

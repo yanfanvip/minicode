@@ -28,7 +28,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
-	"github.com/prasenjeet-symon/minicode/internal/search"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -63,9 +62,6 @@ type Server struct {
 	loopRunner  *agent.LoopRunner
 	mcpManager  *mcpManager
 	mem         *memory.Memory
-
-	// Search bridge (optional — enabled via MINICODE_SEARCH_ENABLED=true)
-	searchBridge *search.BridgeProcess
 
 	// Track running agent loops so they can be cancelled on abort
 	mu           sync.Mutex
@@ -189,33 +185,12 @@ func (s *Server) Start() error {
 	toolRegistry.Register(tool.NewProjectIndexTool(s.docindexStore))
 	toolRegistry.Register(tool.LatexToPdfTool{})
 
-	// Search bridge — opt-in via MINICODE_SEARCH_ENABLED=true env var OR the settings UI.
-	// Must be started before loopRunner is built so RunSearchSession can be wired in.
-	searchEnabledEnv := strings.EqualFold(os.Getenv("MINICODE_SEARCH_ENABLED"), "true")
-	searchEnabledDB := false
-	if dbSearchCfg, err := session.GetSearchConfig(globalDatabase); err != nil {
-		slog.Warn("failed to read search config from DB", "err", err)
-	} else {
-		searchEnabledDB = dbSearchCfg.Enabled
-	}
-	if searchEnabledEnv || searchEnabledDB {
-		cfg := search.ConfigFromEnv()
-		// DB config takes precedence for UseRealProfile over env var when DB is the source of truth.
-		if searchEnabledDB {
-			if dbSearchCfg, err := session.GetSearchConfig(globalDatabase); err == nil {
-				cfg.UseRealProfile = cfg.UseRealProfile || dbSearchCfg.UseRealProfile
-			}
-		}
-		bridgeDir := os.Getenv("MINICODE_SEARCH_BRIDGE_DIR") // empty → auto-detect from binary
-		proc, err := search.StartBridge(context.Background(), cfg, bridgeDir)
-		if err != nil {
-			slog.Warn("search bridge unavailable; search tools disabled", "err", err)
-		} else {
-			s.searchBridge = proc
-			client := proc.Client()
-			toolRegistry.Register(tool.WebSearchTool{Bridge: client})
-			toolRegistry.Register(tool.FetchPageTool{Bridge: client})
-			slog.Info("search bridge started; web_search and fetch_page tools registered")
+	// Per-workspace MCP manager (Cursor-style mcp.json; connects lazily on first use).
+	s.mcpManager = newMCPManager(s.db)
+
+	if s.webSearchEnabled(globalDatabase) {
+		if err := mcp.RemoveGlobalWebsearch(); err != nil {
+			slog.Warn("remove legacy websearch mcp config", "err", err)
 		}
 	}
 
@@ -263,9 +238,6 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Per-workspace MCP manager (Cursor-style mcp.json; connects lazily on first use).
-	s.mcpManager = newMCPManager(s.db)
-
 	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
 	if err != nil {
 		slog.Warn("failed to load callgraph agent config; defaulting to enabled", "err", err)
@@ -290,11 +262,8 @@ func (s *Server) Start() error {
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
 
-	// Register deep_search after loopRunner is built (needs RunSearchSession).
-	if s.searchBridge != nil {
-		toolRegistry.Register(tool.DeepSearchTool{Run: s.loopRunner.RunSearchSession})
-		slog.Info("deep_search tool registered")
-	}
+	// deep_search uses the built-in mcp-websearch-server library when enabled in settings.
+	toolRegistry.Register(tool.DeepSearchTool{Run: s.runWebSearch})
 
 	r := s.routes()
 
@@ -384,11 +353,6 @@ func (s *Server) Start() error {
 
 	if s.mcpManager != nil {
 		s.mcpManager.CloseAll()
-	}
-
-	// Stop search bridge
-	if s.searchBridge != nil {
-		s.searchBridge.Stop()
 	}
 
 	// Close memory store

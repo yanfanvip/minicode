@@ -7,9 +7,7 @@ import (
 	"time"
 )
 
-// DeepSearchFunc is a function that runs a child search-agent session and returns
-// the synthesised answer. Implemented by agent.LoopRunner.RunSearchSession and
-// wired in from server.go to avoid the tool→agent import cycle.
+// DeepSearchFunc runs a web research query via the built-in web search library.
 type DeepSearchFunc func(ctx context.Context, query, dir, model string) (string, error)
 
 // deepSearchTimeout bounds the total time a deep search can run. This prevents
@@ -21,16 +19,14 @@ type DeepSearchFunc func(ctx context.Context, query, dir, model string) (string,
 // comfortable headroom while still preventing runaway sessions.
 const deepSearchTimeout = 180 * time.Second
 
-// DeepSearchTool lets any agent delegate a research query to the SearchAgent.
-// It creates an ephemeral child session, runs the full search loop, and returns
-// the synthesised text as the tool result.
+// DeepSearchTool lets any agent delegate a research query to the built-in web search engine.
 type DeepSearchTool struct {
 	Run DeepSearchFunc
 }
 
 func (DeepSearchTool) ID() string { return "deep_search" }
 func (DeepSearchTool) Description() string {
-	return "Delegate a research query to the deep search agent. The agent runs parallel web searches, reads top pages, and returns a synthesised answer. Use for any question that requires current web information."
+	return "Delegate a research query to the built-in web search engine. Returns aggregated results with current web information."
 }
 func (DeepSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{

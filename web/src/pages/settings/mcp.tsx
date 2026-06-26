@@ -225,7 +225,7 @@ function MCPConfigEditor() {
           <p>可同时配置多台 MCP 服务器；项目级与全局配置会合并，同名服务器以项目配置为准。</p>
           <p>格式与 Cursor 相同：<code class="font-mono bg-zinc-800 px-1 rounded">mcpServers</code> 下每个 key 为一台服务器。</p>
           <p>Windows 上若命令不在 PATH 中，请写完整路径，例如 <code class="font-mono bg-zinc-800 px-1 rounded">C:\\tools\\ogden.exe</code>，或使用 <code class="font-mono bg-zinc-800 px-1 rounded">npx -y @package/name</code>。</p>
-          <p>Agent 中工具名格式为 <code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>（如 <code class="font-mono bg-zinc-800 px-1 rounded">ogden__query_codebase</code>）。</p>
+          <p>Agent 中工具名格式为 <code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>（如 <code class="font-mono bg-zinc-800 px-1 rounded">bing-search__bing_search</code>）。内置 Web 搜索请在 <strong class="text-zinc-400">设置 → 通用</strong> 中启用，与项目 MCP 配置独立。</p>
         </div>
       </div>
     </Show>

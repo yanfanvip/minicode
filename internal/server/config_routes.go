@@ -155,6 +155,8 @@ func (s *Server) configPayload() map[string]any {
 	if s.mcpManager != nil {
 		mcpEnabled, mcpToolCount, mcpProvider = s.mcpManager.Status(s.dir)
 	}
+	searchEnabled := s.webSearchEnabled(s.globalDB)
+	searchRunning := searchEnabled && s.webSearchConnected(context.Background(), s.dir)
 	return map[string]any{
 		"directory":        s.dir,
 		"port":             s.port,
@@ -169,8 +171,8 @@ func (s *Server) configPayload() map[string]any {
 		"mcpEnabled":     mcpEnabled,
 		"mcpProvider":    mcpProvider,
 		"mcpToolCount":   mcpToolCount,
-		"searchEnabled":  s.searchBridge != nil,
-		"searchRunning":  s.searchBridge != nil,
+		"searchEnabled":  searchEnabled,
+		"searchRunning":  searchRunning,
 	}
 }
 
@@ -262,7 +264,12 @@ func (s *Server) handleGetSearchConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to read search config", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, cfg)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":        cfg.Enabled,
+		"useRealProfile": cfg.UseRealProfile,
+		"updatedAt":      cfg.UpdatedAt,
+		"connected":      s.webSearchConnected(r.Context(), s.resolveDir(r)),
+	})
 }
 
 func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +282,16 @@ func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to save search config", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, &incoming)
+	dir := s.resolveDir(r)
+	if err := s.applyWebSearchConfig(r.Context(), dir, incoming.Enabled); err != nil {
+		slog.Warn("apply web search mcp config", "err", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":        incoming.Enabled,
+		"useRealProfile": incoming.UseRealProfile,
+		"updatedAt":      session.Now(),
+		"connected":      s.webSearchConnected(r.Context(), dir),
+	})
 }
 
 func (s *Server) handleModelsRefresh(w http.ResponseWriter, r *http.Request) {

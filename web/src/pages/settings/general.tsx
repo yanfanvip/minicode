@@ -101,8 +101,8 @@ export default function GeneralSettings() {
 
         {/* Search card */}
         <Card
-          title="Web 搜索 Agent"
-          description="通过无头 Chrome 启用并行 Web 研究。构建与笔记 Agent 可调用 deep_search 获取并综合实时信息。需要重启服务器后生效。"
+          title="Web 搜索"
+          description="内置百度 / 搜狗 / Bing 联网检索，Agent 可使用 deep_search 工具。"
         >
           <SearchConfigForm />
         </Card>
@@ -506,52 +506,37 @@ function CallGraphConfigForm() {
 }
 
 function SearchConfigForm() {
-  const server = useServer();
   const [enabled, setEnabled] = createSignal(false);
-  const [useRealProfile, setUseRealProfile] = createSignal(false);
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
-  const [restartNeeded, setRestartNeeded] = createSignal(false);
 
-  onMount(async () => {
+  const refreshStatus = async () => {
     try {
       const cfg = await getSearchConfig();
       setEnabled(cfg.enabled);
-      setUseRealProfile(cfg.useRealProfile);
     } catch {
-      // defaults stay false
+      // keep current signals
+    }
+  };
+
+  onMount(async () => {
+    try {
+      await refreshStatus();
     } finally {
       setLoading(false);
     }
   });
 
-  const save = async (next: { enabled: boolean; useRealProfile: boolean }) => {
-    setSaving(true);
-    try {
-      await setSearchConfig(next);
-      setRestartNeeded(true);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleToggle = async () => {
     const next = !enabled();
     setEnabled(next);
+    setSaving(true);
     try {
-      await save({ enabled: next, useRealProfile: useRealProfile() });
+      await setSearchConfig({ enabled: next, useRealProfile: false });
     } catch {
       setEnabled(!next);
-    }
-  };
-
-  const handleProfileToggle = async () => {
-    const next = !useRealProfile();
-    setUseRealProfile(next);
-    try {
-      await save({ enabled: enabled(), useRealProfile: next });
-    } catch {
-      setUseRealProfile(!next);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -569,7 +554,7 @@ function SearchConfigForm() {
           <div class="min-w-0">
             <div class="text-[13px] text-zinc-100 font-medium">启用 Web 搜索</div>
             <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-              在服务器启动时启动无头 Chrome 桥接。构建与笔记 Agent 将获得 <code class="font-mono bg-zinc-800 px-1 rounded">deep_search</code> 与 <code class="font-mono bg-zinc-800 px-1 rounded">web_search</code> 工具。
+              内置联网检索（百度 / 搜狗 / Bing），无需额外安装。Agent 可使用 <code class="font-mono bg-zinc-800 px-1 rounded">deep_search</code> 进行联网调研。
             </div>
           </div>
           <button
@@ -586,66 +571,11 @@ function SearchConfigForm() {
               transition duration-200 ${enabled() ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
         </div>
-        {/* Bridge live status */}
-        <Show when={enabled() && !restartNeeded()}>
-          <Show
-            when={server.searchRunning()}
-            fallback={
-              <div class="flex items-center gap-2 text-[11.5px] text-red-400 bg-red-400/10 rounded-md px-3 py-2">
-                <span class="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                Bridge 启动失败。请确认已安装 Node.js，并在 <code class="font-mono bg-zinc-800 px-1 rounded">~/.local/share/minicode/search-bridge/</code> 中运行 <code class="font-mono bg-zinc-800 px-1 rounded">npx playwright install chromium</code>，然后重启。
-              </div>
-            }
-          >
-            <div class="flex items-center gap-2 text-[11.5px] text-emerald-400">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-              Bridge 运行中 — web_search、fetch_page 与 deep_search 工具已激活。
-            </div>
-          </Show>
-        </Show>
 
-        <Show when={restartNeeded()}>
-          <div class="flex items-center gap-2 text-[11.5px] text-amber-400 bg-amber-400/10 rounded-md px-3 py-2">
-            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
-            </svg>
-            请重启服务器以使此更改生效。
-          </div>
-        </Show>
         <Show when={enabled()}>
-          <div class="border-t border-zinc-800 pt-3 mt-1 space-y-3">
-            {/* Real Chrome profile toggle */}
-            <div class="flex items-center justify-between gap-4">
-              <div class="min-w-0">
-                <div class="text-[13px] text-zinc-100 font-medium">使用真实 Chrome 配置文件</div>
-                <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-                  使用 Chrome 的 Cookie 与登录信息以获得更好的搜索结果。启动 MiniCode 前必须<strong class="text-zinc-400">完全关闭</strong> Chrome。
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={useRealProfile()}
-                disabled={saving()}
-                onClick={handleProfileToggle}
-                class={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent
-                  transition-colors duration-200 focus:outline-none disabled:opacity-50
-                  ${useRealProfile() ? 'bg-[color:var(--accent)]' : 'bg-zinc-700'}`}
-              >
-                <span class={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow
-                  transition duration-200 ${useRealProfile() ? 'translate-x-4' : 'translate-x-0'}`} />
-              </button>
-            </div>
-
-            {/* Real profile warning */}
-            <Show when={useRealProfile()}>
-              <div class="flex items-center gap-2 text-[11.5px] text-amber-400 bg-amber-400/10 rounded-md px-3 py-2">
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
-                </svg>
-                重启 MiniCode 前请完全关闭 Chrome。Chrome 会锁定其配置文件 — 两个进程无法同时共享。
-              </div>
-            </Show>
+          <div class="flex items-center gap-2 text-[11.5px] text-emerald-400 bg-emerald-400/10 rounded-md px-3 py-2">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+            Web 搜索已启用 — deep_search 工具可用。
           </div>
         </Show>
       </div>
