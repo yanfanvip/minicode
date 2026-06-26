@@ -1,6 +1,7 @@
 # Binaries
 minicode
 *.exe
+dist/
 
 # Data directory
 .minicode/

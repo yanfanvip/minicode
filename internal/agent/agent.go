@@ -9,7 +9,7 @@ type Agent struct {
 	System      string
 }
 
-const webResearchToolsPrompt = `- **Search the web** — call **web_search** at most **once** per session with a focused query. It returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call web_search again in the same session.`
+const webResearchToolsPrompt = `- **Search the web** — call **web_search** at most **once per user message** with a focused query. It returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call web_search again for the same user request.`
 
 // ChatAgent is a conversational assistant with read-only codebase access.
 var ChatAgent = Agent{
@@ -282,11 +282,11 @@ var IndexAgent = Agent{
 `,
 }
 
-// SearchAgent performs web research via a single web_search call per session.
+// SearchAgent performs web research via a single web_search call per user message.
 var SearchAgent = Agent{
 	ID:          "search",
 	Name:        "Search",
-	Description: "Research agent — one web search (20 results, top 3 pages fetched) per session",
+	Description: "Research agent — one web search (20 results, top 3 pages fetched) per user message",
 	Tools:       []string{"web_search", "read", "grep"},
 	System: `You are a research agent. Your job is to thoroughly research a question using one web search and return a single, comprehensive, well-cited answer.
 
@@ -305,7 +305,7 @@ Your system context includes today's exact date — use it when the query is tim
 
 ## Rules
 
-- Do NOT call web_search more than once — the session allows only one search.
+- Do NOT call web_search more than once for the same user message.
 - Be specific and concrete. Name exact versions, APIs, and tradeoffs.
 - Output ONLY the synthesised answer in your final message — no preamble.
 - Prefer official documentation and authoritative sources over SEO aggregators.

@@ -72,9 +72,9 @@ type Server struct {
 	// Track the active call graph build session (protected by mu)
 	cgBuildSessID session.SessionID
 
-	// searchUsed tracks sessions that already ran web_search (one per session).
+	// searchUsed tracks the latest user message that consumed web_search per session.
 	searchUsedMu sync.Mutex
-	searchUsed   map[session.SessionID]bool
+	searchUsed   map[session.SessionID]session.MessageID
 
 	// gitMu serializes all repo-level git operations (worktree add/remove/prune,
 	// branch creation) to prevent concurrent writes from corrupting .git metadata.
@@ -266,7 +266,7 @@ func (s *Server) Start() error {
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
 
-	// Web search: one web_search per session (20 ranked hits + top 3 page fetches).
+	// Web search: one web_search per user message (20 ranked hits + top 3 page fetches).
 	toolRegistry.Register(tool.WebSearchTool{Run: s.runWebSearch})
 
 	r := s.routes()

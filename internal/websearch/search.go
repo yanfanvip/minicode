@@ -26,5 +26,5 @@ func EngineNames() []string {
 	return names
 }
 
-// ErrSearchAlreadyUsed indicates the session already performed web search.
-var ErrSearchAlreadyUsed = fmt.Errorf("web search already used in this session (limit: 1 search per session)")
+// ErrSearchAlreadyUsed indicates web_search was already used for this user message.
+var ErrSearchAlreadyUsed = fmt.Errorf("web search already used for this request (limit: 1 search per user message)")

@@ -102,7 +102,7 @@ export default function GeneralSettings() {
         {/* Search card */}
         <Card
           title="Web 搜索"
-          description="每会话仅可 web_search 一次：20 条排序结果 + 自动抓取最相关 3 页（优先 Lightpanda，不可用时降级 HTTP）。"
+          description="每条用户消息仅可 web_search 一次：20 条排序结果 + 自动抓取最相关 3 页（优先 Lightpanda，不可用时降级 HTTP）。"
         >
           <SearchConfigForm />
         </Card>
@@ -554,7 +554,7 @@ function SearchConfigForm() {
           <div class="min-w-0">
             <div class="text-[13px] text-zinc-100 font-medium">启用 Web 搜索</div>
             <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-              每会话仅可调用一次 <code class="font-mono bg-zinc-800 px-1 rounded">web_search</code>：返回 20 条按相关度排序的结果，并自动抓取最相关的 3 个网页正文（优先 Lightpanda，未安装时自动下载到 data-dir，失败则降级 HTTP）。
+              每条用户消息仅可调用一次 <code class="font-mono bg-zinc-800 px-1 rounded">web_search</code>：返回 20 条按相关度排序的结果，并自动抓取最相关的 3 个网页正文（优先 Lightpanda，未安装时自动下载到 data-dir，失败则降级 HTTP）。
             </div>
           </div>
           <button
@@ -575,7 +575,7 @@ function SearchConfigForm() {
         <Show when={enabled()}>
           <div class="flex items-center gap-2 text-[11.5px] text-emerald-400 bg-emerald-400/10 rounded-md px-3 py-2">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-            Web 搜索已启用 — 每会话 1 次 web_search（20 条 + Top3 页面）。
+            Web 搜索已启用 — 每条用户消息 1 次 web_search（20 条 + Top3 页面）。
           </div>
         </Show>
       </div>

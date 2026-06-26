@@ -17,11 +17,19 @@ go run . serve --port 9595
 ## 快速开始
 
 ```bash
-# 构建（需要 Node.js 构建前端 + Go 1.26+ 编译后端）
-make build
+# 构建（Node.js 18+ 构建前端，Go 1.26+ 编译后端）
+(cd web && npm install && npm run build) && go build -o minicode .
 
 # 启动（默认 http://localhost:9595）
 ./minicode serve --port 9595
+```
+
+Windows（PowerShell）：
+
+```powershell
+cd web; npm install; npm run build; cd ..
+go build -o minicode.exe .
+.\minicode.exe serve --port 9595
 ```
 
 首次启动若无已配置的模型提供商，会进入**引导向导**完成 API Key 配置与校验。
@@ -80,7 +88,6 @@ minicode [命令] [选项]
 | `serve` | 启动 MiniCode 服务（默认命令）               |
 | `index` | 扫描工作区 PDF 与源码并建立语义索引               |
 | `run`   | 非交互式一次性执行 Agent prompt（输出到 stdout） |
-| `plan`  | 已废弃，请在 Web UI 的 Plan 页面使用          |
 
 
 
@@ -227,11 +234,13 @@ minicode index --model gpt-4o-mini
 
 #### 网页搜索（可选）
 
-启用后 Agent 可调用 `web_search`（**每会话限 1 次**）：检索最多 20 条结果、按相关度排序，并自动抓取最相关的 3 个页面。
+启用后 Agent 可调用 `web_search`（**每条用户消息限 1 次**）：检索最多 20 条结果、按相关度排序，并自动抓取最相关的 3 个页面。
 
-| 变量 | 说明 |
-| --- | --- |
+
+| 变量                        | 说明                                           |
+| ------------------------- | -------------------------------------------- |
 | `MINICODE_SEARCH_ENABLED` | `true` 启用 Web 搜索（等同 **设置 → 通用 → 启用 Web 搜索**） |
+
 
 在 **设置 → 通用** 中打开开关即可。详见 [网页搜索配置](#网页搜索可选)。
 
@@ -250,7 +259,7 @@ minicode index --model gpt-4o-mini
 
 项目级与全局配置会合并，**同名服务器以项目配置为准**。Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
 
-> 内置 **Web 搜索**（`web_search`，每会话 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
+> 内置 **Web 搜索**（`web_search`，每条用户消息 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
 
 ```json
 {
@@ -301,15 +310,17 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 在 **设置 → 通用 → 启用 Web 搜索** 中打开开关，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。
 
-在 **设置 → 通用** 打开 Web 搜索后，Agent 可调用 `web_search`（**每个会话仅 1 次**）。一次调用会：并发检索百度/搜狗/Bing，合并去重后按相关度排序返回 **20 条**结果，并并行抓取 **最相关的 3 个**页面正文。
+在 **设置 → 通用** 打开 Web 搜索后，Agent 可调用 `web_search`（**每条用户消息 1 次**）。一次调用会：并发检索百度/搜狗/Bing，合并去重后按相关度排序返回 **20 条**结果，并并行抓取 **最相关的 3 个**页面正文。
 
 页面抓取优先使用 [Lightpanda](https://lightpanda.io/)（支持 JS 渲染，无需 Chromium）。若系统未安装，MiniCode 会**自动下载**到 data-dir（`lightpanda/` 目录，约 60–130 MB）；下载失败或未支持的平台（如 Windows 原生）则**降级为 HTTP** 抓取静态 HTML。
 
-| 变量 | 说明 |
-|------|------|
-| `MINICODE_LIGHTPANDA_PATH` | 指定已安装的 Lightpanda 可执行文件（优先于自动下载） |
-| `MINICODE_LIGHTPANDA_DIR` | 覆盖 Lightpanda 缓存目录（默认 `<data-dir>/lightpanda`） |
-| `MINICODE_LIGHTPANDA_WAIT_MS` | 页面加载等待毫秒数（默认 `2000`） |
+
+| 变量                            | 说明                                             |
+| ----------------------------- | ---------------------------------------------- |
+| `MINICODE_LIGHTPANDA_PATH`    | 指定已安装的 Lightpanda 可执行文件（优先于自动下载）               |
+| `MINICODE_LIGHTPANDA_DIR`     | 覆盖 Lightpanda 缓存目录（默认 `<data-dir>/lightpanda`） |
+| `MINICODE_LIGHTPANDA_WAIT_MS` | 页面加载等待毫秒数（默认 `2000`）                           |
+
 
 ---
 
@@ -405,78 +416,62 @@ minicode index --data-dir /var/lib/minicode
 
 ## 编译构建
 
+依赖：**Node.js 18+**（前端）、**Go 1.26+**（后端）。
 
-
-### 完整构建
-
-构建包含前端（SolidJS + Vite）和后端（Go）的完整二进制：
+### 一键打包（全部平台）
 
 ```bash
-make build
+# Linux / macOS / Git Bash
+./build.sh
+
+# Windows（CMD / PowerShell）
+build.bat
 ```
 
-等价于：
+产物输出到 `dist/`（6 个平台，见下表）。32 位 Linux（`arm`/`386`）因 hugot 嵌入模型依赖暂不支持交叉编译。
+
+### 本机单平台
 
 ```bash
-# 1. 构建前端
-cd web && npm install --legacy-peer-deps && npm run build
-
-# 2. 构建后端（内嵌前端静态资源）
-CGO_ENABLED=1 go build \
-  -ldflags "-X github.com/prasenjeet-symon/minicode/internal/version.Version=$(VERSION)" \
-  -o minicode .
+cd web && npm install && npm run build && cd ..
+go build -o minicode .
 ```
 
-产物为当前目录下的 `minicode` 可执行文件。
+Windows：
 
-### 仅构建前端
+```powershell
+cd web; npm install; npm run build; cd ..
+go build -o minicode.exe .
+```
+
+### 手动交叉编译
+
+先构建前端，再逐平台执行（`CGO_ENABLED=0`）：
 
 ```bash
-make build-web
+cd web && npm install && npm run build && cd ..
+mkdir -p dist
+
+GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -o dist/minicode-linux-amd64 .
+GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -o dist/minicode-linux-arm64 .
+GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -o dist/minicode-darwin-amd64 .
+GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -o dist/minicode-darwin-arm64 .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o dist/minicode-windows-amd64.exe .
+GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -o dist/minicode-windows-arm64.exe .
 ```
 
 
-
-### 仅构建后端
-
-```bash
-make build-server
-```
-
-
-
-### 安装到系统路径
-
-```bash
-make install
-```
-
-将二进制复制到 `~/.local/bin/minicode`。
-
-### 交叉编译
-
-使用 GoReleaser 进行多平台交叉编译：
-
-```bash
-# 安装 goreleaser（如未安装）
-go install github.com/goreleaser/goreleaser/v2@latest
-
-# 本地构建所有平台（快照模式）
-goreleaser build --snapshot --clean
-
-# 正式发布
-goreleaser release --clean
-```
-
-支持的平台：
+| GOOS    | GOARCH | 输出文件 |
+| ------- | ------ | -------- |
+| linux   | amd64  | `dist/minicode-linux-amd64` |
+| linux   | arm64  | `dist/minicode-linux-arm64` |
+| darwin  | amd64  | `dist/minicode-darwin-amd64` |
+| darwin  | arm64  | `dist/minicode-darwin-arm64` |
+| windows | amd64  | `dist/minicode-windows-amd64.exe` |
+| windows | arm64  | `dist/minicode-windows-arm64.exe` |
 
 
-| OS      | 架构           |
-| ------- | ------------ |
-| macOS   | amd64, arm64 |
-| Linux   | amd64, arm64 |
-| Windows | amd64        |
-
+> 前端 `web/dist` 必须存在，否则 Go 无法嵌入 UI。交叉编译无需 C 工具链。
 
 ---
 
@@ -489,9 +484,7 @@ goreleaser release --clean
 ### 后端开发
 
 ```bash
-# 启动后端开发服务器（热重载需配合 air 等工具）
-make dev
-# 等价于：go run . serve --port 9595
+go run . serve --port 9595
 ```
 
 
@@ -499,9 +492,7 @@ make dev
 ### 前端开发
 
 ```bash
-# 启动 Vite 开发服务器（端口 5173，支持 HMR 热更新）
-make dev-web
-# 等价于：cd web && npm run dev
+cd web && npm run dev
 ```
 
 前端开发服务器启动后，需要后端同时运行。前端默认代理 API 请求到 `localhost:9595`。
@@ -509,8 +500,7 @@ make dev-web
 ### 运行测试
 
 ```bash
-make test
-# 等价于：go test ./...
+go test ./...
 ```
 
 
@@ -534,7 +524,8 @@ minicode serve
 ### 清理构建产物
 
 ```bash
-make clean
+rm -f minicode minicode.exe
+rm -rf web/dist dist
 ```
 
 ---
@@ -562,14 +553,14 @@ make clean
 ```
 
 
-| 组件              | 职责                                                                      |
-| --------------- | ----------------------------------------------------------------------- |
+| 组件              | 职责                                                                     |
+| --------------- | ---------------------------------------------------------------------- |
 | Agent Loop      | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、web_search 等） |
-| Session Store   | 会话、Plan、任务、权限等 SQLite 持久化                                               |
-| Git Worktrees   | Plan 任务隔离分支，支持并行与自动 PR                                                  |
-| Knowledge Graph | Agent 记忆与向量检索                                                           |
-| Call Graph      | 函数级调用关系                                                                 |
-| Search          | 内置 web_search（每会话 1 次，20 条 + Top3 页面）                              |
+| Session Store   | 会话、Plan、任务、权限等 SQLite 持久化                                              |
+| Git Worktrees   | Plan 任务隔离分支，支持并行与自动 PR                                                 |
+| Knowledge Graph | Agent 记忆与向量检索                                                          |
+| Call Graph      | 函数级调用关系                                                                |
+| Search          | 内置 web_search（每条用户消息 1 次，20 条 + Top3 页面）                              |
 
 
 ---

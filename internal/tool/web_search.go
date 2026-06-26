@@ -10,19 +10,19 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
-// WebSearchFunc runs one web research pipeline per session.
+// WebSearchFunc runs one web research pipeline per user message.
 type WebSearchFunc func(ctx context.Context, sessionID session.SessionID, query string) (string, error)
 
 const webSearchTimeout = 240 * time.Second
 
-// WebSearchTool searches the web once per session: top 20 ranked results + top 3 page fetches.
+// WebSearchTool searches the web once per user message: top 20 ranked results + top 3 page fetches.
 type WebSearchTool struct {
 	Run WebSearchFunc
 }
 
 func (WebSearchTool) ID() string { return "web_search" }
 func (WebSearchTool) Description() string {
-	return "Search the web once per session (百度/搜狗/Bing). Returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call again in the same session."
+	return "Search the web once per user message (百度/搜狗/Bing). Returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call again for the same user request."
 }
 func (WebSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -30,7 +30,7 @@ func (WebSearchTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The search query — make it specific; this is the only web search allowed in this session"
+				"description": "The search query — make it specific; only one web search is allowed per user message"
 			}
 		},
 		"required": ["query"]
