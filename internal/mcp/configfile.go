@@ -64,7 +64,24 @@ func LoadFile(path string) (*FileConfig, error) {
 	if cfg.MCPServers == nil {
 		cfg.MCPServers = map[string]ServerEntry{}
 	}
+	cfg.StripInvalidServers()
 	return &cfg, nil
+}
+
+// StripInvalidServers removes entries with an empty id or missing command.
+// Returns true if anything was removed.
+func (c *FileConfig) StripInvalidServers() bool {
+	if c == nil || len(c.MCPServers) == 0 {
+		return false
+	}
+	changed := false
+	for id, entry := range c.MCPServers {
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(entry.Command) == "" {
+			delete(c.MCPServers, id)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // SaveFile writes config atomically.
@@ -164,6 +181,7 @@ func ParseRaw(raw string) (*FileConfig, error) {
 	if cfg.MCPServers == nil {
 		cfg.MCPServers = map[string]ServerEntry{}
 	}
+	cfg.StripInvalidServers()
 	return &cfg, nil
 }
 

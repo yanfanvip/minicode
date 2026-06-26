@@ -7,6 +7,37 @@ import (
 	"testing"
 )
 
+func TestParseEmptyObject(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"mcpServers": {}}`} {
+		cfg, err := ParseRaw(raw)
+		if err != nil {
+			t.Fatalf("ParseRaw(%q): %v", raw, err)
+		}
+		if len(cfg.MCPServers) != 0 {
+			t.Fatalf("ParseRaw(%q) servers = %+v", raw, cfg.MCPServers)
+		}
+		if len(cfg.EnabledServers()) != 0 {
+			t.Fatalf("ParseRaw(%q) enabled = %+v", raw, cfg.EnabledServers())
+		}
+	}
+}
+
+func TestStripInvalidServers(t *testing.T) {
+	cfg := &FileConfig{
+		MCPServers: map[string]ServerEntry{
+			"ok":    {Command: "node"},
+			"other": {},
+			"":      {Command: "node"},
+		},
+	}
+	if !cfg.StripInvalidServers() {
+		t.Fatal("expected changes")
+	}
+	if len(cfg.MCPServers) != 1 || cfg.MCPServers["ok"].Command != "node" {
+		t.Fatalf("servers = %+v", cfg.MCPServers)
+	}
+}
+
 func TestParseAndFormatFileConfig(t *testing.T) {
 	raw := `{
   "mcpServers": {

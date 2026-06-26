@@ -94,21 +94,31 @@ func (m *mcpManager) LoadMergedConfig(directory string) (*mcp.FileConfig, string
 		return nil, projectPath, err
 	}
 
-	// Migrate legacy DB config into project file if file is empty.
-	if len(projectCfg.MCPServers) == 0 {
+	projectExists := projectConfigExists(projectPath)
+
+	// Migrate legacy DB config only when the project file has never been created.
+	if !projectExists {
 		if legacy, err := session.GetMCPConfig(m.db, directory); err == nil && legacy.Enabled {
 			projectCfg = mcp.LegacySingleToFile(legacy.Command, legacy.Args, legacy.ExtraEnv)
 			if err := mcp.SaveFile(projectPath, projectCfg); err == nil {
 				slog.Info("migrated legacy mcp db config to file (servers start disabled)", "path", projectPath)
+				projectExists = true
 			}
 		}
 	}
 
-	if mcp.SanitizeAutoDisable(projectCfg) {
+	if projectExists && mcp.SanitizeAutoDisable(projectCfg) {
 		_ = mcp.SaveFile(projectPath, projectCfg)
 	}
 
-	merged := mcp.MergeConfigs(globalCfg, projectCfg)
+	var merged *mcp.FileConfig
+	switch {
+	case projectExists && len(projectCfg.MCPServers) == 0:
+		// Explicit empty project config disables MCP for this workspace.
+		merged = projectCfg
+	default:
+		merged = mcp.MergeConfigs(globalCfg, projectCfg)
+	}
 	mcp.SanitizeAutoDisable(merged)
 	return merged, projectPath, nil
 }
@@ -144,18 +154,30 @@ func (m *mcpManager) SaveRawConfig(directory, raw string) (*mcp.FileConfig, erro
 	if err := mcp.SaveFile(projectPath, cfg); err != nil {
 		return nil, err
 	}
+	// File config is authoritative; disable legacy DB toggle so it is not re-migrated.
+	if m.db != nil && directory != "" {
+		if legacy, err := session.GetMCPConfig(m.db, directory); err == nil && legacy.Enabled {
+			legacy.Enabled = false
+			_ = session.SetMCPConfig(m.db, legacy)
+		}
+	}
 	return cfg, nil
 }
 
+func projectConfigExists(projectPath string) bool {
+	_, err := os.Stat(projectPath)
+	return err == nil
+}
+
 func (m *mcpManager) ensureHub(ctx context.Context, directory string) (*mcp.Hub, *mcp.FileConfig, error) {
-	merged, _, err := m.LoadMergedConfig(directory)
+	merged, projectPath, err := m.LoadMergedConfig(directory)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	servers := merged.EnabledServers()
-	if len(servers) == 0 {
-		// Env fallback (legacy).
+	if len(servers) == 0 && !projectConfigExists(projectPath) {
+		// Env fallback only when no explicit project mcp.json exists.
 		if legacy := legacyEnvServers(directory); len(legacy) > 0 {
 			servers = legacy
 		}
@@ -280,6 +302,9 @@ func serverStatusList(merged *mcp.FileConfig, hub *mcp.Hub, probeErrors map[stri
 	var out []map[string]any
 	for _, id := range ids {
 		entry := merged.MCPServers[id]
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(entry.Command) == "" {
+			continue
+		}
 		item := map[string]any{
 			"id":       id,
 			"command":  entry.Command,

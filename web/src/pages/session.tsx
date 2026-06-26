@@ -124,7 +124,7 @@ function ChatContent() {
         />
         {/* Header */}
         <header
-          class="hidden md:grid h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm"
+          class="hidden md:grid h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm overflow-visible"
           style={{
             background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)',
             'z-index': 100,
@@ -146,7 +146,7 @@ function ChatContent() {
             </Show>
           </div>
 
-          <div class="flex items-center gap-2 min-w-0 overflow-hidden justify-end px-2">
+          <div class="flex items-center gap-2 min-w-0 overflow-visible justify-end px-2">
             <Show when={server.directory()}>
               <span
                 title={server.directory()}

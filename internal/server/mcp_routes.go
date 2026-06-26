@@ -81,7 +81,7 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	if h, _, _ := s.mcpManager.ensureHub(ctx, dir); h != nil {
 		hub = h
 	}
-	if reloadErr != nil || !connected {
+	if merged != nil && len(merged.EnabledServers()) > 0 && (reloadErr != nil || !connected) {
 		_, _, _, probeErrors = probeMCPFile(ctx, merged)
 	}
 
@@ -94,7 +94,7 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"activeCommand":    summary,
 		"servers":          serverStatusList(merged, hub, probeErrors),
 	}
-	if reloadErr != nil {
+	if reloadErr != nil && merged != nil && len(merged.EnabledServers()) > 0 {
 		resp["error"] = reloadErr.Error()
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -116,6 +116,18 @@ func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    false,
 			"error": err.Error(),
+		})
+		return
+	}
+
+	enabled := cfg.EnabledServers()
+	if len(enabled) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"connected": 0,
+			"toolCount": 0,
+			"tools":     []string{},
+			"servers":   serverStatusList(cfg, nil, nil),
 		})
 		return
 	}

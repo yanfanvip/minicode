@@ -44,7 +44,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
 
   return (
     <Show when={hasData()}>
-      <div class="group relative flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible">
+      <div class="group relative z-[110] flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none">
         <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-6a2 2 0 012-2h2a2 2 0 012 2v6m-6 0h6m-9 0h12M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
         </svg>
@@ -53,21 +53,24 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
         </span>
         <span class="text-[10px] text-zinc-500">Token</span>
 
-        {/* Hover breakdown */}
-        <div class="absolute top-full right-0 mt-1.5 w-56 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl
-                    opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition"
-             style={{ 'z-index': 9999 }}>
-          <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-2">会话用量</div>
-          <Row label="输入" value={totals().input} dot="bg-[color:var(--accent)]" />
-          <Row label="输出" value={totals().output} dot="bg-emerald-400" />
-          <Row label="推理" value={totals().reasoning} dot="bg-violet-400" dim={totals().reasoning === 0} />
-          <Row label="缓存读取" value={totals().cacheRead} dot="bg-amber-400" dim={totals().cacheRead === 0} />
-          <Row label="缓存写入" value={totals().cacheWrite} dot="bg-orange-400" dim={totals().cacheWrite === 0} />
-          <div class="mt-2 pt-2 border-t border-[color:var(--border-subtle)] flex items-center justify-between">
-            <span class="text-[11px] font-semibold text-zinc-200">合计</span>
-            <span class="text-[12px] font-mono tabular-nums text-zinc-100">
-              {totals().total.toLocaleString()}
-            </span>
+        {/* Hover breakdown — pt bridge keeps hover alive while moving into the panel */}
+        <div
+          class="absolute top-full right-0 pt-1.5 w-56 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity"
+          style={{ 'z-index': 9999 }}
+        >
+          <div class="p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl">
+            <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-2">会话用量</div>
+            <Row label="输入" value={totals().input} dot="bg-[color:var(--accent)]" />
+            <Row label="输出" value={totals().output} dot="bg-emerald-400" />
+            <Row label="推理" value={totals().reasoning} dot="bg-violet-400" dim={totals().reasoning === 0} />
+            <Row label="缓存读取" value={totals().cacheRead} dot="bg-amber-400" dim={totals().cacheRead === 0} />
+            <Row label="缓存写入" value={totals().cacheWrite} dot="bg-orange-400" dim={totals().cacheWrite === 0} />
+            <div class="mt-2 pt-2 border-t border-[color:var(--border-subtle)] flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-zinc-200">合计</span>
+              <span class="text-[12px] font-mono tabular-nums text-zinc-100">
+                {totals().total.toLocaleString()}
+              </span>
+            </div>
           </div>
         </div>
       </div>
