@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,9 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 	}
 	c.client = client
 
+	initTimeout := initTimeoutFor(cfg)
+	listToolsTimeout := listToolsTimeoutFor(cfg)
+
 	// Initialize handshake
 	initReq := mcp.InitializeRequest{
 		Params: mcp.InitializeParams{
@@ -53,16 +57,16 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 			},
 		},
 	}
-	initCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	initCtx, cancel := context.WithTimeout(ctx, initTimeout)
 	defer cancel()
 
 	if _, err := client.Initialize(initCtx, initReq); err != nil {
 		client.Close()
-		return nil, fmt.Errorf("mcp initialize: %w", err)
+		return nil, wrapInitializeError(cfg, err)
 	}
 
 	// Discover tools
-	toolsCtx, toolsCancel := context.WithTimeout(ctx, 5*time.Second)
+	toolsCtx, toolsCancel := context.WithTimeout(ctx, listToolsTimeout)
 	defer toolsCancel()
 
 	result, err := client.ListTools(toolsCtx, mcp.ListToolsRequest{})
@@ -155,4 +159,44 @@ func extractText(result *mcp.CallToolResult) string {
 
 	b, _ := json.Marshal(result)
 	return string(b)
+}
+
+func initTimeoutFor(cfg ServerConfig) time.Duration {
+	if usesNPX(cfg) {
+		return 90 * time.Second
+	}
+	return 20 * time.Second
+}
+
+func listToolsTimeoutFor(cfg ServerConfig) time.Duration {
+	if usesNPX(cfg) {
+		return 30 * time.Second
+	}
+	return 15 * time.Second
+}
+
+func usesNPX(cfg ServerConfig) bool {
+	cmd := strings.ToLower(filepath.Base(cfg.Command))
+	if cmd == "npx" || cmd == "npx.cmd" || cmd == "npx.exe" {
+		return true
+	}
+	for _, arg := range cfg.Args {
+		if strings.EqualFold(strings.TrimSpace(arg), "npx") {
+			return true
+		}
+	}
+	return false
+}
+
+func wrapInitializeError(cfg ServerConfig, err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "transport closed") || strings.Contains(msg, "EOF") {
+		hint := "MCP 子进程在握手完成前退出"
+		if usesNPX(cfg) {
+			hint += "；npx 首次下载包可能较慢（最多等待 90s），请稍后重试或先在终端手动运行一次相同命令"
+		}
+		hint += "；请确认 MCP 服务器不向 stdout 输出非 JSON 日志（日志应写入 stderr）"
+		return fmt.Errorf("mcp initialize: %w (%s)", err, hint)
+	}
+	return fmt.Errorf("mcp initialize: %w", err)
 }

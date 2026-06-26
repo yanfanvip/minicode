@@ -46,6 +46,9 @@ func ResolveCommand(command string) (string, error) {
 		if p, err := exec.LookPath(look + ".exe"); err == nil {
 			return p, nil
 		}
+		if p, err := exec.LookPath(look + ".cmd"); err == nil {
+			return p, nil
+		}
 	}
 	if p, err := exec.LookPath(look); err == nil {
 		return p, nil

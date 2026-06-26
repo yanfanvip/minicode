@@ -93,7 +93,21 @@ function ChatContent() {
       <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)] relative">
         <MobileHeader
           title={session.activeSession()?.title || '新会话'}
-          trailing={<TokenPill />}
+          trailing={
+            <div class="flex items-center gap-1">
+              <TokenPill />
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                class="w-9 h-9 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] transition"
+                title="指令历史"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </button>
+            </div>
+          }
         />
         {/* Header */}
         <header class="hidden md:flex h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
@@ -176,6 +190,16 @@ function ChatContent() {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
               </svg>
             </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
+              title="指令历史"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </button>
           </div>
         </header>
 
@@ -191,24 +215,6 @@ function ChatContent() {
 
         {/* Messages */}
         <MessageList />
-
-        {/* Floating history button */}
-        <button
-          type="button"
-          onClick={() => setHistoryOpen(true)}
-          class="absolute top-14 md:top-16 right-4 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full
-                 text-[11px] font-medium text-zinc-400
-                 bg-[color:var(--bg-elevated)]/90 backdrop-blur-sm
-                 border border-[color:var(--border-subtle)]
-                 shadow-lg hover:text-zinc-100 hover:border-[color:var(--accent)]/40 hover:bg-[color:var(--bg-hover)]
-                 transition-all"
-          title="查看指令历史"
-        >
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          History
-        </button>
 
         <PromptHistorySidebar
           open={historyOpen}

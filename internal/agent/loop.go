@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1124,9 +1125,17 @@ func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolPr
 }
 
 func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
+	isMCPTool := false
+	if activeMCP != nil {
+		if _, ok := activeMCP.Tools()[tc.Name]; ok {
+			isMCPTool = true
+		}
+	}
+
 	// Reject tools not in the agent's allowed list — guards against prompt injection
 	// or a misbehaving model calling tools it was never offered.
-	if !a.HasTool(tc.Name) {
+	// MCP tools are registered dynamically per workspace and are not in the static agent list.
+	if !isMCPTool && !a.HasTool(tc.Name) {
 		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name)
 		return tool.Result{Output: fmt.Sprintf("tool %q is not available to the %s agent", tc.Name, a.ID)}, nil
 	}
@@ -1640,6 +1649,34 @@ Application state (global config, databases, notes, call graph, doc index) is st
 				if qualified, ok := mcpToolLookup(mcpTools, s.name); ok {
 					prompt += fmt.Sprintf("- **%s**: %s\n", qualified, s.tip)
 				}
+			}
+			prompt += "\n"
+		}
+
+		listed := map[string]bool{}
+		for _, section := range skillSections {
+			for _, s := range section.tools {
+				if qualified, ok := mcpToolLookup(mcpTools, s.name); ok {
+					listed[qualified] = true
+				}
+			}
+		}
+		var other []string
+		for name, td := range mcpTools {
+			if listed[name] {
+				continue
+			}
+			desc := strings.TrimSpace(td.Description)
+			if desc == "" {
+				desc = "MCP tool from connected server"
+			}
+			other = append(other, fmt.Sprintf("- **%s**: %s", name, desc))
+		}
+		if len(other) > 0 {
+			sort.Strings(other)
+			prompt += "### Other MCP Tools\n"
+			for _, line := range other {
+				prompt += line + "\n"
 			}
 			prompt += "\n"
 		}

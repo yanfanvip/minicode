@@ -26,10 +26,15 @@ func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	connected, toolCount, summary := s.mcpManager.Status(dir)
 
 	var hub *mcp.Hub
+	var probeErrors map[string]string
 	if connected {
 		if h, _, _ := s.mcpManager.ensureHub(r.Context(), dir); h != nil {
 			hub = h
 		}
+	} else if merged != nil && len(merged.EnabledServers()) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		_, _, _, probeErrors = probeMCPFile(ctx, merged)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -40,7 +45,7 @@ func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"connected":        connected,
 		"toolCount":        toolCount,
 		"activeCommand":    summary,
-		"servers":          serverStatusList(merged, hub, nil),
+		"servers":          serverStatusList(merged, hub, probeErrors),
 	})
 }
 
@@ -64,7 +69,7 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 
 	reloadErr := s.mcpManager.Reload(ctx, dir)
@@ -72,8 +77,12 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 
 	merged, projectPath, _ := s.mcpManager.LoadMergedConfig(dir)
 	var hub *mcp.Hub
+	var probeErrors map[string]string
 	if h, _, _ := s.mcpManager.ensureHub(ctx, dir); h != nil {
 		hub = h
+	}
+	if reloadErr != nil || !connected {
+		_, _, _, probeErrors = probeMCPFile(ctx, merged)
 	}
 
 	resp := map[string]any{
@@ -83,7 +92,7 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"connected":        connected,
 		"toolCount":        toolCount,
 		"activeCommand":    summary,
-		"servers":          serverStatusList(merged, hub, nil),
+		"servers":          serverStatusList(merged, hub, probeErrors),
 	}
 	if reloadErr != nil {
 		resp["error"] = reloadErr.Error()
@@ -111,7 +120,7 @@ func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 
 	connected, toolCount, toolNames, probeErrors := probeMCPFile(ctx, cfg)

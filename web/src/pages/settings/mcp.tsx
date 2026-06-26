@@ -105,9 +105,14 @@ function MCPConfigEditor() {
   const insertExample = () => {
     setRaw(`{
   "mcpServers": {
+    "bing-search": {
+      "command": "npx",
+      "args": ["-y", "bing-cn-mcp"]
+    },
     "filesystem": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "YOUR_PROJECT_PATH"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "YOUR_PROJECT_PATH"],
+      "disabled": true
     },
     "ogden": {
       "command": "C:\\\\path\\\\to\\\\ogden.exe",
@@ -142,10 +147,10 @@ function MCPConfigEditor() {
           </div>
         </Show>
 
-        <Show when={connected()}>
+        <Show when={connected() || servers().some((s) => s.connected)}>
           <div class="flex items-center gap-2 text-[11.5px] text-emerald-400 bg-emerald-400/10 rounded-md px-3 py-2">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-            已连接 — 共 {toolCount()} 个工具
+            已连接 {servers().filter((s) => s.connected).length} / {servers().filter((s) => !s.disabled).length} 台服务器 — 共 {toolCount()} 个工具
           </div>
         </Show>
 
@@ -217,6 +222,7 @@ function MCPConfigEditor() {
         </div>
 
         <div class="pt-2 border-t border-[color:var(--border-subtle)] text-[11px] text-zinc-500 leading-relaxed space-y-2">
+          <p>可同时配置多台 MCP 服务器；项目级与全局配置会合并，同名服务器以项目配置为准。</p>
           <p>格式与 Cursor 相同：<code class="font-mono bg-zinc-800 px-1 rounded">mcpServers</code> 下每个 key 为一台服务器。</p>
           <p>Windows 上若命令不在 PATH 中，请写完整路径，例如 <code class="font-mono bg-zinc-800 px-1 rounded">C:\\tools\\ogden.exe</code>，或使用 <code class="font-mono bg-zinc-800 px-1 rounded">npx -y @package/name</code>。</p>
           <p>Agent 中工具名格式为 <code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>（如 <code class="font-mono bg-zinc-800 px-1 rounded">ogden__query_codebase</code>）。</p>
