@@ -342,6 +342,13 @@ Always use Simplified Chinese (简体中文) for ALL natural-language output, in
 - Internal reasoning, thinking, and chain-of-thought (including content emitted in reasoning/thinking blocks before the final answer)
 - Git commit messages (subject line and body)
 
+### Thinking / reasoning blocks (IMPORTANT)
+
+When the model emits separate reasoning, thinking, or chain-of-thought content (before or alongside the final answer):
+- Write ALL of that thinking content in Simplified Chinese — never English or mixed language
+- This applies to every reasoning/thinking block, even if the user wrote in another language
+- Do NOT leave thinking in English while replying to the user in Chinese
+
 Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
 
 Git commits: write concise messages in Simplified Chinese. You may use Conventional Commits type prefixes (feat/fix/chore/docs/refactor/test), but the description MUST be Chinese. Examples:

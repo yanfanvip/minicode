@@ -5,6 +5,7 @@ import { createEffect, createSignal, on, Show } from 'solid-js';
 import MessageList from '../components/message-list';
 import PromptInput from '../components/prompt-input';
 import SessionSidebar from '../components/session-sidebar';
+import PromptHistorySidebar from '../components/prompt-history-sidebar';
 import MobileHeader from '../components/mobile-header';
 import TokenPill from '../components/token-pill';
 import { getProviderPricing } from '../api/client';
@@ -60,6 +61,7 @@ function ChatContent() {
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const [historyOpen, setHistoryOpen] = createSignal(false);
 
   // Real-time pricing for OpenRouter and Ollama providers.
   const [dynamicPrices, setDynamicPrices] = createSignal<Record<string, number>>({});
@@ -88,7 +90,7 @@ function ChatContent() {
   return (
     <div class="flex h-full min-h-0 w-full">
       <SessionSidebar />
-      <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+      <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)] relative">
         <MobileHeader
           title={session.activeSession()?.title || '新会话'}
           trailing={<TokenPill />}
@@ -189,6 +191,31 @@ function ChatContent() {
 
         {/* Messages */}
         <MessageList />
+
+        {/* Floating history button */}
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          class="absolute top-14 md:top-16 right-4 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full
+                 text-[11px] font-medium text-zinc-400
+                 bg-[color:var(--bg-elevated)]/90 backdrop-blur-sm
+                 border border-[color:var(--border-subtle)]
+                 shadow-lg hover:text-zinc-100 hover:border-[color:var(--accent)]/40 hover:bg-[color:var(--bg-hover)]
+                 transition-all"
+          title="查看指令历史"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          History
+        </button>
+
+        <PromptHistorySidebar
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          messages={session.messages}
+          sessionId={() => session.activeSession()?.id}
+        />
 
         {/* Input */}
         <PromptInput />
