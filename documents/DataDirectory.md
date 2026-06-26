@@ -51,6 +51,6 @@ ogcode index --data-dir /var/lib/ogcode
 
 - 选择 Embedding 提供商：内置 / OpenAI / OpenRouter / Ollama / OpenAI 兼容 / 自定义
 - 远程提供商需在 **设置 → 模型** 中配置 API Key（与聊天模型共用）
-- 内置模型（all-MiniLM-L6-v2）仅在首次使用时下载约 86MB 权重
+- 内置模型（bge-small-zh-v1.5）仅在首次使用时从 [hf-mirror.com](https://hf-mirror.com/) 下载约 90MB 权重
 
 切换 Embedding 提供商或模型后会自动重建向量索引。

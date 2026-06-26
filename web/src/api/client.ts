@@ -195,7 +195,7 @@ export interface MemoryConfig {
 }
 
 export const EMBED_MODEL_HINTS: Record<string, string> = {
-  local: 'all-MiniLM-L6-v2',
+  local: 'bge-small-zh-v1.5',
   openai: 'text-embedding-3-small',
   openrouter: 'openai/text-embedding-3-small',
   ollama: 'nomic-embed-text',

@@ -213,7 +213,7 @@ function Shortcut(props: { keys: string[]; description: string }) {
 }
 
 const DEFAULT_EMBED_MODEL_HINTS: Record<string, string> = {
-  local: 'all-MiniLM-L6-v2',
+  local: 'bge-small-zh-v1.5',
   openai: 'text-embedding-3-small',
   openrouter: 'openai/text-embedding-3-small',
   ollama: 'nomic-embed-text',
@@ -251,7 +251,7 @@ function MemoryConfigForm() {
 
   const modelHint = createMemo(() => {
     const id = providerId();
-    return DEFAULT_EMBED_MODEL_HINTS[id] || (id === 'local' ? 'all-MiniLM-L6-v2' : 'embedding 模型 ID');
+    return DEFAULT_EMBED_MODEL_HINTS[id] || (id === 'local' ? 'bge-small-zh-v1.5' : 'embedding 模型 ID');
   });
 
   const usesRemoteProvider = () => providerId() !== 'local';
@@ -290,10 +290,10 @@ function MemoryConfigForm() {
   const handleProviderChange = async (id: string) => {
     const prev = providerId();
     const hint = DEFAULT_EMBED_MODEL_HINTS[id];
-    const nextModel = hint && hint !== 'all-MiniLM-L6-v2' ? hint : embedModel();
+    const nextModel = hint && hint !== 'bge-small-zh-v1.5' ? hint : embedModel();
     setProviderId(id);
     if (hint && (id !== prev || !embedModel())) {
-      setEmbedModel(hint === 'all-MiniLM-L6-v2' ? '' : hint);
+      setEmbedModel(hint === 'bge-small-zh-v1.5' ? '' : hint);
     }
     if (enabled()) {
       try {
@@ -371,7 +371,7 @@ function MemoryConfigForm() {
               </Show>
               <Show when={!usesRemoteProvider()}>
                 <p class="text-[11px] text-zinc-500 mt-1.5">
-                  内置模型（all-MiniLM-L6-v2）首次使用时从 Hugging Face 下载约 86MB ONNX 权重，不会在启动时预下载。
+                  内置模型（bge-small-zh-v1.5）首次使用时从 hf-mirror.com 下载约 90MB ONNX 权重，不会在启动时预下载。
                 </p>
               </Show>
             </div>

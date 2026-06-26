@@ -5,7 +5,7 @@ ogcode
 # Data directory
 .ogcode/
 
-# Downloaded embedding model cache (one-time download of ~86 MB ONNX weights)
+# Downloaded embedding model cache (one-time download of ~90 MB ONNX weights)
 embed-model/
 
 # Web build artifacts

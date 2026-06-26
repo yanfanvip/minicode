@@ -2,14 +2,12 @@
 // works with zero external dependencies — no API key, no network call (after
 // the one-time model download), no separate model server required.
 //
-// The model is sentence-transformers/all-MiniLM-L6-v2 (384-dimensional
-// embeddings), run via Hugot's pure-Go (GoMLX simplego) backend. Because Hugot
-// loads models from filesystem paths, the small tokenizer/config assets are
-// embedded in the binary and lazily materialized to a cache directory on first
-// use, while the large ONNX weight file (~86 MB) is downloaded on first use
-// from Hugging Face rather than bloating the binary. This mirrors ogcode's
-// existing search-bridge download pattern and keeps the distributable binary
-// small while preserving the single-command, no-API-key experience.
+// The default model is BAAI/bge-small-zh-v1.5 (512-dimensional embeddings),
+// run via Hugot's pure-Go (GoMLX simplego) backend. Because Hugot loads models
+// from filesystem paths, the small tokenizer/config assets are embedded in the
+// binary and lazily materialized to a cache directory on first use, while the
+// large ONNX weight file (~90 MB) is downloaded on first use from the
+// hf-mirror.com Hugging Face mirror rather than bloating the binary.
 package embedmodel
 
 import (
@@ -33,21 +31,25 @@ var AssetNames = []string{
 }
 
 // ModelName is the human-readable identifier of the bundled model.
-const ModelName = "sentence-transformers/all-MiniLM-L6-v2"
+const ModelName = "BAAI/bge-small-zh-v1.5"
 
 // ModelFileName is the name of the ONNX weight file in the cache directory.
 const ModelFileName = "model.onnx"
 
-// ModelURL is the canonical download URL for the ONNX weights. The file is
-// fetched on first use when it is not already present in the cache directory.
-const ModelURL = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx"
+// HFMirrorBase is the default Hugging Face mirror used for model downloads in China.
+const HFMirrorBase = "https://hf-mirror.com"
+
+// ModelURL is the download URL for the ONNX weights on hf-mirror.com. The BAAI
+// repo does not ship ONNX; Xenova publishes a compatible ONNX export of the
+// same model. The file is fetched on first use when not already cached.
+const ModelURL = HFMirrorBase + "/Xenova/bge-small-zh-v1.5/resolve/main/onnx/model.onnx"
 
 // ModelSHA256 is the expected SHA-256 of the downloaded ONNX file, used to
 // verify integrity and detect partial/corrupt downloads.
-const ModelSHA256 = "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"
+const ModelSHA256 = "69a0b846f4f116b5e6aabf9546ea6754d02264f3211a13a1bd69b31b8040749a"
 
 // EmbeddingDim is the dimensionality of the vectors produced by the model.
-const EmbeddingDim = 384
+const EmbeddingDim = 512
 
 // ReadAsset returns the raw bytes of a bundled asset file. name must be one of
 // AssetNames. It panics if the asset is missing (a build-time packaging bug).
