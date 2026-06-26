@@ -314,6 +314,9 @@ Your system context includes today's exact date — use it when the query is tim
 }
 
 func (a *Agent) HasTool(toolID string) bool {
+	// NOTE: MCP tools (with "serverId__toolName" format) are checked separately
+	// before this method is called (see loop.go executeTool). Do not call this
+	// for MCP tool names — it will fail to match the double-underscore format.
 	for _, t := range a.Tools {
 		if t == toolID {
 			return true

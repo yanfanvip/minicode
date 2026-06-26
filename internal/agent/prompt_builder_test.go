@@ -487,7 +487,7 @@ func TestNoteAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 
 func TestLatexInfoPrompt_WithLatex(t *testing.T) {
 	// Reset cached result so we re-detect
-	detectedLatexEnv = nil
+	resetLatexEnvForTesting()
 	prompt := latexInfoPrompt()
 
 	// If pdflatex is available on the test system, check that the prompt includes useful info
@@ -521,18 +521,18 @@ func TestLatexInfoPrompt_WithLatex(t *testing.T) {
 
 func TestLatexInfoPrompt_WithoutLatex(t *testing.T) {
 	// Force the cached env to simulate no pdflatex
-	detectedLatexEnv = &latexEnv{Available: false}
+	setLatexEnvForTesting(&latexEnv{Available: false})
 	prompt := latexInfoPrompt()
 	if prompt != "" {
 		t.Errorf("expected empty prompt when pdflatex not available, got: %q", prompt)
 	}
 	// Reset for other tests
-	detectedLatexEnv = nil
+	resetLatexEnvForTesting()
 }
 
 func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 	// Reset cached result
-	detectedLatexEnv = nil
+	resetLatexEnvForTesting()
 
 	// BuildAgent has latex_to_pdf tool — should get LaTeX info injected
 	if _, err := exec.LookPath("pdflatex"); err == nil {
@@ -549,5 +549,5 @@ func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 	}
 
 	// Reset for other tests
-	detectedLatexEnv = nil
+	resetLatexEnvForTesting()
 }

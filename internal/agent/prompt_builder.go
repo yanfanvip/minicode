@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // projectIndexPrompt returns the mandatory project index instructions section,
@@ -383,64 +384,78 @@ type latexEnv struct {
 }
 
 // detectedLatexEnv caches the result of LaTeX environment detection.
-var detectedLatexEnv *latexEnv
+var (
+	detectedLatexEnv *latexEnv
+	latexEnvOnce     sync.Once
+)
+
+// resetLatexEnvForTesting resets the cached LaTeX environment so tests can
+// re-detect. Only for use in tests.
+func resetLatexEnvForTesting() {
+	latexEnvOnce = sync.Once{}
+	detectedLatexEnv = nil
+}
+
+// setLatexEnvForTesting forces a specific LaTeX env cache for testing.
+func setLatexEnvForTesting(env *latexEnv) {
+	latexEnvOnce = sync.Once{}
+	detectedLatexEnv = env
+}
 
 // getLatexEnv detects the installed LaTeX environment by running pdflatex
 // --version and checking for common document classes and packages. The result
-// is cached after the first call.
+// is cached after the first call (safe for concurrent use).
 func getLatexEnv() *latexEnv {
-	if detectedLatexEnv != nil {
-		return detectedLatexEnv
-	}
+	latexEnvOnce.Do(func() {
+		env := &latexEnv{}
 
-	env := &latexEnv{}
+		// Check pdflatex availability and version
+		path, err := exec.LookPath("pdflatex")
+		if err != nil || path == "" {
+			detectedLatexEnv = env
+			return
+		}
+		env.Available = true
 
-	// Check pdflatex availability and version
-	path, err := exec.LookPath("pdflatex")
-	if err != nil || path == "" {
+		out, err := exec.Command("pdflatex", "--version").Output()
+		if err == nil {
+			lines := strings.Split(string(out), "\n")
+			if len(lines) > 0 {
+				env.VersionLine = strings.TrimSpace(lines[0])
+			}
+			// Extract distribution from the version line
+			// e.g. "pdfTeX 3.141592653-2.6-1.40.29 (TeX Live 2026)"
+			if idx := strings.Index(env.VersionLine, "("); idx != -1 {
+				dist := strings.TrimSpace(strings.TrimSuffix(env.VersionLine[idx+1:], ")"))
+				env.Distribution = dist
+			}
+		}
+
+		// Check common document classes
+		for _, cls := range []string{"article", "report", "book", "letter", "beamer", "extarticle", "extreport", "extbook", "memoir", "scrartcl", "scrreprt", "scrbook"} {
+			if kpsewhich(cls + ".cls") {
+				env.DocClasses = append(env.DocClasses, cls)
+			}
+		}
+
+		// Check common packages
+		for _, pkg := range []string{
+			"amsmath", "amssymb", "graphicx", "hyperref", "geometry",
+			"tikz", "pgfplots", "listings", "fancyhdr", "xcolor",
+			"booktabs", "tabularx", "enumitem", "parskip", "fontenc",
+			"inputenc", "babel", "natbib", "biblatex", "caption",
+			"subcaption", "multicol", "float", "algorithm2e", "algorithmic",
+			"siunitx", "cleveref", "csquotes", "microtype", "fontspec",
+			"unicode-math",
+		} {
+			if kpsewhich(pkg + ".sty") {
+				env.Packages = append(env.Packages, pkg)
+			}
+		}
+
 		detectedLatexEnv = env
-		return env
-	}
-	env.Available = true
-
-	out, err := exec.Command("pdflatex", "--version").Output()
-	if err == nil {
-		lines := strings.Split(string(out), "\n")
-		if len(lines) > 0 {
-			env.VersionLine = strings.TrimSpace(lines[0])
-		}
-		// Extract distribution from the version line
-		// e.g. "pdfTeX 3.141592653-2.6-1.40.29 (TeX Live 2026)"
-		if idx := strings.Index(env.VersionLine, "("); idx != -1 {
-			dist := strings.TrimSpace(strings.TrimSuffix(env.VersionLine[idx+1:], ")"))
-			env.Distribution = dist
-		}
-	}
-
-	// Check common document classes
-	for _, cls := range []string{"article", "report", "book", "letter", "beamer", "extarticle", "extreport", "extbook", "memoir", "scrartcl", "scrreprt", "scrbook"} {
-		if kpsewhich(cls + ".cls") {
-			env.DocClasses = append(env.DocClasses, cls)
-		}
-	}
-
-	// Check common packages
-	for _, pkg := range []string{
-		"amsmath", "amssymb", "graphicx", "hyperref", "geometry",
-		"tikz", "pgfplots", "listings", "fancyhdr", "xcolor",
-		"booktabs", "tabularx", "enumitem", "parskip", "fontenc",
-		"inputenc", "babel", "natbib", "biblatex", "caption",
-		"subcaption", "multicol", "float", "algorithm2e", "algorithmic",
-		"siunitx", "cleveref", "csquotes", "microtype", "fontspec",
-		"unicode-math",
-	} {
-		if kpsewhich(pkg + ".sty") {
-			env.Packages = append(env.Packages, pkg)
-		}
-	}
-
-	detectedLatexEnv = env
-	return env
+	})
+	return detectedLatexEnv
 }
 
 // kpsewhich checks whether a TeX file is findable via kpsewhich.

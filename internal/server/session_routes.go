@@ -15,9 +15,13 @@ import (
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	directory := s.resolveDir(r)
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	directory := ws.Dir
 
-	sessions, err := s.store.List(directory)
+	sessions, err := ws.Store.List(directory)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -29,6 +33,10 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Directory   string `json:"directory"`
 		Model       string `json:"model,omitempty"`
@@ -61,7 +69,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:   session.Now(),
 	}
 
-	if err := s.store.Create(sess); err != nil {
+	if err := ws.Store.Create(sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -71,8 +79,12 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	id := session.SessionID(chi.URLParam(r, "sessionID"))
-	sess, err := s.store.Get(id)
+	sess, err := ws.Store.Get(id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -85,8 +97,12 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	id := session.SessionID(chi.URLParam(r, "sessionID"))
-	sess, err := s.store.Get(id)
+	sess, err := ws.Store.Get(id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -121,7 +137,7 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	sess.UpdatedAt = session.Now()
 
-	if err := s.store.Update(sess); err != nil {
+	if err := ws.Store.Update(sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -131,6 +147,10 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	id := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	// Abort any running agent loop for this session before deleting
@@ -143,10 +163,10 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	// Finalize any note that was being generated for this session
-	if n, noteErr := s.noteStore.GetBySessionID(string(id)); noteErr == nil && n != nil && n.Status == note.StatusGenerating {
+	if n, noteErr := ws.NoteStore.GetBySessionID(string(id)); noteErr == nil && n != nil && n.Status == note.StatusGenerating {
 		// Collect whatever content exists in the assistant messages
 		content := ""
-		if msgs, msgsErr := s.store.GetMessages(id, "", 1000); msgsErr == nil {
+		if msgs, msgsErr := ws.Store.GetMessages(id, "", 1000); msgsErr == nil {
 			for i := len(msgs) - 1; i >= 0; i-- {
 				if msgs[i].Info.Role == session.RoleAssistant {
 					for _, p := range msgs[i].Parts {
@@ -164,14 +184,14 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reason := "aborted"
-		if finErr := s.noteStore.FinalizeBySession(string(id), content, reason); finErr != nil {
+		if finErr := ws.NoteStore.FinalizeBySession(string(id), content, reason); finErr != nil {
 			slog.Warn("finalize note on session delete", "session", id, "err", finErr)
 		} else {
 			s.bus.Publish("note.updated", map[string]string{"sessionId": string(id)})
 		}
 	}
 
-	if err := s.store.Delete(id); err != nil {
+	if err := ws.Store.Delete(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -181,6 +201,10 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	s.mu.Lock()
@@ -197,7 +221,7 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Mark the last unfinished assistant message as aborted and cancel all in-progress tool calls
-	messages, err := s.store.GetMessages(sessionID, "", 100)
+	messages, err := ws.Store.GetMessages(sessionID, "", 100)
 	if err == nil {
 		abortedReason := "aborted"
 
@@ -207,7 +231,7 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 			// Mark first unfinished assistant message as aborted
 			if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
 				m.Info.Finish = &abortedReason
-				if err := s.store.UpdateMessage(&m.Info); err != nil {
+				if err := ws.Store.UpdateMessage(&m.Info); err != nil {
 					slog.Error("update aborted message", "err", err)
 				}
 				slog.Info("marked message as aborted", "session", sessionID, "message", m.Info.ID)
@@ -216,7 +240,8 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 
 			// Cancel all in-progress tool calls in all messages
 			if len(m.Parts) > 0 {
-				for _, part := range m.Parts {
+				for i := range m.Parts {
+					part := &m.Parts[i]
 					if part.Type == session.PartTool {
 						var toolData session.ToolPartData
 						if err := json.Unmarshal(part.Data, &toolData); err == nil {
@@ -231,7 +256,7 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 								part.Data = updatedData
 								part.UpdatedAt = session.Now()
 
-								if err := s.store.UpdatePart(&part); err != nil {
+								if err := ws.Store.UpdatePart(part); err != nil {
 									slog.Error("update cancelled tool part", "err", err)
 								}
 								slog.Info("cancelled tool call", "session", sessionID, "tool", toolData.Tool, "callId", toolData.CallID)
@@ -251,11 +276,15 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	before := session.MessageID(r.URL.Query().Get("before"))
 	limit := 300
 
-	messages, err := s.store.GetMessages(sessionID, before, limit)
+	messages, err := ws.Store.GetMessages(sessionID, before, limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -267,6 +296,10 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 
 	var input struct {
@@ -281,7 +314,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.store.Get(sessionID)
+	sess, err := ws.Store.Get(sessionID)
 	if err != nil || sess == nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -291,7 +324,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	if input.Model != "" && sess.Model != input.Model {
 		sess.Model = input.Model
 		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
+		if err := ws.Store.Update(sess); err != nil {
 			slog.Error("update session model", "err", err)
 		}
 	}
@@ -306,7 +339,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	if agentName != sess.SessionType {
 		sess.SessionType = agentName
 		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
+		if err := ws.Store.Update(sess); err != nil {
 			slog.Error("update session type", "err", err)
 		}
 	}
@@ -314,7 +347,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	// Auto-generate session title from first message content
 	// Only generate if the title is still the default "New session"
 	if sess.Title == "New session" && strings.TrimSpace(input.Content) != "" {
-		go s.generateTitle(sessionID, input.Content, input.Model)
+		go s.generateTitle(ws.Dir, sessionID, input.Content, input.Model)
 	}
 
 	// Create user message
@@ -325,7 +358,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		Agent:     agentName,
 		CreatedAt: session.Now(),
 	}
-	if err := s.store.CreateMessage(userMsg); err != nil {
+	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -341,7 +374,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := s.store.CreatePart(userPart); err != nil {
+	if err := ws.Store.CreatePart(userPart); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -352,12 +385,12 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	// previous loop that crashed or was interrupted before setting a finish reason
 	// (e.g. server restart). Without this, the client sees an open-ended assistant
 	// message and polls forever thinking the loop is still active.
-	if orphans, err := s.store.GetMessages(sessionID, "", 100); err == nil {
+	if orphans, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
 		abortedReason := "aborted"
 		for _, m := range orphans {
 			if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
 				m.Info.Finish = &abortedReason
-				if updateErr := s.store.UpdateMessage(&m.Info); updateErr == nil {
+				if updateErr := ws.Store.UpdateMessage(&m.Info); updateErr == nil {
 					s.bus.Publish("message.updated", &m.Info)
 				}
 			}
@@ -389,7 +422,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 		}()
-		if err := s.loopRunner.RunLoop(ctx, sessionID, agentName, input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, input.ViewportWidth, input.ViewportHeight); err != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", err)
 		}
 	}()
@@ -400,7 +433,12 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 // generateTitle uses the LLM to generate a short title from the first message
 // content and updates the session. Runs in a goroutine — failures are logged
 // but never block the user's prompt.
-func (s *Server) generateTitle(sessionID session.SessionID, firstMessage string, model string) {
+func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMessage string, model string) {
+	store := s.storeForDir(dir)
+	if store == nil {
+		slog.Warn("generateTitle: workspace store unavailable", "dir", dir)
+		return
+	}
 	// Truncate very long messages to avoid wasting tokens
 	content := firstMessage
 	if len(content) > 500 {
@@ -479,7 +517,7 @@ func (s *Server) generateTitle(sessionID session.SessionID, firstMessage string,
 	}
 
 	// Re-fetch the session to avoid stale data (title may have been manually changed)
-	sess, err := s.store.Get(sessionID)
+	sess, err := store.Get(sessionID)
 	if err != nil || sess == nil {
 		slog.Warn("generateTitle: session not found", "err", err)
 		return
@@ -492,7 +530,7 @@ func (s *Server) generateTitle(sessionID session.SessionID, firstMessage string,
 
 	sess.Title = generated
 	sess.UpdatedAt = session.Now()
-	if err := s.store.Update(sess); err != nil {
+	if err := store.Update(sess); err != nil {
 		slog.Error("generateTitle: failed to update session title", "err", err)
 		return
 	}

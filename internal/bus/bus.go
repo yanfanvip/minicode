@@ -2,7 +2,9 @@ package bus
 
 import (
 	"encoding/json"
+	"log/slog"
 	"sync"
+	"sync/atomic"
 )
 
 type Event struct {
@@ -11,10 +13,11 @@ type Event struct {
 }
 
 type Bus struct {
-	mu       sync.RWMutex
-	subs     []chan Event
-	closed   bool
-	bufSize  int
+	mu           sync.RWMutex
+	subs         []chan Event
+	closed       bool
+	bufSize      int
+	droppedCount int64 // number of events dropped due to full channels
 }
 
 func New(bufSize int) *Bus {
@@ -22,6 +25,11 @@ func New(bufSize int) *Bus {
 		bufSize = 1024
 	}
 	return &Bus{bufSize: bufSize}
+}
+
+// DroppedCount returns the total number of events dropped due to full subscriber channels.
+func (b *Bus) DroppedCount() int64 {
+	return atomic.LoadInt64(&b.droppedCount)
 }
 
 func (b *Bus) Publish(eventType string, properties any) {
@@ -35,6 +43,8 @@ func (b *Bus) Publish(eventType string, properties any) {
 		select {
 		case ch <- evt:
 		default:
+			atomic.AddInt64(&b.droppedCount, 1)
+			slog.Warn("bus: dropped event due to full channel", "type", eventType)
 		}
 	}
 	b.mu.RUnlock()

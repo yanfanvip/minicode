@@ -110,10 +110,3 @@ func fetchTopPages(ctx context.Context, ranked []rankedResult, n int) []fetchedP
 	wg.Wait()
 	return out
 }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}

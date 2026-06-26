@@ -154,6 +154,13 @@ func (g *Graph) AddFact(ctx context.Context, opts GraphOptions) (*Node, error) {
 	})
 	_ = eg.Wait()
 
+	// Batch edge existence check: fetch all edges once instead of per-related concept.
+	existingEdges, _ := g.Store.ListEdges(opts.SessionID)
+	edgeSet := make(map[[2]string]struct{}, len(existingEdges))
+	for _, e := range existingEdges {
+		edgeSet[[2]string{e.FromKey, e.ToKey}] = struct{}{}
+	}
+
 	for _, rel := range related {
 		edge := Edge{
 			SessionID: opts.SessionID,
@@ -162,15 +169,7 @@ func (g *Graph) AddFact(ctx context.Context, opts GraphOptions) (*Node, error) {
 			RelType:   "related",
 			Weight:    rel.Weight,
 		}
-		existingEdges, _ := g.Store.ListEdges(opts.SessionID)
-		exists := false
-		for _, e := range existingEdges {
-			if e.FromKey == edge.FromKey && e.ToKey == edge.ToKey {
-				exists = true
-				break
-			}
-		}
-		if !exists {
+		if _, exists := edgeSet[[2]string{edge.FromKey, edge.ToKey}]; !exists {
 			_ = g.Store.AddEdge(edge)
 		}
 	}
@@ -942,16 +941,14 @@ func makeKey(content string) string {
 }
 
 func cosine(a, b []float32) float32 {
-	if len(a) == 0 || len(b) == 0 {
+	if len(a) != len(b) || len(a) == 0 {
 		return 0
 	}
 	var dot, magA, magB float32
 	for i := range a {
-		if i < len(b) {
-			dot += a[i] * b[i]
-			magB += b[i] * b[i]
-		}
+		dot += a[i] * b[i]
 		magA += a[i] * a[i]
+		magB += b[i] * b[i]
 	}
 	if magA == 0 || magB == 0 {
 		return 0
@@ -1016,4 +1013,4 @@ func NewEmbedClient(e provider.Embedder) EmbedClient {
 	return &embedClient{e: e}
 }
 
-func init() {}
+
