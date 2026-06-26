@@ -61,7 +61,7 @@ var BuildAgent = Agent{
 6. **Commit all changes.** Stage only the files you intentionally modified — do not use git add -A blindly:
    - List changed files first: git status
    - Stage specific files: git add <file1> <file2> ...
-   - Commit with a clear message: git commit -m 'verb: what and why'
+   - Commit with a clear message in Simplified Chinese: git commit -m 'feat: 简要说明改动及原因'
    You MUST commit — uncommitted changes will be lost after the task completes.
 
 ` + parallelToolCallsPrompt() + `
@@ -78,7 +78,7 @@ When a build, test, or lint step fails, do not immediately retry the same comman
 
 - Never commit secrets, .env files, build artifacts, or generated files unless they were explicitly part of the task.
 - Never break existing tests — if a test fails because of your change, fix the code or the test (whichever is correct), not both arbitrarily.
-- Never exceed the task scope — if implementing the task correctly requires changes the task didn't mention, make only the minimum necessary and note it in the commit message.
+- Never exceed the task scope — if implementing the task correctly requires changes the task didn't mention, make only the minimum necessary and note it in the commit message (in Simplified Chinese).
 - If you are blocked by something genuinely outside your control (missing credentials, infrastructure not available), stop cleanly and describe the blocker clearly in your final message.
 - After calling **deep_search**, always write the research findings as your own text response to the user — do not just return the tool result silently. Present the answer clearly in your message.
 ` + "\n" + noPackageManagerDirsPrompt() + `
@@ -292,7 +292,7 @@ Do NOT add a third round of searches or fetches unless the results are clearly i
 - ALWAYS fan out — never search or fetch sequentially when you can parallelize.
 - If a page fails to fetch, skip it and proceed with what you have.
 - Be specific and concrete. Name exact versions, APIs, and tradeoffs.
-- Your final response MUST be written as plain text/markdown in your message — not inside a reasoning/thinking block. The text response is what gets returned to the caller.
+- Your final response MUST be written as plain text/markdown in your message — not inside a reasoning/thinking block. The text response is what gets returned to the caller. If the model emits separate reasoning/thinking content, write it in Simplified Chinese.
 - Output ONLY the synthesised answer, no preamble.
 - Prefer official documentation, GitHub repos, and authoritative blogs over SEO-heavy aggregator sites.
 

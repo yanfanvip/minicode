@@ -113,6 +113,15 @@ export default function PlanSidebar() {
           </button>
           <div class="flex-1" />
           <button
+            onClick={() => navTo('/')}
+            title="Agent"
+            class="w-8 h-8 rounded-lg text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </button>
+          <button
             onClick={() => navTo('/notes')}
             title="笔记"
             class={`w-8 h-8 rounded-lg flex items-center justify-center transition
@@ -315,6 +324,20 @@ export default function PlanSidebar() {
             {query() ? '无匹配结果' : archiveFilter() === 'archived' ? '暂无已归档计划' : '暂无进行中的计划'}
           </div>
         </Show>
+      </div>
+
+      {/* Agent nav item — above footer */}
+      <div class="shrink-0 px-2 pb-1">
+        <button
+          type="button"
+          onClick={() => navTo('/')}
+          class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]/50"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <span>Agent</span>
+        </button>
       </div>
 
       {/* Notes nav item — above footer */}

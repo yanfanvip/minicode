@@ -293,7 +293,7 @@ MEMORY.md stores hard-won knowledge about this project that you would otherwise 
 
 ### What belongs in MEMORY.md
 - **Decisions & rationale** — why a particular approach was chosen over alternatives
-- **Patterns & conventions** — naming patterns, file organization, coding style, commit message format
+- **Patterns & conventions** — naming patterns, file organization, coding style, commit message format (use Simplified Chinese for commit descriptions)
 - **Architecture notes** — how components connect, data flow, key abstractions
 - **Gotchas & pitfalls** — things that broke unexpectedly, non-obvious behaviors, workarounds
 - **Project-specific facts** — config values, API quirks, dependency versions, build commands
@@ -330,15 +330,23 @@ MEMORY.md stores hard-won knowledge about this project that you would otherwise 
 	return base
 }
 
-// ResponseLanguagePrompt instructs agents to use Simplified Chinese for user-facing text.
+// ResponseLanguagePrompt instructs agents to use Simplified Chinese for user-facing text,
+// internal reasoning, and git commit messages.
 func ResponseLanguagePrompt() string {
 	return `## Response language
 
-Always respond to the user in Simplified Chinese (简体中文).
+Always use Simplified Chinese (简体中文) for ALL natural-language output, including:
+- Replies to the user (explanations, plans, summaries, questions, status updates, conversational text)
+- Internal reasoning, thinking, and chain-of-thought (including content emitted in reasoning/thinking blocks before the final answer)
+- Git commit messages (subject line and body)
 
-- Use Chinese for all explanations, plans, summaries, questions, status updates, and conversational replies.
-- Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
-- When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
+Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
+
+Git commits: write concise messages in Simplified Chinese. You may use Conventional Commits type prefixes (feat/fix/chore/docs/refactor/test), but the description MUST be Chinese. Examples:
+- git commit -m 'feat: 添加用户登录接口'
+- git commit -m 'fix: 修复会话列表分页错误'
+
+When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
 }
 
 // markdownCapabilitiesPrompt returns the markdown output section that agents

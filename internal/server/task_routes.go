@@ -330,8 +330,9 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 			"You are already checked out on branch `%s` in the task worktree. "+
 			"Implement the task, then commit ALL your changes before finishing:\n"+
 			"```\n"+
-			"git add -A && git commit -m 'your descriptive message'\n"+
+			"git add -A && git commit -m 'feat: 用简体中文简要描述本次改动'\n"+
 			"```\n\n"+
+			"Commit messages MUST be in Simplified Chinese (简体中文).\n\n"+
 			"Focus only on what this task requires.",
 		t.Title, wt.BranchName, t.Description, wt.BranchName)
 
@@ -427,7 +428,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 func (s *Server) completeTaskWithPR(t *task.Task) {
 	// Auto-commit any changes the agent left uncommitted.
 	if t.WorktreePath != "" {
-		msg := fmt.Sprintf("chore: complete task %q", t.Title)
+		msg := fmt.Sprintf("chore: 完成 %s", t.Title)
 		if err := git.CommitAllChanges(t.WorktreePath, msg); err != nil {
 			slog.Warn("auto-commit before push", "task", t.ID, "err", err)
 		}
@@ -559,7 +560,7 @@ func (s *Server) autoCompleteTask(t *task.Task) {
 // preserving the original behaviour.
 func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 	if t.WorktreePath != "" {
-		msg := fmt.Sprintf("chore: complete task %q", t.Title)
+		msg := fmt.Sprintf("chore: 完成 %s", t.Title)
 		if err := git.CommitAllChanges(t.WorktreePath, msg); err != nil {
 			slog.Warn("auto-commit before merge/push", "task", t.ID, "err", err)
 		}

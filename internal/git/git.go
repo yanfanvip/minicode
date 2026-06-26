@@ -126,7 +126,7 @@ func MergeTaskBranch(repoDir, chainBranch, taskBranch, taskTitle string) error {
 		_ = runGit(repoDir, "worktree", "prune")
 	}()
 
-	msg := fmt.Sprintf("Merge task: %s", taskTitle)
+	msg := fmt.Sprintf("merge: 合并任务 %s", taskTitle)
 	if err := runGit(tmpDir, "merge", "--no-ff", "-m", msg, taskBranch); err != nil {
 		_ = runGit(tmpDir, "merge", "--abort")
 		return fmt.Errorf("merge %s into chain branch: %w", taskBranch, err)
