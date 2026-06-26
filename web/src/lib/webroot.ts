@@ -14,6 +14,18 @@ export function getWebRoot(): string {
   return '';
 }
 
+/** Strip the web root prefix so paths are safe for Solid Router navigate() (base is applied once). */
+export function stripWebRoot(path: string): string {
+  if (!path) return '/';
+  let p = path.trim();
+  const root = getWebRoot();
+  if (root && (p === root || p.startsWith(root + '/'))) {
+    p = p.slice(root.length) || '/';
+  }
+  if (!p.startsWith('/')) p = '/' + p;
+  return p;
+}
+
 /** Base URL for API and SSE requests (no trailing slash). */
 export function getAPIBaseURL(): string {
   const env = import.meta.env.VITE_API_URL?.trim();

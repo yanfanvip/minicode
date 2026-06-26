@@ -4,6 +4,7 @@ import { useServer } from '../context/server';
 import { createSignal, createMemo, For, Show } from 'solid-js';
 import { deleteSession } from '../api/client';
 import { useMobileNav } from '../context/mobile-nav';
+import { stripWebRoot } from '../lib/webroot';
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -159,7 +160,7 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <button
-            onClick={() => navTo('/settings', { state: { from: location.pathname } })}
+            onClick={() => navTo('/settings', { state: { from: stripWebRoot(location.pathname) } })}
             title="设置"
             class="w-8 h-8 rounded-lg text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition"
           >
@@ -364,7 +365,7 @@ export default function SessionSidebar() {
       <div class="border-t border-[color:var(--border-subtle)] h-10 px-2 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => navTo('/settings', { state: { from: location.pathname } })}
+          onClick={() => navTo('/settings', { state: { from: stripWebRoot(location.pathname) } })}
           title="设置"
           class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0"
         >

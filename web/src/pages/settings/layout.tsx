@@ -1,6 +1,7 @@
 import { useNavigate, useLocation, type RouteSectionProps } from '@solidjs/router';
 import { For, Show } from 'solid-js';
 import { useServer } from '../../context/server';
+import { stripWebRoot } from '../../lib/webroot';
 
 // Module-level store so previous route survives SettingsShell remounts.
 let storedPreviousRoute = '/plan';
@@ -54,11 +55,11 @@ function SettingsShell(props: { children?: any }) {
   const server = useServer();
 
   const from = (location.state as Record<string, unknown> | null)?.from;
-  if (typeof from === 'string' && !from.startsWith('/settings')) {
-    storedPreviousRoute = from;
+  if (typeof from === 'string' && !stripWebRoot(from).startsWith('/settings')) {
+    storedPreviousRoute = stripWebRoot(from);
   }
 
-  const goBack = () => navigate(storedPreviousRoute);
+  const goBack = () => navigate(stripWebRoot(storedPreviousRoute));
 
   return (
     <div class="flex flex-col h-full min-h-0 w-full">
@@ -81,7 +82,7 @@ function SettingsShell(props: { children?: any }) {
         <nav class="flex gap-1.5 px-3 pb-3 overflow-x-auto">
           <For each={NAV}>
             {(item) => {
-              const active = () => item.match(location.pathname);
+              const active = () => item.match(stripWebRoot(location.pathname));
               return (
                 <button
                   type="button"
@@ -122,7 +123,7 @@ function SettingsShell(props: { children?: any }) {
           <nav class="flex-1 px-2 pt-1 space-y-0.5 overflow-y-auto">
             <For each={NAV}>
               {(item) => {
-                const active = () => item.match(location.pathname);
+                const active = () => item.match(stripWebRoot(location.pathname));
                 return (
                   <button
                     type="button"

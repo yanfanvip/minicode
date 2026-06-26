@@ -9,6 +9,7 @@ import PromptHistorySidebar from '../components/prompt-history-sidebar';
 import MobileHeader from '../components/mobile-header';
 import TokenPill from '../components/token-pill';
 import { getProviderPricing } from '../api/client';
+import { stripWebRoot } from '../lib/webroot';
 
 function getModelLabel(model: string | undefined): string {
   if (!model) return '';
@@ -98,7 +99,7 @@ function ChatContent() {
               <TokenPill />
               <button
                 type="button"
-                onClick={() => navigate('/settings', { state: { from: location.pathname } })}
+                onClick={() => navigate('/settings', { state: { from: stripWebRoot(location.pathname) } })}
                 class="w-9 h-9 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] transition"
                 title="设置"
                 aria-label="设置"
@@ -191,7 +192,7 @@ function ChatContent() {
           <div class="flex items-center gap-0.5 shrink-0 border-l border-[color:var(--border-subtle)] pl-2">
             <button
               type="button"
-              onClick={() => navigate('/settings', { state: { from: location.pathname } })}
+              onClick={() => navigate('/settings', { state: { from: stripWebRoot(location.pathname) } })}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
               title="设置"
               aria-label="设置"
