@@ -60,10 +60,9 @@ type Server struct {
 	docindexStore  *docindex.Store
 	registry   *provider.Registry
 	defaultProvider provider.Provider
-	loopRunner *agent.LoopRunner
-	mcpClient  *mcp.Client
-	mcpCfg     mcp.ServerConfig
-	mem        *memory.Memory
+	loopRunner  *agent.LoopRunner
+	mcpManager  *mcpManager
+	mem         *memory.Memory
 
 	// Search bridge (optional — enabled via MINICODE_SEARCH_ENABLED=true)
 	searchBridge *search.BridgeProcess
@@ -264,16 +263,10 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Initialize MCP client (for tool exposure, unrelated to agentic memory
-	if strings.EqualFold(os.Getenv("MINICODE_MCP_ENABLED"), "true") {
-		cfg := mcp.ConfigFromEnv()
-		s.mcpCfg = cfg
-		mcpClient, err := mcp.NewClient(context.Background(), cfg)
-		if err != nil {
-			slog.Warn("failed to connect to MCP server, MCP tools unavailable", "err", err)
-		} else {
-			s.mcpClient = mcpClient
-		}
+	// Per-workspace MCP manager (DB config + env fallback).
+	s.mcpManager = newMCPManager(s.db)
+	if _, _, err := s.mcpManager.ensureHub(context.Background(), s.dir); err != nil {
+		slog.Warn("mcp warmup failed for default workspace", "dir", s.dir, "err", err)
 	}
 
 	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
@@ -290,7 +283,12 @@ func (s *Server) Start() error {
 		Tools:            toolRegistry,
 		Dir:              s.dir,
 		Memory:           mem,
-		MCP:              s.mcpClient,
+		MCPFor: func(ctx context.Context, directory string) mcp.ToolProvider {
+			if s.mcpManager == nil {
+				return nil
+			}
+			return s.mcpManager.ClientFor(ctx, directory)
+		},
 		NoteStore:        s.noteStore,
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
@@ -387,11 +385,8 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Close MCP client
-	if s.mcpClient != nil {
-		if err := s.mcpClient.Close(); err != nil {
-			slog.Warn("close mcp client", "err", err)
-		}
+	if s.mcpManager != nil {
+		s.mcpManager.CloseAll()
 	}
 
 	// Stop search bridge

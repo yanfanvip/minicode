@@ -25,6 +25,7 @@ import SettingsLayout from './pages/settings/layout';
 import GeneralSettings from './pages/settings/general';
 import ModelsSettings from './pages/settings/models';
 import AboutSettings from './pages/settings/about';
+import MCPSettings from './pages/settings/mcp';
 import Onboarding from './pages/onboarding';
 import { getWebRoot } from './lib/webroot';
 
@@ -46,6 +47,7 @@ export default function App() {
       <Route path="/settings" component={SettingsLayout}>
         <Route path="/" component={GeneralSettings} />
         <Route path="/models" component={ModelsSettings} />
+        <Route path="/mcp" component={MCPSettings} />
         <Route path="/about" component={AboutSettings} />
       </Route>
     </Router>

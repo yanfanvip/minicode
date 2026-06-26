@@ -31,7 +31,8 @@ type LoopRunner struct {
 	Dir              string
 	MaxSteps         int
 	Memory           *memory.Memory
-	MCP              *mcp.Client
+	MCP              mcp.ToolProvider // legacy fallback; prefer MCPFor
+	MCPFor           func(ctx context.Context, directory string) mcp.ToolProvider
 	NoteStore        *note.Store
 	CallGraphEnabled bool
 }
@@ -81,6 +82,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 	agentMDContent := LoadAgentMD(workDir)
 	memoryMDContent := LoadMemoryMD(workDir)
+	activeMCP := lr.resolveMCP(ctx, workDir)
 
 	// For callgraph sessions: publish callgraph.built when the loop exits so the frontend refreshes.
 	if sess != nil && sess.SessionType == "callgraph" {
@@ -300,8 +302,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		// Add MCP tools if available
-		if lr.MCP != nil {
-			for name, td := range lr.MCP.Tools() {
+		if activeMCP != nil {
+			for name, td := range activeMCP.Tools() {
 				providerTools = append(providerTools, provider.ToolDefinition{
 					Name:        name,
 					Description: td.Description,
@@ -313,8 +315,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		// Build system prompt
 		var mcpTools map[string]mcp.ToolDef
-		if lr.MCP != nil {
-			mcpTools = lr.MCP.Tools()
+		if activeMCP != nil {
+			mcpTools = activeMCP.Tools()
 		}
 		system := buildSystemPrompt(agent, workDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, viewportWidth, viewportHeight)
 
@@ -828,7 +830,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				go func(idx int) {
 					defer wg.Done()
 					tc := readyCalls[idx]
-					result, err := lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, modelSupportsImages, modelID)
+					result, err := lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, modelSupportsImages, modelID, activeMCP)
 					execInfos[idx].result = result
 					execInfos[idx].err = err
 				}(i)
@@ -1114,7 +1116,14 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 	return supports
 }
 
-func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir string, modelSupportsImages bool, model string) (tool.Result, error) {
+func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolProvider {
+	if lr.MCPFor != nil {
+		return lr.MCPFor(ctx, workDir)
+	}
+	return lr.MCP
+}
+
+func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
 	// Reject tools not in the agent's allowed list — guards against prompt injection
 	// or a misbehaving model calling tools it was never offered.
 	if !a.HasTool(tc.Name) {
@@ -1140,15 +1149,15 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	}
 
 	// Try MCP tools
-	if lr.MCP != nil {
-		for name, td := range lr.MCP.Tools() {
+	if activeMCP != nil {
+		for name, td := range activeMCP.Tools() {
 			if name == tc.Name {
 				slog.Info("executing MCP tool", "tool", name)
 				var args map[string]any
 				if err := json.Unmarshal(tc.Input, &args); err != nil {
 					return tool.Result{}, fmt.Errorf("parse MCP tool input: %w", err)
 				}
-				output, duration, err := lr.MCP.CallTool(ctx, name, args)
+				output, duration, err := activeMCP.CallTool(ctx, name, args)
 				title := td.Name
 				metadata := map[string]any{
 					"duration_ms": duration.Milliseconds(),
@@ -1524,6 +1533,19 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 	return result
 }
 
+func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {
+	if _, ok := tools[shortName]; ok {
+		return shortName, true
+	}
+	suffix := "__" + shortName
+	for name := range tools {
+		if strings.HasSuffix(name, suffix) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 func buildSystemPrompt(a Agent, dir string, memoryEnabled bool, callGraphEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
 	now := time.Now().Format("Mon Jan 2 15:04:05 MST 2006")
 	prompt := fmt.Sprintf(`%s
@@ -1605,7 +1627,7 @@ Application state (global config, databases, notes, call graph, doc index) is st
 		for _, section := range skillSections {
 			hasTool := false
 			for _, s := range section.tools {
-				if _, ok := mcpTools[s.name]; ok {
+				if _, ok := mcpToolLookup(mcpTools, s.name); ok {
 					hasTool = true
 					break
 				}
@@ -1615,8 +1637,8 @@ Application state (global config, databases, notes, call graph, doc index) is st
 			}
 			prompt += section.heading + "\n"
 			for _, s := range section.tools {
-				if _, ok := mcpTools[s.name]; ok {
-					prompt += fmt.Sprintf("- **%s**: %s\n", s.name, s.tip)
+				if qualified, ok := mcpToolLookup(mcpTools, s.name); ok {
+					prompt += fmt.Sprintf("- **%s**: %s\n", qualified, s.tip)
 				}
 			}
 			prompt += "\n"

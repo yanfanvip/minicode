@@ -151,10 +151,9 @@ func (s *Server) configPayload() map[string]any {
 		memoryProvider = "local"
 		memoryEmbedModel = provider.EmbedModelID
 	}
-	mcpEnabled := s.mcpClient != nil
-	mcpProvider := ""
-	if mcpEnabled {
-		mcpProvider = s.mcpCfg.Command
+	mcpEnabled, mcpToolCount, mcpProvider := false, 0, ""
+	if s.mcpManager != nil {
+		mcpEnabled, mcpToolCount, mcpProvider = s.mcpManager.Status(s.dir)
 	}
 	return map[string]any{
 		"directory":        s.dir,
@@ -169,6 +168,7 @@ func (s *Server) configPayload() map[string]any {
 		"memoryEmbedModel": memoryEmbedModel,
 		"mcpEnabled":     mcpEnabled,
 		"mcpProvider":    mcpProvider,
+		"mcpToolCount":   mcpToolCount,
 		"searchEnabled":  s.searchBridge != nil,
 		"searchRunning":  s.searchBridge != nil,
 	}

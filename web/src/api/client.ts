@@ -689,6 +689,61 @@ export function setSearchConfig(cfg: Omit<SearchConfig, 'updatedAt'>): Promise<S
   });
 }
 
+export interface MCPServerStatus {
+  id: string;
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  disabled?: boolean;
+  connected?: boolean;
+  error?: string;
+}
+
+export interface MCPConfig {
+  directory?: string;
+  configPath?: string;
+  globalConfigPath?: string;
+  raw?: string;
+  connected?: boolean;
+  toolCount?: number;
+  activeCommand?: string;
+  servers?: MCPServerStatus[];
+  error?: string;
+  // legacy fields (ignored)
+  enabled?: boolean;
+  command?: string;
+  args?: string;
+  extraEnv?: string;
+  updatedAt?: number;
+}
+
+export interface MCPValidateResult {
+  ok: boolean;
+  connected?: number;
+  toolCount?: number;
+  tools?: string[];
+  servers?: MCPServerStatus[];
+  error?: string;
+}
+
+export function getMCPConfig(): Promise<MCPConfig> {
+  return fetchAPI('/mcp/config');
+}
+
+export function setMCPConfig(cfg: { raw: string }): Promise<MCPConfig> {
+  return fetchAPI('/mcp/config', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  });
+}
+
+export function validateMCPConfig(cfg: { raw: string }): Promise<MCPValidateResult> {
+  return fetchAPI('/mcp/config/validate', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  });
+}
+
 export interface CallGraphStats {
   nodes: number;
   edges: number;

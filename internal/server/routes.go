@@ -56,6 +56,10 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/search/config", s.handleGetSearchConfig)
 		r.Post("/search/config", s.handleSetSearchConfig)
 
+		r.Get("/mcp/config", s.handleGetMCPConfig)
+		r.Post("/mcp/config", s.handleSetMCPConfig)
+		r.Post("/mcp/config/validate", s.handleValidateMCPConfig)
+
 		r.Get("/providers/config", s.handleGetProviderConfigs)
 		r.Post("/providers/config", s.handleCreateCustomProvider)
 		r.Post("/providers/config/{id}", s.handleSetProviderConfig)

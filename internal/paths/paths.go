@@ -165,6 +165,23 @@ func EnsureStateDirs(workspace string) error {
 	return nil
 }
 
+// MCPConfigPath returns the project-level MCP config file (Cursor-style mcp.json).
+func MCPConfigPath(workspace string) string {
+	return filepath.Join(StateRoot(workspace), "mcp.json")
+}
+
+// GlobalMCPConfigPath returns the user-level MCP config file.
+func GlobalMCPConfigPath() string {
+	if d := DataDir(); d != "" {
+		return filepath.Join(d, "global-mcp.json")
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		home = os.TempDir()
+	}
+	return filepath.Join(home, ".minicode", "mcp.json")
+}
+
 // SocketPath returns the Unix domain socket file path.
 // When a unified data directory is configured, the socket lives under it;
 // otherwise it falls back to the workspace state root (.minicode/minicode.sock).
