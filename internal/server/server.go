@@ -72,6 +72,10 @@ type Server struct {
 	// Track the active call graph build session (protected by mu)
 	cgBuildSessID session.SessionID
 
+	// searchUsed tracks sessions that already ran web_search (one per session).
+	searchUsedMu sync.Mutex
+	searchUsed   map[session.SessionID]bool
+
 	// gitMu serializes all repo-level git operations (worktree add/remove/prune,
 	// branch creation) to prevent concurrent writes from corrupting .git metadata.
 	gitMu sync.Mutex
@@ -262,8 +266,8 @@ func (s *Server) Start() error {
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
 
-	// deep_search uses the built-in mcp-websearch-server library when enabled in settings.
-	toolRegistry.Register(tool.DeepSearchTool{Run: s.runWebSearch})
+	// Web search: one web_search per session (20 ranked hits + top 3 page fetches).
+	toolRegistry.Register(tool.WebSearchTool{Run: s.runWebSearch})
 
 	r := s.routes()
 

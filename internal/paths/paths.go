@@ -23,8 +23,8 @@ import (
 )
 
 var (
-	mu       sync.RWMutex
-	dataDir  string // absolute; empty → legacy split layout
+	mu      sync.RWMutex
+	dataDir string // absolute; empty → legacy split layout
 )
 
 // SetDataDir configures a unified data root. Pass an absolute path; callers
@@ -120,6 +120,21 @@ func EmbedModelDir() string {
 		return filepath.Join(os.TempDir(), "minicode-embed-model")
 	}
 	return filepath.Join(home, ".minicode", "embed-model")
+}
+
+// LightpandaDir returns the cache directory for the Lightpanda browser binary.
+func LightpandaDir() string {
+	if env := strings.TrimSpace(os.Getenv("MINICODE_LIGHTPANDA_DIR")); env != "" {
+		return env
+	}
+	if d := DataDir(); d != "" {
+		return filepath.Join(d, "lightpanda")
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return filepath.Join(os.TempDir(), "minicode-lightpanda")
+	}
+	return filepath.Join(home, ".minicode", "lightpanda")
 }
 
 // NotesGlobPattern returns a glob pattern (for the glob tool) covering note files.

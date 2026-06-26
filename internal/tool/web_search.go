@@ -5,18 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/prasenjeet-symon/minicode/internal/search"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
-// WebSearchTool searches the web via the Playwright bridge and returns a markdown list of results.
+// WebSearchFunc runs one web research pipeline per session.
+type WebSearchFunc func(ctx context.Context, sessionID session.SessionID, query string) (string, error)
+
+const webSearchTimeout = 240 * time.Second
+
+// WebSearchTool searches the web once per session: top 20 ranked results + top 3 page fetches.
 type WebSearchTool struct {
-	Bridge *search.BridgeClient
+	Run WebSearchFunc
 }
 
 func (WebSearchTool) ID() string { return "web_search" }
 func (WebSearchTool) Description() string {
-	return "Search the web for information. Returns titles, URLs, and snippets for the top results. Call multiple times in parallel for different sub-queries."
+	return "Search the web once per session (百度/搜狗/Bing). Returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call again in the same session."
 }
 func (WebSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -24,45 +30,34 @@ func (WebSearchTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The search query"
-			},
-			"limit": {
-				"type": "number",
-				"description": "Maximum number of results to return (default 8, max 15)"
+				"description": "The search query — make it specific; this is the only web search allowed in this session"
 			}
 		},
 		"required": ["query"]
 	}`)
 }
 
-func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, _ Context) (Result, error) {
+func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
 		Query string `json:"query"`
-		Limit int    `json:"limit"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
-	if input.Limit <= 0 || input.Limit > 15 {
-		input.Limit = 8
+	if strings.TrimSpace(input.Query) == "" {
+		return Result{Output: "query is required"}, nil
 	}
 
-	results, err := t.Bridge.Search(ctx, input.Query, input.Limit)
+	searchCtx, cancel := context.WithTimeout(ctx, webSearchTimeout)
+	defer cancel()
+
+	output, err := t.Run(searchCtx, tctx.SessionID, input.Query)
 	if err != nil {
 		return Result{Output: fmt.Sprintf("Search failed: %s", err)}, nil
-	}
-	if len(results) == 0 {
-		return Result{Title: input.Query, Output: "No results found."}, nil
-	}
-
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Search results for: %s\n\n", input.Query))
-	for i, r := range results {
-		sb.WriteString(fmt.Sprintf("%d. **%s**\n   URL: %s\n   %s\n\n", i+1, r.Title, r.URL, r.Snippet))
 	}
 
 	return Result{
 		Title:  input.Query,
-		Output: sb.String(),
+		Output: output,
 	}, nil
 }

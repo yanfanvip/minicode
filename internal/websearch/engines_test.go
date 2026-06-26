@@ -56,6 +56,27 @@ func TestSogouEngineParse(t *testing.T) {
 	}
 }
 
+func TestBingEngineParse(t *testing.T) {
+	html := `<!DOCTYPE html><html><body><ol id="b_results">
+<li class="b_algo">
+  <h2><a href="https://example.com/bing">Bing 标题</a></h2>
+  <div class="b_caption"><p>Bing 摘要</p></div>
+</li>
+</ol></body></html>`
+
+	doc, err := parseHTML(html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := parseBingDoc(doc, 10)
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Title != "Bing 标题" || results[0].Snippet != "Bing 摘要" {
+		t.Fatalf("unexpected result: %+v", results[0])
+	}
+}
+
 func TestEngineNames(t *testing.T) {
 	names := EngineNames()
 	if len(names) != 3 || names[0] != "baidu" || names[1] != "sogou" || names[2] != "bing" {

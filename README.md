@@ -227,7 +227,7 @@ minicode index --model gpt-4o-mini
 
 #### 网页搜索（可选）
 
-启用后通过内置联网检索（**百度 / 搜狗 / Bing**）提供搜索能力，Agent 可使用 `deep_search` 工具。无需单独安装外部命令或配置 MCP。
+启用后 Agent 可调用 `web_search`（**每会话限 1 次**）：检索最多 20 条结果、按相关度排序，并自动抓取最相关的 3 个页面。
 
 | 变量 | 说明 |
 | --- | --- |
@@ -250,7 +250,7 @@ minicode index --model gpt-4o-mini
 
 项目级与全局配置会合并，**同名服务器以项目配置为准**。Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
 
-> 内置 **Web 搜索**（`deep_search`）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
+> 内置 **Web 搜索**（`web_search`，每会话 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
 
 ```json
 {
@@ -306,7 +306,15 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 在 **设置 → 通用 → 启用 Web 搜索** 中打开开关，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。
 
-Web 搜索已内置 [mcp-websearch-server](https://github.com/liliang-cn/mcp-websearch-server) 库，使用 **百度、搜狗、Bing** 三引擎并发检索（已去除 DuckDuckGo、Brave 等）。编译 MiniCode 时一并打包，无需 `go install` 或 PATH 配置。构建、计划、笔记等 Agent 可通过 `deep_search` 进行联网调研。
+在 **设置 → 通用** 打开 Web 搜索后，Agent 可调用 `web_search`（**每个会话仅 1 次**）。一次调用会：并发检索百度/搜狗/Bing，合并去重后按相关度排序返回 **20 条**结果，并并行抓取 **最相关的 3 个**页面正文。
+
+页面抓取优先使用 [Lightpanda](https://lightpanda.io/)（支持 JS 渲染，无需 Chromium）。若系统未安装，MiniCode 会**自动下载**到 data-dir（`lightpanda/` 目录，约 60–130 MB）；下载失败或未支持的平台（如 Windows 原生）则**降级为 HTTP** 抓取静态 HTML。
+
+| 变量 | 说明 |
+|------|------|
+| `MINICODE_LIGHTPANDA_PATH` | 指定已安装的 Lightpanda 可执行文件（优先于自动下载） |
+| `MINICODE_LIGHTPANDA_DIR` | 覆盖 Lightpanda 缓存目录（默认 `<data-dir>/lightpanda`） |
+| `MINICODE_LIGHTPANDA_WAIT_MS` | 页面加载等待毫秒数（默认 `2000`） |
 
 ---
 
@@ -573,12 +581,12 @@ make clean
 
 | 组件              | 职责                                                                      |
 | --------------- | ----------------------------------------------------------------------- |
-| Agent Loop      | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、deep_search 等） |
+| Agent Loop      | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、web_search 等） |
 | Session Store   | 会话、Plan、任务、权限等 SQLite 持久化                                               |
 | Git Worktrees   | Plan 任务隔离分支，支持并行与自动 PR                                                  |
 | Knowledge Graph | Agent 记忆与向量检索                                                           |
 | Call Graph      | 函数级调用关系                                                                 |
-| Search          | 内置百度/搜狗/Bing 联网检索（可选，`deep_search`）                                |
+| Search          | 内置 web_search（每会话 1 次，20 条 + Top3 页面）                              |
 
 
 ---

@@ -175,6 +175,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.clearWebSearchUsage(id)
 	s.bus.Publish("session.deleted", map[string]string{"id": string(id)})
 	w.WriteHeader(http.StatusNoContent)
 }

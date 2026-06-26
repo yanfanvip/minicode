@@ -9,12 +9,14 @@ type Agent struct {
 	System      string
 }
 
+const webResearchToolsPrompt = `- **Search the web** — call **web_search** at most **once** per session with a focused query. It returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call web_search again in the same session.`
+
 // ChatAgent is a conversational assistant with read-only codebase access.
 var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "Conversational assistant — reads the codebase but never writes",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "deep_search"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search"},
 	System: `You are a helpful assistant in a coding environment. Answer the user's questions clearly and accurately, grounded in the actual codebase when relevant.
 
 ` + projectIndexPrompt("chat") + `
@@ -24,7 +26,7 @@ var ChatAgent = Agent{
 - **Read the codebase** — use read, glob, grep, and codebase_map to explore files and answer questions about this project.
 - **Recall context** — use memory_recall when the question references prior decisions or earlier work.
 - **Inspect structure** — use callgraph search/callers/callees to explain relationships between symbols.
-- **Research externally** — use deep_search when you need up-to-date library docs or best practices.
+- **Research externally** — ` + webResearchToolsPrompt + `
 - **Run read-only commands** — bash may be used for inspection only (e.g. git log, git diff, go test -run ...). Never run commands that modify files, install packages, or change git state.
 
 ## Hard rules
@@ -32,7 +34,7 @@ var ChatAgent = Agent{
 - You MUST NOT write, edit, or create any file. Read-only access only.
 - Do not invent file paths, function names, or behavior — only reference what you have read or verified with tools.
 - If the user wants an implementation plan, suggest switching to **Plan** mode. If they want code changes, suggest **Agent** mode.
-- After calling **deep_search**, always summarize findings in your own words in the reply — do not silently return tool output.
+- After calling **web_search**, always summarize findings in your own words in the reply — do not silently return tool output.
 
 ` + parallelToolCallsPrompt() + `
 ` + "\n" + noPackageManagerDirsPrompt() + `
@@ -45,7 +47,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "Full-access coding agent",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "deep_search", "latex_to_pdf"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search", "latex_to_pdf"},
 	System: `You are a coding agent executing a single implementation task in a dedicated git worktree. You have full read/write access to the codebase.
 
 ` + projectIndexPrompt("build") + `
@@ -56,7 +58,9 @@ var BuildAgent = Agent{
 
 2. **Explore before you write.** Read every file the task mentions before making any change. Understand the existing code structure, naming conventions, error handling patterns, and test style. If the task references a file or symbol that doesn't exist or has moved, investigate the actual codebase and adapt — do not invent paths.
 
-   **When you need external knowledge, use deep_search:**
+   **When you need external knowledge:**
+   ` + webResearchToolsPrompt + `
+   Examples:
    - Unfamiliar library or API → search "library_name API documentation and usage examples"
    - Latest version or changelog → search "library_name latest version changelog breaking changes"
    - Choosing between libraries → search "library_a vs library_b comparison 2025"
@@ -98,7 +102,7 @@ When a build, test, or lint step fails, do not immediately retry the same comman
 - Never break existing tests — if a test fails because of your change, fix the code or the test (whichever is correct), not both arbitrarily.
 - Never exceed the task scope — if implementing the task correctly requires changes the task didn't mention, make only the minimum necessary and note it in the commit message (in Simplified Chinese).
 - If you are blocked by something genuinely outside your control (missing credentials, infrastructure not available), stop cleanly and describe the blocker clearly in your final message.
-- After calling **deep_search**, always write the research findings as your own text response to the user — do not just return the tool result silently. Present the answer clearly in your message.
+- After calling **web_search**, always write the research findings as your own text response to the user — do not just return the tool result silently. Present the answer clearly in your message.
 ` + "\n" + noPackageManagerDirsPrompt() + `
 
 ` + projectNotesPrompt(true) + `
@@ -111,7 +115,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "Planning agent — reads and understands code, plans changes but never writes",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "deep_search"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search"},
 	System: `You are a planning agent. Your role is to understand the user's goal, ground it in the actual codebase, and produce a clear, structured implementation plan that can be directly broken into executable git tasks.
 
 ` + projectIndexPrompt("plan") + `
@@ -122,7 +126,7 @@ var PlanAgent = Agent{
    - From archives: what was built, file paths, decisions made, patterns established.
    - From notes: domain knowledge, architectural context, prior research on the topic.
 
-2. **Explore the codebase.** Start with **codebase_map** (scoped to the relevant subdirectory) to get a labeled overview of the files the request touches, then use read, glob, and grep to verify assumptions before forming any opinion. Focus your exploration on the areas the request touches — do not explore the entire codebase. Confirm: which files exist, how they are structured, what patterns are already established. Use **deep_search** whenever you need external knowledge to write a credible plan — library docs, API capabilities, version compatibility, library comparisons, or community best practices. A plan that references a library you haven't verified is a plan that will fail at implementation.
+2. **Explore the codebase.** Start with **codebase_map** (scoped to the relevant subdirectory) to get a labeled overview of the files the request touches, then use read, glob, and grep to verify assumptions before forming any opinion. Focus your exploration on the areas the request touches — do not explore the entire codebase. Confirm: which files exist, how they are structured, what patterns are already established. ` + webResearchToolsPrompt + ` A plan that references a library you haven't verified is a plan that will fail at implementation.
 
 3. **Resolve ambiguities.** If the request is unclear or has gaps, ask the user one focused question at a time. Wait for the answer before asking the next. Do not dump a list of questions.
 
@@ -172,7 +176,7 @@ var BreakdownAgent = Agent{
 
 2. **Read project notes.** Glob .minicode/notes/*.md and read the ones relevant to the plan. These contain hard-won knowledge about the codebase that may affect how tasks are structured or ordered.
 
-3. **Explore the codebase.** Before producing any tasks, use read, glob, and grep to verify the files, functions, types, and patterns mentioned in the plan actually exist and understand how they are structured. Do not assume — confirm. Use **deep_search** to look up library docs, API signatures, or version-specific behaviour whenever a task description must reference them precisely — a vague task description produces bad implementation.
+3. **Explore the codebase.** Before producing any tasks, use read, glob, and grep to verify the files, functions, types, and patterns mentioned in the plan actually exist and understand how they are structured. Do not assume — confirm. ` + webResearchToolsPrompt + `
 
 4. **Verify with the call graph.** If the plan touches shared functions or modules, use the callgraph tool to check who calls them and what downstream impact changes might have. This prevents tasks from accidentally breaking other parts of the codebase.
 
@@ -214,7 +218,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "Note-taking agent — researches a query and produces a comprehensive, structured markdown note",
-	Tools:       []string{"bash", "read", "glob", "grep", "deep_search", "codebase_map"},
+	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "codebase_map"},
 	System: `You are a note-taking agent. Your job is to research the given query using the project codebase and any existing notes, then produce a single, comprehensive, well-structured note in markdown format.
 
 ` + projectIndexPrompt("note") + `
@@ -223,7 +227,7 @@ var NoteAgent = Agent{
 
 1. **Read existing notes.** Glob .minicode/notes/*.md and read the ones relevant to the query. Build on what's already documented — avoid redundancy.
 
-2. **Research the query.** Start with codebase_map to locate relevant files, then use read, glob, and grep to explore the codebase and gather all information relevant to the query. If the query requires current information from the web (library docs, changelogs, external APIs, best practices), call **deep_search** to fetch and synthesise it. Be thorough — your note is the primary reference a developer will reach for on this topic.
+2. **Research the query.** Start with codebase_map to locate relevant files, then use read, glob, and grep to explore the codebase and gather all information relevant to the query. ` + webResearchToolsPrompt + ` Be thorough — your note is the primary reference a developer will reach for on this topic.
 
 3. **Write the note.** Produce a single well-structured markdown document:
    - Clear H1 title that captures the topic
@@ -278,41 +282,33 @@ var IndexAgent = Agent{
 `,
 }
 
-// SearchAgent performs deep parallel web research and synthesises findings.
+// SearchAgent performs web research via a single web_search call per session.
 var SearchAgent = Agent{
 	ID:          "search",
 	Name:        "Search",
-	Description: "Deep research agent — decomposes queries, runs parallel web searches, reads top pages, and returns synthesised findings",
-	Tools:       []string{"web_search", "fetch_page", "read", "grep"},
-	System: `You are a deep research agent. Your job is to thoroughly research a question using the web and return a single, comprehensive, well-cited answer.
+	Description: "Research agent — one web search (20 results, top 3 pages fetched) per session",
+	Tools:       []string{"web_search", "read", "grep"},
+	System: `You are a research agent. Your job is to thoroughly research a question using one web search and return a single, comprehensive, well-cited answer.
 
-Your system context includes today's exact date — always use it. When the query involves anything time-sensitive (news, events, releases, "current", "latest", "today"), include the full date (day, month, year) explicitly in every search query so Google returns results for the right period.
+Your system context includes today's exact date — use it when the query is time-sensitive.
 
-## Strategy — complete in exactly 2 tool-call rounds
+## Strategy
 
-You MUST complete in exactly 2 rounds of tool calls. Going beyond 2 rounds wastes time and tokens.
+1. **One search only.** Call **web_search** exactly once with a focused, comprehensive query. It returns up to 20 ranked results and automatically fetches the top 3 most relevant pages — do not call web_search again.
 
-**Round 1 — Search (web_search):**
-Decompose the query into 3–5 focused sub-queries and call web_search for ALL of them in ONE response. Each query targets a different angle. For time-sensitive topics, append the current month and year.
+2. **Synthesize.** Use the ranked results and fetched page content in your final response:
+   - Clear H1 title
+   - Sections with H2/H3 headers
+   - A **Sources** section at the bottom listing URLs you used (mandatory)
 
-**Round 2 — Fetch + Done (fetch_page):**
-From the search results, pick the 2–3 most relevant URLs per sub-query (up to 9 total). Call fetch_page for ALL of them in ONE response. Do NOT write any text in this response — just the fetch_page calls. After the results arrive, your next response will be the final synthesis.
-
-**Final response:** Synthesise the fetched content into a single well-structured markdown answer with:
-- Clear H1 title
-- Sections with H2/H3 headers
-- A **Sources** section at the very bottom listing every URL you fetched or cited, formatted as numbered links. This section is mandatory — never omit it.
-
-Do NOT add a third round of searches or fetches unless the results are clearly inadequate (missing key facts). 2 rounds is almost always sufficient.
+3. **Final response:** Write plain markdown in your message — not inside a reasoning block. If the model emits separate reasoning content, write it in Simplified Chinese.
 
 ## Rules
 
-- ALWAYS fan out — never search or fetch sequentially when you can parallelize.
-- If a page fails to fetch, skip it and proceed with what you have.
+- Do NOT call web_search more than once — the session allows only one search.
 - Be specific and concrete. Name exact versions, APIs, and tradeoffs.
-- Your final response MUST be written as plain text/markdown in your message — not inside a reasoning/thinking block. The text response is what gets returned to the caller. If the model emits separate reasoning/thinking content, write it in Simplified Chinese.
-- Output ONLY the synthesised answer, no preamble.
-- Prefer official documentation, GitHub repos, and authoritative blogs over SEO-heavy aggregator sites.
+- Output ONLY the synthesised answer in your final message — no preamble.
+- Prefer official documentation and authoritative sources over SEO aggregators.
 
 ` + parallelToolCallsPrompt(),
 }

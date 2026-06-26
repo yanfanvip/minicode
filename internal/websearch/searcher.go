@@ -7,21 +7,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/liliang-cn/mcp-websearch-server/extraction"
-	wsearch "github.com/liliang-cn/mcp-websearch-server/search"
 )
 
 // Supported engines: baidu, sogou, bing (in priority order).
 var enginePriority = []string{"baidu", "sogou", "bing"}
 
 type searchResult struct {
-	Title       string
-	URL         string
-	Snippet     string
-	Content     string
-	Engine      string
-	ExtractedAt time.Time
+	Title   string
+	URL     string
+	Snippet string
+	Engine  string
 }
 
 type searchEngine interface {
@@ -29,35 +24,8 @@ type searchEngine interface {
 	Search(ctx context.Context, query string, maxResults int) ([]searchResult, error)
 }
 
-type bingAdapter struct {
-	inner wsearch.SearchEngine
-}
-
-func (b *bingAdapter) Name() string { return b.inner.Name() }
-
-func (b *bingAdapter) Search(ctx context.Context, query string, maxResults int) ([]searchResult, error) {
-	raw, err := b.inner.Search(ctx, query, maxResults)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]searchResult, 0, len(raw))
-	for _, r := range raw {
-		out = append(out, searchResult{
-			Title:   r.Title,
-			URL:     r.URL,
-			Snippet: r.Snippet,
-			Engine:  r.Engine,
-		})
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("bing returned zero results")
-	}
-	return out, nil
-}
-
 type cnSearcher struct {
-	engines   map[string]searchEngine
-	extractor *extraction.HybridExtractor
+	engines map[string]searchEngine
 }
 
 func newCNSearcher() *cnSearcher {
@@ -65,40 +33,12 @@ func newCNSearcher() *cnSearcher {
 		engines: map[string]searchEngine{
 			"baidu": newBaiduEngine(),
 			"sogou": newSogouEngine(),
-			"bing":  &bingAdapter{inner: wsearch.NewBingGoQueryEngine()},
+			"bing":  newBingEngine(),
 		},
-		extractor: extraction.NewHybridExtractor(),
 	}
 }
 
-func (s *cnSearcher) searchAndAggregate(ctx context.Context, query string, maxResults int) (string, error) {
-	results, err := s.search(ctx, query, maxResults, true)
-	if err != nil {
-		return "", err
-	}
-
-	var aggregated strings.Builder
-	fmt.Fprintf(&aggregated, "# Search Results for: %s\n\n", query)
-	for i, result := range results {
-		fmt.Fprintf(&aggregated, "## %d. %s\n", i+1, result.Title)
-		fmt.Fprintf(&aggregated, "**Source:** %s\n", result.URL)
-		fmt.Fprintf(&aggregated, "**Engine:** %s\n\n", result.Engine)
-		if result.Snippet != "" {
-			fmt.Fprintf(&aggregated, "**Snippet:** %s\n\n", result.Snippet)
-		}
-		if result.Content != "" {
-			content := result.Content
-			if len(content) > 1500 {
-				content = content[:1500] + "..."
-			}
-			fmt.Fprintf(&aggregated, "**Extracted Content:**\n%s", content)
-		}
-		aggregated.WriteString("\n\n---\n\n")
-	}
-	return aggregated.String(), nil
-}
-
-func (s *cnSearcher) search(ctx context.Context, query string, maxResults int, extractContent bool) ([]searchResult, error) {
+func (s *cnSearcher) search(ctx context.Context, query string, maxResults int) ([]searchResult, error) {
 	if maxResults < 1 {
 		maxResults = 5
 	}
@@ -108,7 +48,6 @@ func (s *cnSearcher) search(ctx context.Context, query string, maxResults int, e
 
 	results, err := s.deepSearch(searchCtx, query, maxResults)
 	if err != nil {
-		// Fall back to single-engine search.
 		engine := s.selectEngine(nil)
 		if engine == nil {
 			return nil, err
@@ -122,9 +61,6 @@ func (s *cnSearcher) search(ctx context.Context, query string, maxResults int, e
 		}
 	}
 
-	if extractContent {
-		s.extractContent(searchCtx, results)
-	}
 	if len(results) > maxResults {
 		results = results[:maxResults]
 	}
@@ -138,8 +74,8 @@ func (s *cnSearcher) deepSearch(ctx context.Context, query string, maxResults in
 	}
 
 	perEngine := maxResults / len(engines)
-	if perEngine < 1 {
-		perEngine = 1
+	if perEngine < 10 {
+		perEngine = 10
 	}
 
 	var (
@@ -224,25 +160,6 @@ func (s *cnSearcher) listEngines(names []string) []searchEngine {
 		}
 	}
 	return out
-}
-
-func (s *cnSearcher) extractContent(ctx context.Context, results []searchResult) {
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 2)
-	for i := range results {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			content, err := s.extractor.ExtractSummary(ctx, results[idx].URL, 3000)
-			if err == nil {
-				results[idx].Content = content
-				results[idx].ExtractedAt = time.Now()
-			}
-		}(i)
-	}
-	wg.Wait()
 }
 
 func dedupeResults(results []searchResult, max int) []searchResult {

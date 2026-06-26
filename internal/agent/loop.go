@@ -41,9 +41,7 @@ type LoopRunner struct {
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
 func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, agentName string, viewportWidth int, viewportHeight int) error {
 	agent := GetAgent(agentName)
-	// Read MaxSteps into a local; never mutate the shared LoopRunner field. A
-	// deep_search call runs a nested RunLoop concurrently with the parent loop,
-	// so writing lr.MaxSteps here would be a data race.
+	// Read MaxSteps into a local; never mutate the shared LoopRunner field.
 	maxSteps := lr.MaxSteps
 	if maxSteps == 0 {
 		maxSteps = 1000
@@ -1921,7 +1919,6 @@ func compactMessagesTruncate(messages []provider.ModelMessage) []provider.ModelM
 
 // RunSearchSession creates an ephemeral search-agent session, runs the full loop,
 // and returns the synthesised assistant text. The session is deleted on completion.
-// This is called by tool.DeepSearchTool via the tool.DeepSearchFunc contract.
 func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model string) (string, error) {
 	if dir == "" {
 		dir = lr.Dir

@@ -1,16 +1,8 @@
 package websearch
 
 import (
-	"context"
 	"fmt"
-	"strings"
 	"sync"
-	"time"
-)
-
-const (
-	defaultMaxResults = 5
-	defaultTimeout    = 120 * time.Second
 )
 
 var (
@@ -27,29 +19,12 @@ func getSearcher() *cnSearcher {
 	return searcher
 }
 
-// RunQuery performs an aggregated web search across baidu, sogou, and bing.
-func RunQuery(ctx context.Context, query string) (string, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return "", fmt.Errorf("query is required")
-	}
-
-	callCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	output, err := getSearcher().searchAndAggregate(callCtx, query, defaultMaxResults)
-	if err != nil {
-		return "", fmt.Errorf("web search failed: %w", err)
-	}
-	if strings.TrimSpace(output) == "" {
-		return "Web search returned no results.", nil
-	}
-	return output, nil
-}
-
 // EngineNames returns the configured search engine identifiers.
 func EngineNames() []string {
 	names := make([]string, len(enginePriority))
 	copy(names, enginePriority)
 	return names
 }
+
+// ErrSearchAlreadyUsed indicates the session already performed web search.
+var ErrSearchAlreadyUsed = fmt.Errorf("web search already used in this session (limit: 1 search per session)")

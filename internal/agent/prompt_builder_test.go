@@ -310,8 +310,8 @@ func TestNoteAgent_HasExpectedTools(t *testing.T) {
 	if !NoteAgent.HasTool("codebase_map") {
 		t.Error("NoteAgent should have codebase_map tool")
 	}
-	if !NoteAgent.HasTool("deep_search") {
-		t.Error("NoteAgent should have deep_search tool")
+	if !NoteAgent.HasTool("web_search") {
+		t.Error("NoteAgent should have web_search tool")
 	}
 	if !NoteAgent.HasTool("read") {
 		t.Error("NoteAgent should have read tool")
