@@ -40,7 +40,7 @@ func TestBuildSystemPrompt_MemoryMDSection_AlwaysPresent(t *testing.T) {
 	}
 }
 
-func TestBuildSystemPrompt_MemoryMDSection_ContainsPurposeSection(t *testing.T) {
+func TestBuildSystemPrompt_MemoryMDSection_ContainsKeySections(t *testing.T) {
 	agent := BuildAgent
 	dir := "/tmp/test"
 
@@ -48,15 +48,17 @@ func TestBuildSystemPrompt_MemoryMDSection_ContainsPurposeSection(t *testing.T) 
 
 	// Verify key sections are always present
 	for _, sub := range []string{
-		"### Purpose",
 		"### What belongs in MEMORY.md",
-		"### What does NOT belong in MEMORY.md",
-		"### How it differs from AGENT.md and agentic memory",
+		"### What does NOT belong",
 		"### How to maintain MEMORY.md",
 	} {
 		if !strings.Contains(prompt, sub) {
 			t.Errorf("expected section %q in prompt when no MEMORY.md exists", sub)
 		}
+	}
+	// The intro paragraph should explain the relationship to AGENT.md and agentic memory
+	if !strings.Contains(prompt, "unlike AGENT.md") {
+		t.Error("expected AGENT.md comparison in MEMORY.md intro paragraph")
 	}
 }
 
@@ -68,8 +70,8 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 	if !strings.Contains(buildPrompt, "### How to maintain MEMORY.md") {
 		t.Error("expected 'How to maintain' heading for BuildAgent (has write tools)")
 	}
-	if !strings.Contains(buildPrompt, "Use the edit tool for targeted updates") {
-		t.Error("expected 'Use the edit tool' instruction for BuildAgent")
+	if !strings.Contains(buildPrompt, "**edit** for targeted updates") {
+		t.Error("expected edit tool mention for BuildAgent")
 	}
 	if !strings.Contains(buildPrompt, "create one in the project root directory") {
 		t.Error("expected creation prompt when memoryMDContent is empty and agent can write")
@@ -80,8 +82,8 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 	if !strings.Contains(planPrompt, "### How to use MEMORY.md") {
 		t.Error("expected 'How to use' heading for PlanAgent (read-only)")
 	}
-	if strings.Contains(planPrompt, "Use the edit tool") {
-		t.Error("did not expect 'Use the edit tool' for read-only PlanAgent")
+	if strings.Contains(planPrompt, "**edit**") {
+		t.Error("did not expect edit tool mention for read-only PlanAgent")
 	}
 	if strings.Contains(planPrompt, "create one in the project root directory") {
 		t.Error("did not expect creation prompt for read-only PlanAgent")
@@ -89,8 +91,8 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 
 	// ChatAgent has no write/edit tools — read-only like PlanAgent
 	chatPrompt := buildSystemPrompt(ChatAgent, dir, false, false, "", "", nil, 0, 0)
-	if strings.Contains(chatPrompt, "Use the edit tool") {
-		t.Error("did not expect 'Use the edit tool' for read-only ChatAgent")
+	if strings.Contains(chatPrompt, "**edit**") {
+		t.Error("did not expect edit tool mention for read-only ChatAgent")
 	}
 	if !strings.Contains(chatPrompt, "Response language") {
 		t.Error("expected Response language section in ChatAgent prompt")
@@ -397,7 +399,6 @@ func TestFormatSources(t *testing.T) {
 	}
 
 	result := formatSources(sources)
-
 	if !strings.Contains(result, "1. [Page One](https://example.com/page1)") {
 		t.Errorf("expected titled source link, got: %s", result)
 	}

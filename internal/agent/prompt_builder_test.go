@@ -40,10 +40,10 @@ func TestMemoryMDPrompt_CanWrite(t *testing.T) {
 	if !strings.Contains(prompt, "### How to maintain MEMORY.md") {
 		t.Error("expected 'How to maintain' heading when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "Use the edit tool for targeted updates") {
+	if !strings.Contains(prompt, "**edit** for targeted updates") {
 		t.Error("expected edit tool mention when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "Use the write tool only") {
+	if !strings.Contains(prompt, "**write** only") {
 		t.Error("expected write tool mention when canWriteFiles=true")
 	}
 	if strings.Contains(prompt, "you are a read-only agent") {
@@ -57,7 +57,7 @@ func TestMemoryMDPrompt_ReadOnly(t *testing.T) {
 	if !strings.Contains(prompt, "### How to use MEMORY.md") {
 		t.Error("expected 'How to use' heading when canWriteFiles=false")
 	}
-	if strings.Contains(prompt, "Use the edit tool") {
+	if strings.Contains(prompt, "**edit**") {
 		t.Error("did not expect edit tool mention when canWriteFiles=false")
 	}
 	if strings.Contains(prompt, "Use the write tool") {
@@ -73,14 +73,16 @@ func TestMemoryMDPrompt_CommonSections(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
 		prompt := memoryMDPrompt(canWrite)
 		for _, sub := range []string{
-			"### Purpose",
 			"### What belongs in MEMORY.md",
-			"### What does NOT belong in MEMORY.md",
-			"### How it differs from AGENT.md and agentic memory",
+			"### What does NOT belong",
 		} {
 			if !strings.Contains(prompt, sub) {
 				t.Errorf("expected section %q in prompt (canWrite=%v)", sub, canWrite)
 			}
+		}
+		// The intro paragraph should explain the relationship to AGENT.md and agentic memory
+		if !strings.Contains(prompt, "unlike AGENT.md") {
+			t.Errorf("expected AGENT.md comparison in intro (canWrite=%v)", canWrite)
 		}
 	}
 }

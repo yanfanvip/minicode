@@ -66,51 +66,36 @@ func memoryMDPrompt(canWriteFiles bool) string {
 
 `
 	if canWriteFiles {
-		base += `The content above in the <memory-md> tag is loaded from your project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base. It survives across conversations — unlike chat history, which resets each session.
+		base += `The content above in the <memory-md> tag is loaded from your project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base — unlike AGENT.md (behavioral rules) or agentic memory (per-session summaries), it captures factual knowledge that persists across all sessions. Think of it as a lab notebook for hard-won project knowledge.
 
 `
 	} else {
-		base += `The content above in the <memory-md> tag is loaded from the project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base. It survives across conversations — unlike chat history, which resets each session. Treat it as reference material — you can read it but cannot modify it.
+		base += `The content above in the <memory-md> tag is loaded from the project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base — unlike AGENT.md (behavioral rules) or agentic memory (per-session summaries), it captures factual knowledge that persists across all sessions. Treat it as reference material — you can read it but cannot modify it.
 
 `
 	}
 
-	base += `### Purpose
-MEMORY.md stores hard-won knowledge about this project that you would otherwise forget between sessions. Think of it as a lab notebook: a place to record what you've learned so your future self (and future sessions) don't have to rediscover it.
+	base += `### What belongs in MEMORY.md
+Decisions & rationale, patterns & conventions, architecture notes, gotchas & pitfalls, config values, build commands, workflow notes. Commit message format: use Simplified Chinese.
 
-### What belongs in MEMORY.md
-- **Decisions & rationale** — why a particular approach was chosen over alternatives
-- **Patterns & conventions** — naming patterns, file organization, coding style, commit message format (use Simplified Chinese for commit descriptions)
-- **Architecture notes** — how components connect, data flow, key abstractions
-- **Gotchas & pitfalls** — things that broke unexpectedly, non-obvious behaviors, workarounds
-- **Project-specific facts** — config values, API quirks, dependency versions, build commands
-- **Workflow notes** — how to test, deploy, debug, or reproduce issues in this project
-
-### What does NOT belong in MEMORY.md
-- Temporary or per-session state (use chat context or agentic memory recall for that)
-- Instructions or rules for how to behave (those go in AGENT.md, not MEMORY.md)
-- Verbose logs or full file contents (link or reference them, don't copy them)
-- Information that is obvious from reading the code itself
-
-### How it differs from AGENT.md and agentic memory
-- **AGENT.md** = behavioral instructions ("follow these rules", "always do X before Y"). It tells you HOW to act.
-- **MEMORY.md** = factual knowledge ("we chose PostgreSQL over MongoDB because X", "the auth middleware lives in middleware/auth.go"). It tells you WHAT you know.
-- **Agentic memory** (the <prior_context> block and memory_recall tool) = per-session conversation summaries. It provides continuity within a single session. MEMORY.md persists across all sessions.
+### What does NOT belong
+- Temporary/per-session state — use agentic memory recall instead
+- Behavioral instructions — those go in AGENT.md
+- Verbose logs or full file contents — reference them, don't copy
+- Information obvious from reading the code itself
 
 `
 	if canWriteFiles {
 		base += `### How to maintain MEMORY.md
-- Use the read tool to inspect current contents before making changes
-- Use the edit tool for targeted updates (preferred — avoids rewriting the whole file)
-- Use the write tool only when restructuring the entire file or creating the file for the first time
-- Update MEMORY.md proactively when you learn something important — do not wait to be asked
-- Keep it concise and well-organized — future sessions must read and understand it quickly
-- Remove or update stale entries when you discover they are no longer accurate`
+- Read current contents before making changes; use **edit** for targeted updates, **write** only for new files or full rewrites
+- Update proactively when you learn something important — do not wait to be asked
+- Keep it concise — future sessions must read and understand it quickly
+- Remove or update stale entries`
 	} else {
 		base += `### How to use MEMORY.md
 - Read it at the start of every session to load project context
 - Reference it when making decisions — it contains hard-won knowledge from past sessions
-- Note any facts you discover that should be recorded — a future session with write access can add them
+- Note any facts that should be recorded — a future session with write access can add them
 - Do not attempt to modify MEMORY.md — you are a read-only agent`
 	}
 
@@ -122,25 +107,12 @@ MEMORY.md stores hard-won knowledge about this project that you would otherwise 
 func ResponseLanguagePrompt() string {
 	return `## Response language
 
-Always use Simplified Chinese (简体中文) for ALL natural-language output, including:
-- Replies to the user (explanations, plans, summaries, questions, status updates, conversational text)
-- Internal reasoning, thinking, and chain-of-thought (including content emitted in reasoning/thinking blocks before the final answer)
-- Git commit messages (subject line and body)
+Always use Simplified Chinese (简体中文) for ALL natural-language output:
+- User-facing text (replies, plans, summaries, questions, status updates)
+- Internal reasoning and chain-of-thought (including thinking/reasoning blocks — never English or mixed language)
+- Git commit messages — use Conventional Commits prefixes (feat/fix/chore/docs/refactor/test) with Chinese descriptions, e.g. ` + "`feat: 添加用户登录接口`" + `
 
-### Thinking / reasoning blocks (IMPORTANT)
-
-When the model emits separate reasoning, thinking, or chain-of-thought content (before or alongside the final answer):
-- Write ALL of that thinking content in Simplified Chinese — never English or mixed language
-- This applies to every reasoning/thinking block, even if the user wrote in another language
-- Do NOT leave thinking in English while replying to the user in Chinese
-
-Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
-
-Git commits: write concise messages in Simplified Chinese. You may use Conventional Commits type prefixes (feat/fix/chore/docs/refactor/test), but the description MUST be Chinese. Examples:
-- git commit -m 'feat: 添加用户登录接口'
-- git commit -m 'fix: 修复会话列表分页错误'
-
-When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
+Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form. When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
 }
 
 // markdownCapabilitiesPrompt returns the markdown output section that agents
@@ -150,12 +122,12 @@ func markdownCapabilitiesPrompt() string {
 
 The chat interface natively renders the following — use them when they add genuine clarity:
 
-- **Mermaid diagrams** (triple-backtick mermaid blocks) — flows, architectures, sequences, entity relationships.
-- **LaTeX math** — inline with $...$ and display block with $$...$$ — for mathematical formulas and equations.
-- **LaTeX documents** (triple-backtick latex blocks) — full LaTeX documents compiled and rendered inline as page images in the chat viewport. Use this for reports, papers, resumes, letters, and any formatted document that needs professional typesetting. The block should contain a complete LaTeX document with \documentclass, \begin{document}...\end{document}, etc. The interface will automatically compile the document and display the rendered pages inline, with a PDF download button and a source code toggle. The latex_to_pdf tool is also available for programmatic PDF generation.
-- **Plotly charts** (triple-backtick plotly blocks) — bar, line, scatter, pie, heatmap, and more. The block must contain a valid JSON object with a "data" array and optional "layout" object following the Plotly.js spec.
-- **Rough diagrams** (triple-backtick rough blocks) — hand-drawn style 2D diagrams. The block must contain a valid JSON object with an "elements" array and optional "width"/"height"/"options" fields. Each element has a "type" (rectangle, circle, ellipse, line, arrow, path, linearPath, polygon, text) plus type-specific coordinates and optional RoughJS style options (stroke, fill, roughness, bowing, fillStyle, etc.).
-- **HTML/CSS/JS** (triple-backtick html blocks) — full interactive content rendered in a sandboxed iframe. Use this for rich visualizations, custom dashboards, interactive widgets, styled tables, animated content, or any presentation that goes beyond static markdown. The block should contain a complete HTML document (or fragment with inline <style> and <script>). CSS is fully supported. JavaScript runs in a sandbox with no access to the parent page. Use the viewport dimensions provided below to make your content responsive — design for the available width and height.`
+- **Mermaid diagrams** (triple-backtick mermaid) — flows, architectures, sequences, ER diagrams.
+- **LaTeX math** — inline with $...$ and display block with $$...$$ for formulas and equations.
+- **LaTeX documents** (triple-backtick latex) — complete documents with \documentclass/\end{document}, compiled and rendered inline as page images. Use for reports, papers, resumes. The ` + "`latex_to_pdf`" + ` tool is also available for programmatic PDF generation.
+- **Plotly charts** (triple-backtick plotly) — JSON with "data" array and optional "layout" following Plotly.js spec.
+- **Rough diagrams** (triple-backtick rough) — hand-drawn 2D diagrams. JSON with "elements" array; each element has a "type" (rectangle, circle, ellipse, line, arrow, path, linearPath, polygon, text) plus coordinates and RoughJS style options (stroke, fill, roughness, etc.).
+- **HTML/CSS/JS** (triple-backtick html) — full interactive content in a sandboxed iframe. Complete HTML document or fragment with inline styles/scripts. Use for rich visualizations, dashboards, widgets. Design for the viewport dimensions below.`
 }
 
 // latexEnv holds information about the detected LaTeX installation.
@@ -262,7 +234,7 @@ func latexInfoPrompt() string {
 
 	var b strings.Builder
 	b.WriteString("\n\n## LaTeX environment\n\n")
-	b.WriteString("pdflatex is available on this system. When writing LaTeX documents, target this installed version:\n\n")
+	b.WriteString("pdflatex is available. When writing LaTeX, target this version and avoid unlisted packages/commands:\n\n")
 
 	if env.VersionLine != "" {
 		b.WriteString(fmt.Sprintf("- **Version:** %s\n", env.VersionLine))
@@ -279,7 +251,7 @@ func latexInfoPrompt() string {
 		b.WriteString(fmt.Sprintf("- **Available packages:** %s\n", strings.Join(env.Packages, ", ")))
 	}
 
-	b.WriteString("\nWrite LaTeX that is compatible with the installed version. Avoid using packages or commands that are not listed above unless you are confident they are available. Prefer standard document classes (article, report, book) for maximum compatibility.\n")
+	b.WriteString("\nPrefer standard document classes (article, report, book) for maximum compatibility.\n")
 
 	return b.String()
 }
@@ -302,7 +274,7 @@ The user's chat viewport is approximately %d×%d pixels (width × height). Desig
 func parallelToolCallsPrompt() string {
 	return `## Parallel tool calls
 
-When you need to make multiple tool calls and they are independent of each other (i.e., the result of one does not affect the inputs of another), make all the calls in the same response block rather than making them sequentially. This significantly improves efficiency and reduces latency. For example, if you need to read three unrelated files, invoke all three read calls together rather than one after another.`
+When making multiple independent tool calls (result of one doesn't affect another's inputs), invoke them all in the same response block rather than sequentially. Example: read three unrelated files in one block, not three separate blocks.`
 }
 
 // projectNotesPrompt returns the project notes section, adapted for the agent's
@@ -326,5 +298,5 @@ The .minicode/notes/ directory is managed exclusively by the NoteAgent. Do not c
 // noPackageManagerDirsPrompt returns the shared admonition to avoid exploring
 // dependency directories.
 func noPackageManagerDirsPrompt() string {
-	return `- Never explore or read package manager or dependency directories (e.g. node_modules, vendor, .venv, __pycache__, dist) unless a specific issue explicitly requires it. These directories contain third-party code and are not part of the project implementation.`
+	return `- Never explore package manager or dependency directories (node_modules, vendor, .venv, __pycache__, dist) unless explicitly required — they contain third-party code, not project implementation.`
 }
