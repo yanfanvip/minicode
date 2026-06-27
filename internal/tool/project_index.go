@@ -52,10 +52,14 @@ func (ProjectIndexTool) Parameters() json.RawMessage {
 func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var params struct {
 		Subdir   string `json:"subdir"`
+		Path     string `json:"path"`
 		MaxDepth *int   `json:"max_depth"`
 	}
 	if args != nil {
 		_ = json.Unmarshal(args, &params)
+	}
+	if params.Subdir == "" && params.Path != "" {
+		params.Subdir = subdirFromPath(params.Path, tctx.SessionDir)
 	}
 	maxDepth := resolveProjectTreeMaxDepth(params.MaxDepth)
 
@@ -100,6 +104,18 @@ func resolveProjectTreeMaxDepth(p *int) int {
 		return 0 // unlimited
 	}
 	return *p
+}
+
+// subdirFromPath maps an absolute or workspace-relative path to a subdir parameter.
+func subdirFromPath(path, sessionDir string) string {
+	path = filepath.Clean(path)
+	if filepath.IsAbs(path) {
+		if rel, err := filepath.Rel(sessionDir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(path)
 }
 
 // buildProjectTree converts a flat list of indexed entries into a nested

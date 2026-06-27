@@ -30,7 +30,7 @@ func (s *Server) routesHandler() http.Handler {
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
-	r.Use(middleware.Logger)
+	r.Use(httpAccessLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
 

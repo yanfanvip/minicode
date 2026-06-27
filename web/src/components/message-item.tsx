@@ -101,6 +101,9 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
           </Show>
         </div>
         <span class="text-zinc-300 font-medium shrink-0">{title()}</span>
+        <Show when={props.data.tool && props.data.state.title && props.data.tool !== props.data.state.title}>
+          <span class="text-[10px] text-zinc-600 font-mono shrink-0">{props.data.tool}</span>
+        </Show>
         <Show when={isCancelled()}>
           <span class="text-[10px] text-amber-400/80 font-medium shrink-0">已取消</span>
         </Show>

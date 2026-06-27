@@ -6,19 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
 type ReadTool struct{}
 
 func (ReadTool) ID() string          { return "read" }
-func (ReadTool) Description() string { return "Read file contents or list directory contents" }
+func (ReadTool) Description() string {
+	return "Read file contents, or list a directory tree (default max_depth=3). For labeled project structure with topic tags, prefer codebase_map instead of read on directories."
+}
 func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
 			"path": {"type": "string", "description": "File or directory path"},
+			"max_depth": {
+				"type": "integer",
+				"description": "When path is a directory, maximum depth to expand (default 3). Set to 0 for unlimited depth."
+			},
 			"offset": {"type": "number", "description": "Line offset to start reading from"},
 			"limit": {"type": "number", "description": "Maximum number of lines to read"}
 		},
@@ -28,9 +33,10 @@ func (ReadTool) Parameters() json.RawMessage {
 
 func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Path   string `json:"path"`
-		Offset int    `json:"offset"`
-		Limit  int    `json:"limit"`
+		Path     string `json:"path"`
+		MaxDepth *int   `json:"max_depth"`
+		Offset   int    `json:"offset"`
+		Limit    int    `json:"limit"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse args: %w", err)
@@ -47,28 +53,17 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	}
 
 	if info.IsDir() {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return Result{}, fmt.Errorf("read dir: %w", err)
+		maxDepth := defaultFilesystemTreeMaxDepth
+		if input.MaxDepth != nil {
+			maxDepth = resolveProjectTreeMaxDepth(input.MaxDepth)
 		}
-		sort.Slice(entries, func(i, j int) bool {
-			return entries[i].Name() < entries[j].Name()
-		})
-		var sb strings.Builder
-		sb.WriteString("| ")
-		sb.WriteString(filepath.Base(path))
-		sb.WriteByte('\n')
-		for _, e := range entries {
-			sb.WriteString("|-- ")
-			sb.WriteString(e.Name())
-			if e.IsDir() {
-				sb.WriteByte('/')
-			}
-			sb.WriteByte('\n')
+		out, err := formatFilesystemTree(path, maxDepth)
+		if err != nil {
+			return Result{}, fmt.Errorf("list dir: %w", err)
 		}
 		return Result{
 			Title:  filepath.Base(path) + "/",
-			Output: strings.TrimRight(sb.String(), "\n") + "\n",
+			Output: out,
 		}, nil
 	}
 

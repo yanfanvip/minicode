@@ -1,4 +1,4 @@
-import { createEffect, For, Show, createMemo, createSignal } from 'solid-js';
+import { createEffect, For, Show, createMemo, createSignal, on } from 'solid-js';
 import { usePlan } from '../context/plan';
 import { useMobileNav } from '../context/mobile-nav';
 import MarkdownContent from './markdown-content';
@@ -177,6 +177,25 @@ export default function PlanKanbanView() {
 
   const byStatus = (status: Task['status']) =>
     plan.tasks().filter((t) => t.status === status).sort((a, b) => a.orderIndex - b.orderIndex);
+
+  // Mobile: jump to the failed column when a task transitions from in_progress → failed.
+  createEffect(on(
+    () => plan.tasks().map((t) => `${t.id}:${t.status}`).join('|'),
+    (snapshot, prev) => {
+      if (!mobile.isMobile() || !prev) return;
+      const prevMap = new Map<string, string>();
+      for (const part of prev.split('|')) {
+        const [id, status] = part.split(':');
+        if (id && status) prevMap.set(id, status);
+      }
+      for (const t of plan.tasks()) {
+        if (prevMap.get(t.id) === 'in_progress' && t.status === 'failed') {
+          setMobileColumn('failed');
+          return;
+        }
+      }
+    },
+  ));
 
   return (
     <div class="flex-1 flex flex-col min-h-0">
