@@ -161,6 +161,15 @@ func relToWorkspace(workspace, target string) (string, bool) {
 	return rel, true
 }
 
+// IsTaskWorktreeCheckout reports whether dir is a task git worktree checkout
+// (<workspace>/.minicode/worktrees/...).
+func IsTaskWorktreeCheckout(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	return strings.Contains(filepath.ToSlash(filepath.Clean(dir)), "/.minicode/worktrees/")
+}
+
 // EnsureStateDirs creates standard subdirectories under the workspace state root.
 func EnsureStateDirs(workspace string) error {
 	root := StateRoot(workspace)
@@ -169,7 +178,30 @@ func EnsureStateDirs(workspace string) error {
 			return err
 		}
 	}
+	if err := EnsureGitignore(workspace); err != nil {
+		return err
+	}
 	return nil
+}
+
+// EnsureGitignore appends ".minicode/" to the workspace .gitignore when missing so
+// integration merges and checkouts never treat minicode state as project source.
+func EnsureGitignore(workspace string) error {
+	gitignorePath := filepath.Join(workspace, ".gitignore")
+	const entry = ".minicode/"
+	data, err := os.ReadFile(gitignorePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := string(data)
+	if strings.Contains(content, entry) || strings.Contains(content, ".minicode") {
+		return nil
+	}
+	if len(content) > 0 && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	content += entry + "\n"
+	return os.WriteFile(gitignorePath, []byte(content), 0o644)
 }
 
 // GlobalMCPConfigPath returns the global MCP config file (Cursor-style mcp.json).

@@ -132,6 +132,91 @@ func TestMergeChainIntoHEAD_UpdatesWorkingTree(t *testing.T) {
 	}
 }
 
+func TestMergeChainIntoHEAD_PreservesMinicodeState(t *testing.T) {
+	repo := initTestRepo(t)
+	stateRoot := filepath.Join(repo, ".minicode")
+	if err := os.MkdirAll(stateRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(stateRoot, "minicode.db")
+	if err := os.WriteFile(marker, []byte("state"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGitTest(repo, "branch", "chain/preserve"); err != nil {
+		t.Fatal(err)
+	}
+	taskWT, err := CreateTaskWorktree(repo, "tsk_preserve", "feat", "chain/preserve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskWT.Path, "out.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CommitAllChanges(taskWT.Path, "feat: add out.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := MergeTaskBranch(repo, "chain/preserve", taskWT.BranchName, "Add out"); err != nil {
+		t.Fatal(err)
+	}
+	if err := MergeChainIntoHEAD(repo, "chain/preserve", "Preserve state"); err != nil {
+		t.Fatalf("MergeChainIntoHEAD: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf(".minicode state should survive integration merge: %v", err)
+	}
+}
+
+func TestStripNestedMinicodeInWorktree_SkipsProjectRoot(t *testing.T) {
+	repo := initTestRepo(t)
+	stateRoot := filepath.Join(repo, ".minicode")
+	if err := os.MkdirAll(filepath.Join(stateRoot, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stripNestedMinicodeInWorktree(repo)
+	if _, err := os.Stat(stateRoot); err != nil {
+		t.Fatalf("project .minicode must not be removed when dir is repo root: %v", err)
+	}
+}
+
+func TestCommitAllChanges_DoesNotDeleteMinicodeFromHistory(t *testing.T) {
+	repo := initTestRepo(t)
+	stateRoot := filepath.Join(repo, ".minicode")
+	if err := os.MkdirAll(stateRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateRoot, "minicode.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate .minicode accidentally tracked on main.
+	if err := runGitTest(repo, "add", "-f", ".minicode/minicode.db"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGitTest(repo, "commit", "-m", "accidental track"); err != nil {
+		t.Fatal(err)
+	}
+
+	taskWT, err := CreateTaskWorktree(repo, "tsk_nodel", "feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskWT.Path, "feature.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CommitAllChanges(taskWT.Path, "feat: add feature"); err != nil {
+		t.Fatal(err)
+	}
+	show, err := runGitOutput(taskWT.Path, "show", "--name-status", "--format=", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(show, "D\t.minicode") || strings.Contains(show, "D\t.minicode/") {
+		t.Fatalf("task commit must not record .minicode deletion:\n%s", show)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "minicode.db")); err != nil {
+		t.Fatalf(".minicode on disk should survive CommitAllChanges: %v", err)
+	}
+}
+
 func TestMergeTaskBranch_LeavesLegacyDirtyWorktreeUntouched(t *testing.T) {
 	repo := initTestRepo(t)
 	chainBranch := "chain/test-plan"

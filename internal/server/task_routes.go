@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
@@ -683,18 +684,91 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 
 	if s.isChainTail(t, p) {
 		chainBranch := t.ChainBranch
-		planTitle := p.Title
 		planCopy := p
 		go func() {
-			s.gitMu.Lock()
-			if err := git.MergeChainIntoHEAD(repoDir, chainBranch, planTitle); err != nil {
-				slog.Warn("apply chain branch to project directory", "chain", chainBranch, "err", err)
-			}
-			s.gitMu.Unlock()
+			s.applyPlanIntegrationMerge(planCopy, chainBranch, repoDir)
 			s.openChainPR(chainBranch, planCopy)
 		}()
 	}
 	return nil
+}
+
+// chainBranchForPlan returns the shared chain branch for a plan, if any.
+func chainBranchForPlan(tasks []*task.Task) string {
+	for _, t := range tasks {
+		if t.ChainBranch != "" {
+			return t.ChainBranch
+		}
+	}
+	return ""
+}
+
+// applyPlanIntegrationMerge merges the chain branch into the default branch and
+// persists the outcome on the plan record for UI retry.
+func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir string) {
+	if p == nil || chainBranch == "" {
+		return
+	}
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("plan integration merge: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
+
+	s.gitMu.Lock()
+	_ = paths.EnsureGitignore(repoDir)
+	mergeErr := git.MergeChainIntoDefaultBranch(context.Background(), repoDir, chainBranch, p.Title)
+	s.gitMu.Unlock()
+
+	fresh, getErr := ws.PlanStore.Get(p.ID)
+	if getErr != nil || fresh == nil {
+		slog.Error("plan integration merge: reload plan", "plan", p.ID, "err", getErr)
+		return
+	}
+	p = fresh
+
+	if mergeErr != nil {
+		slog.Warn("apply chain branch to project directory", "plan", p.ID, "chain", chainBranch, "err", mergeErr)
+		p.IntegrationMergeError = mergeErr.Error()
+		p.UpdatedAt = plan.Now()
+		if err := ws.PlanStore.Update(p); err != nil {
+			slog.Error("save plan integration merge error", "plan", p.ID, "err", err)
+		}
+		s.bus.Publish("plan.integration_merge.failed", map[string]any{
+			"planId": p.ID,
+			"error":  mergeErr.Error(),
+		})
+		return
+	}
+
+	if p.IntegrationMergeError != "" {
+		p.IntegrationMergeError = ""
+		p.UpdatedAt = plan.Now()
+		if err := ws.PlanStore.Update(p); err != nil {
+			slog.Error("clear plan integration merge error", "plan", p.ID, "err", err)
+		}
+	}
+	s.bus.Publish("plan.integration_merge.completed", map[string]string{"planId": p.ID})
+}
+
+// ensurePlanIntegrationMerge runs when all tasks finish, catching missed chain-tail merges.
+func (s *Server) ensurePlanIntegrationMerge(repoDir string, p *plan.Plan, tasks []*task.Task) {
+	if p == nil || p.IntegrationMergeError != "" {
+		return
+	}
+	chainBranch := chainBranchForPlan(tasks)
+	if chainBranch == "" {
+		return
+	}
+	target, err := git.ResolveIntegrationTargetBranch(context.Background(), repoDir)
+	if err != nil {
+		s.applyPlanIntegrationMerge(p, chainBranch, repoDir)
+		return
+	}
+	if git.BranchTipsEqual(repoDir, target, chainBranch) {
+		return
+	}
+	s.applyPlanIntegrationMerge(p, chainBranch, repoDir)
 }
 
 func chainMergeFailed(t *task.Task) bool {

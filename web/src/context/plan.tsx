@@ -12,6 +12,7 @@ import {
   updatePlan,
   lockPlan as lockPlanAPI,
   retryBreakdown as retryBreakdownAPI,
+  retryPlanIntegrationMerge as retryPlanIntegrationMergeAPI,
   sendPlanPrompt,
   getPlanMessages,
   abortPlan as abortPlanAPI,
@@ -59,6 +60,8 @@ interface PlanContextValue {
   lockPlan: () => Promise<void>;
   retryBreakdown: () => Promise<void>;
   breakdownRetryError: () => string;
+  retryPlanIntegrationMerge: () => Promise<void>;
+  integrationMergeRetryError: () => string;
   refresh: () => void;
   createTasksFromBreakdown: (tasks: Array<{
     title: string;
@@ -113,6 +116,7 @@ export const PlanProvider: ParentComponent = (props) => {
   const [planDocument, setPlanDocument] = createSignal<PlanDocument | null>(null);
   const locking = () => lockingPlanId() === activePlan()?.id && lockingPlanId() !== '';
   const [breakdownRetryError, setBreakdownRetryError] = createSignal('');
+  const [integrationMergeRetryError, setIntegrationMergeRetryError] = createSignal('');
 
   // Archive notification: set by the plan.archived SSE event, cleared on plan switch or dismiss.
   const [archivePath, setArchivePath] = createSignal<string>('');
@@ -370,6 +374,7 @@ export const PlanProvider: ParentComponent = (props) => {
     setPlanDocument(null);
     setLockError('');
     setBreakdownRetryError('');
+    setIntegrationMergeRetryError('');
     setArchivePath('');
     setLoadingPlanId('');
     stopPolling();
@@ -451,6 +456,20 @@ export const PlanProvider: ParentComponent = (props) => {
     } catch (e: any) {
       const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '重试任务拆分失败';
       setBreakdownRetryError(msg);
+    }
+  }
+
+  async function retryPlanIntegrationMerge() {
+    const plan = activePlan();
+    if (!plan?.integrationMergeError) return;
+    setIntegrationMergeRetryError('');
+    try {
+      const updated = await retryPlanIntegrationMergeAPI(plan.id);
+      setActivePlan(updated);
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (e: any) {
+      const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '合并到主分支失败';
+      setIntegrationMergeRetryError(msg);
     }
   }
 
@@ -567,6 +586,7 @@ export const PlanProvider: ParentComponent = (props) => {
     setLoadingPlanId('');
     setLockError('');
     setBreakdownRetryError('');
+    setIntegrationMergeRetryError('');
     stopPolling();
     stopTitlePoll();
   }
@@ -709,6 +729,26 @@ export const PlanProvider: ParentComponent = (props) => {
           return { ...prev, breakdownStatus: 'failed', breakdownWarnings: reason };
         });
         setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, breakdownStatus: 'failed' as const, breakdownWarnings: reason } : p)));
+      }
+      return;
+    }
+
+    if (last.type === 'plan.integration_merge.failed') {
+      const evtPlanId = last.properties?.planId;
+      const errMsg: string = last.properties?.error || '';
+      if (evtPlanId === plan.id && errMsg) {
+        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: errMsg } : prev));
+        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: errMsg } : p)));
+      }
+      return;
+    }
+
+    if (last.type === 'plan.integration_merge.completed') {
+      const evtPlanId = last.properties?.planId;
+      if (evtPlanId === plan.id) {
+        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: undefined } : prev));
+        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: undefined } : p)));
+        setIntegrationMergeRetryError('');
       }
       return;
     }
@@ -858,6 +898,7 @@ export const PlanProvider: ParentComponent = (props) => {
     planDocument,
     refreshPlanDocument,
     breakdownRetryError,
+    integrationMergeRetryError,
     tasks,
     messages,
     loading,
@@ -911,6 +952,7 @@ export const PlanProvider: ParentComponent = (props) => {
     abort,
     lockPlan,
     retryBreakdown,
+    retryPlanIntegrationMerge,
     refresh,
     createTasksFromBreakdown,
     startTaskById,

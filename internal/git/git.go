@@ -72,8 +72,10 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 // stripNestedMinicodeInWorktree removes a nested .minicode directory from a task
 // worktree checkout. Task state belongs in the project root, never inside worktrees.
 func stripNestedMinicodeInWorktree(worktreeDir string) {
-	nested := filepath.Join(worktreeDir, ".minicode")
-	_ = os.RemoveAll(nested)
+	if !paths.IsTaskWorktreeCheckout(worktreeDir) {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(worktreeDir, ".minicode"))
 }
 
 // RemoveTaskWorktree removes a git worktree and its local branch.
@@ -232,20 +234,57 @@ func mergeTreeWriteTree(repoDir, branch1, branch2 string) (string, error) {
 	return text, nil
 }
 
-// MergeChainIntoHEAD merges chainBranch into the branch checked out in the main
-// repository worktree, then refreshes files on disk so completed plan output is
-// visible under the project directory.
+// ResolveIntegrationTargetBranch picks the branch that receives completed plan
+// output: remote default (origin/HEAD), then local main/master, then current branch.
+func ResolveIntegrationTargetBranch(ctx context.Context, repoDir string) (string, error) {
+	if name := detectDefaultBranch(ctx, repoDir); name != "" && BranchExists(repoDir, name) {
+		return name, nil
+	}
+	for _, name := range []string{"main", "master"} {
+		if BranchExists(repoDir, name) {
+			return name, nil
+		}
+	}
+	cur := GetCurrentBranch(repoDir)
+	if cur != "" && cur != "HEAD" {
+		return cur, nil
+	}
+	return "", fmt.Errorf("could not determine default branch (no main/master and HEAD is detached)")
+}
+
+// BranchTipsEqual reports whether two branch refs point at the same commit.
+func BranchTipsEqual(repoDir, branch1, branch2 string) bool {
+	if branch1 == "" || branch2 == "" {
+		return false
+	}
+	tip1, err := runGitOutput(repoDir, "rev-parse", branch1)
+	if err != nil {
+		return false
+	}
+	tip2, err := runGitOutput(repoDir, "rev-parse", branch2)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(tip1) == strings.TrimSpace(tip2)
+}
+
+// MergeChainIntoHEAD merges chainBranch into the repository default branch, then
+// refreshes files on disk so completed plan output is visible under the project directory.
 func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
+	return MergeChainIntoDefaultBranch(context.Background(), repoDir, chainBranch, planTitle)
+}
+
+// MergeChainIntoDefaultBranch merges chainBranch into ResolveIntegrationTargetBranch.
+func MergeChainIntoDefaultBranch(ctx context.Context, repoDir, chainBranch, planTitle string) error {
 	if chainBranch == "" {
 		return nil
 	}
-	head, err := runGitOutput(repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	target, err := ResolveIntegrationTargetBranch(ctx, repoDir)
 	if err != nil {
-		return nil
+		return err
 	}
-	target := strings.TrimSpace(head)
 	if target == chainBranch {
-		return runGit(repoDir, "checkout", "-f", chainBranch)
+		return syncBranchWorkingTree(repoDir, chainBranch)
 	}
 	if worktreeHasTrackedChanges(repoDir) {
 		return fmt.Errorf("main worktree has uncommitted tracked changes; will not merge %s into %s", chainBranch, target)
@@ -253,7 +292,7 @@ func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
 
 	targetTip, err := runGitOutput(repoDir, "rev-parse", target)
 	if err != nil {
-		return fmt.Errorf("resolve HEAD branch %s: %w", target, err)
+		return fmt.Errorf("resolve target branch %s: %w", target, err)
 	}
 	chainTip, err := runGitOutput(repoDir, "rev-parse", chainBranch)
 	if err != nil {
@@ -262,7 +301,7 @@ func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
 	targetTip = strings.TrimSpace(targetTip)
 	chainTip = strings.TrimSpace(chainTip)
 	if targetTip == chainTip {
-		return runGit(repoDir, "checkout", "-f", target)
+		return syncBranchWorkingTree(repoDir, target)
 	}
 
 	tree, err := mergeTreeWriteTree(repoDir, targetTip, chainTip)
@@ -283,7 +322,56 @@ func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
 	if err := runGit(repoDir, "update-ref", "refs/heads/"+target, commit); err != nil {
 		return fmt.Errorf("update %s: %w", target, err)
 	}
-	return runGit(repoDir, "checkout", "-f", target)
+	return syncBranchWorkingTree(repoDir, target)
+}
+
+// syncBranchWorkingTree points HEAD at target and materializes project files from
+// that branch without touching the minicode state directory (.minicode/).
+func syncBranchWorkingTree(repoDir, target string) error {
+	if err := paths.EnsureGitignore(repoDir); err != nil {
+		return err
+	}
+	current, curErr := runGitOutput(repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if curErr != nil || strings.TrimSpace(current) != target {
+		// Move HEAD only — never run a full branch checkout that can wipe .minicode/.
+		if err := runGit(repoDir, "symbolic-ref", "HEAD", "refs/heads/"+target); err != nil {
+			return fmt.Errorf("point HEAD at %s: %w", target, err)
+		}
+	}
+	return materializeBranchPaths(repoDir, target)
+}
+
+// materializeBranchPaths checks out each path in treeish except .minicode state.
+func materializeBranchPaths(repoDir, treeish string) error {
+	out, err := runGitOutput(repoDir, "ls-tree", "-r", "--name-only", treeish)
+	if err != nil {
+		return fmt.Errorf("list tree %s: %w", treeish, err)
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\n") {
+		p = strings.TrimSpace(p)
+		if p == "" || isMinicodeStatePath(p) {
+			continue
+		}
+		paths = append(paths, p)
+	}
+	const chunkSize = 80
+	for i := 0; i < len(paths); i += chunkSize {
+		end := i + chunkSize
+		if end > len(paths) {
+			end = len(paths)
+		}
+		args := append([]string{"checkout", "-f", treeish, "--"}, paths[i:end]...)
+		if err := runGit(repoDir, args...); err != nil {
+			return fmt.Errorf("checkout paths from %s: %w", treeish, err)
+		}
+	}
+	return nil
+}
+
+func isMinicodeStatePath(p string) bool {
+	p = filepath.ToSlash(p)
+	return p == ".minicode" || strings.HasPrefix(p, ".minicode/")
 }
 
 func worktreeHasTrackedChanges(repoDir string) bool {
@@ -405,9 +493,10 @@ type PullRequest struct {
 // If there is nothing to commit it is a no-op. The commit uses a local
 // identity override so it succeeds even when no global git config exists.
 func CommitAllChanges(worktreeDir, commitMsg string) error {
+	if !paths.IsTaskWorktreeCheckout(worktreeDir) {
+		return fmt.Errorf("refusing to auto-commit outside a task worktree: %s", worktreeDir)
+	}
 	stripNestedMinicodeInWorktree(worktreeDir)
-	// Drop any previously committed nested state from the task branch index.
-	_ = runGit(worktreeDir, "rm", "-rf", "--cached", "--ignore-unmatch", ".minicode")
 	out, err := runGitOutput(worktreeDir, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("git status: %w", err)
@@ -417,6 +506,15 @@ func CommitAllChanges(worktreeDir, commitMsg string) error {
 	}
 	if err := runGit(worktreeDir, "add", "-A", "--", ".", ":(exclude).minicode"); err != nil {
 		return fmt.Errorf("git add: %w", err)
+	}
+	// Never stage repo-root .minicode/ — it must stay out of git history.
+	if staged, err := runGitOutput(worktreeDir, "diff", "--cached", "--name-only"); err == nil {
+		for _, p := range strings.Split(staged, "\n") {
+			p = strings.TrimSpace(p)
+			if p != "" && isMinicodeStatePath(p) {
+				_ = runGit(worktreeDir, "reset", "HEAD", "--", p)
+			}
+		}
 	}
 	cmd := exec.Command("git",
 		"-c", "user.name=minicode",

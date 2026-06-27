@@ -63,7 +63,7 @@ func isProtectedStatePath(stateRoot, absPath string) bool {
 // StripNestedMinicodeInSession removes a nested .minicode directory from a session
 // checkout (e.g. after bash commands that may recreate it).
 func StripNestedMinicodeInSession(sessionDir string) {
-	if sessionDir == "" {
+	if sessionDir == "" || !paths.IsTaskWorktreeCheckout(sessionDir) {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(sessionDir, ".minicode"))

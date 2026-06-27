@@ -310,6 +310,72 @@ func (s *Server) handleRetryBreakdown(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+func (s *Server) handleRetryPlanIntegrationMerge(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	planID := chi.URLParam(r, "planID")
+
+	p, err := ws.PlanStore.Get(planID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
+	}
+	if p.Status != plan.StatusLocked {
+		http.Error(w, "plan must be locked", http.StatusBadRequest)
+		return
+	}
+
+	tasks, err := ws.TaskStore.ListByPlan(planID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	chainBranch := chainBranchForPlan(tasks)
+	if chainBranch == "" {
+		http.Error(w, "plan has no dependency chain to merge", http.StatusBadRequest)
+		return
+	}
+	for _, t := range tasks {
+		if t.Status != task.StatusCompleted {
+			http.Error(w, "all tasks must be completed before merging to default branch", http.StatusBadRequest)
+			return
+		}
+	}
+	if chainMergeFailedOnPlan(tasks) {
+		http.Error(w, "fix failed chain merges before integrating to default branch", http.StatusBadRequest)
+		return
+	}
+
+	repoDir := p.Directory
+	if p.IntegrationMergeError == "" {
+		target, resolveErr := git.ResolveIntegrationTargetBranch(r.Context(), repoDir)
+		if resolveErr == nil && git.BranchTipsEqual(repoDir, target, chainBranch) {
+			writeJSON(w, http.StatusOK, p)
+			return
+		}
+	}
+
+	s.applyPlanIntegrationMerge(p, chainBranch, repoDir)
+
+	fresh, err := ws.PlanStore.Get(planID)
+	if err != nil || fresh == nil {
+		http.Error(w, "plan not found after merge", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, fresh)
+}
+
+func chainMergeFailedOnPlan(tasks []*task.Task) bool {
+	for _, t := range tasks {
+		if chainMergeFailed(t) {
+			return true
+		}
+	}
+	return false
+}
+
 const finalPlanPrompt = "The planning phase is now complete. " +
 	"Call **submit_plan** with the full final plan document (markdown body only — no conversational wrapper). " +
 	"Include goals, requirements, technical approach, key decisions, constraints, and implementation details. " +
@@ -1078,6 +1144,8 @@ func (s *Server) tryArchivePlan(repoDir, planID string) error {
 			return nil
 		}
 	}
+
+	s.ensurePlanIntegrationMerge(repoDir, p, tasks)
 
 	archiveDir := paths.ArchivesDir(p.Directory)
 	// Use "<title-slug>-<planID>.md" so files are human-readable but still unique.

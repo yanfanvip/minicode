@@ -96,6 +96,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Delete("/", s.handleDeletePlan)
 				r.Post("/lock", s.handleLockPlan)
 				r.Post("/breakdown/retry", s.handleRetryBreakdown)
+				r.Post("/integration/retry", s.handleRetryPlanIntegrationMerge)
 				r.Post("/abort", s.handleAbortPlan)
 				r.Post("/prompt", s.handlePlanPrompt)
 				r.Get("/message", s.handleGetPlanMessages)

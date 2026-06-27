@@ -8,6 +8,7 @@ import PlanSidebar from '../components/plan-sidebar';
 import PlanDocumentView from '../components/plan-document-view';
 import PlanKanbanView, { PlanKanbanToolbar } from '../components/plan-kanban-view';
 import PlanStartButton from '../components/plan-start-button';
+import PlanIntegrationMergeRetryButton from '../components/plan-integration-merge-retry-button';
 import PlanMessageList from '../components/plan-message-list';
 import PlanPromptInput from '../components/plan-prompt-input';
 import NotificationBell from '../components/notification-bell';
@@ -290,6 +291,7 @@ function PlanDetailContent() {
                     </span>
                   </Show>
                 </Show>
+                <PlanIntegrationMergeRetryButton compact />
               </Show>
               <Show when={!mobile.isMobile()}>
                 <Show when={activeTab() === 'chat' || activeTab() === 'kanban'}>
@@ -302,6 +304,7 @@ function PlanDetailContent() {
                 <Show when={activeTab() === 'kanban'}>
                   <PlanKanbanToolbar />
                 </Show>
+                <PlanIntegrationMergeRetryButton />
                 {settingsBtn()}
               </Show>
               <NotificationBell />
@@ -315,6 +318,14 @@ function PlanDetailContent() {
         </Show>
         <Show when={plan.breakdownRetryError()}>
           <div class="shrink-0 px-3 py-1.5 bg-red-500/10 border-b border-red-500/20 text-[11px] text-red-300">{plan.breakdownRetryError()}</div>
+        </Show>
+        <Show when={plan.integrationMergeRetryError()}>
+          <div class="shrink-0 px-3 py-1.5 bg-red-500/10 border-b border-red-500/20 text-[11px] text-red-300">{plan.integrationMergeRetryError()}</div>
+        </Show>
+        <Show when={plan.activePlan()?.integrationMergeError && !plan.integrationMergeRetryError()}>
+          <div class="shrink-0 px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-300 break-words">
+            <strong>合并到主分支失败：</strong> {plan.activePlan()?.integrationMergeError}
+          </div>
         </Show>
         <Show when={plan.archivePath()}>
           <div class="shrink-0 px-3 py-1.5 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center gap-2 text-[11px] text-emerald-300">

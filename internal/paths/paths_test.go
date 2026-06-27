@@ -1,7 +1,9 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +81,22 @@ func TestLegacyGlobalRootBeforeInit(t *testing.T) {
 	_ = home
 	if GlobalRoot() == "" {
 		t.Fatal("GlobalRoot should not be empty")
+	}
+}
+
+func TestEnsureGitignore(t *testing.T) {
+	workspace := t.TempDir()
+	if err := EnsureGitignore(workspace); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), ".minicode/") {
+		t.Fatalf("expected .minicode/ in .gitignore, got %q", string(data))
+	}
+	if err := EnsureGitignore(workspace); err != nil {
+		t.Fatal(err)
 	}
 }

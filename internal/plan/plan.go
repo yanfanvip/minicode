@@ -29,8 +29,9 @@ type Plan struct {
 	HasDraft          bool   `json:"hasDraft,omitempty"`
 	CompactionSummary string `json:"compactionSummary,omitempty"`
 	BreakdownStatus    string `json:"breakdownStatus,omitempty"`    // "" | "in_progress" | "completed" | "failed"
-	BreakdownWarnings  string `json:"breakdownWarnings,omitempty"`  // non-empty when some tasks failed to create
-	AllTasksCompleted  bool   `json:"allTasksCompleted,omitempty"`  // true when locked and all tasks done
+	BreakdownWarnings       string `json:"breakdownWarnings,omitempty"`       // non-empty when some tasks failed to create
+	IntegrationMergeError   string `json:"integrationMergeError,omitempty"`   // non-empty when chain branch could not merge into default branch
+	AllTasksCompleted       bool   `json:"allTasksCompleted,omitempty"`       // true when locked and all tasks done
 	Archived           bool   `json:"archived,omitempty"`           // true when ArchivedAt > 0
 	CreatedAt          int64  `json:"createdAt"`
 	UpdatedAt          int64  `json:"updatedAt"`

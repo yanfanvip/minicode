@@ -391,6 +391,7 @@ export interface Plan {
   compactionSummary?: string;
   breakdownStatus?: '' | 'in_progress' | 'completed' | 'failed';
   breakdownWarnings?: string;
+  integrationMergeError?: string;
   allTasksCompleted?: boolean;
   hasDraft?: boolean;
   createdAt: number;
@@ -461,6 +462,10 @@ export function lockPlan(id: string): Promise<Plan> {
 
 export function retryBreakdown(id: string): Promise<Plan> {
   return fetchAPI(`/plans/${id}/breakdown/retry`, { method: 'POST' });
+}
+
+export function retryPlanIntegrationMerge(id: string): Promise<Plan> {
+  return fetchAPI(`/plans/${id}/integration/retry`, { method: 'POST' });
 }
 
 export function sendPlanPrompt(id: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number): Promise<void> {
