@@ -247,6 +247,9 @@ func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
 	if target == chainBranch {
 		return runGit(repoDir, "checkout", "-f", chainBranch)
 	}
+	if worktreeHasTrackedChanges(repoDir) {
+		return fmt.Errorf("main worktree has uncommitted tracked changes; will not merge %s into %s", chainBranch, target)
+	}
 
 	targetTip, err := runGitOutput(repoDir, "rev-parse", target)
 	if err != nil {
@@ -281,6 +284,24 @@ func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
 		return fmt.Errorf("update %s: %w", target, err)
 	}
 	return runGit(repoDir, "checkout", "-f", target)
+}
+
+func worktreeHasTrackedChanges(repoDir string) bool {
+	out, err := runGitOutput(repoDir, "status", "--porcelain")
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "??") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // RemoveTaskWorktreeKeepBranch removes the worktree directory but keeps the
@@ -385,6 +406,8 @@ type PullRequest struct {
 // identity override so it succeeds even when no global git config exists.
 func CommitAllChanges(worktreeDir, commitMsg string) error {
 	stripNestedMinicodeInWorktree(worktreeDir)
+	// Drop any previously committed nested state from the task branch index.
+	_ = runGit(worktreeDir, "rm", "-rf", "--cached", "--ignore-unmatch", ".minicode")
 	out, err := runGitOutput(worktreeDir, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("git status: %w", err)

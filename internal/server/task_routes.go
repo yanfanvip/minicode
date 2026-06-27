@@ -674,11 +674,11 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 	if t.WorktreePath != "" {
 		branchName := t.BranchName
 		dir := repoDir
-		go func() {
-			s.gitMu.Lock()
-			defer s.gitMu.Unlock()
-			_ = git.RemoveTaskWorktree(dir, branchName)
-		}()
+		s.gitMu.Lock()
+		if err := git.RemoveTaskWorktree(dir, branchName); err != nil {
+			slog.Warn("remove task worktree after chain merge", "task", t.ID, "branch", branchName, "err", err)
+		}
+		s.gitMu.Unlock()
 	}
 
 	if s.isChainTail(t, p) {

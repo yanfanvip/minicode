@@ -2,6 +2,7 @@ package tool
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -57,6 +58,15 @@ func isProtectedStatePath(stateRoot, absPath string) bool {
 		return false
 	}
 	return true
+}
+
+// StripNestedMinicodeInSession removes a nested .minicode directory from a session
+// checkout (e.g. after bash commands that may recreate it).
+func StripNestedMinicodeInSession(sessionDir string) {
+	if sessionDir == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(sessionDir, ".minicode"))
 }
 
 func underDir(path, dir string) bool {

@@ -50,6 +50,7 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	startedAt := time.Now()
 	err := cmd.Run()
+	StripNestedMinicodeInSession(tctx.SessionDir)
 	SyncCallGraphAfterBash(tctx, startedAt)
 	output := stdout.String()
 	if stderr.Len() > 0 {
