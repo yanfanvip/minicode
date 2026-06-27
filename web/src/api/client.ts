@@ -392,6 +392,7 @@ export interface Plan {
   breakdownStatus?: '' | 'in_progress' | 'completed' | 'failed';
   breakdownWarnings?: string;
   allTasksCompleted?: boolean;
+  hasDraft?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -429,8 +430,18 @@ export function createPlan(directory?: string, title?: string, model?: string): 
   });
 }
 
+export interface PlanDocument {
+  content: string;
+  path: string;
+  updatedAt: number;
+}
+
 export function getPlan(id: string): Promise<Plan> {
   return fetchAPI(`/plans/${id}`);
+}
+
+export function getPlanDocument(id: string): Promise<PlanDocument> {
+  return fetchAPI(`/plans/${id}/document`);
 }
 
 export function updatePlan(id: string, updates: { title?: string; model?: string }): Promise<Plan> {
@@ -446,6 +457,10 @@ export function deletePlan(id: string): Promise<void> {
 
 export function lockPlan(id: string): Promise<Plan> {
   return fetchAPI(`/plans/${id}/lock`, { method: 'POST' });
+}
+
+export function retryBreakdown(id: string): Promise<Plan> {
+  return fetchAPI(`/plans/${id}/breakdown/retry`, { method: 'POST' });
 }
 
 export function sendPlanPrompt(id: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number): Promise<void> {

@@ -18,7 +18,7 @@ function formatTokens(n: number): string {
   return (n / 1_000_000).toFixed(2).replace(/\.?0+$/, '') + 'M';
 }
 
-export default function TokenPill(props: { messages?: () => MessageWithParts[] } = {}) {
+export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
   const getMessages = () => props.messages ? props.messages() : session.messages();
 
@@ -44,14 +44,16 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
 
   return (
     <Show when={hasData()}>
-      <div class="group relative z-[110] flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none">
+      <div class={`group relative z-[110] flex items-center gap-1 shrink-0 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none ${props.compact ? 'text-[10px]' : ''}`}>
         <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-6a2 2 0 012-2h2a2 2 0 012 2v6m-6 0h6m-9 0h12M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
         </svg>
-        <span class="text-[11px] font-medium text-zinc-300 tabular-nums">
+        <span class={`font-medium text-zinc-300 tabular-nums ${props.compact ? 'text-[10px]' : 'text-[11px]'}`}>
           {formatTokens(totals().total)}
         </span>
-        <span class="text-[10px] text-zinc-500">Token</span>
+        <Show when={!props.compact}>
+          <span class="text-[10px] text-zinc-500">Token</span>
+        </Show>
 
         {/* Hover breakdown — pt bridge keeps hover alive while moving into the panel */}
         <div

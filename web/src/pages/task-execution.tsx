@@ -162,14 +162,14 @@ function TaskExecutionContent() {
   };
 
   return (
-    <div class="flex h-full min-h-0 w-full">
-      <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+    <div class="app-page">
+      <div class="app-main bg-[color:var(--bg-base)]">
         <MobileHeader
           title={taskData()?.title || '任务执行'}
           showMenu={false}
         />
         {/* Header */}
-        <header class="hidden md:flex h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)', 'z-index': 100 }}>
+        <header class="app-header hidden md:flex h-12 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm" style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)' }}>
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <Breadcrumb items={breadcrumbs()} />
 

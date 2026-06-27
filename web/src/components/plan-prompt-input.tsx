@@ -2,7 +2,13 @@ import { createSignal, createEffect, Show, onCleanup, onMount } from 'solid-js';
 import { usePlan } from '../context/plan';
 import ModelSelector from './model-selector';
 
-export default function PlanPromptInput() {
+interface PlanPromptInputProps {
+  /** Called after a message is sent (e.g. switch to chat tab). */
+  onSend?: () => void;
+  placeholder?: string;
+}
+
+export default function PlanPromptInput(props: PlanPromptInputProps) {
   const plan = usePlan();
   const [text, setText] = createSignal('');
   const [focused, setFocused] = createSignal(false);
@@ -16,7 +22,7 @@ export default function PlanPromptInput() {
     }
   });
 
-  const isRunning = () => plan.loading();
+  const isRunning = () => plan.planning();
   const isLocked = () => plan.activePlan()?.status === 'locked';
   const isDisabled = () => isRunning() || isLocked();
 
@@ -26,6 +32,7 @@ export default function PlanPromptInput() {
     if (!content || isDisabled()) return;
     setText('');
     if (textareaRef) textareaRef.style.height = 'auto';
+    props.onSend?.();
     plan.sendPrompt(content);
   };
 
@@ -59,18 +66,8 @@ export default function PlanPromptInput() {
   });
 
   return (
-    <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-4">
-      <Show when={plan.lockError()}>
-        <div class="max-w-3xl mx-auto px-4 md:px-6 mb-2">
-          <div class="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-[12px] text-red-300">
-            <svg class="w-3.5 h-3.5 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-            </svg>
-            {plan.lockError()}
-          </div>
-        </div>
-      </Show>
-      <form onSubmit={handleSubmit} class="max-w-3xl mx-auto px-4 md:px-6 pb-4">
+    <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-2 sm:pt-4 safe-bottom">
+      <form onSubmit={handleSubmit} class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pb-3 sm:pb-4">
         <div
           class={`rounded-2xl border bg-[color:var(--bg-surface)] transition-all duration-150
             ${focused()
@@ -85,7 +82,7 @@ export default function PlanPromptInput() {
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={isLocked() ? '计划已锁定' : isRunning() ? 'Agent 正在工作…' : '描述您想要构建的内容…'}
+            placeholder={props.placeholder ?? (isLocked() ? '计划已锁定' : isRunning() ? 'Agent 正在工作…' : '描述您想要构建的内容…')}
             disabled={isDisabled()}
             rows={1}
             class="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] text-zinc-100
@@ -109,22 +106,6 @@ export default function PlanPromptInput() {
                 </svg>
                 已锁定
               </span>
-            </Show>
-
-            <Show when={!isRunning() && !isLocked() && plan.activePlan()?.status === 'open' && plan.messages().length > 0}>
-              <button
-                type="button"
-                onClick={() => plan.lockPlan()}
-                class="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium
-                       text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 border border-amber-500/30
-                       transition-colors duration-150"
-                title="锁定计划并拆分为任务"
-              >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-                锁定计划
-              </button>
             </Show>
 
             <Show when={isRunning()}>
@@ -162,7 +143,7 @@ export default function PlanPromptInput() {
           </div>
         </div>
 
-        <div class="mt-2 flex items-center justify-center gap-4 text-[10.5px] text-zinc-600">
+        <div class="mt-1.5 sm:mt-2 hidden sm:flex items-center justify-center gap-4 text-[10.5px] text-zinc-600">
           <span class="flex items-center gap-1">
             <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
             发送

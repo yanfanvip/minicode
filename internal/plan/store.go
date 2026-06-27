@@ -17,38 +17,58 @@ func NewStore(database *db.DB) *Store {
 	return &Store{db: database}
 }
 
+const planSelectCols = `id, session_id, project_id, directory, title, status, model, draft_content, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated`
+
+func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
+	var p Plan
+	err := row.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.DraftContent, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	Decorate(&p)
+	return &p, nil
+}
+
 // Create inserts a new plan into the database.
 func (s *Store) Create(plan *Plan) error {
 	_, err := s.db.Exec(
-		`INSERT INTO plan (id, session_id, project_id, directory, title, status, model, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		plan.ID, plan.SessionID, plan.ProjectID, plan.Directory, plan.Title, plan.Status, plan.Model, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.ArchivedAt, plan.CreatedAt, plan.UpdatedAt,
+		`INSERT INTO plan (id, session_id, project_id, directory, title, status, model, draft_content, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		plan.ID, plan.SessionID, plan.ProjectID, plan.Directory, plan.Title, plan.Status, plan.Model, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.ArchivedAt, plan.CreatedAt, plan.UpdatedAt,
 	)
 	return err
 }
 
 // Get retrieves a plan by ID. Returns nil if not found.
 func (s *Store) Get(id string) (*Plan, error) {
-	row := s.db.QueryRow(
-		`SELECT id, session_id, project_id, directory, title, status, model, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated
-		 FROM plan WHERE id = ?`, id,
-	)
-	var p Plan
-	err := row.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	row := s.db.QueryRow(`SELECT `+planSelectCols+` FROM plan WHERE id = ?`, id)
+	p, err := scanPlan(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get plan: %w", err)
 	}
-	return &p, nil
+	return p, nil
+}
+
+// GetBySessionID retrieves the plan bound to a planning session.
+func (s *Store) GetBySessionID(sessionID string) (*Plan, error) {
+	row := s.db.QueryRow(`SELECT `+planSelectCols+` FROM plan WHERE session_id = ?`, sessionID)
+	p, err := scanPlan(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get plan by session: %w", err)
+	}
+	return p, nil
 }
 
 // List returns all plans for a given directory, ordered by most recently updated.
 func (s *Store) List(directory string) ([]*Plan, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, project_id, directory, title, status, model, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated
-		 FROM plan WHERE directory = ? ORDER BY time_updated DESC`, directory,
+		`SELECT `+planSelectCols+` FROM plan WHERE directory = ? ORDER BY time_updated DESC`, directory,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list plans: %w", err)
@@ -57,28 +77,26 @@ func (s *Store) List(directory string) ([]*Plan, error) {
 
 	var plans []*Plan
 	for rows.Next() {
-		var p Plan
-		if err := rows.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanPlan(rows)
+		if err != nil {
 			return nil, err
 		}
-		plans = append(plans, &p)
+		plans = append(plans, p)
 	}
 	return plans, nil
 }
 
-// Update modifies a plan's mutable fields (title, model, status, compaction_summary, breakdown_status, breakdown_warnings, archived_at).
+// Update modifies a plan's mutable fields.
 func (s *Store) Update(plan *Plan) error {
 	_, err := s.db.Exec(
-		`UPDATE plan SET title = ?, model = ?, status = ?, compaction_summary = ?, breakdown_status = ?, breakdown_warnings = ?, archived_at = ?, time_updated = ? WHERE id = ?`,
-		plan.Title, plan.Model, plan.Status, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.ArchivedAt, plan.UpdatedAt, plan.ID,
+		`UPDATE plan SET title = ?, model = ?, status = ?, draft_content = ?, compaction_summary = ?, breakdown_status = ?, breakdown_warnings = ?, archived_at = ?, time_updated = ? WHERE id = ?`,
+		plan.Title, plan.Model, plan.Status, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.ArchivedAt, plan.UpdatedAt, plan.ID,
 	)
 	return err
 }
 
 // Lock sets a plan's status to "locked", preventing further modifications.
-// Returns an error if the plan is already locked.
 func (s *Store) Lock(id string) error {
-	// First check if the plan is already locked
 	plan, err := s.Get(id)
 	if err != nil {
 		return fmt.Errorf("lock plan: %w", err)
@@ -114,8 +132,7 @@ func (s *Store) Delete(id string) error {
 // ListArchived returns all archived plans for a given directory (status = locked AND archived_at > 0).
 func (s *Store) ListArchived(directory string) ([]*Plan, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, project_id, directory, title, status, model, compaction_summary, breakdown_status, breakdown_warnings, archived_at, time_created, time_updated
-		 FROM plan WHERE directory = ? AND status = ? AND archived_at > 0 ORDER BY time_updated DESC`,
+		`SELECT `+planSelectCols+` FROM plan WHERE directory = ? AND status = ? AND archived_at > 0 ORDER BY time_updated DESC`,
 		directory, StatusLocked,
 	)
 	if err != nil {
@@ -125,11 +142,11 @@ func (s *Store) ListArchived(directory string) ([]*Plan, error) {
 
 	var plans []*Plan
 	for rows.Next() {
-		var p Plan
-		if err := rows.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanPlan(rows)
+		if err != nil {
 			return nil, err
 		}
-		plans = append(plans, &p)
+		plans = append(plans, p)
 	}
 	return plans, nil
 }

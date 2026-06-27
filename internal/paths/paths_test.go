@@ -27,6 +27,12 @@ func TestWorkspaceStateAlwaysUnderProject(t *testing.T) {
 	if got := NotesGlobPattern(workspace); got != ".minicode/notes/*.md" {
 		t.Fatalf("NotesGlobPattern = %q", got)
 	}
+	if got := PlansDir(workspace); got != filepath.Join(workspace, ".minicode", "plan") {
+		t.Fatalf("PlansDir = %q", got)
+	}
+	if got := PlansGlobPattern(workspace); got != ".minicode/plan/*.md" {
+		t.Fatalf("PlansGlobPattern = %q", got)
+	}
 }
 
 func TestCustomSocketPath(t *testing.T) {

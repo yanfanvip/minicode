@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
@@ -91,13 +92,51 @@ func (r *Registry) List() []ToolDef {
 }
 
 func (r *Registry) ForAgent(toolIDs []string) []ToolDef {
+	return ForAgentFromRegistries(toolIDs, r, nil)
+}
+
+// CanonicalName normalizes tool names from model output (casing/spacing drift).
+func CanonicalName(name string) string {
+	n := strings.TrimSpace(strings.ToLower(name))
+	return strings.ReplaceAll(n, " ", "")
+}
+
+// ForAgentFromRegistries returns tool defs for agentToolIDs, checking primary
+// then fallback (e.g. workspace registry then global web_search).
+func ForAgentFromRegistries(toolIDs []string, primary, fallback *Registry) []ToolDef {
 	var result []ToolDef
+	seen := make(map[string]bool)
 	for _, id := range toolIDs {
-		if t, ok := r.tools[id]; ok {
+		if seen[id] {
+			continue
+		}
+		t := ResolveFromRegistries(id, primary, fallback)
+		if t != nil {
 			result = append(result, t)
+			seen[id] = true
 		}
 	}
 	return result
+}
+
+// ResolveFromRegistries finds a built-in tool by name across registries.
+func ResolveFromRegistries(name string, primary, fallback *Registry) ToolDef {
+	for _, id := range []string{CanonicalName(name), strings.TrimSpace(name)} {
+		if id == "" {
+			continue
+		}
+		if primary != nil {
+			if t := primary.Get(id); t != nil {
+				return t
+			}
+		}
+		if fallback != nil && fallback != primary {
+			if t := fallback.Get(id); t != nil {
+				return t
+			}
+		}
+	}
+	return nil
 }
 
 // ToProviderTools converts tool definitions to provider format.

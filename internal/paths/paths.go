@@ -79,6 +79,11 @@ func NotesDir(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "notes")
 }
 
+// PlansDir returns the directory for in-progress and locked plan markdown files.
+func PlansDir(workspace string) string {
+	return filepath.Join(StateRoot(workspace), "plan")
+}
+
 // ArchivesDir returns the directory for archived plan markdown files.
 func ArchivesDir(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "archives")
@@ -115,6 +120,20 @@ func NotesGlobPattern(workspace string) string {
 	return relOrAbsGlob(workspace, NotesDir(workspace))
 }
 
+// PlansRelDir returns a path suitable for agent prompts (relative to workspace when possible).
+func PlansRelDir(workspace string) string {
+	dir := PlansDir(workspace)
+	if rel, ok := relToWorkspace(workspace, dir); ok {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(dir)
+}
+
+// PlansGlobPattern returns a glob pattern (for the glob tool) covering plan files.
+func PlansGlobPattern(workspace string) string {
+	return relOrAbsGlob(workspace, PlansDir(workspace))
+}
+
 // ArchivesRelDir returns a path suitable for agent prompts (relative to workspace when possible).
 func ArchivesRelDir(workspace string) string {
 	dir := ArchivesDir(workspace)
@@ -145,7 +164,7 @@ func relToWorkspace(workspace, target string) (string, bool) {
 // EnsureStateDirs creates standard subdirectories under the workspace state root.
 func EnsureStateDirs(workspace string) error {
 	root := StateRoot(workspace)
-	for _, sub := range []string{"notes", "archives", "worktrees", "chain-merges"} {
+	for _, sub := range []string{"notes", "plan", "archives", "worktrees", "chain-merges"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
 			return err
 		}

@@ -25,6 +25,8 @@ type Plan struct {
 	Title             string `json:"title"`
 	Status            string `json:"status"`            // "open" | "locked"
 	Model             string `json:"model,omitempty"`
+	DraftContent      string `json:"-"`
+	HasDraft          bool   `json:"hasDraft,omitempty"`
 	CompactionSummary string `json:"compactionSummary,omitempty"`
 	BreakdownStatus    string `json:"breakdownStatus,omitempty"`    // "" | "in_progress" | "completed" | "failed"
 	BreakdownWarnings  string `json:"breakdownWarnings,omitempty"`  // non-empty when some tasks failed to create

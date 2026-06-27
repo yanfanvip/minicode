@@ -194,10 +194,10 @@ export default function NotesPage() {
   };
 
   return (
-    <div class="flex h-full min-h-0 w-full">
+    <div class="app-page">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
         <MobileHeader
           title="项目笔记"
           trailing={

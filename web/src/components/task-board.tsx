@@ -3,6 +3,7 @@ import { useNavigate } from '@solidjs/router';
 import { usePlan } from '../context/plan';
 import type { Task } from '../api/client';
 import MarkdownContent from './markdown-content';
+import BreakdownRetryButton from './breakdown-retry-button';
 
 const STATUS_DOT: Record<string, string> = {
   pending: 'bg-zinc-500',
@@ -36,8 +37,10 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
   const navigate = useNavigate();
   const t = () => props.task;
 
+  const planLocked = () => plan.activePlan()?.status === 'locked';
   const completedIds = () => new Set(plan.tasks().filter((x) => x.status === 'completed').map((x) => x.id));
   const canStart = () =>
+    planLocked() &&
     t().status === 'pending' &&
     t().dependencies.every((d) => completedIds().has(d));
 
@@ -131,6 +134,7 @@ export default function TaskBoard() {
   const [selectedTask, setSelectedTask] = createSignal<Task | null>(null);
 
   const breakdownStatus = () => plan.activePlan()?.breakdownStatus;
+  const planLocked = () => plan.activePlan()?.status === 'locked';
   const hasTasks = () => plan.tasks().length > 0;
 
   const ordered = createMemo(() => {
@@ -170,11 +174,17 @@ export default function TaskBoard() {
         </div>
       </Show>
       <Show when={breakdownStatus() === 'failed'}>
-        <div class="px-4 py-2.5 flex items-center gap-2 text-[12px] text-red-300 bg-red-400/10 border-b border-red-400/20 shrink-0">
+        <div class="px-4 py-2.5 flex items-center gap-3 text-[12px] text-red-300 bg-red-400/10 border-b border-red-400/20 shrink-0">
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
           </svg>
-          拆分失败 — 请尝试重新锁定计划
+          <span class="flex-1 min-w-0">
+            拆分失败
+            <Show when={plan.activePlan()?.breakdownWarnings}>
+              {' — '}{plan.activePlan()?.breakdownWarnings}
+            </Show>
+          </span>
+          <BreakdownRetryButton compact />
         </div>
       </Show>
 
@@ -200,7 +210,7 @@ export default function TaskBoard() {
           <Show when={planId()}>
             <button
               type="button"
-              onClick={() => navigate(`/plan/${planId()}/tasks`)}
+              onClick={() => navigate(`/plan/${planId()}?tab=kanban`)}
               class="shrink-0 h-7 px-2 flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] rounded-md border border-[color:var(--border-subtle)] transition-colors"
               title="打开完整任务看板"
             >
@@ -212,8 +222,8 @@ export default function TaskBoard() {
           </Show>
         </div>
 
-        {/* Start All CTA */}
-        <Show when={eligibleCount() > 0}>
+        {/* Start All CTA — manual fallback when auto-start missed tasks */}
+        <Show when={planLocked() && eligibleCount() > 0}>
           <div class="px-3 py-2 border-b border-[color:var(--border-subtle)] shrink-0">
             <button
               type="button"
@@ -238,7 +248,7 @@ export default function TaskBoard() {
             </svg>
           </div>
           <p class="text-[13px] font-medium text-zinc-300 mb-1">暂无任务</p>
-          <p class="text-[11px] text-zinc-500">锁定计划以生成任务。</p>
+          <p class="text-[11px] text-zinc-500">点击顶栏「开始任务」以生成并自动执行任务。</p>
         </div>
       </Show>
 
@@ -351,7 +361,7 @@ export default function TaskBoard() {
                 打开会话
               </button>
             </Show>
-            <Show when={selectedTask()!.status === 'pending' && selectedTask()!.dependencies.every((d) => plan.tasks().find((x) => x.id === d)?.status === 'completed')}>
+                <Show when={planLocked() && selectedTask()!.status === 'pending' && selectedTask()!.dependencies.every((d) => plan.tasks().find((x) => x.id === d)?.status === 'completed')}>
               <button
                 type="button"
                 onClick={async () => { await plan.startTaskById(selectedTask()!.id); setSelectedTask(null); }}

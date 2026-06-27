@@ -121,7 +121,7 @@ export default function PlanMessageList() {
 
   return (
     <div ref={scrollRef} class="flex-1 overflow-y-auto relative">
-        <div class="max-w-3xl mx-auto px-4 md:px-6 py-6 space-y-6">
+        <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
           <Show when={visibleMessages().length === 0 && !plan.loading()}>
             <div class="flex flex-col items-center justify-center py-24 text-center">
               <div class="w-14 h-14 rounded-2xl bg-[color:var(--accent-soft)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">

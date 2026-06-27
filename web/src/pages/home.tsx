@@ -77,13 +77,13 @@ function HomeContent() {
   const canSend = () => !submitting() && text().trim().length > 0;
 
   return (
-    <div class="flex h-full min-h-0 w-full">
+    <div class="app-page">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
         <MobileHeader title="MiniCode" />
 
-        <div class="relative flex-1 overflow-y-auto flex flex-col">
+        <div class="relative flex-1 app-scroll-y flex flex-col">
           <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-4 sm:px-6 pb-20 sm:pb-24">
             {/* Brand */}
             <div class="mb-8 flex flex-col items-center">

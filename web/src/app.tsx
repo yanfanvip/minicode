@@ -67,7 +67,7 @@ function AppWrapper(props: { children?: any }) {
                   <DocIndexProvider>
                     <NotificationProvider>
                       <OnboardingGate />
-                      <div class="flex h-[100dvh] min-h-screen w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
+                      <div class="flex h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
                         {props.children}
                       </div>
                       <UpdateNotification />

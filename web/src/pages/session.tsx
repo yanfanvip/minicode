@@ -89,9 +89,9 @@ function ChatContent() {
   }));
 
   return (
-    <div class="flex h-full min-h-0 w-full">
+    <div class="app-page">
       <SessionSidebar />
-      <div class="flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)] relative">
+      <div class="app-main bg-[color:var(--bg-base)] relative">
         <MobileHeader
           title={session.activeSession()?.title || '新会话'}
           trailing={
@@ -125,10 +125,9 @@ function ChatContent() {
         />
         {/* Header */}
         <header
-          class="hidden md:grid h-12 shrink-0 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm overflow-visible"
+          class="app-header hidden md:grid h-12 border-b border-[color:var(--border-subtle)] items-center px-4 backdrop-blur-sm overflow-visible"
           style={{
             background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.8)',
-            'z-index': 100,
             'grid-template-columns': 'minmax(0, 1fr) auto auto',
           }}
         >

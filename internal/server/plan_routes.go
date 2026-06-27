@@ -81,11 +81,15 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create a plan-type session for message reuse
+	sessTitle := "新计划"
+	if t := strings.TrimSpace(input.Title); t != "" {
+		sessTitle = "Plan: " + t
+	}
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
 		ProjectID:   dir,
 		Directory:   dir,
-		Title:       "Plan: " + input.Title,
+		Title:       sessTitle,
 		Model:       input.Model,
 		SessionType: "plan",
 		CreatedAt:   session.Now(),
@@ -115,6 +119,7 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.bus.Publish("plan.created", p)
+	s.syncPlanFile(p)
 	writeJSON(w, http.StatusCreated, p)
 }
 
@@ -175,6 +180,7 @@ func (s *Server) handleUpdatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.bus.Publish("plan.updated", p)
+	s.syncPlanFile(p)
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -204,6 +210,7 @@ func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.removePlanFiles(repoDir, planID)
 	s.bus.Publish("plan.deleted", map[string]string{"id": planID})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -247,19 +254,76 @@ func (s *Server) handleLockPlan(w http.ResponseWriter, r *http.Request) {
 		go s.runBreakdown(p)
 	}
 
+	s.syncPlanFile(p)
 	s.bus.Publish("plan.locked", p)
 	writeJSON(w, http.StatusOK, p)
 }
 
+func (s *Server) handleRetryBreakdown(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	planID := chi.URLParam(r, "planID")
+
+	p, err := ws.PlanStore.Get(planID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
+	}
+	if p.Status != plan.StatusLocked {
+		http.Error(w, "plan must be locked before retrying breakdown", http.StatusBadRequest)
+		return
+	}
+	if p.BreakdownStatus == plan.BreakdownInProgress {
+		http.Error(w, "breakdown already in progress", http.StatusBadRequest)
+		return
+	}
+	if p.BreakdownStatus != plan.BreakdownFailed {
+		http.Error(w, "breakdown has not failed", http.StatusBadRequest)
+		return
+	}
+
+	// Drop stale pending tasks from any prior partial attempt.
+	if tasks, listErr := ws.TaskStore.ListByPlan(planID); listErr == nil {
+		for _, t := range tasks {
+			if t.Status == task.StatusPending {
+				if delErr := ws.TaskStore.Delete(t.ID); delErr != nil {
+					slog.Warn("retry breakdown: delete pending task", "plan", planID, "task", t.ID, "err", delErr)
+				}
+			}
+		}
+	}
+
+	p.BreakdownStatus = plan.BreakdownInProgress
+	p.BreakdownWarnings = ""
+	p.UpdatedAt = plan.Now()
+	if err := ws.PlanStore.Update(p); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.bus.Publish("plan.breakdown.started", map[string]string{"planId": p.ID})
+
+	pCopy := *p
+	go s.runBreakdown(&pCopy)
+
+	writeJSON(w, http.StatusOK, p)
+}
+
 const finalPlanPrompt = "The planning phase is now complete. " +
-	"Please write a comprehensive final plan document that captures everything discussed: " +
-	"goals, requirements, technical approach, key decisions, constraints, and any implementation details. " +
-	"This document will be the single reference used during implementation — make it thorough and self-contained."
+	"Call **submit_plan** with the full final plan document (markdown body only — no conversational wrapper). " +
+	"Include goals, requirements, technical approach, key decisions, constraints, and implementation details. " +
+	"This document is the single reference for implementation — make it thorough and self-contained."
 
 // generateFinalPlanSummary injects a finalization prompt into the plan session and
 // runs the agent loop synchronously (3-minute timeout) so the LLM's response is
 // persisted as the last message before the plan is locked.
 func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
+	if strings.TrimSpace(p.DraftContent) != "" {
+		s.syncPlanFile(p)
+		return nil
+	}
+
 	ws, err := s.workspace(p.Directory)
 	if err != nil {
 		return err
@@ -296,7 +360,15 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	return s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0)
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0); err != nil {
+		return err
+	}
+	if fresh, err := ws.PlanStore.Get(p.ID); err == nil && fresh != nil {
+		s.syncPlanFile(fresh)
+	} else {
+		s.syncPlanFile(p)
+	}
+	return nil
 }
 
 func (s *Server) handleAbortPlan(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +493,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	archivePaths := s.planArchivePaths(p.Directory, p.ID)
 
 	// Construct the breakdown prompt
-	promptText := agent.BreakdownPrompt(messages, archivePaths)
+	promptText := agent.BreakdownPrompt(p.DraftContent, messages, archivePaths)
 
 	// Create a breakdown session
 	breakdownSession := &session.Session{
@@ -430,7 +502,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		Directory:   p.Directory,
 		Title:       "Breakdown: " + p.Title,
 		Model:       p.Model,
-		SessionType: "build",
+		SessionType: "breakdown",
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
@@ -657,6 +729,10 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	}
 	s.bus.Publish("plan.breakdown.completed", eventProps)
 	slog.Info("breakdown completed", "plan", p.ID, "tasks", len(createdTasks), "failures", failures)
+	s.syncPlanFile(p)
+	if len(createdTasks) > 0 {
+		s.autoStartDependentTasks(p.ID, p.Directory)
+	}
 }
 
 // breakdownHasCycle returns true if the dependency graph described by taskDefs contains a cycle.
@@ -864,6 +940,8 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		}()
 		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", input.ViewportWidth, input.ViewportHeight); err != nil {
 			slog.Error("plan agent loop error", "plan", planID, "err", err)
+		} else if fresh, err := ws.PlanStore.Get(planID); err == nil && fresh != nil {
+			s.syncPlanFile(fresh)
 		}
 	}()
 
@@ -897,8 +975,7 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, messages)
 }
 
-// generatePlanMarkdown renders a plan archive: title, dates, the final plan
-// summary, and a rich task list with branch, PR, and description per task.
+// generatePlanMarkdown renders a plan document for export and archives.
 func (s *Server) generatePlanMarkdown(p *plan.Plan) (string, error) {
 	ws, err := s.workspace(p.Directory)
 	if err != nil {
@@ -912,92 +989,33 @@ func (s *Server) generatePlanMarkdown(p *plan.Plan) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("list tasks: %w", err)
 	}
+	return plan.RenderDocument(p, messages, tasks), nil
+}
 
-	var md strings.Builder
-
-	// Header
-	md.WriteString(fmt.Sprintf("# %s\n\n", p.Title))
-	md.WriteString(fmt.Sprintf("**Created**: %s", time.UnixMilli(p.CreatedAt).Format("2006-01-02 15:04")))
-
-	// Use the latest task UpdatedAt as the completion timestamp.
-	var completedAt int64
-	for _, t := range tasks {
-		if t.UpdatedAt > completedAt {
-			completedAt = t.UpdatedAt
-		}
+func (s *Server) handleGetPlanDocument(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
 	}
-	if completedAt > 0 {
-		md.WriteString(fmt.Sprintf("  \n**Completed**: %s", time.UnixMilli(completedAt).Format("2006-01-02 15:04")))
-	}
-	md.WriteString("\n\n")
-
-	// Plan summary — the last assistant message written at lock time.
-	for i := len(messages) - 1; i >= 0; i-- {
-		msg := messages[i]
-		if msg.Info.Role != session.RoleAssistant {
-			continue
-		}
-		for _, part := range msg.Parts {
-			if part.Type != session.PartText {
-				continue
-			}
-			var data session.TextPartData
-			if err := json.Unmarshal(part.Data, &data); err == nil && data.Text != "" {
-				md.WriteString("## Plan Summary\n\n")
-				md.WriteString(data.Text)
-				md.WriteString("\n\n")
-			}
-		}
-		break
+	planID := chi.URLParam(r, "planID")
+	p, err := ws.PlanStore.Get(planID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
 	}
 
-	// Task outcomes
-	if len(tasks) > 0 {
-		md.WriteString("## Tasks\n\n")
-		statusIcons := map[string]string{
-			task.StatusPending:    "⬜",
-			task.StatusInProgress: "🔵",
-			task.StatusCompleted:  "✅",
-			task.StatusFailed:     "❌",
-		}
-		for _, t := range tasks {
-			icon := statusIcons[t.Status]
-			if icon == "" {
-				icon = "⬜"
-			}
-
-			// Title line
-			md.WriteString(fmt.Sprintf("### %s %s\n\n", icon, t.Title))
-
-			// Metadata line: effort, complexity, branch
-			md.WriteString(fmt.Sprintf("**Effort**: %s · **Complexity**: %s", t.Effort, t.Complexity))
-			if t.BranchName != "" {
-				md.WriteString(fmt.Sprintf("  \n**Branch**: `%s`", t.BranchName))
-			}
-
-			// PR outcome
-			if t.PRURL != "" {
-				prLabel := t.PRURL
-				if t.PRNumber != nil && *t.PRNumber > 0 {
-					prLabel = fmt.Sprintf("#%d", *t.PRNumber)
-				}
-				md.WriteString(fmt.Sprintf("  \n**PR**: [%s](%s)", prLabel, t.PRURL))
-			} else if t.PRError != "" {
-				md.WriteString(fmt.Sprintf("  \n**PR**: _%s_", t.PRError))
-			}
-			md.WriteString("\n\n")
-
-			// Description (implementation summary from breakdown)
-			if t.Description != "" {
-				md.WriteString(t.Description)
-				md.WriteString("\n\n")
-			}
-
-			md.WriteString("---\n\n")
-		}
+	content, err := s.generatePlanMarkdown(p)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
-	return md.String(), nil
+	docPath := filepath.Join(paths.PlansDir(p.Directory), plan.FileName(p))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"content":   content,
+		"path":      docPath,
+		"updatedAt": p.UpdatedAt,
+	})
 }
 
 func (s *Server) handleExportPlan(w http.ResponseWriter, r *http.Request) {
@@ -1129,11 +1147,15 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 		slog.Error("auto-name plan: workspace unavailable", "plan", p.ID, "err", err)
 		return
 	}
-	slog.Info("auto-name plan: starting", "plan", p.ID, "model", p.Model)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	content := strings.TrimSpace(userMessage)
+	if len(content) > 500 {
+		content = content[:500]
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	// Resolve the provider from the plan's model
 	var pr provider.Provider
 	modelID := p.Model
 	if modelID != "" {
@@ -1146,95 +1168,63 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 		slog.Warn("auto-name plan: no provider available, skipping", "plan", p.ID)
 		return
 	}
-	// If modelID is still empty, resolve the provider's default model so we
-	// never send an empty model ID to the API.
-	if modelID == "" && pr != nil {
-		for _, m := range pr.Models() {
-			if m.Default {
-				modelID = m.ID
-				break
-			}
-		}
-		if modelID == "" {
-			if models := pr.Models(); len(models) > 0 {
-				modelID = models[0].ID
-			}
-		}
+	modelID = pickTitleModel(pr, modelID)
+	if modelID == "" {
+		slog.Warn("auto-name plan: no model available, skipping", "plan", p.ID)
+		return
 	}
-	slog.Info("auto-name plan: using provider/model", "plan", p.ID, "provider", pr.ID(), "model", modelID)
 
-	systemPrompt := "Generate a short, concise title in Simplified Chinese (maximum 7 words) that captures the goal of the request below. Return ONLY the title, no quotes, no extra text, no markdown."
-	text, err := collectStreamText(ctx, pr, modelID, systemPrompt, userMessage)
+	systemPrompt := "你是标题生成器。根据用户的第一条消息，生成一个简体中文的简短计划标题（最多 7 个词或 24 个汉字）。" +
+		"只输出标题本身，不要引号、不要 markdown、不要解释、不要前缀（如「标题：」）。"
+	prompt := "请为以下需求生成计划标题：\n\n" + content
+
+	text, err := collectStreamText(ctx, pr, modelID, systemPrompt, prompt)
 	if err != nil {
 		slog.Warn("auto-name plan: stream failed", "plan", p.ID, "err", err)
-		return
-	}
-	slog.Info("auto-name plan: raw response", "plan", p.ID, "text", text, "len", len(text))
-
-	title := strings.TrimSpace(text)
-	// Clean up common artifacts from LLM output
-	title = strings.Trim(title, "\"'`*#- \n")
-	if title == "" {
-		slog.Warn("auto-name plan: title empty after trim, falling back to message excerpt", "plan", p.ID, "raw", text)
-		title = excerptTitle(userMessage, 7)
-	}
-	if title == "" {
-		slog.Warn("auto-name plan: could not derive title", "plan", p.ID)
-		return
-	}
-	// Cap length at 100 chars to keep it display-friendly
-	if len(title) > 100 {
-		title = title[:100]
 	}
 
-	p.Title = title
-	p.UpdatedAt = plan.Now()
-	if err := ws.PlanStore.Update(p); err != nil {
+	title := sanitizePlanTitle(text)
+	if title == "" || looksLikeReasoningDump(text) {
+		title = sanitizePlanTitle(excerptTitle(content, 7))
+	}
+	if title == "" {
+		slog.Warn("auto-name plan: could not derive title", "plan", p.ID, "raw", text)
+		return
+	}
+
+	fresh, err := ws.PlanStore.Get(p.ID)
+	if err != nil || fresh == nil {
+		slog.Error("auto-name plan: reload plan failed", "plan", p.ID, "err", err)
+		return
+	}
+	if fresh.Title != "" && fresh.Title != "Untitled" {
+		slog.Info("auto-name plan: title already set, skipping", "plan", p.ID, "title", fresh.Title)
+		return
+	}
+
+	fresh.Title = title
+	fresh.UpdatedAt = plan.Now()
+	if err := ws.PlanStore.Update(fresh); err != nil {
 		slog.Error("auto-name plan: update failed", "plan", p.ID, "err", err)
 		return
 	}
 
-	// Also update the session title
-	sessionID := session.SessionID(p.SessionID)
-	sess, err := ws.Store.Get(sessionID)
-	if err == nil && sess != nil {
+	sessionID := session.SessionID(fresh.SessionID)
+	if sess, err := ws.Store.Get(sessionID); err == nil && sess != nil {
 		sess.Title = "Plan: " + title
 		sess.UpdatedAt = session.Now()
 		if err := ws.Store.Update(sess); err != nil {
 			slog.Error("auto-name plan: update session title", "plan", p.ID, "err", err)
 		}
-	} else if err != nil {
-		slog.Error("auto-name plan: get session for title", "plan", p.ID, "err", err)
 	}
 
-	s.bus.Publish("plan.updated", p)
+	s.bus.Publish("plan.updated", fresh)
 	slog.Info("auto-named plan", "plan", p.ID, "title", title)
-}
-
-// excerptTitle returns the first maxWords words of s, capped at 80 chars,
-// used as a fallback title when the LLM returns empty.
-func excerptTitle(s string, maxWords int) string {
-	s = strings.TrimSpace(s)
-	words := strings.Fields(s)
-	if len(words) > maxWords {
-		words = words[:maxWords]
-	}
-	title := strings.Join(words, " ")
-	if len(title) > 80 {
-		title = title[:80]
-	}
-	return title
+	s.syncPlanFile(fresh)
 }
 
 // collectStreamText sends a simple system+user prompt to the provider and
-// collects all text deltas into a single string. Used for short generations
-// like title naming.
-//
-// MaxTokens is set high enough for thinking/reasoning models (e.g. MiniMax,
-// DeepSeek-R1, Qwen3-thinking) that spend tokens on internal reasoning before
-// producing visible content. If the model produces no content text but does
-// produce reasoning text, we fall back to the reasoning so the title is never
-// empty just because the model is a thinker.
+// collects visible text deltas into a single string (title naming, etc.).
 func collectStreamText(ctx context.Context, pr provider.Provider, modelID, systemPrompt, userMessage string) (string, error) {
 	userParts, _ := json.Marshal([]provider.ContentPart{{Type: "text", Text: userMessage}})
 
@@ -1255,22 +1245,14 @@ func collectStreamText(ctx context.Context, pr provider.Provider, modelID, syste
 	}
 
 	var text strings.Builder
-	var reasoning strings.Builder
 	for ev := range ch {
 		if ev.Type == provider.EventTextDelta {
 			text.WriteString(ev.Text)
-		}
-		if ev.Type == provider.EventReasoning {
-			reasoning.WriteString(ev.Text)
 		}
 		if ev.Type == provider.EventError {
 			return text.String(), fmt.Errorf("stream error: %s", ev.Error)
 		}
 	}
-	// Thinking models emit reasoning but sometimes produce empty content.
-	// Use the reasoning text as a fallback so we always have something to work with.
-	if text.Len() == 0 && reasoning.Len() > 0 {
-		return reasoning.String(), nil
-	}
+	// Callers fall back to excerptTitle when content is empty (e.g. thinking models).
 	return text.String(), nil
 }

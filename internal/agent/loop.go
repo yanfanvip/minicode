@@ -17,6 +17,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -38,6 +39,8 @@ type LoopRunner struct {
 	NoteStoreFor     func(directory string) *note.Store
 	MemoryFor        func(directory string) *memory.Memory
 	ToolsFor         func(directory string) *tool.Registry
+	PlanStoreFor     func(directory string) *plan.Store
+	PlanSyncFor      func(directory string, p *plan.Plan)
 	NoteStore        *note.Store
 	CallGraphEnabled bool
 }
@@ -79,22 +82,25 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	if sess == nil {
 		return fmt.Errorf("session not found")
 	}
+
+	// Session rows live in the project workspace DB (ProjectID). Directory may
+	// point at a task git worktree for file tools — do not re-bind the session
+	// store to Directory or Get() will miss the row.
+	dataDir := workDir
+	if sess.ProjectID != "" {
+		dataDir = sess.ProjectID
+	}
+	if dataDir != workDir {
+		ctx = lr.bindScope(ctx, dataDir)
+	}
 	if sess.Directory != "" {
 		workDir = sess.Directory
-		ctx = lr.bindScope(ctx, workDir)
-		sess, err = lr.storeOf(ctx).Get(sessionID)
-		if err != nil {
-			return fmt.Errorf("get session: %w", err)
-		}
-		if sess == nil {
-			return fmt.Errorf("session not found")
-		}
 	}
 
 	// Warn if the agent name doesn't match the session type — catches accidental
 	// mismatches at call sites (breakdown intentionally differs, so not a hard error).
 	if sess != nil && sess.SessionType != "" && sess.SessionType != agentName {
-		knownMismatch := agentName == "breakdown" && sess.SessionType == "build"
+		knownMismatch := agentName == "breakdown" && (sess.SessionType == "build" || sess.SessionType == "breakdown")
 		if !knownMismatch {
 			slog.Warn("agent/session type mismatch — possible call-site bug",
 				"sessionType", sess.SessionType, "agentName", agentName, "session", sessionID)
@@ -313,12 +319,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			return fmt.Errorf("create assistant message: %w", err)
 		}
 
-		// Resolve tools for this agent
+		// Resolve tools for this agent (workspace registry + global extras like web_search)
 		toolsReg := lr.toolsOf(ctx)
 		if toolsReg == nil {
 			toolsReg = lr.Tools
 		}
-		agentTools := toolsReg.ForAgent(agent.Tools)
+		agentTools := tool.ForAgentFromRegistries(agent.Tools, toolsReg, lr.Tools)
 		providerTools := make([]provider.ToolDefinition, 0, len(agentTools))
 		for _, t := range agentTools {
 			providerTools = append(providerTools, provider.ToolDefinition{
@@ -591,7 +597,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			case provider.EventToolCallStart:
 				tc := pendingToolCall{
 					CallID: evt.ToolCallID,
-					Name:   evt.ToolName,
+					Name:   tool.CanonicalName(evt.ToolName),
 					Input:  evt.ToolInput,
 				}
 				pendingToolCalls = append(pendingToolCalls, tc)
@@ -602,7 +608,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					toolInput = json.RawMessage("{}")
 				}
 				toolData, _ := json.Marshal(session.ToolPartData{
-					Tool:   evt.ToolName,
+					Tool:   tc.Name,
 					CallID: evt.ToolCallID,
 					State: session.ToolState{
 						Status: session.ToolPending,
@@ -1153,18 +1159,22 @@ func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolPr
 }
 
 func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
+	toolName := tc.Name
 	isMCPTool := false
 	if activeMCP != nil {
-		if _, ok := activeMCP.Tools()[tc.Name]; ok {
+		if _, ok := activeMCP.Tools()[toolName]; ok {
 			isMCPTool = true
 		}
+	}
+	if !isMCPTool {
+		toolName = tool.CanonicalName(tc.Name)
 	}
 
 	// Reject tools not in the agent's allowed list — guards against prompt injection
 	// or a misbehaving model calling tools it was never offered.
 	// MCP tools are registered dynamically per workspace and are not in the static agent list.
-	if !isMCPTool && !a.HasTool(tc.Name) {
-		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name)
+	if !isMCPTool && !a.HasTool(toolName) {
+		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name, "canonical", toolName)
 		return tool.Result{Output: fmt.Sprintf("tool %q is not available to the %s agent", tc.Name, a.ID)}, nil
 	}
 
@@ -1173,12 +1183,9 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	if toolsReg == nil {
 		toolsReg = lr.Tools
 	}
-	t := toolsReg.Get(tc.Name)
-	if t == nil && lr.Tools != nil && toolsReg != lr.Tools {
-		t = lr.Tools.Get(tc.Name)
-	}
+	t := tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
 	if t != nil {
-		slog.Info("executing built-in tool", "tool", tc.Name)
+		slog.Info("executing built-in tool", "tool", t.ID(), "requested", tc.Name)
 		tctx := tool.Context{
 			SessionID:           sessionID,
 			MessageID:           messageID,
@@ -1189,7 +1196,11 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			ModelSupportsImages: modelSupportsImages,
 			Model:               model,
 		}
-		return t.Execute(ctx, tc.Input, tctx)
+		result, err := t.Execute(ctx, tc.Input, tctx)
+		if err == nil && t.ID() == "submit_plan" {
+			lr.notifyPlanDraftSaved(workDir, sessionID)
+		}
+		return result, err
 	}
 
 	// Try MCP tools
@@ -1216,6 +1227,27 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 
 	slog.Warn("unknown tool requested", "tool", tc.Name)
 	return tool.Result{}, fmt.Errorf("unknown tool: %s", tc.Name)
+}
+
+func (lr *LoopRunner) notifyPlanDraftSaved(workDir string, sessionID session.SessionID) {
+	if lr.PlanStoreFor == nil {
+		return
+	}
+	ps := lr.PlanStoreFor(workDir)
+	if ps == nil {
+		return
+	}
+	p, err := ps.GetBySessionID(string(sessionID))
+	if err != nil || p == nil {
+		slog.Warn("submit_plan: plan lookup failed", "session", sessionID, "err", err)
+		return
+	}
+	if lr.PlanSyncFor != nil {
+		lr.PlanSyncFor(workDir, p)
+	}
+	if lr.Bus != nil {
+		lr.Bus.Publish("plan.updated", p)
+	}
 }
 
 type pendingToolCall struct {

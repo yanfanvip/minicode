@@ -2,13 +2,16 @@ import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal, createEffect, on } from 'solid-js';
 import {
   type Plan,
+  type PlanDocument,
   type Task,
   type MessageWithParts,
   listPlans,
   createPlan,
   getPlan,
+  getPlanDocument,
   updatePlan,
   lockPlan as lockPlanAPI,
+  retryBreakdown as retryBreakdownAPI,
   sendPlanPrompt,
   getPlanMessages,
   abortPlan as abortPlanAPI,
@@ -24,15 +27,24 @@ import {
   deletePlan as deletePlanAPI,
 } from '../api/client';
 import { useServer } from './server';
+import {
+  readStoredModelId,
+  resolveSelectedModelId,
+  writeStoredModelId,
+} from '../lib/model-selection';
 
 interface PlanContextValue {
   plans: () => Plan[];
   activePlan: () => Plan | null;
   memorySavedTokens: () => number;
   lockError: () => string;
+  locking: () => boolean;
+  planDocument: () => PlanDocument | null;
+  refreshPlanDocument: (planId?: string) => Promise<void>;
   tasks: () => Task[];
   messages: () => MessageWithParts[];
   loading: () => boolean;
+  planning: () => boolean;
   models: () => any[];
   selectedModel: () => string;
   archivePath: () => string;
@@ -43,6 +55,8 @@ interface PlanContextValue {
   sendPrompt: (content: string) => Promise<void>;
   abort: () => Promise<void>;
   lockPlan: () => Promise<void>;
+  retryBreakdown: () => Promise<void>;
+  breakdownRetryError: () => string;
   refresh: () => void;
   createTasksFromBreakdown: (tasks: Array<{
     title: string;
@@ -80,35 +94,40 @@ export const PlanProvider: ParentComponent = (props) => {
 
   const [loadingPlanId, setLoadingPlanId] = createSignal<string>('');
   const loading = () => loadingPlanId() === activePlan()?.id && loadingPlanId() !== '';
+  const planning = () => {
+    if (locking()) return false;
+    const p = activePlan();
+    if (!p) return false;
+    if (loading()) return true;
+    const sessionId = p.sessionId;
+    const msgs = messages().filter((m) => !sessionId || m.info.sessionId === sessionId);
+    return isAgentLoopActive(msgs);
+  };
   const [memorySavedTokens, setMemorySavedTokens] = createSignal(0);
   const [lockError, setLockError] = createSignal('');
+  const [lockingPlanId, setLockingPlanId] = createSignal('');
+  const [planDocument, setPlanDocument] = createSignal<PlanDocument | null>(null);
+  const locking = () => lockingPlanId() === activePlan()?.id && lockingPlanId() !== '';
+  const [breakdownRetryError, setBreakdownRetryError] = createSignal('');
 
   // Archive notification: set by the plan.archived SSE event, cleared on plan switch or dismiss.
   const [archivePath, setArchivePath] = createSignal<string>('');
   const dismissArchiveNotification = () => setArchivePath('');
 
   const [models, setModels] = createSignal<any[]>([]);
-  // Persisted model selection for the home/plan-list page — survives app restarts.
-  const STORAGE_KEY = 'minicode-selected-model';
-  const [pendingModel, setPendingModel] = createSignal<string>(
-    typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) || '' : ''
-  );
+  const [pendingModel, setPendingModel] = createSignal<string>('');
 
-  const selectedModel = (): string => {
-    if (pendingModel()) return pendingModel();
-    const plan = activePlan();
-    if (plan?.model) return plan.model;
-    const enabled = models().filter((m: any) => m.enabled);
-    const defaults = enabled.filter((m: any) => m.default);
-    if (defaults.length > 0) return defaults[0].id;
-    if (enabled.length > 0) return enabled[0].id;
-    return '';
-  };
+  const selectedModel = (): string =>
+    resolveSelectedModelId({
+      models: models(),
+      pendingModel: pendingModel(),
+      entityModel: activePlan()?.model,
+      storedModel: readStoredModelId(),
+    });
 
   async function selectModel(modelId: string) {
     setPendingModel(modelId);
-    // Persist so the selection survives app restarts.
-    try { localStorage.setItem(STORAGE_KEY, modelId); } catch (_e) { /* ignore */ }
+    writeStoredModelId(modelId);
     const plan = activePlan();
     if (!plan) return;
     try {
@@ -242,6 +261,7 @@ export const PlanProvider: ParentComponent = (props) => {
         if (!isAgentLoopActive(msgs)) {
           setLoadingPlanId('');
           stopFastPoll();
+          refreshPlanDocument(planId);
         } else {
           if (loadingPlanId() !== planId) {
             setLoadingPlanId(planId);
@@ -273,6 +293,10 @@ export const PlanProvider: ParentComponent = (props) => {
   }
 
   async function selectPlan(id: string) {
+    const prevId = activePlan()?.id;
+    const switching = prevId != null && prevId !== id;
+    const promptInFlight = loadingPlanId() === id;
+
     if (sseRefreshDebounce) {
       clearTimeout(sseRefreshDebounce);
       sseRefreshDebounce = null;
@@ -284,17 +308,24 @@ export const PlanProvider: ParentComponent = (props) => {
     }
     if (plan) setActivePlan(plan);
 
-    setPendingModel('');
+    if (switching) {
+      setPendingModel('');
+    }
     setArchivePath('');
-    stopPolling();
-    stopTitlePoll();
-    setMessages([]);
+    if (!promptInFlight) {
+      setPlanDocument(null);
+      stopPolling();
+      stopTitlePoll();
+      setMessages([]);
+    }
 
     try {
       const p = await getPlan(id);
       setActivePlan(p);
       const msgs = await getPlanMessages(id);
-      setMessages(msgs);
+      if (!promptInFlight) {
+        setMessages(msgs);
+      }
 
       // Restore persisted token savings for this plan's session.
       if (p.sessionId) {
@@ -317,8 +348,12 @@ export const PlanProvider: ParentComponent = (props) => {
         setLoadingPlanId(id);
         startPolling(id);
       }
+      refreshPlanDocument(id);
     } catch (e) {
       console.error('load plan failed:', e);
+      if (activePlan()?.id === id) {
+        clearPlanSessionState();
+      }
     }
   }
 
@@ -328,6 +363,13 @@ export const PlanProvider: ParentComponent = (props) => {
     setActivePlan(plan);
     setMessages([]);
     setTasks([]);
+    setPlanDocument(null);
+    setLockError('');
+    setBreakdownRetryError('');
+    setArchivePath('');
+    setLoadingPlanId('');
+    stopPolling();
+    stopTitlePoll();
     return plan;
   }
 
@@ -363,20 +405,48 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
+  async function refreshPlanDocument(planId?: string) {
+    const id = planId ?? activePlan()?.id;
+    if (!id) return;
+    try {
+      const doc = await getPlanDocument(id);
+      if (activePlan()?.id === id) setPlanDocument(doc);
+    } catch (e) {
+      console.error('refresh plan document failed:', e);
+    }
+  }
+
   async function lockPlan() {
     const plan = activePlan();
     if (!plan) return;
     setLockError('');
-    setLoadingPlanId(plan.id);
+    setLockingPlanId(plan.id);
     try {
       const updated = await lockPlanAPI(plan.id);
       setActivePlan(updated);
-      stopFastPoll();
-      setLoadingPlanId('');
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      await refreshPlanDocument(plan.id);
+      startTaskPoll(plan.id);
     } catch (e: any) {
-      setLoadingPlanId('');
       const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '锁定计划失败';
       setLockError(msg);
+    } finally {
+      setLockingPlanId('');
+    }
+  }
+
+  async function retryBreakdown() {
+    const plan = activePlan();
+    if (!plan || plan.breakdownStatus !== 'failed') return;
+    setBreakdownRetryError('');
+    try {
+      const updated = await retryBreakdownAPI(plan.id);
+      setActivePlan(updated);
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setTasks([]);
+    } catch (e: any) {
+      const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '重试任务拆分失败';
+      setBreakdownRetryError(msg);
     }
   }
 
@@ -474,14 +544,24 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
+  function clearPlanSessionState() {
+    setActivePlan(null);
+    setMessages([]);
+    setTasks([]);
+    setPlanDocument(null);
+    setLoadingPlanId('');
+    setLockError('');
+    setBreakdownRetryError('');
+    stopPolling();
+    stopTitlePoll();
+  }
+
   async function deletePlan(id: string) {
     try {
       await deletePlanAPI(id);
       setPlans((prev) => prev.filter((p) => p.id !== id));
       if (activePlan()?.id === id) {
-        setActivePlan(null);
-        setMessages([]);
-        setTasks([]);
+        clearPlanSessionState();
       }
     } catch (e) {
       console.error('delete plan failed:', e);
@@ -530,6 +610,7 @@ export const PlanProvider: ParentComponent = (props) => {
           lastSSEUpdate = Date.now();
           setLoadingPlanId('');
           stopFastPoll();
+          refreshPlanDocument(plan.id);
         }).catch(() => {
           setLoadingPlanId('');
           stopFastPoll();
@@ -545,10 +626,11 @@ export const PlanProvider: ParentComponent = (props) => {
         setActivePlan((prev) => {
           if (!prev) return prev;
           if (prev.status === updated.status && prev.breakdownStatus === updated.breakdownStatus &&
-              prev.title === updated.title && prev.model === updated.model) {
+              prev.title === updated.title && prev.model === updated.model &&
+              prev.hasDraft === updated.hasDraft) {
             return prev;
           }
-          return { ...prev, ...updated };
+          return { ...prev, ...updated, title: updated.title || prev.title };
         });
       }
       // Note: setPlans for plan.updated is handled by the standalone effect below
@@ -556,6 +638,7 @@ export const PlanProvider: ParentComponent = (props) => {
       if (updated?.status === 'locked') {
         startTaskPoll(plan.id);
       }
+      refreshPlanDocument(plan.id);
       return;
     }
 
@@ -564,9 +647,7 @@ export const PlanProvider: ParentComponent = (props) => {
       if (deletedId) {
         setPlans((prev) => prev.filter((p) => p.id !== deletedId));
         if (activePlan()?.id === deletedId) {
-          setActivePlan(null);
-          setMessages([]);
-          setTasks([]);
+          clearPlanSessionState();
         }
       }
       return;
@@ -598,6 +679,7 @@ export const PlanProvider: ParentComponent = (props) => {
         listTasks(plan.id).then((t) => {
           if (activePlan()?.id === plan.id) setTasks(t || []);
         }).catch(() => {});
+        refreshPlanDocument(plan.id);
         startTaskPoll(plan.id);
       }
       return;
@@ -616,6 +698,27 @@ export const PlanProvider: ParentComponent = (props) => {
       return;
     }
 
+    // Handle task lifecycle events — merge immediately, then refresh list for consistency
+    if (last.type === 'task.updated' || last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed') {
+      const updated = last.properties as Task | undefined;
+      if (updated?.planId === plan.id && updated?.id) {
+        setTasks((prev) => {
+          const exists = prev.find((t) => t.id === updated.id);
+          if (exists) {
+            if ((exists.updatedAt || 0) > (updated.updatedAt || 0)) return prev;
+            return prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t));
+          }
+          return [...prev, updated as Task];
+        });
+        if (last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed') {
+          listTasks(plan.id).then((t) => {
+            if (activePlan()?.id === plan.id) setTasks(t || []);
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
+
     // Handle plan archived event
     if (last.type === 'plan.archived') {
       const evtPlanId = last.properties?.planId;
@@ -624,24 +727,6 @@ export const PlanProvider: ParentComponent = (props) => {
         setActivePlan((prev) => prev ? { ...prev, allTasksCompleted: true } : prev);
         setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, allTasksCompleted: true } : p)));
         if (path) setArchivePath(path);
-      }
-      return;
-    }
-
-    // Handle task events
-    if (last.type === 'task.updated' || last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed') {
-      const updated = last.properties as Task | undefined;
-      if (updated?.planId === plan.id) {
-        setTasks((prev) => {
-          const exists = prev.find((t) => t.id === updated.id);
-          if (exists) {
-            // Only merge if incoming data is newer or same age.
-            // Prevents stale task.started from overwriting fresher task.updated data.
-            if ((exists.updatedAt || 0) > (updated.updatedAt || 0)) return prev;
-            return prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t));
-          }
-          return [...prev, updated as Task];
-        });
       }
       return;
     }
@@ -741,10 +826,11 @@ export const PlanProvider: ParentComponent = (props) => {
     ]).then(([msgs, updatedPlan, updatedTasks]) => {
       if (activePlan()?.id !== plan.id) return;
       setMessages(msgs);
-      setActivePlan((prev) => prev ? { ...prev, ...updatedPlan } : prev);
-      setPlans((prev) => prev.map((p) => (p.id === updatedPlan.id ? { ...p, ...updatedPlan } : p)));
+      setActivePlan((prev) => prev ? { ...prev, ...updatedPlan, title: updatedPlan.title || prev.title } : prev);
+      setPlans((prev) => prev.map((p) => (p.id === updatedPlan.id ? { ...p, ...updatedPlan, title: updatedPlan.title || p.title } : p)));
       setTasks(updatedTasks || []);
       lastSSEUpdate = Date.now();
+      refreshPlanDocument(plan.id);
     }).catch(() => {});
   }));
 
@@ -753,9 +839,14 @@ export const PlanProvider: ParentComponent = (props) => {
     activePlan,
     memorySavedTokens,
     lockError,
+    locking,
+    planDocument,
+    refreshPlanDocument,
+    breakdownRetryError,
     tasks,
     messages,
     loading,
+    planning,
     models,
     selectedModel,
     archivePath,
@@ -804,6 +895,7 @@ export const PlanProvider: ParentComponent = (props) => {
     },
     abort,
     lockPlan,
+    retryBreakdown,
     refresh,
     createTasksFromBreakdown,
     startTaskById,

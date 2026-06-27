@@ -255,6 +255,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.executeTask(t, p); err != nil {
+		s.failTaskOnStartError(ws, t, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -557,7 +558,7 @@ func (s *Server) autoStartDependentTasks(planID, repoDir string) {
 	for _, t := range ready {
 		taskCopy := t
 		if err := s.executeTask(taskCopy, p); err != nil {
-			slog.Error("auto-start task failed", "task", t.ID, "title", t.Title, "err", err)
+			s.failTaskOnStartError(ws, &taskCopy, err)
 		}
 	}
 }
@@ -955,11 +956,14 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.BranchName != "" {
 		s.gitMu.Lock()
-		err := git.DeleteBranch(repoDir, t.BranchName)
-		s.gitMu.Unlock()
-		if err != nil {
-			slog.Warn("retry: delete stale branch", "task", t.ID, "branch", t.BranchName, "err", err)
+		if err := git.RemoveTaskWorktree(repoDir, t.BranchName); err != nil {
+			slog.Warn("retry: remove stale worktree/branch", "task", t.ID, "branch", t.BranchName, "err", err)
 		}
+		s.gitMu.Unlock()
+	} else if t.WorktreePath != "" {
+		s.gitMu.Lock()
+		git.RemoveWorktreePath(repoDir, t.WorktreePath)
+		s.gitMu.Unlock()
 	}
 
 	if err := ws.TaskStore.ResetFailed(t.ID); err != nil {
@@ -985,6 +989,7 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if depsOK {
 			if err := s.executeTask(t, p); err != nil {
+				s.failTaskOnStartError(ws, t, err)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}

@@ -64,8 +64,10 @@ export default function PlanSidebar() {
   const handleDelete = async (e: MouseEvent, id: string) => {
     e.stopPropagation();
     if (!confirm('确定删除此计划？')) return;
+    const wasActive = plan.activePlan()?.id === id;
+    const onPlanPage = location.pathname.includes(`/plan/${id}`);
     await plan.deletePlan(id);
-    if (plan.activePlan()?.id === id) {
+    if (wasActive || onPlanPage) {
       navTo('/plan');
     }
   };

@@ -23,6 +23,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
+	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -193,6 +194,10 @@ func (s *Server) Start() error {
 		NoteStoreFor:     s.noteStoreForDir,
 		MemoryFor:        s.memoryForDir,
 		ToolsFor:         s.toolsForDir,
+		PlanStoreFor:     s.planStoreForDir,
+		PlanSyncFor: func(dir string, p *plan.Plan) {
+			s.syncPlanFile(p)
+		},
 		MCPFor: func(ctx context.Context, directory string) mcp.ToolProvider {
 			if s.mcpManager == nil {
 				return nil
@@ -525,6 +530,14 @@ func (s *Server) noteStoreForDir(dir string) *note.Store {
 		return nil
 	}
 	return ws.NoteStore
+}
+
+func (s *Server) planStoreForDir(dir string) *plan.Store {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.PlanStore
 }
 
 func (s *Server) memoryForDir(dir string) *memory.Memory {

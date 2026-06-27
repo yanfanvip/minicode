@@ -2,10 +2,12 @@ import { Show } from 'solid-js';
 import { useMobileNav } from '../context/mobile-nav';
 
 interface MobileHeaderProps {
-  title: string;
+  title?: string;
   subtitle?: string;
   trailing?: any;
   showMenu?: boolean;
+  /** Hide title block — menu / trailing only (e.g. plan pages). */
+  hideTitle?: boolean;
 }
 
 export default function MobileHeader(props: MobileHeaderProps) {
@@ -14,7 +16,7 @@ export default function MobileHeader(props: MobileHeaderProps) {
   return (
     <Show when={mobile.isMobile()}>
       <header
-        class="md:hidden shrink-0 h-12 px-3 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/95 backdrop-blur-sm safe-top"
+        class="app-header md:hidden h-12 px-3 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/95 backdrop-blur-sm safe-top"
         style={{ background: 'linear-gradient(var(--tint), var(--tint)) rgba(17,17,20,0.92)' }}
       >
         <Show when={props.showMenu !== false}>
@@ -29,12 +31,17 @@ export default function MobileHeader(props: MobileHeaderProps) {
             </svg>
           </button>
         </Show>
-        <div class="flex-1 min-w-0">
-          <h1 class="text-[14px] font-semibold text-zinc-100 truncate">{props.title}</h1>
-          <Show when={props.subtitle}>
-            <p class="text-[11px] text-zinc-500 truncate">{props.subtitle}</p>
-          </Show>
-        </div>
+        <Show when={!props.hideTitle && props.title}>
+          <div class="flex-1 min-w-0">
+            <h1 class="text-[14px] font-semibold text-zinc-100 truncate">{props.title}</h1>
+            <Show when={props.subtitle}>
+              <p class="text-[11px] text-zinc-500 truncate">{props.subtitle}</p>
+            </Show>
+          </div>
+        </Show>
+        <Show when={props.hideTitle || !props.title}>
+          <div class="flex-1 min-w-0" />
+        </Show>
         <Show when={props.trailing}>
           <div class="shrink-0 flex items-center gap-1">{props.trailing}</div>
         </Show>

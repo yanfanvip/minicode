@@ -62,9 +62,9 @@ function SettingsShell(props: { children?: any }) {
   const goBack = () => navigate(stripWebRoot(storedPreviousRoute));
 
   return (
-    <div class="flex flex-col h-full min-h-0 w-full">
+    <div class="app-page flex-col">
       {/* Mobile header + horizontal tabs */}
-      <div class="md:hidden shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] safe-top">
+      <div class="app-header md:hidden shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] safe-top">
         <div class="h-12 px-3 flex items-center gap-2">
           <button
             type="button"
@@ -79,7 +79,7 @@ function SettingsShell(props: { children?: any }) {
           <span class="text-[14px] font-semibold text-zinc-100">设置</span>
           <span class={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${server.connected() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
         </div>
-        <nav class="flex gap-1.5 px-3 pb-3 overflow-x-auto">
+        <nav class="flex gap-1.5 px-3 pb-3 overflow-x-auto hide-scrollbar">
           <For each={NAV}>
             {(item) => {
               const active = () => item.match(stripWebRoot(location.pathname));
@@ -155,7 +155,7 @@ function SettingsShell(props: { children?: any }) {
           </div>
         </aside>
 
-        <main class="flex-1 min-w-0 overflow-y-auto bg-[color:var(--bg-base)]">
+        <main class="flex-1 min-w-0 app-scroll-y bg-[color:var(--bg-base)]">
           {props.children}
         </main>
       </div>

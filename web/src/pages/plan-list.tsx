@@ -2,8 +2,10 @@ import { useNavigate } from '@solidjs/router';
 import { createSignal, createEffect, onMount, For, Show } from 'solid-js';
 import { usePlan } from '../context/plan';
 import { useServer } from '../context/server';
+import { useMobileNav } from '../context/mobile-nav';
 import PlanSidebar from '../components/plan-sidebar';
 import MobileHeader from '../components/mobile-header';
+import NotificationBell from '../components/notification-bell';
 import ModelSelector from '../components/model-selector';
 
 const SUGGESTIONS: string[] = [
@@ -20,6 +22,7 @@ export default function PlanList() {
 function PlanListContent() {
   const plan = usePlan();
   const server = useServer();
+  const mobile = useMobileNav();
   const navigate = useNavigate();
 
   const [text, setText] = createSignal('');
@@ -44,23 +47,13 @@ function PlanListContent() {
     if (!trimmed) return;
     setSubmitting(true);
     try {
-      // Reuse the active plan if it's still empty and open, rather than creating a new one
-      let targetPlan = plan.activePlan();
-      const isReusable = targetPlan &&
-        targetPlan.status === 'open' &&
-        plan.messages().filter((m: any) => m.info.role === 'user').length === 0;
-
-      if (!isReusable) {
-        targetPlan = await plan.newPlan(undefined, plan.selectedModel());
-      }
-      navigate(`/plan/${targetPlan!.id}`);
-      requestAnimationFrame(() => {
-        plan.sendPrompt(trimmed).catch((e) => {
-          console.error('plan prompt failed:', e);
-        });
-      });
+      const targetPlan = await plan.newPlan(undefined, plan.selectedModel());
+      navigate(`/plan/${targetPlan.id}`);
+      await plan.selectPlan(targetPlan.id);
+      await plan.sendPrompt(trimmed);
     } catch (e) {
       console.error('start plan failed:', e);
+    } finally {
       setSubmitting(false);
     }
   };
@@ -80,22 +73,22 @@ function PlanListContent() {
   const canSend = () => !submitting() && text().trim().length > 0;
 
   return (
-    <div class="flex h-full min-h-0 w-full">
+    <div class="app-page">
       <PlanSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
-        <MobileHeader title="计划" />
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
+        <MobileHeader hideTitle trailing={<NotificationBell />} />
 
-        <div class="relative flex-1 overflow-y-auto flex flex-col">
-          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-4 sm:px-6 pb-20 sm:pb-24">
+        <div class="relative flex-1 app-scroll-y flex flex-col safe-bottom">
+          <div class={`flex-1 flex flex-col items-center w-full max-w-2xl mx-auto px-3 sm:px-6 ${mobile.isMobile() ? 'pt-4 pb-16 justify-start' : 'pb-20 sm:pb-24 justify-center'}`}>
             {/* Brand */}
-            <div class="mb-8 flex flex-col items-center">
-              <div class="w-11 h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-4">
+            <div class={`flex flex-col items-center ${mobile.isMobile() ? 'mb-5 mt-2' : 'mb-8'}`}>
+              <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-3 sm:mb-4">
                 <svg class="w-5 h-5 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
               </div>
-              <h1 class="text-[26px] md:text-[28px] font-semibold tracking-tight text-zinc-50 text-center">
+              <h1 class="text-[22px] sm:text-[26px] md:text-[28px] font-semibold tracking-tight text-zinc-50 text-center">
                 你想构建什么？
               </h1>
             </div>
@@ -151,7 +144,7 @@ function PlanListContent() {
             </form>
 
             {/* Suggestion chips */}
-            <div class="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <div class="mt-4 sm:mt-5 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <For each={SUGGESTIONS}>
                 {(s) => (
                   <button
@@ -172,7 +165,7 @@ function PlanListContent() {
             </div>
 
             {/* Pre-flight checklist */}
-            <div class="mt-6 w-full rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] divide-y divide-[color:var(--border-subtle)]">
+            <div class="mt-4 sm:mt-6 w-full rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] divide-y divide-[color:var(--border-subtle)]">
               <div class="px-4 py-2.5 flex items-center gap-2">
                 <svg class="w-3.5 h-3.5 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
@@ -237,8 +230,8 @@ function PlanListContent() {
             </div>
           </div>
 
-          {/* Footer */}
-          <div class="relative pb-5 px-6 flex items-center justify-center gap-3 text-[10.5px] text-zinc-600">
+          {/* Footer — desktop only */}
+          <div class="relative pb-5 px-6 hidden sm:flex items-center justify-center gap-3 text-[10.5px] text-zinc-600">
             <span class="flex items-center gap-1">
               <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
               发送

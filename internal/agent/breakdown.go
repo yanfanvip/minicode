@@ -18,10 +18,8 @@ type TaskDefinition struct {
 	OrderIndex   int    `json:"orderIndex"`
 }
 
-// BreakdownPrompt constructs the user message for the breakdown agent from the plan conversation.
-// archivePaths contains filesystem paths to previously completed plan markdown files for this
-// project. Only the paths are mentioned — the agent reads them via its file tools if needed.
-func BreakdownPrompt(messages []*session.MessageWithParts, archivePaths []string) string {
+// BreakdownPrompt constructs the user message for the breakdown agent.
+func BreakdownPrompt(draftContent string, messages []*session.MessageWithParts, archivePaths []string) string {
 	var b strings.Builder
 
 	if len(archivePaths) > 0 {
@@ -32,8 +30,10 @@ func BreakdownPrompt(messages []*session.MessageWithParts, archivePaths []string
 		b.WriteString("\nRead them if you need context about past decisions or what has already been implemented.\n\n")
 	}
 
-	// Extract only the final agreed plan — the last assistant message written at lock time.
-	finalSummary, _ := extractFinalSummary(messages)
+	finalSummary := strings.TrimSpace(draftContent)
+	if finalSummary == "" {
+		finalSummary, _ = extractFinalSummary(messages)
+	}
 
 	if finalSummary != "" {
 		b.WriteString("=== FINAL AGREED PLAN ===\n")

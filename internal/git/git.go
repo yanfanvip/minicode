@@ -38,23 +38,23 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 	}
 
 	// Create branch from baseBranch (stacked) or current HEAD (independent).
-	var branchErr error
-	if baseBranch != "" {
-		branchErr = runGit(repoDir, "branch", branchName, baseBranch)
-	} else {
-		branchErr = runGit(repoDir, "branch", branchName)
-	}
-	if branchErr != nil {
-		// Ignore "already exists" — that's harmless. All other errors propagate.
-		if !strings.Contains(branchErr.Error(), "already exists") {
-			return nil, fmt.Errorf("create branch %s: %w", branchName, branchErr)
-		}
+	if err := ensureBranch(repoDir, branchName, baseBranch); err != nil {
+		return nil, fmt.Errorf("create branch %s: %w", branchName, err)
 	}
 
-	// Add worktree at the target path, checking out the branch
+	// Add worktree at the target path, checking out the branch.
+	if err := prepareWorktreePath(repoDir, worktreeDir, branchName); err != nil {
+		return nil, err
+	}
+	if worktreeReadyAt(repoDir, worktreeDir, branchName) {
+		_ = runGit(worktreeDir, "config", "user.name", "minicode")
+		_ = runGit(worktreeDir, "config", "user.email", "minicode@local")
+		return &TaskWorktree{BranchName: branchName, Path: worktreeDir}, nil
+	}
 	if err := runGit(repoDir, "worktree", "add", worktreeDir, branchName); err != nil {
-		// Worktree might already exist — try pruning stale ones first
-		_ = runGit(repoDir, "worktree", "prune")
+		if err2 := prepareWorktreePath(repoDir, worktreeDir, branchName); err2 != nil {
+			return nil, fmt.Errorf("worktree add %s: %w (cleanup: %v)", worktreeDir, err, err2)
+		}
 		if err2 := runGit(repoDir, "worktree", "add", worktreeDir, branchName); err2 != nil {
 			return nil, fmt.Errorf("worktree add %s: %w", worktreeDir, err2)
 		}
@@ -70,17 +70,71 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 // RemoveTaskWorktree removes a git worktree and its local branch.
 func RemoveTaskWorktree(repoDir string, branchName string) error {
 	removeWorktreeDir(repoDir, branchName)
-	_ = runGit(repoDir, "branch", "-D", branchName)
+	return DeleteBranch(repoDir, branchName)
+}
+
+// DeleteBranch deletes a local branch ref, including broken refs left by crashes
+// or interrupted worktree operations. Returns nil if the branch does not exist.
+func DeleteBranch(repoDir, branchName string) error {
+	if branchName == "" {
+		return nil
+	}
+	ref := "refs/heads/" + branchName
+
+	err := runGit(repoDir, "branch", "-D", branchName)
+	if err != nil && !branchNotFound(err) {
+		_ = runGit(repoDir, "update-ref", "-d", ref)
+	}
+	if err := removeLooseRef(repoDir, ref); err != nil {
+		return fmt.Errorf("remove ref %s: %w", ref, err)
+	}
+	removeReflog(repoDir, ref)
+	_ = runGit(repoDir, "worktree", "prune")
+
+	if branchRefExists(repoDir, ref) {
+		return fmt.Errorf("branch ref still exists after cleanup: %s", branchName)
+	}
 	return nil
 }
 
-// DeleteBranch deletes a local branch. Returns nil if the branch does not exist.
-func DeleteBranch(repoDir, branchName string) error {
-	err := runGit(repoDir, "branch", "-D", branchName)
-	if err != nil && strings.Contains(err.Error(), "not found") {
-		return nil
+func branchNotFound(err error) bool {
+	if err == nil {
+		return false
 	}
-	return err
+	msg := err.Error()
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "Remote branch") ||
+		strings.Contains(msg, "bad ref")
+}
+
+func branchRefExists(repoDir, ref string) bool {
+	err := runGit(repoDir, "show-ref", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+func isBrokenRefError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "reference broken") ||
+		strings.Contains(msg, "cannot lock ref") ||
+		strings.Contains(msg, "bad object")
+}
+
+func removeLooseRef(repoDir, ref string) error {
+	rel := strings.TrimPrefix(ref, "refs/")
+	path := filepath.Join(repoDir, ".git", filepath.FromSlash(rel))
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func removeReflog(repoDir, ref string) {
+	rel := strings.TrimPrefix(ref, "refs/")
+	path := filepath.Join(repoDir, ".git", "logs", filepath.FromSlash(rel))
+	_ = os.Remove(path)
 }
 
 // EnsureLocalBranch makes sure branchName exists as a local git ref.
@@ -114,7 +168,9 @@ func MergeTaskBranch(repoDir, chainBranch, taskBranch, taskTitle string) error {
 	}
 
 	if err := runGit(repoDir, "worktree", "add", tmpDir, chainBranch); err != nil {
-		_ = runGit(repoDir, "worktree", "prune")
+		if err2 := prepareWorktreePath(repoDir, tmpDir, chainBranch); err2 != nil {
+			return fmt.Errorf("add chain merge worktree: %w (cleanup: %v)", err, err2)
+		}
 		if err2 := runGit(repoDir, "worktree", "add", tmpDir, chainBranch); err2 != nil {
 			return fmt.Errorf("add chain merge worktree: %w", err2)
 		}
@@ -144,14 +200,85 @@ func RemoveTaskWorktreeKeepBranch(repoDir string, branchName string) error {
 
 func removeWorktreeDir(repoDir string, branchName string) {
 	worktreeDir := filepath.Join(paths.WorktreesDir(repoDir), branchName)
-	if err := runGit(repoDir, "worktree", "remove", worktreeDir, "--force"); err != nil {
-		_ = os.RemoveAll(worktreeDir)
-		_ = runGit(repoDir, "worktree", "prune")
-	}
+	forceRemoveWorktree(repoDir, worktreeDir)
 	// Clean up any empty parent directories left by the branch name's path
 	// separator (e.g., ".minicode/worktrees/task/" after all task/ worktrees
 	// are removed). Ignore errors — the directory may not be empty yet.
 	_ = os.Remove(filepath.Dir(worktreeDir))
+}
+
+// prepareWorktreePath clears stale or orphan worktree directories so git worktree add can succeed.
+// If a valid worktree already exists at path on the expected branch, it is left intact.
+func prepareWorktreePath(repoDir, worktreeDir, branchName string) error {
+	if _, err := os.Stat(worktreeDir); os.IsNotExist(err) {
+		_ = runGit(repoDir, "worktree", "prune")
+		return nil
+	}
+	if worktreeReadyAt(repoDir, worktreeDir, branchName) {
+		return nil
+	}
+	forceRemoveWorktree(repoDir, worktreeDir)
+	if _, err := os.Stat(worktreeDir); err == nil {
+		return fmt.Errorf("worktree path still exists after cleanup: %s", worktreeDir)
+	}
+	return nil
+}
+
+func worktreeReadyAt(repoDir, worktreePath, branchName string) bool {
+	if _, err := os.Stat(worktreePath); err != nil {
+		return false
+	}
+	gotBranch, ok := registeredWorktreeBranch(repoDir, worktreePath)
+	return ok && gotBranch == branchName
+}
+
+func registeredWorktreeBranch(repoDir, worktreePath string) (string, bool) {
+	want, err := filepath.Abs(worktreePath)
+	if err != nil {
+		return "", false
+	}
+	want = filepath.Clean(want)
+
+	listOut, err := runGitOutput(repoDir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", false
+	}
+
+	var currentPath string
+	for _, line := range strings.Split(listOut, "\n") {
+		if strings.HasPrefix(line, "worktree ") {
+			currentPath = strings.TrimPrefix(line, "worktree ")
+			continue
+		}
+		if currentPath != "" && strings.HasPrefix(line, "branch ") {
+			abs, err := filepath.Abs(currentPath)
+			if err != nil {
+				currentPath = ""
+				continue
+			}
+			if filepath.Clean(abs) == want {
+				ref := strings.TrimPrefix(line, "branch ")
+				return strings.TrimPrefix(ref, "refs/heads/"), true
+			}
+			currentPath = ""
+		}
+		if line == "" {
+			currentPath = ""
+		}
+	}
+	return "", false
+}
+
+func forceRemoveWorktree(repoDir, worktreeDir string) {
+	if err := runGit(repoDir, "worktree", "remove", "--force", worktreeDir); err != nil {
+		_ = os.RemoveAll(worktreeDir)
+		_ = runGit(repoDir, "worktree", "prune")
+	}
+}
+
+// RemoveWorktreePath force-removes a worktree directory registered at worktreePath.
+func RemoveWorktreePath(repoDir, worktreePath string) {
+	forceRemoveWorktree(repoDir, worktreePath)
 }
 
 // PullRequest holds the result of creating a pull request.
@@ -379,6 +506,44 @@ func Slugify(title string) string {
 		result = "task"
 	}
 	return result
+}
+
+// ensureBranch creates branchName when missing. Broken or stale refs are removed first.
+func ensureBranch(repoDir, branchName, baseBranch string) error {
+	ref := "refs/heads/" + branchName
+	if branchRefExists(repoDir, ref) {
+		if err := runGit(repoDir, "rev-parse", "--verify", branchName); err != nil {
+			if err := DeleteBranch(repoDir, branchName); err != nil {
+				return fmt.Errorf("cleanup broken branch: %w", err)
+			}
+		} else {
+			return nil // valid branch already exists
+		}
+	}
+
+	var branchErr error
+	if baseBranch != "" {
+		branchErr = runGit(repoDir, "branch", branchName, baseBranch)
+	} else {
+		branchErr = runGit(repoDir, "branch", branchName)
+	}
+	if branchErr == nil {
+		return nil
+	}
+	if strings.Contains(branchErr.Error(), "already exists") {
+		return nil
+	}
+	if isBrokenRefError(branchErr) {
+		if err := DeleteBranch(repoDir, branchName); err != nil {
+			return fmt.Errorf("cleanup broken branch: %w", err)
+		}
+		if baseBranch != "" {
+			branchErr = runGit(repoDir, "branch", branchName, baseBranch)
+		} else {
+			branchErr = runGit(repoDir, "branch", branchName)
+		}
+	}
+	return branchErr
 }
 
 // ensureRepoHasCommits checks whether the repo has any commits, and creates an

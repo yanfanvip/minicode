@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -50,17 +51,24 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		if err != nil {
 			return Result{}, fmt.Errorf("read dir: %w", err)
 		}
-		var lines []string
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].Name() < entries[j].Name()
+		})
+		var sb strings.Builder
+		sb.WriteString("| ")
+		sb.WriteString(filepath.Base(path))
+		sb.WriteByte('\n')
 		for _, e := range entries {
-			prefix := "  "
+			sb.WriteString("|-- ")
+			sb.WriteString(e.Name())
 			if e.IsDir() {
-				prefix = "D "
+				sb.WriteByte('/')
 			}
-			lines = append(lines, prefix+e.Name())
+			sb.WriteByte('\n')
 		}
 		return Result{
 			Title:  filepath.Base(path) + "/",
-			Output: strings.Join(lines, "\n"),
+			Output: strings.TrimRight(sb.String(), "\n") + "\n",
 		}, nil
 	}
 

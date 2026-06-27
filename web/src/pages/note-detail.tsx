@@ -164,10 +164,10 @@ export default function NoteDetailPage() {
   const displayContent = () => previewVersion()?.content ?? currentNote()?.content ?? '';
 
   return (
-    <div class="flex h-full min-h-0 w-full">
+    <div class="app-page">
       <SessionSidebar />
 
-      <div class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
         <MobileHeader title={currentNote()?.title || '笔记'} showMenu={true} />
         <Show when={notFound()}>
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-[14px]">

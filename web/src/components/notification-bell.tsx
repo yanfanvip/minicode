@@ -1,4 +1,5 @@
 import { createSignal, Show, For } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { useNotifications } from '../context/notification';
 import { useNavigate } from '@solidjs/router';
 
@@ -36,9 +37,13 @@ export default function NotificationBell() {
     <div class="relative flex items-center gap-1">
       <button
         type="button"
-        onClick={() => { setOpen((o) => !o); if (!open()) notifs.markAllRead(); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
         class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition relative"
         title="通知"
+        aria-expanded={open()}
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -51,54 +56,62 @@ export default function NotificationBell() {
       </button>
 
       <Show when={open()}>
-        {/* Backdrop */}
-        <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-
-        {/* Dropdown */}
-        <div class="absolute right-0 top-full mt-1 w-72 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl z-50 max-h-80 overflow-hidden flex flex-col">
-          <div class="flex items-center justify-between px-3 py-2 border-b border-[color:var(--border-subtle)]">
-            <span class="text-[11px] font-semibold text-zinc-200">通知</span>
-            <Show when={notifs.notifications().length > 0}>
-              <button
-                onClick={() => notifs.clear()}
-                class="text-[10px] text-zinc-500 hover:text-zinc-300 transition"
-              >
-                全部清除
-              </button>
-            </Show>
-          </div>
-          <div class="overflow-y-auto flex-1">
-            <Show
-              when={notifs.notifications().length > 0}
-              fallback={
-                <div class="px-3 py-6 text-center text-[12px] text-zinc-600">
-                  暂无通知
-                </div>
-              }
-            >
-              <For each={notifs.notifications().slice(0, 30)}>
-                {(n) => (
-                  <div
-                    onClick={() => handleClick(n)}
-                    class={`px-3 py-2 border-b border-[color:var(--border-subtle)] last:border-b-0 cursor-pointer hover:bg-[color:var(--bg-hover)] transition flex items-start gap-2 ${!n.read ? 'bg-[color:var(--accent-soft)]/30' : ''}`}
-                  >
-                    <span class="mt-0.5 shrink-0">{statusIcon(n.type)}</span>
-                    <div class="min-w-0 flex-1">
-                      <p class="text-[12px] text-zinc-200 truncate">{n.taskTitle}</p>
-                      <p class="text-[10px] text-zinc-500 mt-0.5">
-                        {n.type === 'task.started' ? '已开始' : n.type === 'task.completed' ? '已完成' : '失败'}
-                        <span class="ml-1.5">{formatTime(n.timestamp)}</span>
-                      </p>
-                    </div>
-                    <Show when={!n.read}>
-                      <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] shrink-0 mt-1.5" />
-                    </Show>
+        <Portal>
+          <div class="fixed inset-0 z-[140]" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div
+            class="fixed z-[150] w-[min(18rem,calc(100vw-1rem))] bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl max-h-[min(20rem,70vh)] overflow-hidden flex flex-col"
+            style={{
+              top: 'calc(env(safe-area-inset-top, 0px) + 2.75rem)',
+              right: 'max(0.5rem, env(safe-area-inset-right, 0px))',
+            }}
+            role="dialog"
+            aria-label="通知"
+          >
+            <div class="flex items-center justify-between px-3 py-2 border-b border-[color:var(--border-subtle)]">
+              <span class="text-[11px] font-semibold text-zinc-200">通知</span>
+              <Show when={notifs.notifications().length > 0}>
+                <button
+                  type="button"
+                  onClick={() => notifs.clear()}
+                  class="text-[10px] text-zinc-500 hover:text-zinc-300 transition"
+                >
+                  全部清除
+                </button>
+              </Show>
+            </div>
+            <div class="overflow-y-auto flex-1">
+              <Show
+                when={notifs.notifications().length > 0}
+                fallback={
+                  <div class="px-3 py-6 text-center text-[12px] text-zinc-600">
+                    暂无通知
                   </div>
-                )}
-              </For>
-            </Show>
+                }
+              >
+                <For each={notifs.notifications().slice(0, 30)}>
+                  {(n) => (
+                    <div
+                      onClick={() => handleClick(n)}
+                      class={`px-3 py-2 border-b border-[color:var(--border-subtle)] last:border-b-0 cursor-pointer hover:bg-[color:var(--bg-hover)] transition flex items-start gap-2 ${!n.read ? 'bg-[color:var(--accent-soft)]/30' : ''}`}
+                    >
+                      <span class="mt-0.5 shrink-0">{statusIcon(n.type)}</span>
+                      <div class="min-w-0 flex-1">
+                        <p class="text-[12px] text-zinc-200 truncate">{n.taskTitle}</p>
+                        <p class="text-[10px] text-zinc-500 mt-0.5">
+                          {n.type === 'task.started' ? '已开始' : n.type === 'task.completed' ? '已完成' : '失败'}
+                          <span class="ml-1.5">{formatTime(n.timestamp)}</span>
+                        </p>
+                      </div>
+                      <Show when={!n.read}>
+                        <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] shrink-0 mt-1.5" />
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </div>
           </div>
-        </div>
+        </Portal>
       </Show>
     </div>
   );
