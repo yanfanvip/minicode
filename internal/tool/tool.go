@@ -34,6 +34,8 @@ type Context struct {
 	Model string
 	// SyncCallGraph re-parses a source file into the call graph (optional).
 	SyncCallGraph func(relPath string) error
+	// SyncCallGraphBatch re-parses multiple files and should emit one update notification.
+	SyncCallGraphBatch func(relPaths []string) error
 }
 
 // PermissionRequest is sent when a tool needs user approval.

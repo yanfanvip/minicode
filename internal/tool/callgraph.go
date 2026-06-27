@@ -201,7 +201,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	case "search":
 		return t.search(dir, params.Query, params.Limit)
 	case "sync_file":
-		return t.syncFile(dir, params.FilePath)
+		return t.syncFile(dir, params.FilePath, tctx)
 	case "upsert_node":
 		return t.upsertNode(dir, params.Node)
 	case "add_edge":
@@ -539,9 +539,15 @@ func (t CallGraphTool) clear(dir string) (Result, error) {
 	return Result{Title: "CallGraph Cleared", Output: fmt.Sprintf("Cleared all call graph data for %s", dir)}, nil
 }
 
-func (t CallGraphTool) syncFile(dir, filePath string) (Result, error) {
+func (t CallGraphTool) syncFile(dir, filePath string, tctx Context) (Result, error) {
 	if filePath == "" {
 		return Result{Title: "CallGraph", Output: "file_path is required for sync_file action."}, nil
+	}
+	if tctx.SyncCallGraph != nil {
+		if err := tctx.SyncCallGraph(filePath); err != nil {
+			return Result{}, fmt.Errorf("sync file: %w", err)
+		}
+		return Result{Title: "CallGraph File Synced", Output: fmt.Sprintf("Rebuilt call graph data for %s in %s", filePath, dir)}, nil
 	}
 	if err := callgraph.SyncFileIfSource(t.Store, dir, filePath); err != nil {
 		return Result{}, fmt.Errorf("sync file: %w", err)

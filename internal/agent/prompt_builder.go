@@ -42,11 +42,11 @@ func callGraphPrompt(role string) string {
 func callGraphPromptBuild() string {
 	return `## Call graph (coding tasks)
 
-Use callgraph for impact analysis. Full builds use tree-sitter via the UI/API; edit/write tools auto-sync source files.
+Use callgraph for impact analysis. Full builds use tree-sitter via the UI/API; edit/write/bash auto-sync source files.
 
 - Before changing shared symbols: "stats" -> "search" / "callers" / "callees"
 - Prefer "search" over grep for symbol names
-- edit/write already re-parse mutated source files; use "sync_file" only if you changed files outside those tools`
+- edit/write/bash already re-parse mutated source files; use "sync_file" only for changes made outside those tools`
 }
 
 func callGraphPromptReadOnly() string {

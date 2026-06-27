@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -49,4 +50,28 @@ func TestSyncCallGraphAfterWrite(t *testing.T) {
 
 func TestSyncCallGraphAfterWriteSkipsWhenUnset(t *testing.T) {
 	SyncCallGraphAfterWrite(Context{SessionDir: t.TempDir()}, "/tmp/main.go")
+}
+
+func TestSyncCallGraphAfterBashUsesBatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(path, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := 0
+	tctx := Context{
+		SessionDir: dir,
+		SyncCallGraphBatch: func(paths []string) error {
+			if len(paths) != 1 || paths[0] != "main.go" {
+				t.Fatalf("batch paths: got %v", paths)
+			}
+			batch++
+			return nil
+		},
+	}
+	SyncCallGraphAfterBash(tctx, time.Now().Add(-time.Second))
+	if batch != 1 {
+		t.Fatalf("expected batch sync, got %d", batch)
+	}
 }

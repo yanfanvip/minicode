@@ -48,7 +48,9 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
+	startedAt := time.Now()
 	err := cmd.Run()
+	SyncCallGraphAfterBash(tctx, startedAt)
 	output := stdout.String()
 	if stderr.Len() > 0 {
 		output += "\n" + stderr.String()

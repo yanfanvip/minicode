@@ -1,4 +1,4 @@
-import { createContext, useContext, type ParentComponent } from 'solid-js';
+import { createContext, useContext, type ParentComponent, onCleanup } from 'solid-js';
 import { createSignal, createEffect, on } from 'solid-js';
 import {
   type CallNode, type CallEdge, type CallGraphStats,
@@ -21,6 +21,9 @@ interface CallGraphContextValue {
 
 const CallGraphContext = createContext<CallGraphContextValue>();
 
+/** Debounce window for coalescing rapid callgraph.updated SSE events. */
+const CALLGRAPH_REFRESH_DEBOUNCE_MS = 300;
+
 export const CallGraphProvider: ParentComponent = (props) => {
   const server = useServer();
   const [stats, setStats] = createSignal<CallGraphStats | null>(null);
@@ -29,6 +32,29 @@ export const CallGraphProvider: ParentComponent = (props) => {
   const [loading, setLoading] = createSignal(false);
   const [building, setBuilding] = createSignal(false);
   const [selectedNode, setSelectedNode] = createSignal<CallNode | null>(null);
+
+  let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  onCleanup(() => {
+    if (refreshDebounce) clearTimeout(refreshDebounce);
+  });
+
+  function scheduleRefresh(immediate = false) {
+    if (refreshDebounce) {
+      clearTimeout(refreshDebounce);
+      refreshDebounce = null;
+    }
+    if (immediate) {
+      void refresh();
+      return;
+    }
+    const targetDir = server.directory();
+    refreshDebounce = setTimeout(() => {
+      refreshDebounce = null;
+      if (server.directory() !== targetDir) return;
+      void refresh();
+    }, CALLGRAPH_REFRESH_DEBOUNCE_MS);
+  }
 
   async function refresh() {
     const dir = server.directory();
@@ -62,6 +88,10 @@ export const CallGraphProvider: ParentComponent = (props) => {
   }
 
   createEffect(on(server.directory, (dir) => {
+    if (refreshDebounce) {
+      clearTimeout(refreshDebounce);
+      refreshDebounce = null;
+    }
     if (dir) refresh();
   }));
 
@@ -81,11 +111,17 @@ export const CallGraphProvider: ParentComponent = (props) => {
 
   createEffect(on(server.eventTick, () => {
     const last = server.lastEvent();
-    if (!last || last.type !== 'callgraph.built') return;
+    if (!last) return;
     const dir = (last.properties as { directory?: string })?.directory;
-    if (dir && dir === server.directory()) {
+    if (!dir || dir !== server.directory()) return;
+
+    if (last.type === 'callgraph.built') {
       setBuilding(false);
-      refresh();
+      scheduleRefresh(true);
+      return;
+    }
+    if (last.type === 'callgraph.updated') {
+      scheduleRefresh(false);
     }
   }));
 

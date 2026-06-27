@@ -123,6 +123,7 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 			s.cgBuildDir = ""
 			s.cgBuildMu.Unlock()
 			s.bus.Publish("callgraph.built", map[string]string{"directory": dir})
+			s.bus.Publish("callgraph.updated", map[string]string{"directory": dir, "scope": "full"})
 		}()
 
 		builder := callgraph.NewBuilder(store, dir)

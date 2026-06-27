@@ -1201,8 +1201,44 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		if cgStore := lr.callgraphStoreOf(ctx, workDir); cgStore != nil {
 			dir := workDir
 			store := cgStore
+			publishCallGraphUpdated := func(props map[string]string) {
+				if lr.Bus == nil {
+					return
+				}
+				if props == nil {
+					props = map[string]string{}
+				}
+				if props["directory"] == "" {
+					props["directory"] = dir
+				}
+				lr.Bus.Publish("callgraph.updated", props)
+			}
 			tctx.SyncCallGraph = func(relPath string) error {
-				return callgraph.SyncFileIfSource(store, dir, relPath)
+				if err := callgraph.SyncFileIfSource(store, dir, relPath); err != nil {
+					return err
+				}
+				publishCallGraphUpdated(map[string]string{"file": relPath})
+				return nil
+			}
+			tctx.SyncCallGraphBatch = func(relPaths []string) error {
+				synced := 0
+				var firstErr error
+				for _, rel := range relPaths {
+					if err := callgraph.SyncFileIfSource(store, dir, rel); err != nil {
+						if firstErr == nil {
+							firstErr = err
+						}
+						slog.Warn("callgraph batch sync failed", "file", rel, "err", err)
+						continue
+					}
+					synced++
+				}
+				if synced > 0 {
+					publishCallGraphUpdated(map[string]string{
+						"count": fmt.Sprintf("%d", synced),
+					})
+				}
+				return firstErr
 			}
 		}
 		result, err := t.Execute(ctx, tc.Input, tctx)
