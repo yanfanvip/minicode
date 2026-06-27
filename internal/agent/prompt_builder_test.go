@@ -9,46 +9,28 @@ import (
 func TestCallGraphPrompt_BuildRole(t *testing.T) {
 	prompt := callGraphPrompt("build")
 
-	// Build role should include post-mutation sync section
-	if !strings.Contains(prompt, "Post-mutation call graph sync") {
-		t.Error("expected build role to include post-mutation sync section")
+	if !strings.Contains(prompt, "Call graph (coding tasks)") {
+		t.Error("expected build role header")
 	}
-	if !strings.Contains(prompt, "When to build the call graph") {
-		t.Error("expected build role to include 'When to build' section")
+	if !strings.Contains(prompt, "delete_nodes_by_file") {
+		t.Error("expected build role to mention post-edit sync")
 	}
-	if !strings.Contains(prompt, "Using search instead of grep") {
-		t.Error("expected build role to include search guidance section")
-	}
-	if !strings.Contains(prompt, "Populating the doc field") {
-		t.Error("expected build role to include doc field section")
-	}
-	if !strings.Contains(prompt, "Call graph completeness invariant") {
-		t.Error("expected build role to include completeness invariant")
+	if strings.Contains(prompt, "Post-mutation call graph sync") {
+		t.Error("did not expect legacy long prompt section")
 	}
 }
 
 func TestCallGraphPrompt_PlanRole(t *testing.T) {
 	prompt := callGraphPrompt("plan")
 
-	// Plan role should NOT include post-mutation sync section
-	if strings.Contains(prompt, "Post-mutation call graph sync") {
-		t.Error("did not expect plan role to include post-mutation sync section")
+	if !strings.Contains(prompt, "Call graph (read-only)") {
+		t.Error("expected read-only header")
 	}
-	if !strings.Contains(prompt, "When to build the call graph") {
-		t.Error("expected plan role to include 'When to build' section")
+	if !strings.Contains(prompt, "search") {
+		t.Error("expected search guidance")
 	}
-	if !strings.Contains(prompt, "Using search instead of grep") {
-		t.Error("expected plan role to include search guidance section")
-	}
-	if !strings.Contains(prompt, "Populating the doc field") {
-		t.Error("expected plan role to include doc field section")
-	}
-	if !strings.Contains(prompt, "Call graph completeness invariant") {
-		t.Error("expected plan role to include completeness invariant")
-	}
-	// Plan role should mention planning, not implementation
-	if !strings.Contains(prompt, "planning modifications") {
-		t.Error("expected plan role to mention 'planning modifications'")
+	if strings.Contains(prompt, "delete_nodes_by_file") {
+		t.Error("read-only prompt should not emphasize delete_nodes_by_file")
 	}
 }
 
@@ -298,7 +280,7 @@ func TestChatAgent_HasReadOnlyTools(t *testing.T) {
 }
 
 func TestChatAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
-	if !strings.Contains(ChatAgent.System, "Mandatory: Use Project Index Before Exploration") {
+	if !strings.Contains(ChatAgent.System, "Project index (codebase_map)") {
 		t.Error("ChatAgent system prompt should include project index section")
 	}
 	if !strings.Contains(ChatAgent.System, "Then answer the user's question clearly") {
@@ -386,14 +368,8 @@ func TestBreakdownAgent_SystemPrompt_ContainsCallGraphAndNotes(t *testing.T) {
 	// BreakdownAgent should include the shared call graph prompt section (plan variant)
 	// These sections are injected dynamically by buildSystemPrompt when callGraphEnabled=true.
 	builtPrompt := buildSystemPrompt(BreakdownAgent, "/tmp/test", false, true, "", "", nil, 0, 0)
-	if !strings.Contains(builtPrompt, "When to build the call graph") {
-		t.Error("BreakdownAgent should include 'When to build the call graph' section from shared prompt")
-	}
-	if !strings.Contains(builtPrompt, "Using search instead of grep") {
-		t.Error("BreakdownAgent should include search guidance from shared call graph prompt")
-	}
-	if !strings.Contains(builtPrompt, "Populating the doc field") {
-		t.Error("BreakdownAgent should include doc field guidance from shared call graph prompt")
+	if !strings.Contains(builtPrompt, "Call graph (read-only)") {
+		t.Error("BreakdownAgent should include compact read-only call graph section")
 	}
 	// BreakdownAgent should NOT include post-mutation sync (it's a read-only agent)
 	if strings.Contains(BreakdownAgent.System, "Post-mutation call graph sync") {
@@ -426,12 +402,8 @@ func TestProjectIndexPrompt(t *testing.T) {
 	prompt := projectIndexPrompt("build")
 
 	for _, sub := range []string{
-		"Mandatory: Use Project Index Before Exploration",
+		"Project index (codebase_map)",
 		"codebase_map",
-		"MANDATORY FIRST STEP",
-		"Faster navigation",
-		"Better context",
-		"Fewer mistakes",
 		"subdir",
 		"Then make changes",
 	} {
@@ -461,17 +433,20 @@ func TestProjectIndexPrompt(t *testing.T) {
 
 func TestBuildAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 	// BuildAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(BuildAgent.System, "Mandatory: Use Project Index Before Exploration") {
+	if !strings.Contains(BuildAgent.System, "Project index (codebase_map)") {
 		t.Error("BuildAgent system prompt should include project index section")
 	}
 	if !strings.Contains(BuildAgent.System, "codebase_map") {
 		t.Error("BuildAgent system prompt should reference codebase_map tool")
 	}
+	if strings.Contains(BuildAgent.System, "Markdown output capabilities") {
+		t.Error("BuildAgent should not include markdown rendering capabilities prompt")
+	}
 }
 
 func TestPlanAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 	// PlanAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(PlanAgent.System, "Mandatory: Use Project Index Before Exploration") {
+	if !strings.Contains(PlanAgent.System, "Project index (codebase_map)") {
 		t.Error("PlanAgent system prompt should include project index section")
 	}
 	if !strings.Contains(PlanAgent.System, "codebase_map") {
@@ -494,14 +469,20 @@ func TestPlanAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 		t.Error("PlanAgent system prompt should reference edit_plan tool")
 	}
 	// The plan agent's own start-of-session steps must reinforce codebase_map (not just read/glob/grep)
-	if !strings.Contains(PlanAgent.System, "Start with **codebase_map**") {
-		t.Error("PlanAgent step 2 should explicitly start with codebase_map")
+	if !strings.Contains(PlanAgent.System, "codebase_map(subdir") {
+		t.Error("PlanAgent step 2 should scope codebase_map with subdir")
+	}
+	if PlanAgent.HasTool("read_pdf_page") || PlanAgent.HasTool("pdf_index") {
+		t.Error("PlanAgent should not include PDF tools")
+	}
+	if strings.Contains(PlanAgent.System, "Markdown output capabilities") {
+		t.Error("PlanAgent should not include markdown rendering capabilities prompt")
 	}
 }
 
 func TestNoteAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 	// NoteAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(NoteAgent.System, "Mandatory: Use Project Index Before Exploration") {
+	if !strings.Contains(NoteAgent.System, "Project index (codebase_map)") {
 		t.Error("NoteAgent system prompt should include project index section")
 	}
 	if !strings.Contains(NoteAgent.System, "codebase_map") {

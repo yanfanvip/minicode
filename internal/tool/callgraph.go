@@ -28,56 +28,10 @@ const validNodeKindList = "function, method, constructor, init, type, interface,
 const validCallTypeList = "direct, dynamic, interface, callback, async, implements, extends, overrides, instantiates, contains, aliases, imports, uses, reads, writes, decorates, throws"
 
 func (CallGraphTool) Description() string {
-	return `Read and query the persisted code knowledge graph for the project.
-
-The graph stores all code symbols and the relationships between them. It is
-language-agnostic — the same node kinds and edge types work across Go, Python,
-TypeScript, Java, Rust, C/C++, and any other language.
-
-Node kinds:
-  Callable:     function, method, constructor, init
-  Structural:   type, interface, enum
-  Values:       const, variable
-  Organization: module, macro
-
-Edge types:
-  Calls:        direct, dynamic, interface, callback, async
-  Structural:   implements, extends, overrides, instantiates, contains, aliases
-  Dependency:   imports, uses, reads, writes, decorates, throws
-
-Use this to recall what you've previously learned about code structure without
-re-reading source files. The "search" action is especially powerful: it matches
-symbol names, doc text, and signatures — replacing many grep + read cycles.
-
-Actions:
-- "stats"              — Node and edge counts for a directory
-- "nodes"              — List all nodes (optionally filter by package or kind)
-- "edges"              — List all edges for a directory
-- "callees"            — Nodes this node has outgoing edges to
-- "callers"            — Nodes with edges pointing to this node
-- "reachable"          — All nodes transitively reachable via outgoing edges
-- "search"             — Case-insensitive substring search across symbol, doc, and signature. Use INSTEAD of grep for code structure exploration
-- "upsert_node"        — Add or update a node (MUST include a meaningful "doc" field)
-- "add_edge"           — Add a relationship edge between two nodes
-- "add_nodes_batch"    — Add multiple nodes at once
-- "add_edges_batch"    — Add multiple edges at once
-- "delete_nodes_by_file" — Remove all nodes and edges for a file (call before re-syncing after a mutation)
-- "clear"              — Remove all graph data for a directory
-
-IMPORTANT: The "doc" field on nodes
-Every node MUST have a meaningful "doc" field. Tailor it to the node's kind:
-- function/method/constructor: what it does, who calls it, what it calls, why it exists
-- type/interface/enum: what concept it models, what fields/methods/variants it defines, where it is used in the system
-- const/variable: what value it holds, why it exists, where it is referenced
-- module: what this package/module is responsible for, its main exports and key dependencies
-- macro: what code it generates, when to invoke it
-
-Examples:
-  method: "Executes the main agent loop — streaming, tool dispatch, memory writes. Called by Run; calls buildSystemPrompt and processToolCalls. Separates orchestration from per-request setup."
-  type:   "Core server struct owning the HTTP router, DB, and config. Instantiated once at startup; all HTTP handlers are methods on it. Owns the lifetime of all subsystem stores."
-  module: "Agent orchestration package — owns the run loop, tool dispatch, and prompt assembly. Depends on the tool and callgraph packages; called from the server on session start."
-
-Do NOT leave the doc field empty or set it to something vague like "handles request".`
+	return `Read or update the persisted code knowledge graph (symbols and relationships). ` +
+		`Actions: stats, nodes, edges, callees, callers, reachable, search, upsert_node, add_edge, ` +
+		`add_nodes_batch, add_edges_batch, delete_nodes_by_file, clear. ` +
+		`Prefer "search" over grep for symbol lookup. When upserting nodes include a meaningful "doc" field.`
 }
 
 func (t CallGraphTool) Parameters() json.RawMessage {

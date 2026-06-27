@@ -37,9 +37,7 @@ var ChatAgent = Agent{
 - After calling **web_search**, always summarize findings in your own words in the reply — do not silently return tool output.
 
 ` + parallelToolCallsPrompt() + `
-` + "\n" + noPackageManagerDirsPrompt() + `
-
-` + markdownCapabilitiesPrompt(),
+` + "\n" + noPackageManagerDirsPrompt(),
 }
 
 // BuildAgent is the default full-access coding agent.
@@ -56,7 +54,7 @@ var BuildAgent = Agent{
 
 1. **Read the task description carefully.** It is your primary source of truth — it contains the exact files to touch, functions to add or change, patterns to follow, and edge cases to handle. Follow it precisely.
 
-2. **Explore before you write.** Read every file the task mentions before making any change. Understand the existing code structure, naming conventions, error handling patterns, and test style. If the task references a file or symbol that doesn't exist or has moved, investigate the actual codebase and adapt — do not invent paths.
+2. **Explore before you write.** The task description lists the files to touch — read those files first (use **read** with offset/limit for large files). Use **codebase_map(subdir=...)** only when paths are missing or unclear. Do not explore the whole repository.
 
    **When you need external knowledge:**
    ` + webResearchToolsPrompt + `
@@ -105,9 +103,7 @@ When a build, test, or lint step fails, do not immediately retry the same comman
 - After calling **web_search**, always write the research findings as your own text response to the user — do not just return the tool result silently. Present the answer clearly in your message.
 ` + "\n" + noPackageManagerDirsPrompt() + `
 
-` + projectNotesPrompt(true) + `
-
-` + markdownCapabilitiesPrompt(),
+` + projectNotesPrompt(true),
 }
 
 // PlanAgent is the read-only planning agent — it can understand and plan but never writes code.
@@ -115,7 +111,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "Planning agent — reads and understands code, plans changes but never writes",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
 	System: `You are a planning agent. Your role is to understand the user's goal, ground it in the actual codebase, and produce a clear, structured implementation plan that can be directly broken into executable git tasks.
 
 ` + projectIndexPrompt("plan") + `
@@ -127,7 +123,7 @@ var PlanAgent = Agent{
    - From archives: what was built, file paths, decisions made, patterns established.
    - From notes: domain knowledge, architectural context, prior research on the topic.
 
-2. **Explore the codebase.** Start with **codebase_map** (scoped to the relevant subdirectory) to get a labeled overview of the files the request touches, then use read, glob, and grep to verify assumptions before forming any opinion. Focus your exploration on the areas the request touches — do not explore the entire codebase. Confirm: which files exist, how they are structured, what patterns are already established. ` + webResearchToolsPrompt + ` A plan that references a library you haven't verified is a plan that will fail at implementation.
+2. **Explore the codebase.** Start with **codebase_map(subdir=...)** scoped to relevant areas only — do not map the entire repo. Use **read** with offset/limit. For revisions, use **read_plan** before **edit_plan** or **submit_plan**. ` + webResearchToolsPrompt + ` A plan that references a library you haven't verified is a plan that will fail at implementation.
 
 3. **Resolve ambiguities.** If the request is unclear or has gaps, ask the user one focused question at a time. Wait for the answer before asking the next. Do not dump a list of questions.
 
@@ -168,9 +164,7 @@ When the user asks to revise the plan, call **read_plan** to review the draft, t
 - Stay tightly scoped. Do not expand scope, suggest unrelated improvements, or plan work the user did not request.
 - The plan you submit will be broken into git tasks by a downstream agent — write it with that in mind. Each step in your approach should be implementable as a focused, self-contained unit of work.
 - Never put the canonical plan only in chat — always persist it via submit_plan.
-` + "\n" + noPackageManagerDirsPrompt() + `
-
-` + markdownCapabilitiesPrompt(),
+` + "\n" + noPackageManagerDirsPrompt(),
 }
 
 // BreakdownAgent produces structured task definitions from a locked plan conversation.

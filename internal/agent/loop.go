@@ -394,7 +394,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// requests that will fail with context-length errors (especially with
 		// smaller local models like Ollama). We only do this once per step
 		// to avoid compaction loops.
-		const maxRequestBodyBytes = 500 * 1024 // 500KB is a safe upper bound for most models
+		const maxRequestBodyBytes = 280 * 1024 // proactive compaction threshold
 		estimatedSize := estimateRequestSize(streamReq)
 		if !memoryEnabled && estimatedSize > maxRequestBodyBytes && compactionCount == 0 {
 			before := len(streamReq.Messages)
@@ -1576,7 +1576,7 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 			for _, tr := range toolResultParts {
 				output := ""
 				if tr.State.Output != nil {
-					output = *tr.State.Output
+					output = tool.LimitToolOutput(*tr.State.Output)
 				} else if tr.State.Error != nil {
 					output = "Error: " + *tr.State.Error
 				}
@@ -2118,6 +2118,8 @@ func estimateRequestSize(req provider.StreamRequest) int {
 			size += len(img.Data)
 		}
 	}
-	// Tools JSON is also serialized but relatively small; skip for now.
+	for _, t := range req.Tools {
+		size += len(t.Name) + len(t.Description) + len(t.Parameters)
+	}
 	return size
 }

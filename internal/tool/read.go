@@ -25,7 +25,7 @@ func (ReadTool) Parameters() json.RawMessage {
 				"description": "When path is a directory, maximum depth to expand (default 3). Set to 0 for unlimited depth."
 			},
 			"offset": {"type": "number", "description": "Line offset to start reading from"},
-			"limit": {"type": "number", "description": "Maximum number of lines to read"}
+			"limit": {"type": "number", "description": "Maximum number of lines to read (default 200 for files)"}
 		},
 		"required": ["path"]
 	}`)
@@ -63,7 +63,7 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		}
 		return Result{
 			Title:  filepath.Base(path) + "/",
-			Output: out,
+			Output: LimitToolOutput(out),
 		}, nil
 	}
 
@@ -77,9 +77,13 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if start > len(lines) {
 		start = len(lines)
 	}
+	limit := input.Limit
+	if limit <= 0 {
+		limit = DefaultReadFileLineLimit
+	}
 	end := len(lines)
-	if input.Limit > 0 && start+input.Limit < end {
-		end = start + input.Limit
+	if start+limit < end {
+		end = start + limit
 	}
 
 	// Add line numbers
@@ -87,9 +91,13 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	for i := start; i < end; i++ {
 		numbered = append(numbered, fmt.Sprintf("%6d\t%s", i+1, lines[i]))
 	}
+	out := strings.Join(numbered, "\n")
+	if end < len(lines) {
+		out += fmt.Sprintf("\n\n[%d more lines — use offset=%d to continue]", len(lines)-end, end)
+	}
 
 	return Result{
 		Title:  filepath.Base(path),
-		Output: strings.Join(numbered, "\n"),
+		Output: LimitToolOutput(out),
 	}, nil
 }

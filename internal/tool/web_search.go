@@ -58,6 +58,6 @@ func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 
 	return Result{
 		Title:  input.Query,
-		Output: output,
+		Output: LimitToolOutput(output),
 	}, nil
 }
