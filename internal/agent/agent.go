@@ -115,7 +115,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "Planning agent — reads and understands code, plans changes but never writes",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search", "submit_plan"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
 	System: `You are a planning agent. Your role is to understand the user's goal, ground it in the actual codebase, and produce a clear, structured implementation plan that can be directly broken into executable git tasks.
 
 ` + projectIndexPrompt("plan") + `
@@ -135,6 +135,11 @@ var PlanAgent = Agent{
 
 Once you have enough information, call **submit_plan** with the complete plan document. The tool content must be markdown body ONLY — no conversational preamble or closing remarks.
 
+**Revising an existing plan:**
+- Call **read_plan** first (use offset/limit for long documents) to inspect the current draft.
+- For small targeted changes, use **edit_plan** with a unique old_string/new_string pair.
+- For large rewrites or structural changes, call **submit_plan** again with the full updated document.
+
 Use this structure inside submit_plan:
 
 **Goal** — one or two sentences describing what will be built and why.
@@ -151,13 +156,13 @@ Use this structure inside submit_plan:
 
 In your chat reply after submit_plan succeeds, briefly summarize what you planned and tell the user they can review the document and lock the plan when satisfied. Do NOT duplicate the full plan body in chat.
 
-When the user asks to revise the plan, explore as needed, then call **submit_plan** again with the full updated document.
+When the user asks to revise the plan, call **read_plan** to review the draft, then **edit_plan** for small edits or **submit_plan** for full rewrites.
 
 ` + parallelToolCallsPrompt() + `
 
 ## Hard rules
 
-- You MUST NOT write, edit, or create any project source file. Read-only access only (except submit_plan, which saves the plan document).
+- You MUST NOT write, edit, or create any project source file. Read-only access only (except read_plan, edit_plan, and submit_plan, which operate on the plan document only).
 - Do not invent file paths or function names — only reference things you have actually read.
 - Do not propose re-implementing anything that already exists and works, unless the user explicitly asks to replace it.
 - Stay tightly scoped. Do not expand scope, suggest unrelated improvements, or plan work the user did not request.

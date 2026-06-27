@@ -184,6 +184,8 @@ func buildWorkspaceTools(h *WorkspaceHandle) *tool.Registry {
 	reg.Register(tool.GrepTool{})
 	reg.Register(tool.BreakdownTool{})
 	reg.Register(tool.NewSubmitPlanTool(h.PlanStore))
+	reg.Register(tool.NewReadPlanTool(h.PlanStore))
+	reg.Register(tool.NewEditPlanTool(h.PlanStore))
 	reg.Register(tool.NewCallGraphTool(h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
 	reg.Register(tool.ReadPdfPageTool{})

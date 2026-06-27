@@ -268,6 +268,12 @@ func TestPlanAgent_HasExpectedTools(t *testing.T) {
 	if !PlanAgent.HasTool("submit_plan") {
 		t.Error("PlanAgent should have submit_plan tool")
 	}
+	if !PlanAgent.HasTool("read_plan") {
+		t.Error("PlanAgent should have read_plan tool")
+	}
+	if !PlanAgent.HasTool("edit_plan") {
+		t.Error("PlanAgent should have edit_plan tool")
+	}
 }
 
 func TestChatAgent_HasReadOnlyTools(t *testing.T) {
@@ -480,6 +486,12 @@ func TestPlanAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 	}
 	if !strings.Contains(PlanAgent.System, "submit_plan") {
 		t.Error("PlanAgent system prompt should reference submit_plan tool")
+	}
+	if !strings.Contains(PlanAgent.System, "read_plan") {
+		t.Error("PlanAgent system prompt should reference read_plan tool")
+	}
+	if !strings.Contains(PlanAgent.System, "edit_plan") {
+		t.Error("PlanAgent system prompt should reference edit_plan tool")
 	}
 	// The plan agent's own start-of-session steps must reinforce codebase_map (not just read/glob/grep)
 	if !strings.Contains(PlanAgent.System, "Start with **codebase_map**") {

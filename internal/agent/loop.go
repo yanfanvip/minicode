@@ -1197,7 +1197,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			Model:               model,
 		}
 		result, err := t.Execute(ctx, tc.Input, tctx)
-		if err == nil && t.ID() == "submit_plan" {
+		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {
 			lr.notifyPlanDraftSaved(workDir, sessionID)
 		}
 		return result, err
