@@ -35,3 +35,9 @@ func TestNon200LogEntry_Write_LogsError(t *testing.T) {
 		t.Fatalf("expected 404 to be logged, got wrote=%v status=%d", inner.wrote, inner.status)
 	}
 }
+
+func TestNon200LogFormatter_NewLogEntry_WriteDoesNotPanic(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://example.com/missing", nil)
+	entry := non200LogFormatter{}.NewLogEntry(req)
+	entry.Write(http.StatusNotFound, 12, nil, time.Millisecond, nil)
+}
