@@ -808,7 +808,7 @@ export default function CallGraphExplorer() {
                   <div class="w-10 h-10 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin mb-4" />
                   <p class="text-[14px] text-zinc-300 font-semibold">正在构建调用图…</p>
                   <p class="text-[12px] text-zinc-500 mt-1.5 max-w-[260px]">
-                    AI 正在读取源文件并映射所有符号与关系。
+                    正在读取源文件并映射所有符号与关系。
                   </p>
                 </Show>
               </div>
