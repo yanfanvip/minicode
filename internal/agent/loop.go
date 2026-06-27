@@ -26,25 +26,25 @@ import (
 
 // LoopRunner orchestrates the agent loop for a session.
 type LoopRunner struct {
-	Store            *session.Store
-	Bus              *bus.Bus
-	Registry         *provider.Registry
+	Store             *session.Store
+	Bus               *bus.Bus
+	Registry          *provider.Registry
 	DefaultProvider   provider.Provider
-	Tools            *tool.Registry
-	Dir              string
-	MaxSteps         int
-	Memory           *memory.Memory
-	MCP              mcp.ToolProvider // legacy fallback; prefer MCPFor
-	MCPFor           func(ctx context.Context, directory string) mcp.ToolProvider
-	StoreFor         func(directory string) *session.Store
-	NoteStoreFor     func(directory string) *note.Store
-	MemoryFor        func(directory string) *memory.Memory
-	ToolsFor         func(directory string) *tool.Registry
-	PlanStoreFor     func(directory string) *plan.Store
-	PlanSyncFor      func(directory string, p *plan.Plan)
+	Tools             *tool.Registry
+	Dir               string
+	MaxSteps          int
+	Memory            *memory.Memory
+	MCP               mcp.ToolProvider // legacy fallback; prefer MCPFor
+	MCPFor            func(ctx context.Context, directory string) mcp.ToolProvider
+	StoreFor          func(directory string) *session.Store
+	NoteStoreFor      func(directory string) *note.Store
+	MemoryFor         func(directory string) *memory.Memory
+	ToolsFor          func(directory string) *tool.Registry
+	PlanStoreFor      func(directory string) *plan.Store
+	PlanSyncFor       func(directory string, p *plan.Plan)
 	CallgraphStoreFor func(directory string) *callgraph.Store
-	NoteStore        *note.Store
-	CallGraphEnabled bool
+	NoteStore         *note.Store
+	CallGraphEnabled  bool
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -353,7 +353,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if activeMCP != nil {
 			mcpTools = activeMCP.Tools()
 		}
-		system := buildSystemPrompt(agent, workDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, viewportWidth, viewportHeight)
+		system := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, viewportWidth, viewportHeight)
 
 		systemPrompts := []string{system}
 		var modelMessages []provider.ModelMessage
@@ -865,7 +865,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				go func(idx int) {
 					defer wg.Done()
 					tc := readyCalls[idx]
-					result, err := lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, modelSupportsImages, modelID, activeMCP)
+					result, err := lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
 					execInfos[idx].result = result
 					execInfos[idx].err = err
 				}(i)
@@ -1160,7 +1160,7 @@ func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolPr
 	return lr.MCP
 }
 
-func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
+func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
 	toolName := tc.Name
 	isMCPTool := false
 	if activeMCP != nil {
@@ -1195,10 +1195,11 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			CallID:              tc.CallID,
 			Ctx:                 ctx,
 			SessionDir:          workDir,
+			ProjectDir:          dataDir,
 			ModelSupportsImages: modelSupportsImages,
 			Model:               model,
 		}
-		if cgStore := lr.callgraphStoreOf(ctx, workDir); cgStore != nil {
+		if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
 			dir := workDir
 			store := cgStore
 			publishCallGraphUpdated := func(props map[string]string) {
@@ -1243,7 +1244,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		}
 		result, err := t.Execute(ctx, tc.Input, tctx)
 		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {
-			lr.notifyPlanDraftSaved(workDir, sessionID)
+			lr.notifyPlanDraftSaved(dataDir, sessionID)
 		}
 		return result, err
 	}
@@ -1667,13 +1668,16 @@ func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified st
 	return "", false
 }
 
-func buildSystemPrompt(a Agent, dir string, memoryEnabled bool, callGraphEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
+func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, callGraphEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
+	if stateDir == "" {
+		stateDir = workDir
+	}
 	now := time.Now().Format("Mon Jan 2 15:04:05 MST 2006")
 	prompt := fmt.Sprintf(`%s
 
 Working directory: %s
 Platform: %s/%s
-Current date: %s`, a.System, dir, runtime.GOOS, runtime.GOARCH, now)
+Current date: %s`, a.System, workDir, runtime.GOOS, runtime.GOARCH, now)
 
 	prompt += fmt.Sprintf(`
 
@@ -1685,9 +1689,9 @@ Workspace-scoped state for this repository is stored under:
 - Notes: glob %q
 - Past plan archives: %s
 - Global settings (providers, MCP, caches): %s`,
-		paths.StateRoot(dir),
-		paths.NotesGlobPattern(dir),
-		paths.ArchivesRelDir(dir),
+		paths.StateRoot(stateDir),
+		paths.NotesGlobPattern(stateDir),
+		paths.ArchivesRelDir(stateDir),
 		paths.GlobalRoot(),
 	)
 

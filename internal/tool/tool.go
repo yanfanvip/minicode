@@ -24,6 +24,8 @@ type Context struct {
 	CallID     string
 	Ctx        context.Context
 	SessionDir string
+	// ProjectDir is the repository workspace root (session ProjectID).
+	ProjectDir string
 	Ask        func(req PermissionRequest) error
 	Metadata   func(meta MetadataUpdate) error
 	// ModelSupportsImages is true when the session's active model accepts image

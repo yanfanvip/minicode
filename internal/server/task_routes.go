@@ -289,11 +289,9 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 	// .git/config without holding git's own lock for the full sequence.
 	s.gitMu.Lock()
 	if baseBranch != "" {
-		// Create chain branch from current HEAD on first use; no-op if it exists.
-		if err := git.CreateChainBranch(repoDir, baseBranch); err != nil {
-			slog.Warn("could not create chain branch, falling back to HEAD",
-				"branch", baseBranch, "err", err)
-			baseBranch = ""
+		if err := git.EnsureChainBranch(repoDir, baseBranch); err != nil {
+			s.gitMu.Unlock()
+			return fmt.Errorf("ensure chain branch %s: %w", baseBranch, err)
 		}
 	}
 	slug := git.Slugify(t.Title)
@@ -684,7 +682,17 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 	}
 
 	if s.isChainTail(t, p) {
-		go s.openChainPR(t.ChainBranch, p)
+		chainBranch := t.ChainBranch
+		planTitle := p.Title
+		planCopy := p
+		go func() {
+			s.gitMu.Lock()
+			if err := git.MergeChainIntoHEAD(repoDir, chainBranch, planTitle); err != nil {
+				slog.Warn("apply chain branch to project directory", "chain", chainBranch, "err", err)
+			}
+			s.gitMu.Unlock()
+			s.openChainPR(chainBranch, planCopy)
+		}()
 	}
 	return nil
 }

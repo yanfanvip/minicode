@@ -10,8 +10,10 @@ import (
 
 type WriteTool struct{}
 
-func (WriteTool) ID() string          { return "write" }
-func (WriteTool) Description() string { return "Write content to a file, creating it if it doesn't exist" }
+func (WriteTool) ID() string { return "write" }
+func (WriteTool) Description() string {
+	return "Write content to a file, creating it if it doesn't exist"
+}
 func (WriteTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
@@ -32,9 +34,9 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := input.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(tctx.SessionDir, path)
+	path := ResolveSessionPath(tctx.SessionDir, input.Path)
+	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
+		return Result{}, err
 	}
 
 	dir := filepath.Dir(path)

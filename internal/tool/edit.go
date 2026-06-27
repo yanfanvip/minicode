@@ -35,9 +35,9 @@ func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := input.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(tctx.SessionDir, path)
+	path := ResolveSessionPath(tctx.SessionDir, input.Path)
+	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
+		return Result{}, err
 	}
 
 	data, err := os.ReadFile(path)

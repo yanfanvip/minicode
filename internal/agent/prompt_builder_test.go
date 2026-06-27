@@ -369,7 +369,7 @@ func TestBreakdownAgent_SystemPrompt_ContainsCallGraphAndNotes(t *testing.T) {
 	}
 	// BreakdownAgent should include the shared call graph prompt section (plan variant)
 	// These sections are injected dynamically by buildSystemPrompt when callGraphEnabled=true.
-	builtPrompt := buildSystemPrompt(BreakdownAgent, "/tmp/test", false, true, "", "", nil, 0, 0)
+	builtPrompt := buildSystemPrompt(BreakdownAgent, "/tmp/test", "/tmp/test", false, true, "", "", nil, 0, 0)
 	if !strings.Contains(builtPrompt, "Call graph (read-only)") {
 		t.Error("BreakdownAgent should include compact read-only call graph section")
 	}
@@ -543,14 +543,14 @@ func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 
 	// BuildAgent has latex_to_pdf tool — should get LaTeX info injected
 	if _, err := exec.LookPath("pdflatex"); err == nil {
-		prompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, false, "", "", nil, 1920, 1080)
+		prompt := buildSystemPrompt(BuildAgent, "/tmp/test", "/tmp/test", false, false, "", "", nil, 1920, 1080)
 		if !strings.Contains(prompt, "LaTeX environment") {
 			t.Error("expected LaTeX environment section in BuildAgent prompt when pdflatex is available")
 		}
 	}
 
 	// PlanAgent does NOT have latex_to_pdf tool — should NOT get LaTeX info
-	prompt := buildSystemPrompt(PlanAgent, "/tmp/test", false, false, "", "", nil, 1920, 1080)
+	prompt := buildSystemPrompt(PlanAgent, "/tmp/test", "/tmp/test", false, false, "", "", nil, 1920, 1080)
 	if strings.Contains(prompt, "LaTeX environment") {
 		t.Error("did NOT expect LaTeX environment section in PlanAgent prompt (no latex_to_pdf tool)")
 	}

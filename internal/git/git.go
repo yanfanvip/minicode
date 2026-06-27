@@ -49,6 +49,7 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 	if worktreeReadyAt(repoDir, worktreeDir, branchName) {
 		_ = runGit(worktreeDir, "config", "user.name", "minicode")
 		_ = runGit(worktreeDir, "config", "user.email", "minicode@local")
+		stripNestedMinicodeInWorktree(worktreeDir)
 		return &TaskWorktree{BranchName: branchName, Path: worktreeDir}, nil
 	}
 	if err := runGit(repoDir, "worktree", "add", worktreeDir, branchName); err != nil {
@@ -63,8 +64,16 @@ func CreateTaskWorktree(repoDir string, taskID string, slug string, baseBranch s
 	// Configure local git identity so the agent can commit without global git config.
 	_ = runGit(worktreeDir, "config", "user.name", "minicode")
 	_ = runGit(worktreeDir, "config", "user.email", "minicode@local")
+	stripNestedMinicodeInWorktree(worktreeDir)
 
 	return &TaskWorktree{BranchName: branchName, Path: worktreeDir}, nil
+}
+
+// stripNestedMinicodeInWorktree removes a nested .minicode directory from a task
+// worktree checkout. Task state belongs in the project root, never inside worktrees.
+func stripNestedMinicodeInWorktree(worktreeDir string) {
+	nested := filepath.Join(worktreeDir, ".minicode")
+	_ = os.RemoveAll(nested)
 }
 
 // RemoveTaskWorktree removes a git worktree and its local branch.
@@ -158,59 +167,120 @@ func EnsureLocalBranch(repoDir, branchName string) error {
 // CreateChainBranch creates the shared branch for a dependency chain, branching
 // from the current HEAD. It is a no-op when the branch already exists.
 func CreateChainBranch(repoDir, chainBranch string) error {
-	err := runGit(repoDir, "branch", chainBranch)
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		return nil
-	}
-	return err
+	return EnsureChainBranch(repoDir, chainBranch)
 }
 
-// MergeTaskBranch merges a completed task branch into the shared chain branch.
-// Each call uses a fresh detached ephemeral worktree at the chain tip, then
-// updates the chain branch ref via update-ref. Legacy merge directories and
-// their uncommitted files are never modified or discarded.
+// EnsureChainBranch makes sure chainBranch exists locally, creating it from HEAD
+// when missing. Use before merge so a task whose chain ref was never created at
+// start time can still integrate.
+func EnsureChainBranch(repoDir, chainBranch string) error {
+	if chainBranch == "" {
+		return fmt.Errorf("chain branch name is empty")
+	}
+	return ensureBranch(repoDir, chainBranch, "")
+}
+
+// MergeTaskBranch merges a completed task branch into the shared chain branch
+// using git merge-tree (no checkout). Working trees — including legacy merge
+// directories with uncommitted files — are never touched.
 func MergeTaskBranch(repoDir, chainBranch, taskBranch, taskTitle string) error {
-	mergeBase := paths.ChainMergesDir(repoDir)
-	if err := os.MkdirAll(mergeBase, 0o755); err != nil {
-		return fmt.Errorf("prepare chain merge dir: %w", err)
+	if err := EnsureChainBranch(repoDir, chainBranch); err != nil {
+		return fmt.Errorf("ensure chain branch %s: %w", chainBranch, err)
 	}
 
-	tip, err := runGitOutput(repoDir, "rev-parse", chainBranch)
+	chainTip, err := runGitOutput(repoDir, "rev-parse", chainBranch)
 	if err != nil {
 		return fmt.Errorf("resolve chain branch %s: %w", chainBranch, err)
 	}
-	tip = strings.TrimSpace(tip)
+	chainTip = strings.TrimSpace(chainTip)
 
-	prefix := strings.ReplaceAll(chainBranch, "/", "-") + "-merge-"
-	tmpDir, err := os.MkdirTemp(mergeBase, prefix)
+	taskTip, err := runGitOutput(repoDir, "rev-parse", taskBranch)
 	if err != nil {
-		return fmt.Errorf("create chain merge worktree dir: %w", err)
+		return fmt.Errorf("resolve task branch %s: %w", taskBranch, err)
 	}
-	defer func() {
-		_ = runGit(repoDir, "worktree", "remove", "--force", tmpDir)
-		_ = os.RemoveAll(tmpDir)
-		_ = runGit(repoDir, "worktree", "prune")
-	}()
+	taskTip = strings.TrimSpace(taskTip)
 
-	if err := runGit(repoDir, "worktree", "add", "--detach", tmpDir, tip); err != nil {
-		return fmt.Errorf("add chain merge worktree: %w", err)
-	}
-
-	msg := fmt.Sprintf("merge: 合并任务 %s", taskTitle)
-	if err := runGit(tmpDir, "merge", "--no-ff", "-m", msg, taskBranch); err != nil {
-		_ = runGit(tmpDir, "merge", "--abort")
+	tree, err := mergeTreeWriteTree(repoDir, chainTip, taskTip)
+	if err != nil {
 		return fmt.Errorf("merge %s into chain branch: %w", taskBranch, err)
 	}
 
-	newTip, err := runGitOutput(tmpDir, "rev-parse", "HEAD")
+	msg := fmt.Sprintf("merge: 合并任务 %s", taskTitle)
+	commit, err := runGitOutput(repoDir, "commit-tree", tree,
+		"-p", chainTip, "-p", taskTip, "-m", msg)
 	if err != nil {
-		return fmt.Errorf("resolve merge result: %w", err)
+		return fmt.Errorf("create merge commit: %w", err)
 	}
-	newTip = strings.TrimSpace(newTip)
-	if err := runGit(repoDir, "update-ref", "refs/heads/"+chainBranch, newTip); err != nil {
+	commit = strings.TrimSpace(commit)
+	if err := runGit(repoDir, "update-ref", "refs/heads/"+chainBranch, commit); err != nil {
 		return fmt.Errorf("update chain branch %s: %w", chainBranch, err)
 	}
 	return nil
+}
+
+func mergeTreeWriteTree(repoDir, branch1, branch2 string) (string, error) {
+	cmd := exec.Command("git", "merge-tree", "--write-tree", branch1, branch2)
+	cmd.Dir = repoDir
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return "", fmt.Errorf("git merge-tree --write-tree %s %s: %s: %w", branch1, branch2, text, err)
+	}
+	if text == "" {
+		return "", fmt.Errorf("git merge-tree returned empty tree")
+	}
+	return text, nil
+}
+
+// MergeChainIntoHEAD merges chainBranch into the branch checked out in the main
+// repository worktree, then refreshes files on disk so completed plan output is
+// visible under the project directory.
+func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
+	if chainBranch == "" {
+		return nil
+	}
+	head, err := runGitOutput(repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return nil
+	}
+	target := strings.TrimSpace(head)
+	if target == chainBranch {
+		return runGit(repoDir, "checkout", "-f", chainBranch)
+	}
+
+	targetTip, err := runGitOutput(repoDir, "rev-parse", target)
+	if err != nil {
+		return fmt.Errorf("resolve HEAD branch %s: %w", target, err)
+	}
+	chainTip, err := runGitOutput(repoDir, "rev-parse", chainBranch)
+	if err != nil {
+		return fmt.Errorf("resolve chain branch %s: %w", chainBranch, err)
+	}
+	targetTip = strings.TrimSpace(targetTip)
+	chainTip = strings.TrimSpace(chainTip)
+	if targetTip == chainTip {
+		return runGit(repoDir, "checkout", "-f", target)
+	}
+
+	tree, err := mergeTreeWriteTree(repoDir, targetTip, chainTip)
+	if err != nil {
+		return fmt.Errorf("merge %s into %s: %w", chainBranch, target, err)
+	}
+
+	msg := fmt.Sprintf("merge: plan completed (%s)", planTitle)
+	if strings.TrimSpace(planTitle) == "" {
+		msg = fmt.Sprintf("merge: integrate %s", chainBranch)
+	}
+	commit, err := runGitOutput(repoDir, "commit-tree", tree,
+		"-p", targetTip, "-p", chainTip, "-m", msg)
+	if err != nil {
+		return fmt.Errorf("create integration commit: %w", err)
+	}
+	commit = strings.TrimSpace(commit)
+	if err := runGit(repoDir, "update-ref", "refs/heads/"+target, commit); err != nil {
+		return fmt.Errorf("update %s: %w", target, err)
+	}
+	return runGit(repoDir, "checkout", "-f", target)
 }
 
 // RemoveTaskWorktreeKeepBranch removes the worktree directory but keeps the
@@ -314,6 +384,7 @@ type PullRequest struct {
 // If there is nothing to commit it is a no-op. The commit uses a local
 // identity override so it succeeds even when no global git config exists.
 func CommitAllChanges(worktreeDir, commitMsg string) error {
+	stripNestedMinicodeInWorktree(worktreeDir)
 	out, err := runGitOutput(worktreeDir, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("git status: %w", err)
@@ -321,7 +392,7 @@ func CommitAllChanges(worktreeDir, commitMsg string) error {
 	if strings.TrimSpace(out) == "" {
 		return nil
 	}
-	if err := runGit(worktreeDir, "add", "-A"); err != nil {
+	if err := runGit(worktreeDir, "add", "-A", "--", ".", ":(exclude).minicode"); err != nil {
 		return fmt.Errorf("git add: %w", err)
 	}
 	cmd := exec.Command("git",

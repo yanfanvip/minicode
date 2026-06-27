@@ -85,6 +85,53 @@ func TestDeleteBranch_BrokenRef(t *testing.T) {
 	}
 }
 
+func TestCreateTaskWorktree_StripsNestedMinicode(t *testing.T) {
+	repo := initTestRepo(t)
+	worktreeDir := filepath.Join(paths.WorktreesDir(repo), "task/tsk_nominicode-demo")
+
+	wt, err := CreateTaskWorktree(repo, "tsk_nominicode", "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wt.Path, ".minicode", "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stripNestedMinicodeInWorktree(wt.Path)
+	if _, err := os.Stat(filepath.Join(wt.Path, ".minicode")); !os.IsNotExist(err) {
+		t.Fatalf(".minicode should be removed from worktree, stat err=%v", err)
+	}
+	_ = worktreeDir
+}
+
+func TestMergeChainIntoHEAD_UpdatesWorkingTree(t *testing.T) {
+	repo := initTestRepo(t)
+	if err := runGitTest(repo, "branch", "chain/demo"); err != nil {
+		t.Fatal(err)
+	}
+	taskWT, err := CreateTaskWorktree(repo, "tsk_head", "feat", "chain/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskWT.Path, "tree.html"), []byte("tree"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CommitAllChanges(taskWT.Path, "feat: add tree.html"); err != nil {
+		t.Fatal(err)
+	}
+	if err := MergeTaskBranch(repo, "chain/demo", taskWT.BranchName, "Add tree"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "tree.html")); err == nil {
+		t.Fatal("tree.html should not exist on master before integration")
+	}
+	if err := MergeChainIntoHEAD(repo, "chain/demo", "Tree plan"); err != nil {
+		t.Fatalf("MergeChainIntoHEAD: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "tree.html")); err != nil {
+		t.Fatalf("tree.html should appear in project directory: %v", err)
+	}
+}
+
 func TestMergeTaskBranch_LeavesLegacyDirtyWorktreeUntouched(t *testing.T) {
 	repo := initTestRepo(t)
 	chainBranch := "chain/test-plan"
@@ -132,6 +179,39 @@ func TestMergeTaskBranch_LeavesLegacyDirtyWorktreeUntouched(t *testing.T) {
 		t.Fatalf("legacy dirty file changed: got %q", string(got))
 	}
 
+	out, err := runGitOutput(repo, "log", chainBranch, "--oneline", "-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "merge:") {
+		t.Fatalf("expected merge commit on chain branch, log:\n%s", out)
+	}
+}
+
+func TestMergeTaskBranch_CreatesChainBranchIfMissing(t *testing.T) {
+	repo := initTestRepo(t)
+	chainBranch := "chain/missing-at-merge"
+
+	taskWT, err := CreateTaskWorktree(repo, "tsk_merge", "feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskWT.Path, "feature.txt"), []byte("task work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CommitAllChanges(taskWT.Path, "feat: task change"); err != nil {
+		t.Fatal(err)
+	}
+
+	if BranchExists(repo, chainBranch) {
+		t.Fatal("chain branch should not exist before merge")
+	}
+	if err := MergeTaskBranch(repo, chainBranch, taskWT.BranchName, "Late chain create"); err != nil {
+		t.Fatalf("MergeTaskBranch: %v", err)
+	}
+	if !BranchExists(repo, chainBranch) {
+		t.Fatal("chain branch should exist after merge")
+	}
 	out, err := runGitOutput(repo, "log", chainBranch, "--oneline", "-3")
 	if err != nil {
 		t.Fatal(err)
