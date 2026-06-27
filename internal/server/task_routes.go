@@ -733,11 +733,17 @@ func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir st
 		return
 	}
 	p = fresh
+	tasks, _ := ws.TaskStore.ListByPlan(p.ID)
 
 	if mergeErr != nil {
 		slog.Warn("apply chain branch to project directory", "plan", p.ID, "chain", chainBranch, "err", mergeErr)
 		s.persistIntegrationMergeError(ws, p, mergeErr)
 		return
+	}
+
+	target, targetErr := git.ResolveIntegrationTargetBranch(context.Background(), repoDir)
+	if targetErr == nil {
+		s.cleanupPlanIntegrationBranches(repoDir, target, chainBranch, tasks)
 	}
 
 	if p.IntegrationMergeError != "" {
@@ -747,7 +753,11 @@ func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir st
 			slog.Error("clear plan integration merge error", "plan", p.ID, "err", err)
 		}
 	}
-	s.bus.Publish("plan.integration_merge.completed", map[string]string{"planId": p.ID})
+	s.enrichPlanIntegration(p, tasks, repoDir)
+	s.bus.Publish("plan.integration_merge.completed", map[string]any{
+		"planId":                  p.ID,
+		"integrationMergePending": p.IntegrationMergePending,
+	})
 }
 
 // ensurePlanIntegrationMerge runs when all tasks finish, catching missed chain-tail merges.
@@ -781,11 +791,13 @@ func (s *Server) ensurePlanIntegrationMerge(repoDir string, p *plan.Plan, tasks 
 
 	target, err := git.ResolveIntegrationTargetBranch(context.Background(), repoDir)
 	if err == nil && git.BranchTipsEqual(repoDir, target, chainBranch) {
+		s.cleanupPlanIntegrationBranches(repoDir, target, chainBranch, tasks)
 		if p.IntegrationMergeError != "" {
 			p.IntegrationMergeError = ""
 			p.UpdatedAt = plan.Now()
 			_ = ws.PlanStore.Update(p)
 		}
+		s.enrichPlanIntegration(p, tasks, repoDir)
 		return
 	}
 	s.applyPlanIntegrationMerge(p, chainBranch, repoDir)

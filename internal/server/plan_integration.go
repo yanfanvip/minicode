@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
@@ -67,7 +68,34 @@ func (s *Server) enrichPlanIntegration(p *plan.Plan, tasks []*task.Task, repoDir
 		p.IntegrationMergePending = true
 		return
 	}
+	if !git.BranchExists(repoDir, chainBranch) {
+		p.IntegrationMergePending = false
+		return
+	}
 	p.IntegrationMergePending = !git.BranchTipsEqual(repoDir, target, chainBranch)
+}
+
+func taskBranchNames(tasks []*task.Task) []string {
+	names := make([]string, 0, len(tasks))
+	seen := make(map[string]struct{}, len(tasks))
+	for _, t := range tasks {
+		b := strings.TrimSpace(t.BranchName)
+		if b == "" {
+			continue
+		}
+		if _, ok := seen[b]; ok {
+			continue
+		}
+		seen[b] = struct{}{}
+		names = append(names, b)
+	}
+	return names
+}
+
+func (s *Server) cleanupPlanIntegrationBranches(repoDir, target, chainBranch string, tasks []*task.Task) {
+	s.gitMu.Lock()
+	git.CleanupPlanIntegrationBranches(repoDir, target, chainBranch, taskBranchNames(tasks))
+	s.gitMu.Unlock()
 }
 
 func (s *Server) ensurePlanChainBranch(ws *WorkspaceHandle, p *plan.Plan, tasks []*task.Task) (string, error) {

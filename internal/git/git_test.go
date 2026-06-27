@@ -58,6 +58,36 @@ func TestCreateTaskWorktree_ReusesExisting(t *testing.T) {
 	}
 }
 
+func TestCleanupPlanIntegrationBranches(t *testing.T) {
+	repo := initTestRepo(t)
+	target := GetCurrentBranch(repo)
+	if target == "" {
+		target = "master"
+	}
+	chain := "chain/demo-plan"
+	taskBranch := "task/feature-a"
+	for _, b := range []string{chain, taskBranch} {
+		if err := runGitTest(repo, "branch", b); err != nil {
+			t.Fatalf("create branch %s: %v", b, err)
+		}
+	}
+	CleanupPlanIntegrationBranches(repo, target, chain, []string{taskBranch, target, chain, taskBranch})
+	if gitBranchExists(t, repo, chain) {
+		t.Fatalf("chain branch should be deleted")
+	}
+	if gitBranchExists(t, repo, taskBranch) {
+		t.Fatalf("task branch should be deleted")
+	}
+	if !gitBranchExists(t, repo, target) {
+		t.Fatalf("target branch must remain")
+	}
+}
+
+func gitBranchExists(t *testing.T, repo, name string) bool {
+	t.Helper()
+	return BranchExists(repo, name)
+}
+
 func TestDeleteBranch_BrokenRef(t *testing.T) {
 	repo := initTestRepo(t)
 	branchName := "task/tsk_broken-html"

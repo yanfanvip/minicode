@@ -465,8 +465,13 @@ export const PlanProvider: ParentComponent = (props) => {
     setIntegrationMergeRetryError('');
     try {
       const updated = await retryPlanIntegrationMergeAPI(plan.id);
-      setActivePlan(updated);
-      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      const merged: Plan = {
+        ...updated,
+        integrationMergeError: updated.integrationMergeError || undefined,
+        integrationMergePending: updated.integrationMergePending === true,
+      };
+      setActivePlan(merged);
+      setPlans((prev) => prev.map((p) => (p.id === merged.id ? merged : p)));
     } catch (e: any) {
       const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '合并到主分支失败';
       setIntegrationMergeRetryError(msg);
@@ -746,8 +751,17 @@ export const PlanProvider: ParentComponent = (props) => {
     if (last.type === 'plan.integration_merge.completed') {
       const evtPlanId = last.properties?.planId;
       if (evtPlanId === plan.id) {
-        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: undefined, integrationMergePending: false } : prev));
-        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: undefined, integrationMergePending: false } : p)));
+        const pending = last.properties?.integrationMergePending === true;
+        setActivePlan((prev) => (prev ? {
+          ...prev,
+          integrationMergeError: undefined,
+          integrationMergePending: pending,
+        } : prev));
+        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? {
+          ...p,
+          integrationMergeError: undefined,
+          integrationMergePending: pending,
+        } : p)));
         setIntegrationMergeRetryError('');
       }
       return;

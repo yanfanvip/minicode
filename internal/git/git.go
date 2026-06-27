@@ -325,6 +325,28 @@ func MergeChainIntoDefaultBranch(ctx context.Context, repoDir, chainBranch, plan
 	return syncBranchWorkingTree(repoDir, target)
 }
 
+// CleanupPlanIntegrationBranches deletes local plan integration branches after
+// a successful merge into target. target itself is never deleted.
+func CleanupPlanIntegrationBranches(repoDir, target, chainBranch string, taskBranches []string) {
+	seen := make(map[string]struct{})
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || name == target {
+			return
+		}
+		seen[name] = struct{}{}
+	}
+	add(chainBranch)
+	for _, b := range taskBranches {
+		add(b)
+	}
+	for name := range seen {
+		if err := DeleteBranch(repoDir, name); err != nil {
+			slog.Warn("delete plan integration branch", "branch", name, "dir", repoDir, "err", err)
+		}
+	}
+}
+
 // syncBranchWorkingTree points HEAD at target and materializes project files from
 // that branch without touching the minicode state directory (.minicode/).
 func syncBranchWorkingTree(repoDir, target string) error {

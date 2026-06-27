@@ -31,7 +31,7 @@ type Plan struct {
 	BreakdownStatus    string `json:"breakdownStatus,omitempty"`    // "" | "in_progress" | "completed" | "failed"
 	BreakdownWarnings       string `json:"breakdownWarnings,omitempty"`       // non-empty when some tasks failed to create
 	IntegrationMergeError   string `json:"integrationMergeError,omitempty"`   // non-empty when chain branch could not merge into default branch
-	IntegrationMergePending bool   `json:"integrationMergePending,omitempty"` // true when all tasks done but default branch is not up to date
+	IntegrationMergePending bool   `json:"integrationMergePending"`           // true when all tasks done but default branch is not up to date
 	AllTasksCompleted       bool   `json:"allTasksCompleted,omitempty"`       // true when locked and all tasks done
 	Archived           bool   `json:"archived,omitempty"`           // true when ArchivedAt > 0
 	CreatedAt          int64  `json:"createdAt"`
