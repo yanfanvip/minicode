@@ -8,6 +8,7 @@
 package paths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,15 +179,16 @@ func EnsureStateDirs(workspace string) error {
 			return err
 		}
 	}
-	if err := EnsureGitignore(workspace); err != nil {
-		return err
-	}
 	return nil
 }
 
-// EnsureGitignore appends ".minicode/" to the workspace .gitignore when missing so
-// integration merges and checkouts never treat minicode state as project source.
+// EnsureGitignore appends ".minicode/" to the workspace .gitignore when missing.
+// Works without git installed.
 func EnsureGitignore(workspace string) error {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return fmt.Errorf("workspace path required")
+	}
 	gitignorePath := filepath.Join(workspace, ".gitignore")
 	const entry = ".minicode/"
 	data, err := os.ReadFile(gitignorePath)
@@ -194,14 +196,33 @@ func EnsureGitignore(workspace string) error {
 		return err
 	}
 	content := string(data)
-	if strings.Contains(content, entry) || strings.Contains(content, ".minicode") {
+	if gitignoreHasMinicodeEntry(content) {
 		return nil
 	}
 	if len(content) > 0 && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
+	if len(strings.TrimSpace(content)) == 0 {
+		content = "# minicode workspace state (managed by minicode — do not commit)\n"
+	} else if !strings.Contains(content, "minicode") {
+		content += "\n# minicode workspace state (managed by minicode — do not commit)\n"
+	}
 	content += entry + "\n"
 	return os.WriteFile(gitignorePath, []byte(content), 0o644)
+}
+
+func gitignoreHasMinicodeEntry(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimSuffix(line, "/")
+		if line == ".minicode" || strings.HasPrefix(line, ".minicode/") {
+			return true
+		}
+	}
+	return strings.Contains(content, ".minicode/")
 }
 
 // GlobalMCPConfigPath returns the global MCP config file (Cursor-style mcp.json).

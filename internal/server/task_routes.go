@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/id"
-	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
@@ -716,7 +715,6 @@ func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir st
 	}
 
 	s.gitMu.Lock()
-	_ = paths.EnsureGitignore(repoDir)
 	mergeErr := git.MergeChainIntoDefaultBranch(context.Background(), repoDir, chainBranch, p.Title)
 	s.gitMu.Unlock()
 

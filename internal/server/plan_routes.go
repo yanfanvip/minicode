@@ -906,7 +906,11 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionID := session.SessionID(p.SessionID)
+	sessionID, err := s.ensurePlanSession(ws, p, input.Model)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	// Update session and plan model if provided and different
 	if input.Model != "" {

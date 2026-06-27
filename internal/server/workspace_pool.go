@@ -12,6 +12,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
@@ -83,6 +84,9 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	}
 	if err := paths.EnsureStateDirs(dir); err != nil {
 		return nil, fmt.Errorf("create workspace subdirs: %w", err)
+	}
+	if err := git.ProtectMinicodeState(dir); err != nil {
+		slog.Warn("protect minicode git state", "dir", dir, "err", err)
 	}
 
 	database, err := db.Open(dbPath)

@@ -96,7 +96,45 @@ func TestEnsureGitignore(t *testing.T) {
 	if !strings.Contains(string(data), ".minicode/") {
 		t.Fatalf("expected .minicode/ in .gitignore, got %q", string(data))
 	}
+	if !strings.Contains(string(data), "minicode workspace state") {
+		t.Fatalf("expected header comment in new .gitignore")
+	}
 	if err := EnsureGitignore(workspace); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnsureGitignore_ExistingEntryUnchanged(t *testing.T) {
+	workspace := t.TempDir()
+	original := "node_modules/\n.minicode\n"
+	if err := os.WriteFile(filepath.Join(workspace, ".gitignore"), []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureGitignore(workspace); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != original {
+		t.Fatalf("gitignore changed: %q", string(data))
+	}
+}
+
+func TestEnsureGitignore_AppendsToExistingFile(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, ".gitignore"), []byte("dist/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureGitignore(workspace); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "dist/") || !strings.Contains(string(data), ".minicode/") {
+		t.Fatalf("expected merged gitignore, got %q", string(data))
 	}
 }

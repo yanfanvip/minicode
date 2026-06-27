@@ -14,6 +14,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
+	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/server"
@@ -100,6 +101,9 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	}
 	if err := paths.EnsureStateDirs(dir); err != nil {
 		return fmt.Errorf("create state dirs: %w", err)
+	}
+	if err := git.ProtectMinicodeState(dir); err != nil {
+		return fmt.Errorf("protect minicode git state: %w", err)
 	}
 
 	database, err := db.Open(dbPath)

@@ -315,9 +315,32 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess, err := ws.Store.Get(sessionID)
-	if err != nil || sess == nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	agentName := strings.TrimSpace(input.Agent)
+	if agentName == "" {
+		agentName = "build"
+	}
+
+	if sess == nil {
+		sess, err = s.ensureSession(ws, ensureSessionOpts{
+			ID:          sessionID,
+			Directory:   ws.Dir,
+			Model:       input.Model,
+			SessionType: agentName,
+			Title:       "New session",
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else if strings.TrimSpace(input.Agent) == "" {
+		if t := strings.TrimSpace(sess.SessionType); t != "" {
+			agentName = t
+		}
 	}
 
 	// Update session model if provided and different
@@ -329,13 +352,6 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	agentName := strings.TrimSpace(input.Agent)
-	if agentName == "" {
-		agentName = strings.TrimSpace(sess.SessionType)
-	}
-	if agentName == "" {
-		agentName = "build"
-	}
 	if agentName != sess.SessionType {
 		sess.SessionType = agentName
 		sess.UpdatedAt = session.Now()
