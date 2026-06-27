@@ -112,6 +112,14 @@ func branchRefExists(repoDir, ref string) bool {
 	return err == nil
 }
 
+// BranchExists reports whether a local branch ref exists.
+func BranchExists(repoDir, branchName string) bool {
+	if branchName == "" {
+		return false
+	}
+	return branchRefExists(repoDir, "refs/heads/"+branchName)
+}
+
 func isBrokenRefError(err error) bool {
 	if err == nil {
 		return false
@@ -158,34 +166,49 @@ func CreateChainBranch(repoDir, chainBranch string) error {
 }
 
 // MergeTaskBranch merges a completed task branch into the shared chain branch.
-// A temporary worktree is created on the chain branch to perform the merge,
-// then removed. The chain branch itself is kept so subsequent tasks and the
-// final chain PR can use it.
+// Each call uses a fresh detached ephemeral worktree at the chain tip, then
+// updates the chain branch ref via update-ref. Legacy merge directories and
+// their uncommitted files are never modified or discarded.
 func MergeTaskBranch(repoDir, chainBranch, taskBranch, taskTitle string) error {
-	tmpDir := filepath.Join(paths.ChainMergesDir(repoDir), strings.ReplaceAll(chainBranch, "/", "-"))
-	if err := os.MkdirAll(filepath.Dir(tmpDir), 0o755); err != nil {
+	mergeBase := paths.ChainMergesDir(repoDir)
+	if err := os.MkdirAll(mergeBase, 0o755); err != nil {
 		return fmt.Errorf("prepare chain merge dir: %w", err)
 	}
 
-	if err := runGit(repoDir, "worktree", "add", tmpDir, chainBranch); err != nil {
-		if err2 := prepareWorktreePath(repoDir, tmpDir, chainBranch); err2 != nil {
-			return fmt.Errorf("add chain merge worktree: %w (cleanup: %v)", err, err2)
-		}
-		if err2 := runGit(repoDir, "worktree", "add", tmpDir, chainBranch); err2 != nil {
-			return fmt.Errorf("add chain merge worktree: %w", err2)
-		}
+	tip, err := runGitOutput(repoDir, "rev-parse", chainBranch)
+	if err != nil {
+		return fmt.Errorf("resolve chain branch %s: %w", chainBranch, err)
+	}
+	tip = strings.TrimSpace(tip)
+
+	prefix := strings.ReplaceAll(chainBranch, "/", "-") + "-merge-"
+	tmpDir, err := os.MkdirTemp(mergeBase, prefix)
+	if err != nil {
+		return fmt.Errorf("create chain merge worktree dir: %w", err)
 	}
 	defer func() {
-		if err := runGit(repoDir, "worktree", "remove", "--force", tmpDir); err != nil {
-			_ = os.RemoveAll(tmpDir)
-		}
+		_ = runGit(repoDir, "worktree", "remove", "--force", tmpDir)
+		_ = os.RemoveAll(tmpDir)
 		_ = runGit(repoDir, "worktree", "prune")
 	}()
+
+	if err := runGit(repoDir, "worktree", "add", "--detach", tmpDir, tip); err != nil {
+		return fmt.Errorf("add chain merge worktree: %w", err)
+	}
 
 	msg := fmt.Sprintf("merge: 合并任务 %s", taskTitle)
 	if err := runGit(tmpDir, "merge", "--no-ff", "-m", msg, taskBranch); err != nil {
 		_ = runGit(tmpDir, "merge", "--abort")
 		return fmt.Errorf("merge %s into chain branch: %w", taskBranch, err)
+	}
+
+	newTip, err := runGitOutput(tmpDir, "rev-parse", "HEAD")
+	if err != nil {
+		return fmt.Errorf("resolve merge result: %w", err)
+	}
+	newTip = strings.TrimSpace(newTip)
+	if err := runGit(repoDir, "update-ref", "refs/heads/"+chainBranch, newTip); err != nil {
+		return fmt.Errorf("update chain branch %s: %w", chainBranch, err)
 	}
 	return nil
 }

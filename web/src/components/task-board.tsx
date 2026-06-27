@@ -4,6 +4,9 @@ import { usePlan } from '../context/plan';
 import type { Task } from '../api/client';
 import MarkdownContent from './markdown-content';
 import BreakdownRetryButton from './breakdown-retry-button';
+import TaskChainMergeRetry from './task-chain-merge-retry';
+import TaskRerunButton from './task-rerun-button';
+import { isChainMergeFailed } from '../lib/task-utils';
 
 const STATUS_DOT: Record<string, string> = {
   pending: 'bg-zinc-500',
@@ -111,7 +114,12 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
               PR #{t().prNumber}
             </a>
           </Show>
-          <Show when={t().status === 'completed' && !t().prUrl && t().prError}>
+          <Show when={t().status === 'completed' && isChainMergeFailed(t())}>
+            <span title={t().prError} class="text-[10px] text-amber-400 cursor-help">
+              合并失败
+            </span>
+          </Show>
+          <Show when={t().status === 'completed' && !t().prUrl && t().prError && !isChainMergeFailed(t())}>
             <span
               title={t().prError}
               class="text-[10px] text-amber-500 cursor-help"
@@ -319,7 +327,8 @@ export default function TaskBoard() {
                 </a>
               </div>
             </Show>
-            <Show when={!selectedTask()!.prUrl && selectedTask()!.prError}>
+            <TaskChainMergeRetry task={selectedTask()!} />
+            <Show when={!selectedTask()!.prUrl && selectedTask()!.prError && !isChainMergeFailed(selectedTask()!)}>
               <div>
                 <p class="text-[10px] font-semibold text-zinc-600 uppercase tracking-wider mb-1">Pull Request</p>
                 <div class="flex items-start gap-1.5 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
@@ -351,7 +360,11 @@ export default function TaskBoard() {
             </Show>
           </div>
           {/* Footer actions */}
-          <div class="shrink-0 border-t border-[color:var(--border-subtle)] p-2.5 flex gap-2">
+          <div class="shrink-0 border-t border-[color:var(--border-subtle)] p-2.5 flex flex-col gap-2">
+            <Show when={selectedTask()!.status === 'completed' && planLocked()}>
+              <TaskRerunButton task={selectedTask()!} compact />
+            </Show>
+            <div class="flex gap-2">
             <Show when={selectedTask()!.status === 'in_progress'}>
               <button
                 type="button"
@@ -361,7 +374,7 @@ export default function TaskBoard() {
                 打开会话
               </button>
             </Show>
-                <Show when={planLocked() && selectedTask()!.status === 'pending' && selectedTask()!.dependencies.every((d) => plan.tasks().find((x) => x.id === d)?.status === 'completed')}>
+            <Show when={planLocked() && selectedTask()!.status === 'pending' && selectedTask()!.dependencies.every((d) => plan.tasks().find((x) => x.id === d)?.status === 'completed')}>
               <button
                 type="button"
                 onClick={async () => { await plan.startTaskById(selectedTask()!.id); setSelectedTask(null); }}
@@ -370,6 +383,7 @@ export default function TaskBoard() {
                 开始任务
               </button>
             </Show>
+            </div>
           </div>
         </div>
       </Show>

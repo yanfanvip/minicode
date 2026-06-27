@@ -542,12 +542,20 @@ export function completeTask(id: string): Promise<Task> {
   return fetchAPI(`/tasks/${id}/complete`, { method: 'POST' });
 }
 
+export function retryChainMerge(id: string): Promise<Task> {
+  return fetchAPI(`/tasks/${id}/merge`, { method: 'POST' });
+}
+
 export function failTask(id: string): Promise<Task> {
   return fetchAPI(`/tasks/${id}/fail`, { method: 'POST' });
 }
 
 export function retryTask(id: string): Promise<Task> {
   return fetchAPI(`/tasks/${id}/retry`, { method: 'POST' });
+}
+
+export function rerunTask(id: string): Promise<Task> {
+  return fetchAPI(`/tasks/${id}/rerun`, { method: 'POST' });
 }
 
 // Notes API

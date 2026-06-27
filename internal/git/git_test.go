@@ -85,6 +85,62 @@ func TestDeleteBranch_BrokenRef(t *testing.T) {
 	}
 }
 
+func TestMergeTaskBranch_LeavesLegacyDirtyWorktreeUntouched(t *testing.T) {
+	repo := initTestRepo(t)
+	chainBranch := "chain/test-plan"
+
+	if err := runGitTest(repo, "branch", chainBranch); err != nil {
+		t.Fatal(err)
+	}
+
+	taskWT, err := CreateTaskWorktree(repo, "tsk_dirty", "html", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskWT.Path, "feature.txt"), []byte("task work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CommitAllChanges(taskWT.Path, "feat: task change"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy fixed-path merge worktree with uncommitted changes — must not be touched.
+	legacyDir := filepath.Join(paths.ChainMergesDir(repo), strings.ReplaceAll(chainBranch, "/", "-"))
+	if err := os.MkdirAll(filepath.Dir(legacyDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGitTest(repo, "worktree", "add", legacyDir, chainBranch); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = runGit(repo, "worktree", "remove", "--force", legacyDir)
+	})
+	const dirtyContent = "dirty-uncommitted"
+	if err := os.WriteFile(filepath.Join(legacyDir, "clock.html"), []byte(dirtyContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MergeTaskBranch(repo, chainBranch, taskWT.BranchName, "Ephemeral merge"); err != nil {
+		t.Fatalf("MergeTaskBranch: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(legacyDir, "clock.html"))
+	if err != nil {
+		t.Fatalf("legacy dirty file missing: %v", err)
+	}
+	if string(got) != dirtyContent {
+		t.Fatalf("legacy dirty file changed: got %q", string(got))
+	}
+
+	out, err := runGitOutput(repo, "log", chainBranch, "--oneline", "-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "merge:") {
+		t.Fatalf("expected merge commit on chain branch, log:\n%s", out)
+	}
+}
+
 func runGitTest(repo string, args ...string) error {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = repo

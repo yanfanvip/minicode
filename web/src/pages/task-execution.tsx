@@ -5,6 +5,8 @@ import { useServer } from '../context/server';
 import { createEffect, on, createSignal, Show, onCleanup } from 'solid-js';
 import MessageList from '../components/message-list';
 import PromptInput from '../components/prompt-input';
+import TaskChainMergeRetry from '../components/task-chain-merge-retry';
+import TaskRerunButton from '../components/task-rerun-button';
 import Breadcrumb from '../components/breadcrumb';
 import MobileHeader from '../components/mobile-header';
 import { getTask } from '../api/client';
@@ -191,6 +193,11 @@ function TaskExecutionContent() {
           </div>
 
           <div class="flex items-center gap-2 shrink-0">
+            <Show when={taskData()?.status === 'completed' && plan.activePlan()?.status === 'locked'}>
+              <div class="hidden sm:block w-28">
+                <TaskRerunButton task={taskData()!} compact />
+              </div>
+            </Show>
             <Show when={session.activeSession()?.model}>
               <span class="text-[11px] text-zinc-400 bg-[color:var(--bg-elevated)] px-2 py-1 rounded-md border border-[color:var(--border-subtle)] font-medium">
                 {getModelLabel(session.activeSession()?.model)}
@@ -237,6 +244,14 @@ function TaskExecutionContent() {
             </div>
           }
         >
+          <Show when={taskData()}>
+            <div class="shrink-0 px-4 py-2 border-b border-[color:var(--border-subtle)] space-y-2 md:hidden">
+              <TaskChainMergeRetry task={taskData()!} compact />
+              <Show when={taskData()!.status === 'completed' && plan.activePlan()?.status === 'locked'}>
+                <TaskRerunButton task={taskData()!} compact />
+              </Show>
+            </div>
+          </Show>
           <MessageList />
           <PromptInput />
         </Show>

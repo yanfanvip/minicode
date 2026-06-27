@@ -19,8 +19,10 @@ import {
   createTasks,
   startTask,
   completeTask,
+  retryChainMerge,
   failTask,
   retryTask,
+  rerunTask,
   getTask,
   getModels,
   getSession,
@@ -68,8 +70,10 @@ interface PlanContextValue {
   }>) => Promise<Task[]>;
   startTaskById: (id: string) => Promise<void>;
   completeTaskById: (id: string) => Promise<void>;
+  retryChainMergeById: (id: string) => Promise<void>;
   failTaskById: (id: string) => Promise<void>;
   retryTaskById: (id: string) => Promise<void>;
+  rerunTaskById: (id: string) => Promise<void>;
   startAllTasks: () => Promise<void>;
   deletePlan: (id: string) => Promise<void>;
 }
@@ -494,6 +498,11 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
+  async function retryChainMergeById(id: string) {
+    const updated = await retryChainMerge(id);
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
+  }
+
   async function failTaskById(id: string) {
     try {
       const updated = await failTask(id);
@@ -509,7 +518,13 @@ export const PlanProvider: ParentComponent = (props) => {
       setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
     } catch (e) {
       console.error('retry task failed:', e);
+      throw e;
     }
+  }
+
+  async function rerunTaskById(id: string) {
+    const updated = await rerunTask(id);
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   }
 
   async function startAllTasks() {
@@ -699,7 +714,7 @@ export const PlanProvider: ParentComponent = (props) => {
     }
 
     // Handle task lifecycle events — merge immediately, then refresh list for consistency
-    if (last.type === 'task.updated' || last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed') {
+    if (last.type === 'task.updated' || last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed' || last.type === 'task.retried') {
       const updated = last.properties as Task | undefined;
       if (updated?.planId === plan.id && updated?.id) {
         setTasks((prev) => {
@@ -710,7 +725,7 @@ export const PlanProvider: ParentComponent = (props) => {
           }
           return [...prev, updated as Task];
         });
-        if (last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed') {
+        if (last.type === 'task.started' || last.type === 'task.completed' || last.type === 'task.failed' || last.type === 'task.retried') {
           listTasks(plan.id).then((t) => {
             if (activePlan()?.id === plan.id) setTasks(t || []);
           }).catch(() => {});
@@ -900,8 +915,10 @@ export const PlanProvider: ParentComponent = (props) => {
     createTasksFromBreakdown,
     startTaskById,
     completeTaskById,
+    retryChainMergeById,
     failTaskById,
     retryTaskById,
+    rerunTaskById,
     startAllTasks,
     deletePlan,
   };

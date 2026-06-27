@@ -576,12 +576,6 @@ func (s *Server) autoCompleteTask(t *task.Task, repoDir string) {
 	t.Status = task.StatusCompleted
 	t.UpdatedAt = task.Now()
 
-	// Start dependent tasks BEFORE the worktree is cleaned up. Dependent tasks
-	// that share a chain branch need this task's branch ref to still exist locally
-	// when CreateTaskWorktree runs. The cleanup goroutine inside completeTask will
-	// block on gitMu until after the dependent's worktree is created.
-	s.autoStartDependentTasks(t.PlanID, repoDir)
-
 	p, _ := ws.PlanStore.Get(t.PlanID)
 	s.completeTask(t, p)
 
@@ -589,6 +583,12 @@ func (s *Server) autoCompleteTask(t *task.Task, repoDir string) {
 	if err == nil && fresh != nil {
 		t = fresh
 	}
+
+	// Merge into the chain branch first; only start dependents when that succeeded.
+	if !chainMergeFailed(t) {
+		s.autoStartDependentTasks(t.PlanID, repoDir)
+	}
+
 	s.bus.Publish("task.completed", t)
 
 	if err := s.tryArchivePlan(repoDir, t.PlanID); err != nil {
@@ -619,13 +619,42 @@ func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 		return
 	}
 
-	ws, err := s.workspace(repoDir)
-	if err != nil {
-		slog.Error("complete chain task: workspace unavailable", "task", t.ID, "err", err)
+	if err := s.mergeChainTask(t, p, repoDir); err != nil {
 		return
 	}
+}
 
-	// Chain task — merge into the shared branch and clean up the task worktree.
+// mergeChainTask merges a completed task branch into its chain branch, clears
+// PRError on success, and removes the task worktree. On failure PRError is set
+// and the task branch/worktree are kept for manual fixes.
+func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) error {
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("merge chain task: workspace unavailable", "task", t.ID, "err", err)
+		return err
+	}
+	if t.BranchName == "" {
+		err := fmt.Errorf("task has no branch name")
+		t.PRError = fmt.Sprintf("chain merge failed: %s", err.Error())
+		t.UpdatedAt = task.Now()
+		_ = ws.TaskStore.Update(t)
+		return err
+	}
+	if !git.BranchExists(repoDir, t.BranchName) {
+		err := fmt.Errorf("task branch %q no longer exists locally", t.BranchName)
+		t.PRError = fmt.Sprintf("chain merge failed: %s", err.Error())
+		t.UpdatedAt = task.Now()
+		_ = ws.TaskStore.Update(t)
+		return err
+	}
+
+	if t.WorktreePath != "" {
+		msg := fmt.Sprintf("chore: 完成 %s", t.Title)
+		if err := git.CommitAllChanges(t.WorktreePath, msg); err != nil {
+			slog.Warn("auto-commit before chain merge", "task", t.ID, "err", err)
+		}
+	}
+
 	s.gitMu.Lock()
 	mergeErr := git.MergeTaskBranch(repoDir, t.ChainBranch, t.BranchName, t.Title)
 	s.gitMu.Unlock()
@@ -635,6 +664,13 @@ func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 		t.PRError = fmt.Sprintf("chain merge failed: %s", mergeErr.Error())
 		t.UpdatedAt = task.Now()
 		_ = ws.TaskStore.Update(t)
+		return mergeErr
+	}
+
+	t.PRError = ""
+	t.UpdatedAt = task.Now()
+	if err := ws.TaskStore.Update(t); err != nil {
+		slog.Error("clear chain merge error", "task", t.ID, "err", err)
 	}
 
 	if t.WorktreePath != "" {
@@ -647,10 +683,14 @@ func (s *Server) completeTask(t *task.Task, p *plan.Plan) {
 		}()
 	}
 
-	// Open one PR for the whole chain once every task in it has completed.
 	if s.isChainTail(t, p) {
 		go s.openChainPR(t.ChainBranch, p)
 	}
+	return nil
+}
+
+func chainMergeFailed(t *task.Task) bool {
+	return t != nil && t.ChainBranch != "" && strings.HasPrefix(t.PRError, "chain merge failed:")
 }
 
 // isChainTail returns true when t is the last incomplete task in its chain,
@@ -882,10 +922,61 @@ func (s *Server) handleCompleteTask(w http.ResponseWriter, r *http.Request) {
 	if p != nil {
 		repoDir = p.Directory
 	}
-	go s.autoStartDependentTasks(t.PlanID, repoDir)
+	if !chainMergeFailed(t) {
+		go s.autoStartDependentTasks(t.PlanID, repoDir)
+	}
 	if err := s.tryArchivePlan(repoDir, t.PlanID); err != nil {
 		slog.Error("archive plan failed", "plan", t.PlanID, "err", err)
 		s.bus.Publish("plan.archive.failed", map[string]any{"planId": t.PlanID, "error": err.Error()})
+	}
+}
+
+func (s *Server) handleRetryChainMerge(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	taskID := chi.URLParam(r, "taskID")
+	t, err := ws.TaskStore.Get(taskID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if t == nil {
+		http.Error(w, "task not found", http.StatusNotFound)
+		return
+	}
+	if t.Status != task.StatusCompleted {
+		http.Error(w, fmt.Sprintf("task is %s, expected completed", t.Status), http.StatusBadRequest)
+		return
+	}
+	if !chainMergeFailed(t) {
+		http.Error(w, "task does not have a failed chain merge to retry", http.StatusBadRequest)
+		return
+	}
+
+	p, err := ws.PlanStore.Get(t.PlanID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
+	}
+
+	repoDir := p.Directory
+	mergeErr := s.mergeChainTask(t, p, repoDir)
+
+	fresh, dbErr := ws.TaskStore.Get(taskID)
+	if dbErr == nil && fresh != nil {
+		t = fresh
+	}
+	s.bus.Publish("task.updated", t)
+	writeJSON(w, http.StatusOK, t)
+
+	if mergeErr == nil {
+		go s.autoStartDependentTasks(t.PlanID, repoDir)
+		if err := s.tryArchivePlan(repoDir, t.PlanID); err != nil {
+			slog.Error("archive plan failed", "plan", t.PlanID, "err", err)
+			s.bus.Publish("plan.archive.failed", map[string]any{"planId": t.PlanID, "error": err.Error()})
+		}
 	}
 }
 
@@ -960,37 +1051,77 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("task is %s, not failed", t.Status), http.StatusBadRequest)
 		return
 	}
+	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetFailed)
+}
 
-	// Remove the stale branch so the next execution starts from a clean slate.
-	// Serialize through gitMu to prevent races with concurrent git operations.
-	repoDir := ws.Dir
-	if p, _ := ws.PlanStore.Get(t.PlanID); p != nil {
-		repoDir = p.Directory
+// handleRerunTask resets a completed task and runs the build agent again.
+func (s *Server) handleRerunTask(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
 	}
+	taskID := chi.URLParam(r, "taskID")
+	t, err := ws.TaskStore.Get(taskID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if t == nil {
+		http.Error(w, "task not found", http.StatusNotFound)
+		return
+	}
+	if t.Status != task.StatusCompleted {
+		http.Error(w, fmt.Sprintf("task is %s, not completed", t.Status), http.StatusBadRequest)
+		return
+	}
+	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetCompleted)
+}
+
+type taskResetFunc func(id string) (bool, error)
+
+func (s *Server) cleanupTaskGitState(t *task.Task, repoDir string) {
 	if t.BranchName != "" {
 		s.gitMu.Lock()
 		if err := git.RemoveTaskWorktree(repoDir, t.BranchName); err != nil {
-			slog.Warn("retry: remove stale worktree/branch", "task", t.ID, "branch", t.BranchName, "err", err)
+			slog.Warn("task rerun: remove stale worktree/branch", "task", t.ID, "branch", t.BranchName, "err", err)
 		}
 		s.gitMu.Unlock()
-	} else if t.WorktreePath != "" {
+		return
+	}
+	if t.WorktreePath != "" {
 		s.gitMu.Lock()
 		git.RemoveWorktreePath(repoDir, t.WorktreePath)
 		s.gitMu.Unlock()
 	}
+}
 
-	if err := ws.TaskStore.ResetFailed(t.ID); err != nil {
+func (s *Server) finishTaskRerun(w http.ResponseWriter, ws *WorkspaceHandle, t *task.Task, reset taskResetFunc) {
+	repoDir := ws.Dir
+	p, _ := ws.PlanStore.Get(t.PlanID)
+	if p != nil {
+		repoDir = p.Directory
+	}
+
+	s.cleanupTaskGitState(t, repoDir)
+
+	ok, err := reset(t.ID)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if !ok {
+		http.Error(w, "task status changed, could not reset for rerun", http.StatusConflict)
+		return
+	}
+
 	t.Status = task.StatusPending
 	t.SessionID = nil
 	t.BranchName = ""
 	t.WorktreePath = ""
 	t.PRURL = ""
 	t.PRNumber = nil
+	t.PRError = ""
 
-	p, _ := ws.PlanStore.Get(t.PlanID)
 	if p != nil && p.Status == plan.StatusLocked {
 		depsOK := true
 		for _, depID := range t.Dependencies {

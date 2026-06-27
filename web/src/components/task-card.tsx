@@ -3,6 +3,7 @@ import { useNavigate } from '@solidjs/router';
 import type { Task } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { usePlan } from '../context/plan';
+import { isChainMergeFailed } from '../lib/task-utils';
 
 const EFFORT_COLORS: Record<string, string> = {
   S: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
@@ -92,6 +93,21 @@ export default function TaskCard(props: TaskCardProps) {
             重试
           </button>
         </Show>
+        <Show when={props.task.status === 'completed' && plan.activePlan()?.status === 'locked'}>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              if (confirm('将清除该任务的运行结果并重新执行 Agent，确定继续？')) {
+                plan.rerunTaskById(props.task.id);
+              }
+            }}
+            class="text-[10px] px-2 py-0.5 rounded border border-zinc-500/30
+                   bg-zinc-500/10 text-zinc-300 hover:bg-zinc-500/20
+                   transition-colors duration-150"
+          >
+            重新运行
+          </button>
+        </Show>
         <Show when={props.task.dependencies.length > 0}>
           <span class="text-[10px] text-zinc-600">
             {props.task.dependencies.length} 个依赖
@@ -109,7 +125,12 @@ export default function TaskCard(props: TaskCardProps) {
             PR #{props.task.prNumber}
           </a>
         </Show>
-        <Show when={!props.task.prUrl && props.task.prError}>
+        <Show when={!props.task.prUrl && props.task.prError && isChainMergeFailed(props.task)}>
+          <span title={props.task.prError} class="text-[10px] text-amber-400 cursor-help">
+            合并失败
+          </span>
+        </Show>
+        <Show when={!props.task.prUrl && props.task.prError && !isChainMergeFailed(props.task)}>
           <span
             title={props.task.prError}
             class="text-[10px] text-amber-500 cursor-help"

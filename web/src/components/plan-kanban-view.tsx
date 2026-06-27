@@ -5,6 +5,9 @@ import MarkdownContent from './markdown-content';
 import type { Task } from '../api/client';
 import BreakdownRetryButton from './breakdown-retry-button';
 import TaskAgentPanel from './task-agent-panel';
+import TaskChainMergeRetry from './task-chain-merge-retry';
+import TaskRerunButton from './task-rerun-button';
+import { isChainMergeFailed } from '../lib/task-utils';
 
 const STATUS_META: Record<string, { dot: string; badge: string; col: string; label: string }> = {
   pending:     { dot: 'bg-zinc-500',              badge: 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20',          col: 'border-zinc-700/40',    label: '待处理' },
@@ -91,8 +94,12 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void; onOpenAgent
                 <p class="text-[12px] text-amber-300">被 {blockedBy().length} 个未完成的依赖项阻塞</p>
               </div>
             </Show>
+            <TaskChainMergeRetry task={t()!} />
           </div>
           <div class="shrink-0 border-t border-[color:var(--border-subtle)] p-3 space-y-2 safe-bottom">
+            <Show when={t()!.status === 'completed' && plan.activePlan()?.status === 'locked'}>
+              <TaskRerunButton task={t()!} />
+            </Show>
             <div class="flex gap-2">
               <Show when={t()!.status === 'in_progress'}>
                 <button
@@ -147,6 +154,9 @@ function KanbanCard(props: { task: Task; onSelect: (t: Task) => void }) {
       </Show>
       <div class="flex items-center gap-1.5">
         <span class={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${EFFORT_META[t().effort]?.cls || EFFORT_META.M.cls}`}>{t().effort}</span>
+        <Show when={isChainMergeFailed(t())}>
+          <span class="text-[9px] text-amber-400 font-medium">合并失败</span>
+        </Show>
         <div class="flex-1" />
         <Show when={canStart()}>
           <button type="button" onClick={async (e) => { e.stopPropagation(); setStarting(true); try { await plan.startTaskById(t().id); } finally { setStarting(false); } }} disabled={starting()} class="text-[10px] px-2 py-0.5 rounded-md border border-[color:var(--accent)]/50 bg-[color:var(--accent-soft)] text-[color:var(--accent)] transition-colors disabled:opacity-50 font-medium">{starting() ? '…' : '开始'}</button>

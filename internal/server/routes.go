@@ -112,8 +112,10 @@ func (s *Server) routesHandler() http.Handler {
 				r.Patch("/", s.handleUpdateTask)
 				r.Post("/start", s.handleStartTask)
 				r.Post("/complete", s.handleCompleteTask)
+				r.Post("/merge", s.handleRetryChainMerge)
 				r.Post("/fail", s.handleFailTask)
 				r.Post("/retry", s.handleRetryTask)
+				r.Post("/rerun", s.handleRerunTask)
 			})
 		})
 

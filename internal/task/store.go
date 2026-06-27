@@ -177,14 +177,28 @@ func (s *Store) Claim(taskID, sessionID, branchName, worktreePath string) (bool,
 // ResetFailed atomically clears all runtime state on a failed task and sets it
 // back to pending so it can be re-executed cleanly. The UPDATE is conditional on
 // status=failed so concurrent calls are safe.
-func (s *Store) ResetFailed(id string) error {
-	_, err := s.db.Exec(
+func (s *Store) ResetFailed(id string) (bool, error) {
+	return s.resetForRerun(id, StatusFailed)
+}
+
+// ResetCompleted clears runtime state on a completed task and sets it back to
+// pending so the agent can run again from a fresh worktree.
+func (s *Store) ResetCompleted(id string) (bool, error) {
+	return s.resetForRerun(id, StatusCompleted)
+}
+
+func (s *Store) resetForRerun(id, fromStatus string) (bool, error) {
+	result, err := s.db.Exec(
 		`UPDATE task SET status = ?, session_id = NULL, branch_name = '', worktree_path = '',
 		  pr_url = '', pr_number = NULL, pr_error = '', time_updated = ?
 		 WHERE id = ? AND status = ?`,
-		StatusPending, Now(), id, StatusFailed,
+		StatusPending, Now(), id, fromStatus,
 	)
-	return err
+	if err != nil {
+		return false, fmt.Errorf("reset task for rerun: %w", err)
+	}
+	n, _ := result.RowsAffected()
+	return n > 0, nil
 }
 
 // FailStuckTasks marks every in_progress task as failed.
