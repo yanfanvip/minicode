@@ -392,6 +392,7 @@ export interface Plan {
   breakdownStatus?: '' | 'in_progress' | 'completed' | 'failed';
   breakdownWarnings?: string;
   integrationMergeError?: string;
+  integrationMergePending?: boolean;
   allTasksCompleted?: boolean;
   hasDraft?: boolean;
   createdAt: number;

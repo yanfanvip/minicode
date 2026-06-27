@@ -93,7 +93,16 @@ func (s *Server) handleCreateTasks(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		created = append(created, newTask)
+	created = append(created, newTask)
+	}
+
+	if allTasks, listErr := ws.TaskStore.ListByPlan(planID); listErr == nil && len(allTasks) > 0 {
+		assignChainBranches(allTasks, p)
+		for _, t := range allTasks {
+			if err := ws.TaskStore.Update(t); err != nil {
+				slog.Warn("save chain branch after create", "task", t.ID, "err", err)
+			}
+		}
 	}
 
 	s.bus.Publish("task.created", map[string]any{"planId": planID, "count": len(created)})
@@ -727,15 +736,7 @@ func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir st
 
 	if mergeErr != nil {
 		slog.Warn("apply chain branch to project directory", "plan", p.ID, "chain", chainBranch, "err", mergeErr)
-		p.IntegrationMergeError = mergeErr.Error()
-		p.UpdatedAt = plan.Now()
-		if err := ws.PlanStore.Update(p); err != nil {
-			slog.Error("save plan integration merge error", "plan", p.ID, "err", err)
-		}
-		s.bus.Publish("plan.integration_merge.failed", map[string]any{
-			"planId": p.ID,
-			"error":  mergeErr.Error(),
-		})
+		s.persistIntegrationMergeError(ws, p, mergeErr)
 		return
 	}
 
@@ -751,19 +752,40 @@ func (s *Server) applyPlanIntegrationMerge(p *plan.Plan, chainBranch, repoDir st
 
 // ensurePlanIntegrationMerge runs when all tasks finish, catching missed chain-tail merges.
 func (s *Server) ensurePlanIntegrationMerge(repoDir string, p *plan.Plan, tasks []*task.Task) {
-	if p == nil || p.IntegrationMergeError != "" {
+	if p == nil || len(tasks) == 0 || !allTasksCompleted(tasks) {
 		return
 	}
-	chainBranch := chainBranchForPlan(tasks)
+	if chainMergeFailedOnPlan(tasks) {
+		return
+	}
+
+	ws, err := s.workspace(repoDir)
+	if err != nil {
+		slog.Error("plan integration merge: workspace unavailable", "plan", p.ID, "err", err)
+		return
+	}
+
+	chainBranch, err := s.ensurePlanChainBranch(ws, p, tasks)
+	if err != nil {
+		s.persistIntegrationMergeError(ws, p, err)
+		return
+	}
 	if chainBranch == "" {
 		return
 	}
-	target, err := git.ResolveIntegrationTargetBranch(context.Background(), repoDir)
-	if err != nil {
-		s.applyPlanIntegrationMerge(p, chainBranch, repoDir)
+
+	if err := s.syncCompletedTasksIntoChain(repoDir, tasks, chainBranch); err != nil {
+		s.persistIntegrationMergeError(ws, p, err)
 		return
 	}
-	if git.BranchTipsEqual(repoDir, target, chainBranch) {
+
+	target, err := git.ResolveIntegrationTargetBranch(context.Background(), repoDir)
+	if err == nil && git.BranchTipsEqual(repoDir, target, chainBranch) {
+		if p.IntegrationMergeError != "" {
+			p.IntegrationMergeError = ""
+			p.UpdatedAt = plan.Now()
+			_ = ws.PlanStore.Update(p)
+		}
 		return
 	}
 	s.applyPlanIntegrationMerge(p, chainBranch, repoDir)

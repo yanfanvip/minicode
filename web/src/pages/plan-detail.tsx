@@ -322,6 +322,11 @@ function PlanDetailContent() {
         <Show when={plan.integrationMergeRetryError()}>
           <div class="shrink-0 px-3 py-1.5 bg-red-500/10 border-b border-red-500/20 text-[11px] text-red-300">{plan.integrationMergeRetryError()}</div>
         </Show>
+        <Show when={plan.activePlan()?.integrationMergePending && !plan.activePlan()?.integrationMergeError && !plan.integrationMergeRetryError()}>
+          <div class="shrink-0 px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-300">
+            计划任务已全部完成，成果尚未合并到主分支。请点击右上角「合并到主分支」。
+          </div>
+        </Show>
         <Show when={plan.activePlan()?.integrationMergeError && !plan.integrationMergeRetryError()}>
           <div class="shrink-0 px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-300 break-words">
             <strong>合并到主分支失败：</strong> {plan.activePlan()?.integrationMergeError}

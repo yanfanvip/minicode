@@ -38,19 +38,11 @@ func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
 		plans = []*plan.Plan{}
 	}
 
-	// Compute AllTasksCompleted and Archived for each plan
 	for _, p := range plans {
 		if p.Status == plan.StatusLocked {
 			tasks, err := ws.TaskStore.ListByPlan(p.ID)
-			if err == nil && len(tasks) > 0 {
-				allDone := true
-				for _, t := range tasks {
-					if t.Status != task.StatusCompleted {
-						allDone = false
-						break
-					}
-				}
-				p.AllTasksCompleted = allDone
+			if err == nil {
+				s.enrichPlanIntegration(p, tasks, directory)
 			}
 		}
 		p.Archived = p.ArchivedAt > 0
@@ -137,6 +129,11 @@ func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		http.Error(w, "plan not found", http.StatusNotFound)
 		return
+	}
+	if p.Status == plan.StatusLocked {
+		if tasks, err := ws.TaskStore.ListByPlan(planID); err == nil {
+			s.enrichPlanIntegration(p, tasks, ws.Dir)
+		}
 	}
 	writeJSON(w, http.StatusOK, p)
 }
@@ -332,16 +329,15 @@ func (s *Server) handleRetryPlanIntegrationMerge(w http.ResponseWriter, r *http.
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	chainBranch := chainBranchForPlan(tasks)
-	if chainBranch == "" {
-		http.Error(w, "plan has no dependency chain to merge", http.StatusBadRequest)
-		return
-	}
 	for _, t := range tasks {
 		if t.Status != task.StatusCompleted {
 			http.Error(w, "all tasks must be completed before merging to default branch", http.StatusBadRequest)
 			return
 		}
+	}
+	if len(tasks) == 0 {
+		http.Error(w, "plan has no tasks to merge", http.StatusBadRequest)
+		return
 	}
 	if chainMergeFailedOnPlan(tasks) {
 		http.Error(w, "fix failed chain merges before integrating to default branch", http.StatusBadRequest)
@@ -349,9 +345,27 @@ func (s *Server) handleRetryPlanIntegrationMerge(w http.ResponseWriter, r *http.
 	}
 
 	repoDir := p.Directory
+	chainBranch, err := s.ensurePlanChainBranch(ws, p, tasks)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.syncCompletedTasksIntoChain(repoDir, tasks, chainBranch); err != nil {
+		s.persistIntegrationMergeError(ws, p, err)
+		fresh, getErr := ws.PlanStore.Get(planID)
+		if getErr != nil || fresh == nil {
+			http.Error(w, "plan not found after merge", http.StatusInternalServerError)
+			return
+		}
+		s.enrichPlanIntegration(fresh, tasks, repoDir)
+		writeJSON(w, http.StatusOK, fresh)
+		return
+	}
+
 	if p.IntegrationMergeError == "" {
 		target, resolveErr := git.ResolveIntegrationTargetBranch(r.Context(), repoDir)
 		if resolveErr == nil && git.BranchTipsEqual(repoDir, target, chainBranch) {
+			s.enrichPlanIntegration(p, tasks, repoDir)
 			writeJSON(w, http.StatusOK, p)
 			return
 		}
@@ -364,6 +378,7 @@ func (s *Server) handleRetryPlanIntegrationMerge(w http.ResponseWriter, r *http.
 		http.Error(w, "plan not found after merge", http.StatusInternalServerError)
 		return
 	}
+	s.enrichPlanIntegration(fresh, tasks, repoDir)
 	writeJSON(w, http.StatusOK, fresh)
 }
 
@@ -757,14 +772,10 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		createdTasks = append(createdTasks, newTask)
 	}
 
-	// Assign shared chain branches to tasks that form dependency chains.
-	// Tasks in the same linear chain share one branch; parallel tasks get none.
-	assignChainBranches(createdTasks, p.ID)
+	assignChainBranches(createdTasks, p)
 	for _, t := range createdTasks {
-		if t.ChainBranch != "" {
-			if err := ws.TaskStore.Update(t); err != nil {
-				slog.Warn("save chain branch", "task", t.ID, "err", err)
-			}
+		if err := ws.TaskStore.Update(t); err != nil {
+			slog.Warn("save chain branch", "task", t.ID, "err", err)
 		}
 	}
 
@@ -830,36 +841,6 @@ func breakdownHasCycle(taskDefs []agent.TaskDefinition) bool {
 		}
 	}
 	return false
-}
-
-// assignChainBranches stamps a shared ChainBranch on every task that is part of
-// a dependency chain. Tasks with no dependencies and no dependents remain
-// standalone and get no ChainBranch — they raise their own PRs as before.
-//
-// Algorithm: for each task that has a dependency, propagate the chain branch
-// downward. If the parent already has a chain branch, reuse it; otherwise
-// create a new one named after the parent (the chain root).
-func assignChainBranches(tasks []*task.Task, planID string) {
-	byID := make(map[string]*task.Task, len(tasks))
-	for _, t := range tasks {
-		byID[t.ID] = t
-	}
-	for _, t := range tasks {
-		if len(t.Dependencies) == 0 {
-			continue
-		}
-		dep := byID[t.Dependencies[0]]
-		if dep == nil {
-			continue
-		}
-		chainBranch := dep.ChainBranch
-		if chainBranch == "" {
-			slug := git.Slugify(dep.Title)
-			chainBranch = fmt.Sprintf("chain/%s-%s", planID[:8], slug)
-			dep.ChainBranch = chainBranch
-		}
-		t.ChainBranch = chainBranch
-	}
 }
 
 // failBreakdown sets the plan's breakdown status to failed and publishes an event.

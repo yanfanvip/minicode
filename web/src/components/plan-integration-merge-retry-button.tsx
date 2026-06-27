@@ -11,7 +11,11 @@ export default function PlanIntegrationMergeRetryButton(props: PlanIntegrationMe
   const plan = usePlan();
   const [retrying, setRetrying] = createSignal(false);
 
-  const error = () => plan.activePlan()?.integrationMergeError;
+  const show = () => {
+    const p = plan.activePlan();
+    if (!p || p.status !== 'locked') return false;
+    return Boolean(p.integrationMergeError || p.integrationMergePending);
+  };
 
   const onRetry = async () => {
     if (retrying()) return;
@@ -24,12 +28,12 @@ export default function PlanIntegrationMergeRetryButton(props: PlanIntegrationMe
   };
 
   return (
-    <Show when={error()}>
+    <Show when={show()}>
       <button
         type="button"
         onClick={onRetry}
         disabled={retrying()}
-        title={error()}
+        title={plan.activePlan()?.integrationMergeError || '将计划成果合并到主分支'}
         aria-label="合并到主分支"
         class={`shrink-0 rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed
           border border-amber-500/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25

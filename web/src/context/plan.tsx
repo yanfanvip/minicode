@@ -461,7 +461,7 @@ export const PlanProvider: ParentComponent = (props) => {
 
   async function retryPlanIntegrationMerge() {
     const plan = activePlan();
-    if (!plan?.integrationMergeError) return;
+    if (!plan?.integrationMergeError && !plan?.integrationMergePending) return;
     setIntegrationMergeRetryError('');
     try {
       const updated = await retryPlanIntegrationMergeAPI(plan.id);
@@ -737,8 +737,8 @@ export const PlanProvider: ParentComponent = (props) => {
       const evtPlanId = last.properties?.planId;
       const errMsg: string = last.properties?.error || '';
       if (evtPlanId === plan.id && errMsg) {
-        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: errMsg } : prev));
-        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: errMsg } : p)));
+        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: errMsg, integrationMergePending: true } : prev));
+        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: errMsg, integrationMergePending: true } : p)));
       }
       return;
     }
@@ -746,8 +746,8 @@ export const PlanProvider: ParentComponent = (props) => {
     if (last.type === 'plan.integration_merge.completed') {
       const evtPlanId = last.properties?.planId;
       if (evtPlanId === plan.id) {
-        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: undefined } : prev));
-        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: undefined } : p)));
+        setActivePlan((prev) => (prev ? { ...prev, integrationMergeError: undefined, integrationMergePending: false } : prev));
+        setPlans((prev) => prev.map((p) => (p.id === evtPlanId ? { ...p, integrationMergeError: undefined, integrationMergePending: false } : p)));
         setIntegrationMergeRetryError('');
       }
       return;
@@ -769,6 +769,13 @@ export const PlanProvider: ParentComponent = (props) => {
           listTasks(plan.id).then((t) => {
             if (activePlan()?.id === plan.id) setTasks(t || []);
           }).catch(() => {});
+          if (last.type === 'task.completed') {
+            getPlan(plan.id).then((updatedPlan) => {
+              if (activePlan()?.id !== plan.id) return;
+              setActivePlan((prev) => (prev ? { ...prev, ...updatedPlan } : prev));
+              setPlans((prev) => prev.map((p) => (p.id === updatedPlan.id ? { ...p, ...updatedPlan } : p)));
+            }).catch(() => {});
+          }
         }
       }
       return;
@@ -837,6 +844,11 @@ export const PlanProvider: ParentComponent = (props) => {
     if (currentTasks.every((t) => t.status === 'completed')) {
       setActivePlan((prev) => prev ? { ...prev, allTasksCompleted: true } : prev);
       setPlans((prev) => prev.map((q) => (q.id === p.id ? { ...q, allTasksCompleted: true } : q)));
+      getPlan(p.id).then((updatedPlan) => {
+        if (activePlan()?.id !== p.id) return;
+        setActivePlan((prev) => (prev ? { ...prev, ...updatedPlan } : prev));
+        setPlans((prev) => prev.map((q) => (q.id === updatedPlan.id ? { ...q, ...updatedPlan } : q)));
+      }).catch(() => {});
     }
   }));
 
