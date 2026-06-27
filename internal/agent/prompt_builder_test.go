@@ -12,8 +12,8 @@ func TestCallGraphPrompt_BuildRole(t *testing.T) {
 	if !strings.Contains(prompt, "Call graph (coding tasks)") {
 		t.Error("expected build role header")
 	}
-	if !strings.Contains(prompt, "delete_nodes_by_file") {
-		t.Error("expected build role to mention post-edit sync")
+	if !strings.Contains(prompt, "auto-sync") && !strings.Contains(prompt, "sync_file") {
+		t.Error("expected build role to mention call graph sync")
 	}
 	if strings.Contains(prompt, "Post-mutation call graph sync") {
 		t.Error("did not expect legacy long prompt section")

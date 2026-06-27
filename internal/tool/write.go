@@ -46,6 +46,8 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		return Result{}, fmt.Errorf("write file: %w", err)
 	}
 
+	SyncCallGraphAfterWrite(tctx, path)
+
 	return Result{
 		Title:  filepath.Base(path),
 		Output: fmt.Sprintf("Wrote %d bytes to %s", len(input.Content), path),

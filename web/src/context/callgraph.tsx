@@ -1,12 +1,10 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal, createEffect, on } from 'solid-js';
 import {
-  type CallNode, type CallEdge, type CallGraphStats, type ModelInfo,
+  type CallNode, type CallEdge, type CallGraphStats,
   getCallGraphStats, getCallGraphNodes, getCallGraphEdges,
-  buildCallGraph, getModels, getCallGraphModel, setCallGraphModel,
-  getCallGraphBuildStatus,
+  buildCallGraph, getCallGraphBuildStatus,
 } from '../api/client';
-import { defaultSelectableModel, selectableModels } from '../lib/models';
 import { useServer } from './server';
 
 interface CallGraphContextValue {
@@ -15,10 +13,6 @@ interface CallGraphContextValue {
   edges: () => CallEdge[];
   loading: () => boolean;
   building: () => boolean;
-  buildSessionId: () => string | null;
-  models: () => ModelInfo[];
-  selectedModel: () => string;
-  selectModel: (id: string) => void;
   selectedNode: () => CallNode | null;
   setSelectedNode: (node: CallNode | null) => void;
   refresh: () => Promise<void>;
@@ -34,37 +28,7 @@ export const CallGraphProvider: ParentComponent = (props) => {
   const [edges, setEdges] = createSignal<CallEdge[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [building, setBuilding] = createSignal(false);
-  const [buildSessionId, setBuildSessionId] = createSignal<string | null>(null);
-  const [models, setModels] = createSignal<ModelInfo[]>([]);
-  const [selectedModelId, setSelectedModelId] = createSignal<string>('');
   const [selectedNode, setSelectedNode] = createSignal<CallNode | null>(null);
-
-  // Load models and persisted model preference whenever the directory changes
-  createEffect(on(server.directory, (dir) => {
-    getModels()
-      .then((list) => setModels(list || []))
-      .catch((e) => console.error('callgraph: load models failed:', e));
-
-    getCallGraphModel(dir || undefined)
-      .then((res) => { if (res.model) setSelectedModelId(res.model); })
-      .catch((e) => console.error('callgraph: load model pref failed:', e));
-  }));
-
-  const selectedModel = (): string => {
-    const id = selectedModelId();
-    const available = selectableModels(models());
-    if (id && available.some((m) => m.id === id)) return id;
-    return defaultSelectableModel(models())?.id || '';
-  };
-
-  async function selectModel(id: string) {
-    setSelectedModelId(id);
-    try {
-      await setCallGraphModel(id, server.directory() || undefined);
-    } catch (e) {
-      console.error('callgraph: save model pref failed:', e);
-    }
-  }
 
   async function refresh() {
     const dir = server.directory();
@@ -90,23 +54,17 @@ export const CallGraphProvider: ParentComponent = (props) => {
     if (building()) return;
     setBuilding(true);
     try {
-      const res = await buildCallGraph(server.directory() || undefined, rebuild, selectedModel() || undefined);
-      setBuildSessionId(res.sessionId);
+      await buildCallGraph(server.directory() || undefined, rebuild);
     } catch (e) {
       console.error('start call graph build failed:', e);
       setBuilding(false);
     }
   }
 
-  // Load when directory changes
   createEffect(on(server.directory, (dir) => {
     if (dir) refresh();
   }));
 
-  // Refresh on SSE reconnect; defer: true skips the initial mount firing
-  // (the directory effect already handles first load).
-  // Always check build status on reconnect — handles both the missed-event case
-  // and page-reload-during-build crash recovery.
   createEffect(on(server.connected, (isConnected) => {
     if (!isConnected) return;
     refresh();
@@ -114,23 +72,19 @@ export const CallGraphProvider: ParentComponent = (props) => {
       .then((status) => {
         if (status.running) {
           setBuilding(true);
-          setBuildSessionId(status.sessionId || null);
-        } else if (buildSessionId()) {
+        } else {
           setBuilding(false);
-          setBuildSessionId(null);
         }
       })
       .catch((e) => console.error('callgraph: build status check failed:', e));
   }, { defer: true }));
 
-  // When the build agent finishes, refresh graph data and clear building state
   createEffect(on(server.eventTick, () => {
     const last = server.lastEvent();
     if (!last || last.type !== 'callgraph.built') return;
-    const sid = (last.properties as any)?.sessionId;
-    if (sid && sid === buildSessionId()) {
+    const dir = (last.properties as { directory?: string })?.directory;
+    if (dir && dir === server.directory()) {
       setBuilding(false);
-      setBuildSessionId(null);
       refresh();
     }
   }));
@@ -141,10 +95,6 @@ export const CallGraphProvider: ParentComponent = (props) => {
     edges,
     loading,
     building,
-    buildSessionId,
-    models,
-    selectedModel,
-    selectModel,
     selectedNode,
     setSelectedNode,
     refresh,

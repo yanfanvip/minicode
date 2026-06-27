@@ -791,7 +791,7 @@ export function searchCallGraph(query: string, directory?: string): Promise<Call
 
 export interface CallGraphBuildStatus {
   running: boolean;
-  sessionId: string;
+  directory?: string;
 }
 
 export function getCallGraphBuildStatus(): Promise<CallGraphBuildStatus> {
@@ -810,10 +810,10 @@ export function setCallGraphModel(model: string, directory?: string): Promise<{ 
   });
 }
 
-export function buildCallGraph(directory?: string, rebuild = false, model?: string): Promise<{ sessionId: string }> {
+export function buildCallGraph(directory?: string, rebuild = false): Promise<{ running: boolean; directory?: string }> {
   return fetchAPI('/callgraph/build', {
     method: 'POST',
-    body: JSON.stringify({ directory, rebuild, model }),
+    body: JSON.stringify({ directory, rebuild }),
   });
 }
 

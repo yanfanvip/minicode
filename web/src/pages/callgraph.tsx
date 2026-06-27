@@ -958,8 +958,8 @@ export default function CallGraphExplorer() {
                   </h2>
                   <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
                     {modalIsRebuild()
-                      ? '选择模型，从头重新分析您的代码库。'
-                      : '选择模型，探索代码库并映射每个符号与关系。'}
+                      ? '清空现有图数据，使用 tree-sitter 静态分析重新扫描整个代码库。'
+                      : '使用 tree-sitter（gotreesitter）静态分析代码库，提取符号与调用关系。'}
                   </p>
                 </div>
                 <button
@@ -973,76 +973,9 @@ export default function CallGraphExplorer() {
               </div>
             </div>
 
-            {/* Model list */}
-            <div class="flex-1 overflow-y-auto px-3 py-3 max-h-[360px]">
-              <Show when={cg.models().filter(m => m.enabled).length === 0}>
-                <div class="px-3 py-8 text-center text-[12px] text-zinc-500">
-                  暂无可用模型。请在设置中配置服务商。
-                </div>
-              </Show>
-              <For each={
-                [...new Set(cg.models().filter(m => m.enabled).map(m => m.providerId))]
-              }>
-                {(providerId) => {
-                  const providerModels = () => cg.models().filter(m => m.enabled && m.providerId === providerId);
-                  const providerLabel: Record<string, string> = {
-                    anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter',
-                    google: 'Google', mistral: 'Mistral',
-                  };
-                  const providerColor: Record<string, string> = {
-                    anthropic: '#fb923c', openai: '#34d399', openrouter: '#a78bfa',
-                    google: '#60a5fa', mistral: '#f43f5e',
-                  };
-                  return (
-                    <div class="mb-1">
-                      <div class="flex items-center gap-2 px-2 py-1.5 mb-0.5">
-                        <span class="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: providerColor[providerId] || '#71717a' }} />
-                        <span class="text-[10px] font-semibold uppercase tracking-wider" style={{ color: providerColor[providerId] || '#71717a' }}>
-                          {providerLabel[providerId] || providerId}
-                        </span>
-                      </div>
-                      <For each={providerModels()}>
-                        {(model) => {
-                          const isSelected = () => cg.selectedModel() === model.id;
-                          return (
-                            <button
-                              onClick={() => cg.selectModel(model.id)}
-                              class={`w-full text-left px-3 py-2.5 rounded-lg mb-0.5 flex items-center justify-between gap-3 transition-colors
-                                ${isSelected()
-                                  ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
-                                  : 'text-zinc-200 hover:bg-[color:var(--bg-elevated)]'
-                                }`}
-                            >
-                              <div class="flex items-center gap-2.5 min-w-0">
-                                <div class={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors
-                                  ${isSelected() ? 'border-[color:var(--accent)] bg-[color:var(--accent)]' : 'border-zinc-600'}`}
-                                >
-                                  <Show when={isSelected()}>
-                                    <svg class="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                                      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
-                                    </svg>
-                                  </Show>
-                                </div>
-                                <span class="text-[13px] font-medium truncate">{model.name}</span>
-                                <Show when={model.default}>
-                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">默认</span>
-                                </Show>
-                              </div>
-                              <Show when={model.inputPricePerM > 0}>
-                                <span class="text-[10px] text-zinc-500 font-mono shrink-0">
-                                  ${model.inputPricePerM % 1 === 0 ? model.inputPricePerM : model.inputPricePerM.toFixed(2)}
-                                  <span class="text-zinc-700">/</span>
-                                  ${model.outputPricePerM % 1 === 0 ? model.outputPricePerM : model.outputPricePerM.toFixed(2)}
-                                </span>
-                              </Show>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  );
-                }}
-              </For>
+            {/* Info */}
+            <div class="px-6 py-5 text-[13px] text-zinc-400 leading-relaxed">
+              构建过程在本地完成，无需 LLM。支持 Go、Python、TypeScript/JavaScript 等 tree-sitter 可识别的语言。
             </div>
 
             {/* Footer */}
@@ -1055,7 +988,6 @@ export default function CallGraphExplorer() {
               </button>
               <button
                 onClick={handleConfirmBuild}
-                disabled={!cg.selectedModel()}
                 class="h-9 px-5 rounded-lg text-[13px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
               >
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">

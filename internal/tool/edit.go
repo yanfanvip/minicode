@@ -61,6 +61,8 @@ func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		return Result{}, fmt.Errorf("write file: %w", err)
 	}
 
+	SyncCallGraphAfterWrite(tctx, path)
+
 	return Result{
 		Title:  filepath.Base(path),
 		Output: fmt.Sprintf("Edited %s (replaced 1 occurrence)", path),

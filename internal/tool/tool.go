@@ -32,6 +32,8 @@ type Context struct {
 	ModelSupportsImages bool
 	// Model is the model ID the parent session is using.
 	Model string
+	// SyncCallGraph re-parses a source file into the call graph (optional).
+	SyncCallGraph func(relPath string) error
 }
 
 // PermissionRequest is sent when a tool needs user approval.

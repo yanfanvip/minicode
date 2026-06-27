@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
-	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // ─── Call Graph Model Preference ───
@@ -60,14 +59,14 @@ func (s *Server) handleSetCallGraphModel(w http.ResponseWriter, r *http.Request)
 // ─── Call Graph Build ───
 
 func (s *Server) handleCallGraphBuildStatus(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	sessID := s.cgBuildSessID
-	_, running := s.running[sessID]
-	s.mu.Unlock()
+	s.cgBuildMu.Lock()
+	running := s.cgBuildRunning
+	dir := s.cgBuildDir
+	s.cgBuildMu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"running":   running,
-		"sessionId": string(sessID),
+		"directory": dir,
 	})
 }
 
@@ -75,7 +74,6 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Directory string `json:"directory"`
 		Rebuild   bool   `json:"rebuild"`
-		Model     string `json:"model,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -94,105 +92,55 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reject if a build is already running
-	s.mu.Lock()
-	if s.cgBuildSessID != "" {
-		if _, running := s.running[s.cgBuildSessID]; running {
-			sid := s.cgBuildSessID
-			s.mu.Unlock()
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"running":   true,
-				"sessionId": string(sid),
-			})
-			return
-		}
+	s.cgBuildMu.Lock()
+	if s.cgBuildRunning {
+		s.cgBuildMu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"running":   true,
+			"directory": s.cgBuildDir,
+		})
+		return
 	}
-	s.mu.Unlock()
+	s.cgBuildRunning = true
+	s.cgBuildDir = dir
+	s.cgBuildMu.Unlock()
 
-	// Clear existing graph data if this is a rebuild
 	if input.Rebuild {
 		if err := ws.CallgraphStore.DeleteNodesByDirectory(dir); err != nil {
+			s.cgBuildMu.Lock()
+			s.cgBuildRunning = false
+			s.cgBuildDir = ""
+			s.cgBuildMu.Unlock()
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
 
-	// Create a dedicated session for the build
-	sess := &session.Session{
-		ID:          session.NewSessionID(),
-		ProjectID:   dir,
-		Directory:   dir,
-		Title:       "Build call graph",
-		Model:       input.Model,
-		SessionType: "callgraph",
-		CreatedAt:   session.Now(),
-		UpdatedAt:   session.Now(),
-	}
-	if err := ws.Store.Create(sess); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	// Track as the current build session
-	s.mu.Lock()
-	s.cgBuildSessID = sess.ID
-	s.mu.Unlock()
-
-	go func(store *session.Store) {
-		// Seed the conversation with a user message describing the task
-		userMsg := &session.MessageInfo{
-			ID:        session.NewMessageID(),
-			SessionID: sess.ID,
-			Role:      session.RoleUser,
-			Agent:     "callgraph",
-			CreatedAt: session.Now(),
-		}
-		if err := store.CreateMessage(userMsg); err != nil {
-			slog.Error("callgraph build: create user message", "err", err)
-			return
-		}
-		prompt := "Build the complete code knowledge graph for this project. Discover all source files, extract every code symbol (functions, methods, types, interfaces, enums, constants, modules), and record all relationships between them. Be thorough and systematic — process every file."
-		textData, _ := json.Marshal(session.TextPartData{Text: prompt})
-		userPart := &session.Part{
-			ID:        session.NewPartID(),
-			MessageID: userMsg.ID,
-			SessionID: sess.ID,
-			Type:      session.PartText,
-			Data:      textData,
-			CreatedAt: session.Now(),
-			UpdatedAt: session.Now(),
-		}
-		if err := store.CreatePart(userPart); err != nil {
-			slog.Error("callgraph build: create user part", "err", err)
-			return
-		}
-		s.bus.Publish("message.updated", userMsg)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		s.mu.Lock()
-		s.nextToken++
-		token := s.nextToken
-		s.running[sess.ID] = cancel
-		s.runningToken[sess.ID] = token
-		s.mu.Unlock()
-
+	go func(store *callgraph.Store) {
 		defer func() {
-			s.mu.Lock()
-			if s.runningToken[sess.ID] == token {
-				delete(s.running, sess.ID)
-				delete(s.runningToken, sess.ID)
-			}
-			s.mu.Unlock()
+			s.cgBuildMu.Lock()
+			s.cgBuildRunning = false
+			s.cgBuildDir = ""
+			s.cgBuildMu.Unlock()
+			s.bus.Publish("callgraph.built", map[string]string{"directory": dir})
 		}()
 
-		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "callgraph", 0, 0); err != nil {
-			slog.Error("callgraph build loop error", "session", sess.ID, "err", err)
+		builder := callgraph.NewBuilder(store, dir)
+		result, err := builder.Run(context.Background())
+		if err != nil {
+			slog.Error("callgraph build failed", "dir", dir, "err", err)
+			return
 		}
-	}(ws.Store)
+		slog.Info("callgraph build finished",
+			"dir", dir,
+			"files", result.FilesProcessed,
+			"nodes", result.NodesUpserted,
+			"edges", result.EdgesAdded,
+			"errors", len(result.Errors),
+		)
+	}(ws.CallgraphStore)
 
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"sessionId": string(sess.ID),
-	})
+	writeJSON(w, http.StatusAccepted, map[string]any{"running": true, "directory": dir})
 }
 
 // ─── Call Graph API ───

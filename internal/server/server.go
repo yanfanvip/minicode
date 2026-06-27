@@ -17,6 +17,7 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
@@ -58,8 +59,10 @@ type Server struct {
 	runningToken map[session.SessionID]uint64 // prevents goroutine from deleting a newer cancel
 	nextToken    uint64
 
-	// Track the active call graph build session (protected by mu)
-	cgBuildSessID session.SessionID
+	// Track the active call graph build (protected by cgBuildMu)
+	cgBuildMu      sync.Mutex
+	cgBuildRunning bool
+	cgBuildDir     string
 
 	// searchUsed tracks the latest user message that consumed web_search per session.
 	searchUsedMu sync.Mutex
@@ -195,6 +198,7 @@ func (s *Server) Start() error {
 		MemoryFor:        s.memoryForDir,
 		ToolsFor:         s.toolsForDir,
 		PlanStoreFor:     s.planStoreForDir,
+		CallgraphStoreFor: s.callgraphStoreForDir,
 		PlanSyncFor: func(dir string, p *plan.Plan) {
 			s.syncPlanFile(p)
 		},
@@ -538,6 +542,14 @@ func (s *Server) planStoreForDir(dir string) *plan.Store {
 		return nil
 	}
 	return ws.PlanStore
+}
+
+func (s *Server) callgraphStoreForDir(dir string) *callgraph.Store {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.CallgraphStore
 }
 
 func (s *Server) memoryForDir(dir string) *memory.Memory {

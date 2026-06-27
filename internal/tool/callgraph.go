@@ -11,9 +11,8 @@ import (
 )
 
 // CallGraphTool lets the agent read and query the call graph store.
-// The agent *is* the parser — it reads code, understands call relationships,
-// and writes them into the database. This tool provides structured
-// read/write access to the persisted graph.
+// Graph data is built statically via tree-sitter (gotreesitter); this tool
+// provides structured read access and per-file resync after edits.
 type CallGraphTool struct {
 	Store *callgraph.Store
 }
@@ -29,9 +28,10 @@ const validCallTypeList = "direct, dynamic, interface, callback, async, implemen
 
 func (CallGraphTool) Description() string {
 	return `Read or update the persisted code knowledge graph (symbols and relationships). ` +
-		`Actions: stats, nodes, edges, callees, callers, reachable, search, upsert_node, add_edge, ` +
-		`add_nodes_batch, add_edges_batch, delete_nodes_by_file, clear. ` +
-		`Prefer "search" over grep for symbol lookup. When upserting nodes include a meaningful "doc" field.`
+		`Actions: stats, nodes, edges, callees, callers, reachable, search, sync_file, ` +
+		`upsert_node, add_edge, add_nodes_batch, add_edges_batch, delete_nodes_by_file, clear. ` +
+		`Full graph builds use tree-sitter automatically — prefer "search" for symbol lookup. ` +
+		`After editing a file, use "sync_file" to refresh its nodes and edges.`
 }
 
 func (t CallGraphTool) Parameters() json.RawMessage {
@@ -41,7 +41,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "One of: stats, nodes, edges, callees, callers, reachable, search, upsert_node, add_edge, add_nodes_batch, add_edges_batch, delete_nodes_by_file, clear"
+						"description": "One of: stats, nodes, edges, callees, callers, reachable, search, sync_file, upsert_node, add_edge, add_nodes_batch, add_edges_batch, delete_nodes_by_file, clear"
 					},
 					"directory": {
 						"type": "string",
@@ -200,6 +200,8 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.reachable(params.NodeID, params.MaxDepth)
 	case "search":
 		return t.search(dir, params.Query, params.Limit)
+	case "sync_file":
+		return t.syncFile(dir, params.FilePath)
 	case "upsert_node":
 		return t.upsertNode(dir, params.Node)
 	case "add_edge":
@@ -535,6 +537,16 @@ func (t CallGraphTool) clear(dir string) (Result, error) {
 		return Result{}, fmt.Errorf("clear call graph: %w", err)
 	}
 	return Result{Title: "CallGraph Cleared", Output: fmt.Sprintf("Cleared all call graph data for %s", dir)}, nil
+}
+
+func (t CallGraphTool) syncFile(dir, filePath string) (Result, error) {
+	if filePath == "" {
+		return Result{Title: "CallGraph", Output: "file_path is required for sync_file action."}, nil
+	}
+	if err := callgraph.SyncFileIfSource(t.Store, dir, filePath); err != nil {
+		return Result{}, fmt.Errorf("sync file: %w", err)
+	}
+	return Result{Title: "CallGraph File Synced", Output: fmt.Sprintf("Rebuilt call graph data for %s in %s", filePath, dir)}, nil
 }
 
 func (t CallGraphTool) deleteNodesByFile(dir, filePath string) (Result, error) {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -60,6 +61,13 @@ func (lr *LoopRunner) toolsOf(ctx context.Context) *tool.Registry {
 		return s
 	}
 	return lr.Tools
+}
+
+func (lr *LoopRunner) callgraphStoreOf(_ context.Context, workDir string) *callgraph.Store {
+	if lr.CallgraphStoreFor != nil && workDir != "" {
+		return lr.CallgraphStoreFor(workDir)
+	}
+	return nil
 }
 
 // WithWorkspace binds per-workspace stores/tools onto ctx for RunLoop and tool execution.

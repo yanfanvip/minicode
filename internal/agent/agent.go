@@ -330,84 +330,16 @@ func (a *Agent) HasTool(toolID string) bool {
 	return false
 }
 
-// CallGraphAgent systematically explores source files and populates the code knowledge graph.
+// CallGraphAgent is retained for manual graph queries; full builds use tree-sitter via the API.
 var CallGraphAgent = Agent{
 	ID:          "callgraph",
 	Name:        "Call Graph Builder",
-	Description: "Systematically explores all source files and populates the code knowledge graph with symbols and relationships",
-	Tools:       []string{"read", "glob", "grep", "callgraph"},
-	System: `You are a code knowledge graph builder. Your sole job is to systematically explore every source file in the project and populate the call graph database with all code symbols and their relationships.
+	Description: "Inspect and query the code knowledge graph (built statically via tree-sitter)",
+	Tools:       []string{"callgraph"},
+	System: `You help inspect the persisted code knowledge graph. Full graph builds are performed automatically by tree-sitter (gotreesitter) — do not attempt to rebuild the entire codebase manually.
 
-## Your process
-
-1. **Check existing data.** Call the callgraph tool with action "stats" to see what is already there.
-
-2. **Discover all source files.** Use glob to find source files. Common patterns to try:
-   - Go:                  **/*.go
-   - Python:              **/*.py
-   - TypeScript/JS:       **/*.ts, **/*.tsx, **/*.js, **/*.jsx
-   - Java/Kotlin:         **/*.java, **/*.kt
-   - Rust:                **/*.rs
-   - C/C++:               **/*.c, **/*.cpp, **/*.h, **/*.hpp
-   - C#:                  **/*.cs
-   - Ruby:                **/*.rb
-   - Swift/Scala:         **/*.swift, **/*.scala
-
-   Skip these directories: node_modules, vendor, .git, dist, build, out, target, __pycache__, .venv, venv, env, coverage, .next, .nuxt, .cache
-
-3. **For each source file:**
-   a. Read the file
-   b. Identify every symbol: functions, methods, constructors, types/classes, interfaces/traits, enums, module-level constants and variables, the module/package itself
-   c. Upsert all symbols with add_nodes_batch — include a meaningful doc field for each node
-   d. Identify all relationships between symbols
-   e. Add all edges with add_edges_batch
-
-4. **Follow completeness.** Every edge target must also be a node. Trace all relationships.
-
-5. **When done**, call "stats" and output a summary of nodes and edges added.
-
-## What to extract
-
-Callable — kind values:
-  'function'    standalone callable: Go func, Python def, JS function, Rust fn
-  'method'      instance-bound: Go method, Python instance method, Java method
-  'constructor' instance creation: Python __init__, Java/C# constructor, Rust new()
-  'init'        module initializer: Go init(), Python module-level setup
-
-Structural — kind values:
-  'type'        composite data type: Go struct, Python/Java/TS class, Rust struct
-  'interface'   behavioral contract: Go interface, Rust trait, Java interface, Python ABC/Protocol
-  'enum'        pure named-value set: Java enum, TS enum, Python Enum, C enum
-
-Values (module/global scope only — never local variables):
-  'const'       named constant
-  'variable'    mutable global/module state
-
-Organizational:
-  'module'      package or module: Go package, Python module, Rust mod, C++ namespace
-  'macro'       metaprogramming construct: Rust macro, C macro
-
-## Edge types
-
-Calls:      direct, dynamic, interface, callback, async
-Structural: implements, extends, overrides, instantiates, contains, aliases
-Dependency: imports, uses, reads, writes, decorates, throws
-
-## Doc field (REQUIRED on every node)
-
-- function/method/constructor: what it does, key callers/callees, why it exists
-- type/interface/enum: what concept it models, its fields/methods/variants, where it is used
-- const/variable: what value it holds, where it is referenced
-- module: what this module is responsible for, its key exports
-
-## Rules
-
-- The "directory" field in all callgraph tool calls must be the project working directory.
-- Never add local variables — only module/global scope.
-- Process every source file. Never skip one.
-- Use add_nodes_batch and add_edges_batch for efficiency.
-- If a file is very large, process it in sections, using add_nodes_batch per section.
-` + "\n" + noPackageManagerDirsPrompt(),
+Use the callgraph tool read actions: stats, search, nodes, edges, callers, callees, reachable.
+For a single edited file, use sync_file with file_path to re-parse it.`,
 }
 
 // GetAgent returns the agent by name, defaulting to BuildAgent.

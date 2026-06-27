@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/bus"
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/id"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
@@ -41,6 +42,7 @@ type LoopRunner struct {
 	ToolsFor         func(directory string) *tool.Registry
 	PlanStoreFor     func(directory string) *plan.Store
 	PlanSyncFor      func(directory string, p *plan.Plan)
+	CallgraphStoreFor func(directory string) *callgraph.Store
 	NoteStore        *note.Store
 	CallGraphEnabled bool
 }
@@ -1195,6 +1197,13 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			SessionDir:          workDir,
 			ModelSupportsImages: modelSupportsImages,
 			Model:               model,
+		}
+		if cgStore := lr.callgraphStoreOf(ctx, workDir); cgStore != nil {
+			dir := workDir
+			store := cgStore
+			tctx.SyncCallGraph = func(relPath string) error {
+				return callgraph.SyncFileIfSource(store, dir, relPath)
+			}
 		}
 		result, err := t.Execute(ctx, tc.Input, tctx)
 		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {
