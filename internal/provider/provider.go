@@ -79,6 +79,18 @@ type StreamRequest struct {
 	Temperature float64          `json:"temperature,omitempty"`
 	MaxTokens   int              `json:"maxTokens,omitempty"`
 	Abort       context.Context  `json:"-"`
+	
+	// ✅ P1新增: SessionID用于会话关联,支持KV Cache
+	SessionID   string          `json:"sessionId,omitempty"`
+	
+	// ✅ P1新增: CacheControl用于精确控制缓存策略
+	CacheControl *CacheControl `json:"cacheControl,omitempty"`
+}
+
+// CacheControl P1新增: 缓存控制配置
+type CacheControl struct {
+	Enabled bool `json:"enabled"` // 是否启用缓存
+	// 未来可扩展: 添加更多缓存策略参数
 }
 
 type ModelInfo struct {

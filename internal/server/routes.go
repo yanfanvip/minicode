@@ -85,6 +85,9 @@ func (s *Server) routesHandler() http.Handler {
 				r.Post("/prompt", s.handlePrompt)
 				r.Get("/message", s.handleGetMessages)
 				r.Post("/permission/{permissionID}", s.handlePermissionReply)
+				// Cache monitoring routes
+				r.Get("/cache-stats", s.handleGetSessionCacheStats)
+				r.Get("/cache-summary", s.handleGetSessionCacheSummary)
 			})
 		})
 
@@ -148,6 +151,9 @@ func (s *Server) routesHandler() http.Handler {
 			r.Get("/model", s.handleGetCallGraphModel)
 			r.Post("/model", s.handleSetCallGraphModel)
 		})
+
+		// Cache monitoring
+		r.Get("/cache-stats/overall", s.handleGetOverallCacheStats)
 
 		// File explorer (read-only)
 		r.Route("/files", func(r chi.Router) {

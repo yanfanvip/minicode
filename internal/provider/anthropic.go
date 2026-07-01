@@ -167,7 +167,23 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		}
 	}
 
-	systemPrompt := strings.Join(req.System, "\n\n")
+	// ✅ P1修改: 构建system blocks以支持cache_control
+	var systemBlocks any
+	if req.CacheControl != nil && req.CacheControl.Enabled && len(req.System) > 0 {
+		// 使用blocks数组,为每个block添加cache_control
+		blocks := make([]anthropicSystemBlock, len(req.System))
+		for i, sys := range req.System {
+			blocks[i] = anthropicSystemBlock{
+				Type:         "text",
+				Text:         sys,
+				CacheControl: &anthropicCacheControl{Type: "ephemeral"},
+			}
+		}
+		systemBlocks = blocks
+	} else {
+		// 保持原有行为: 合并为字符串
+		systemBlocks = strings.Join(req.System, "\n\n")
+	}
 
 	tools := make([]anthropicTool, 0, len(req.Tools))
 	for _, t := range req.Tools {
@@ -181,7 +197,7 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 	body := anthropicRequest{
 		Model:      model,
 		MaxTokens:  max(req.MaxTokens, 4096),
-		System:     systemPrompt,
+		System:     systemBlocks, // ✅ P1修改: 使用blocks或string
 		Messages:   messages,
 		Tools:      tools,
 		Stream:     true,
@@ -328,11 +344,23 @@ func (p *AnthropicProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEve
 type anthropicRequest struct {
 	Model      string            `json:"model"`
 	MaxTokens int               `json:"max_tokens"`
-	System     string            `json:"system,omitempty"`
+	System     any               `json:"system,omitempty"` // ✅ P1修改: 支持string或[]anthropicSystemBlock
 	Messages   []anthropicMessage `json:"messages"`
 	Tools      []anthropicTool   `json:"tools,omitempty"`
 	Stream     bool              `json:"stream"`
 	Temperature float64         `json:"temperature,omitempty"`
+}
+
+// anthropicSystemBlock P1新增: Anthropic system block with cache_control
+type anthropicSystemBlock struct {
+	Type         string                 `json:"type"` // "text"
+	Text         string                 `json:"text"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+// anthropicCacheControl P1新增: Anthropic cache_control标记
+type anthropicCacheControl struct {
+	Type string `json:"type"` // "ephemeral"
 }
 
 type anthropicMessage struct {

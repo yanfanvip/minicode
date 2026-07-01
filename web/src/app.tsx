@@ -31,6 +31,7 @@ import ModelsSettings from './pages/settings/models';
 import AboutSettings from './pages/settings/about';
 import MCPSettings from './pages/settings/mcp';
 import Onboarding from './pages/onboarding';
+import CacheMonitoring from './pages/cache-monitoring';
 import { getWebRoot } from './lib/webroot';
 
 export default function App() {
@@ -49,6 +50,7 @@ export default function App() {
       <Route path="/callgraph" component={CallGraphExplorer} />
       <Route path="/docindex" component={DocIndexPage} />
       <Route path="/files" component={FilesPage} />
+      <Route path="/cache-monitoring" component={CacheMonitoring} />
       <Route path="/settings" component={SettingsLayout}>
         <Route path="/" component={GeneralSettings} />
         <Route path="/models" component={ModelsSettings} />

@@ -387,6 +387,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			Messages: modelMessages,
 			Tools:    providerTools,
 			Abort:    ctx,
+			// ✅ P1新增: 传递SessionID和CacheControl支持KV Cache
+			SessionID:    string(sessionID),
+			CacheControl: &provider.CacheControl{Enabled: true},
 		}
 
 		compactionCount := 0
@@ -1556,6 +1559,8 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryText string)
 
 func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessage {
 	var result []provider.ModelMessage
+	firstUserMessageFound := false // ✅ P0修复: 标记是否已处理第一个user message
+	
 	for _, m := range messages {
 		// Collect text and tool parts
 		var textParts []string
@@ -1644,10 +1649,19 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 		} else {
 			// Plain text message
 			if len(textParts) > 0 {
-				content, _ := json.Marshal(strings.Join(textParts, ""))
+				content := strings.Join(textParts, "")
+				
+				// ✅ P0修复: 在第一个user message中注入当前日期
+				if !firstUserMessageFound && m.Info.Role == session.RoleUser {
+					currentDate := time.Now().Format("2006-01-02")
+					content = fmt.Sprintf("[Current date: %s]\n\n%s", currentDate, content)
+					firstUserMessageFound = true
+				}
+				
+				contentJSON, _ := json.Marshal(content)
 				result = append(result, provider.ModelMessage{
 					Role:    string(m.Info.Role),
-					Content: content,
+					Content: contentJSON,
 				})
 			}
 		}
@@ -1672,12 +1686,12 @@ func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, ca
 	if stateDir == "" {
 		stateDir = workDir
 	}
-	now := time.Now().Format("Mon Jan 2 15:04:05 MST 2006")
+	// ✅ P0修复: 移除动态时间戳,确保system prompt稳定性以支持KV Cache
+	// 日期信息将通过user message注入(见toProviderMessages函数)
 	prompt := fmt.Sprintf(`%s
 
 Working directory: %s
-Platform: %s/%s
-Current date: %s`, a.System, workDir, runtime.GOOS, runtime.GOARCH, now)
+Platform: %s/%s`, a.System, workDir, runtime.GOOS, runtime.GOARCH)
 
 	prompt += fmt.Sprintf(`
 

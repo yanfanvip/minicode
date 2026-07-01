@@ -562,6 +562,12 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			flushImages()
 		}
 		msg := oaiMessage{Role: m.Role}
+		
+		// ✅ P1新增: 为system message添加cache_control标记
+		if req.CacheControl != nil && req.CacheControl.Enabled && m.Role == "system" {
+			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		}
+		
 		if m.ToolCallID != "" {
 			// Tool result message: role=tool, content=output, tool_call_id, name
 			msg.ToolCallID = m.ToolCallID
@@ -637,6 +643,10 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		Stream:      true,
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
+	}
+	// ✅ P1新增: 传递session_id到metadata
+	if req.SessionID != "" {
+		body.Metadata = map[string]string{"session_id": req.SessionID}
 	}
 	// stream_options.include_usage is supported by OpenAI, OpenRouter, and Ollama (v0.5+).
 	// The final chunk will contain a usage object alongside an empty choices array.
@@ -846,6 +856,8 @@ type oaiRequest struct {
 	StreamOptions *oaiStreamOptions  `json:"stream_options,omitempty"`
 	Temperature   float64            `json:"temperature,omitempty"`
 	MaxTokens     int                `json:"max_tokens,omitempty"`
+	// ✅ P1新增: Metadata用于传递session_id
+	Metadata      map[string]string  `json:"metadata,omitempty"`
 }
 
 type oaiStreamOptions struct {
@@ -853,11 +865,18 @@ type oaiStreamOptions struct {
 }
 
 type oaiMessage struct {
-	Role       string          `json:"role"`
-	Content    any             `json:"content,omitempty"`
-	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	Name       string          `json:"name,omitempty"`
+	Role          string              `json:"role"`
+	Content       any                 `json:"content,omitempty"`
+	ToolCalls     json.RawMessage     `json:"tool_calls,omitempty"`
+	ToolCallID    string              `json:"tool_call_id,omitempty"`
+	Name          string              `json:"name,omitempty"`
+	// ✅ P1新增: CacheControl支持KV Cache
+	CacheControl  *oaiCacheControl    `json:"cache_control,omitempty"`
+}
+
+// oaiCacheControl P1新增: OpenAI cache_control标记
+type oaiCacheControl struct {
+	Type string `json:"type"` // "ephemeral"
 }
 
 type oaiTool struct {

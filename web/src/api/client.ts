@@ -956,3 +956,72 @@ export function searchFiles(q: string, limit?: number): Promise<FileEntry[]> {
   if (limit !== undefined) params.set('limit', String(limit));
   return fetchAPI(`/files/search?${params.toString()}`);
 }
+
+// Cache Monitoring API
+export interface CacheStats {
+  sessionId: string;
+  model: string;
+  timestamp: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheHitRate: number;
+  totalCost: number;
+  duration: number;
+}
+
+export interface SessionCacheSummary {
+  sessionId: string;
+  title: string;
+  model: string;
+  totalRequests: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheRead: number;
+  totalCacheWrite: number;
+  avgCacheHitRate: number;
+  totalCost: number;
+  totalDuration: number;
+  firstRequestAt: number;
+  lastRequestAt: number;
+}
+
+export interface ModelUsage {
+  model: string;
+  requestCount: number;
+  cacheHitRate: number;
+  totalCost: number;
+}
+
+export interface HourlyStat {
+  hour: number;
+  requestCount: number;
+  cacheHitRate: number;
+}
+
+export interface OverallCacheStats {
+  totalSessions: number;
+  totalRequests: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheRead: number;
+  totalCacheWrite: number;
+  avgCacheHitRate: number;
+  totalCost: number;
+  timeRange: string;
+  topModels: ModelUsage[];
+  hourlyDistribution: HourlyStat[];
+}
+
+export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {
+  return fetchAPI(`/session/${sessionId}/cache-stats`);
+}
+
+export function getSessionCacheSummary(sessionId: string): Promise<SessionCacheSummary> {
+  return fetchAPI(`/session/${sessionId}/cache-summary`);
+}
+
+export function getOverallCacheStats(range: string = 'week'): Promise<OverallCacheStats> {
+  return fetchAPI(`/cache-stats/overall?range=${range}`);
+}

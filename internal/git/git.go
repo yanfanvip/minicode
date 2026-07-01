@@ -179,6 +179,12 @@ func EnsureChainBranch(repoDir, chainBranch string) error {
 	if chainBranch == "" {
 		return fmt.Errorf("chain branch name is empty")
 	}
+	
+	// ✅ 修复: 如果仓库没有初始提交,先创建一个空提交
+	if err := ensureInitialCommit(repoDir); err != nil {
+		return fmt.Errorf("ensure initial commit: %w", err)
+	}
+	
 	return ensureBranch(repoDir, chainBranch, "")
 }
 
@@ -822,6 +828,26 @@ func runGitOutput(dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return string(out), err
+}
+
+// ensureInitialCommit 确保仓库有初始提交
+// 如果仓库刚初始化且没有提交,创建一个空提交以便可以创建分支
+func ensureInitialCommit(repoDir string) error {
+	// 检查是否有HEAD引用(即是否有提交)
+	_, err := runGitOutput(repoDir, "rev-parse", "--verify", "HEAD")
+	if err == nil {
+		// HEAD存在,说明已经有提交
+		return nil
+	}
+	
+	// HEAD不存在,需要创建初始提交
+	// 使用git commit --allow-empty创建一个空提交
+	err = runGit(repoDir, "commit", "--allow-empty", "-m", "Initial commit")
+	if err != nil {
+		return fmt.Errorf("create initial commit: %w", err)
+	}
+	
+	return nil
 }
 
 func runGhOutput(ctx context.Context, repoDir string, args ...string) (string, error) {

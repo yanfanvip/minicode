@@ -17,7 +17,7 @@
 ## 本地开发
 
 ```bash
-go run . serve --port 9595
+go run . serve --port 9595 --webroot /app/minicode
 ```
 
 ## 快速开始
