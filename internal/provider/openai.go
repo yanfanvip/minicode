@@ -209,13 +209,11 @@ func NewOpenRouterProvider() *OpenAIProvider {
 // fallback list is used.
 func NewOllamaProvider() *OpenAIProvider {
 	baseURL := os.Getenv("OLLAMA_BASE_URL")
-	if baseURL == "" {
-		baseURL = "http://localhost:11434/v1"
-	}
+	// ✅ 修复: 不要设置默认值,让调用方通过 NewProviderWithConfig 传入数据库配置
 	apiKey := os.Getenv("OLLAMA_API_KEY")
 	model := os.Getenv("OLLAMA_MODEL")
 	if model == "" {
-		if isCloudURL(baseURL) {
+		if baseURL != "" && isCloudURL(baseURL) {
 			model = "qwen3-coder-next"
 		} else {
 			model = "qwen3"
@@ -225,7 +223,7 @@ func NewOllamaProvider() *OpenAIProvider {
 		id:      "ollama",
 		apiKey:  apiKey,
 		model:   model,
-		baseURL: baseURL,
+		baseURL: baseURL, // ✅ 可能为空,由调用方覆盖
 	}
 }
 
@@ -563,15 +561,18 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		msg := oaiMessage{Role: m.Role}
 		
-		// ✅ P1新增: 为system message添加cache_control标记
-		if req.CacheControl != nil && req.CacheControl.Enabled && m.Role == "system" {
+		// ✅ P1新增: 为system message添加cache_control标记 (仅OpenAI支持)
+		if req.CacheControl != nil && req.CacheControl.Enabled && m.Role == "system" && p.id != "ollama" {
 			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
 		}
 		
 		if m.ToolCallID != "" {
 			// Tool result message: role=tool, content=output, tool_call_id, name
 			msg.ToolCallID = m.ToolCallID
-			msg.Name = m.Name
+			// ✅ Ollama 兼容性: 某些版本不支持 name 字段
+			if p.id != "ollama" || m.Name != "" {
+				msg.Name = m.Name
+			}
 			var content any
 			if err := json.Unmarshal(m.Content, &content); err != nil {
 				content = string(m.Content)
@@ -644,13 +645,16 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
 	}
-	// ✅ P1新增: 传递session_id到metadata
-	if req.SessionID != "" {
+	// ✅ P1新增: 传递session_id到metadata (仅OpenAI/OpenRouter支持)
+	if req.SessionID != "" && p.id != "ollama" {
 		body.Metadata = map[string]string{"session_id": req.SessionID}
 	}
 	// stream_options.include_usage is supported by OpenAI, OpenRouter, and Ollama (v0.5+).
 	// The final chunk will contain a usage object alongside an empty choices array.
-	body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
+	// ✅ 修复: Ollama 旧版本不支持 stream_options,需要排除
+	if p.id != "ollama" {
+		body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
+	}
 
 	jsonBody, err := json.Marshal(body)
 	if err != nil {
@@ -738,7 +742,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		slog.Error("API error response", "provider", p.id, "status", resp.StatusCode, "body", string(body))
 		return nil, fmt.Errorf("%s API error %d: %s", p.id, resp.StatusCode, string(body))
 	}
 	slog.Info("stream connected", "provider", p.id, "model", model)

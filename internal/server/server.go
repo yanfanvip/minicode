@@ -376,12 +376,16 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
 	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
 	if ollamaKey != "" || ollamaBaseURL != "" || ollamaInstalled() {
-		if ollamaKey != "" && ollamaBaseURL == "" {
+		// ✅ 修复: 如果没有配置 baseURL,使用默认值
+		if ollamaBaseURL == "" {
+			ollamaBaseURL = "http://localhost:11434/v1"
+		}
+		if ollamaKey != "" {
 			slog.Warn("Ollama API key is set but no base URL configured; using http://localhost:11434/v1")
 		}
 		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
 		providers["ollama"] = p
-		slog.Info("registered ollama provider")
+		slog.Info("registered ollama provider", "base_url", ollamaBaseURL)
 	}
 
 	compatKey := resolveKey(os.Getenv("OPENAI_COMPAT_API_KEY"), "openai_compat")
