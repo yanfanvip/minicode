@@ -18,6 +18,7 @@ interface FileExplorerContextValue {
   entriesCache: () => Map<string, FileEntry[]>;
   content: () => FileContent | null;
   loadingContent: () => boolean;
+  loadingEntries: () => boolean;
   error: () => string | null;
   searchResults: () => FileEntry[] | null;
   previewPanelOpen: () => boolean;
@@ -34,6 +35,7 @@ interface FileExplorerContextValue {
   refreshContent: () => Promise<void>;
   runSearch: (q: string) => Promise<void>;
   clearSearch: () => void;
+  clearCache: () => void;
   reset: () => void;
 }
 
@@ -56,12 +58,12 @@ export const FileExplorerProvider: ParentComponent = (props) => {
   const reset = () => {
     setSelectedPath(null);
     setPreviewPanelOpen(false);
-    setExpandedPaths(new Set(['']));
+    setExpandedPaths(new Set<string>(['']));
     setEntriesCache(new Map());
     setContent(null);
     setError(null);
     setSearchResults(null);
-    setConfirmedLargePaths(new Set());
+    setConfirmedLargePaths(new Set<string>());
     setContentStale(false);
   };
 
@@ -209,6 +211,11 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     setSearchResults(null);
   }
 
+  function clearCache() {
+    setEntriesCache(new Map());
+    setExpandedPaths(new Set<string>(['']));
+  }
+
   // Poll open file for external changes every second.
   createEffect(() => {
     const path = selectedPath();
@@ -254,8 +261,8 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     expandedPaths,
     entriesCache,
     content,
-    loadingEntries,
     loadingContent,
+    loadingEntries,
     error,
     searchResults,
     previewPanelOpen,
@@ -272,6 +279,7 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     refreshContent,
     runSearch,
     clearSearch,
+    clearCache,
     reset,
   };
 
