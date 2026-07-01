@@ -3,6 +3,8 @@
 # Requires: Node.js 18+, Go 1.26+, npm
 #
 # Note: linux/arm and linux/386 are excluded — hugot/purego do not support 32-bit.
+# CGO_ENABLED=0 keeps cross-compilation simple (no C toolchain).
+# Unix PTY uses creack/pty; Windows uses go-pty (ConPTY, also CGO-free).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

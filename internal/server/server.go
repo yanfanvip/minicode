@@ -27,6 +27,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/terminal"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
@@ -76,6 +77,8 @@ type Server struct {
 	docindexMu       sync.Mutex
 	docindexRunning  bool
 	indexerProgress  *indexer.ProgressTracker // nil when not indexing
+
+	terminalMgr *terminal.Manager
 }
 
 // Options configures a Server instance.
@@ -116,6 +119,7 @@ func (s *Server) Start() error {
 	}
 
 	s.bus = bus.New(256)
+	s.terminalMgr = terminal.NewManager()
 
 	// Initialize provider registry from DB-stored credentials + environment
 	// variables (env takes precedence). Built here at startup and rebuilt in
@@ -299,6 +303,10 @@ func (s *Server) Start() error {
 
 	if s.mcpManager != nil {
 		s.mcpManager.CloseAll()
+	}
+
+	if s.terminalMgr != nil {
+		s.terminalMgr.CloseAll()
 	}
 
 	if s.pool != nil {

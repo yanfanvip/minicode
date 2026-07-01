@@ -184,6 +184,7 @@ export default function GeneralSettings() {
         {/* Keyboard shortcuts */}
         <Card title="键盘快捷键" description="应用内可用的快捷键。">
           <div class="space-y-2">
+            <Shortcut keys={['Ctrl', '`']} description="切换控制台" />
             <Shortcut keys={['Enter']} description="发送消息" />
             <Shortcut keys={['Shift', 'Enter']} description="插入换行" />
             <Shortcut keys={['⌘', 'N']} description="开始新会话" />

@@ -36,6 +36,7 @@ func (s *Server) routesHandler() http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/event", s.handleEvent)
+		r.Get("/terminal/ws", s.handleTerminalWS)
 		r.Get("/path", s.handlePath)
 		r.Get("/agent", s.handleAgents)
 		r.Get("/models", s.handleModels)
@@ -166,7 +167,6 @@ func (s *Server) routesHandler() http.Handler {
 			r.Delete("/excludes/{id}", s.handleDeleteExclude)
 		})
 
-		// LaTeX compilation and rendering
 	})
 
 	// Serve embedded web UI (or placeholder for dev)

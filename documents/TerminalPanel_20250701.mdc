@@ -1,0 +1,47 @@
+# TerminalPanel（PRJ_MINICODE）
+
+- 确认日期：2026-07-01
+- 需求来源：交互式终端面板
+- 相关分支/提交：（待合并）
+
+## 1. 背景与目标
+
+在 Web UI 主界面底部提供 VS Code 风格的交互式控制台，默认隐藏，通过 `Ctrl+\`` 或侧栏按钮打开。关闭面板时终止 shell 及子进程。
+
+## 2. 范围与边界
+
+- **纳入**：PTY 交互 shell、WebSocket 双向通信、xterm.js 前端、进程树清理
+- **排除**：与 Agent `bash` 工具合并；多标签终端（后续可扩展）
+
+## 3. 方案设计
+
+- 后端包：`internal/terminal`
+- 路由：`GET /api/terminal/ws`（WebSocket）
+- Windows：`cmd.exe` + **go-pty ConPTY**（`creack/pty` 在 Windows 上不支持）+ Job Object（`KILL_ON_JOB_CLOSE`）
+- Linux：`$SHELL` / bash / sh + `creack/pty` + `setsid` + 进程组 SIGKILL + `/proc` 子进程遍历
+- 前端：`TerminalProvider` + `TerminalPanel`（`@xterm/xterm` 动态加载）
+
+## 4. 接口与契约
+
+### WebSocket
+
+- 客户端 → 服务端：`binary` 为 stdin；`text` JSON `{"type":"resize","cols":N,"rows":N}`
+- 服务端 → 客户端：`binary` 为 PTY 输出；`text` JSON `{"type":"exit","code":N}` 或 `{"type":"error","message":"..."}`
+
+Query：`directory` 或 header `X-MiniCode-Directory`（与现有 API 一致）
+
+## 5. 配置与参数
+
+- 默认终端高度 280px，localStorage 键 `minicode-terminal-height`
+- 集成测试：`MINICODE_TERMINAL_INTEGRATION=1 go test ./internal/terminal/...`
+
+## 6. 测试与验收
+
+- 默认无面板；`Ctrl+\`` 打开；Windows 为 cmd，Linux 为 shell
+- 关闭面板后无残留 shell 子进程
+- `go test ./...`、`npm run build` 通过
+
+## 7. 变更记录
+
+- 2026-07-01 初始实现
+- 2026-07-01 Windows 改用 `github.com/aymanbagabas/go-pty`（ConPTY），修复 `creack/pty` 返回 `unsupported`

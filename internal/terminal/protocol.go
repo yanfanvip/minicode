@@ -1,0 +1,46 @@
+package terminal
+
+import "encoding/json"
+
+// Client message types (JSON text frames).
+const (
+	MsgResize = "resize"
+)
+
+type ResizeMessage struct {
+	Type string `json:"type"`
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+// Server message types (JSON text frames).
+const (
+	MsgExit  = "exit"
+	MsgError = "error"
+)
+
+type ExitMessage struct {
+	Type string `json:"type"`
+	Code int    `json:"code"`
+}
+
+type ErrorMessage struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+func ParseResize(data []byte) (ResizeMessage, error) {
+	var msg ResizeMessage
+	err := json.Unmarshal(data, &msg)
+	return msg, err
+}
+
+func EncodeExit(code int) []byte {
+	b, _ := json.Marshal(ExitMessage{Type: MsgExit, Code: code})
+	return b
+}
+
+func EncodeError(message string) []byte {
+	b, _ := json.Marshal(ErrorMessage{Type: MsgError, Message: message})
+	return b
+}

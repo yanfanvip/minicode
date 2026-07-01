@@ -4,6 +4,7 @@ import { useServer } from '../context/server';
 import type { Plan } from '../api/client';
 import { createSignal, createMemo, For, Show } from 'solid-js';
 import { useMobileNav } from '../context/mobile-nav';
+import { useTerminal } from '../context/terminal';
 import { stripWebRoot } from '../lib/webroot';
 
 function formatTime(ts: number): string {
@@ -35,6 +36,7 @@ export default function PlanSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const mobile = useMobileNav();
+  const terminal = useTerminal();
   const [query, setQuery] = createSignal('');
   const [collapsed, setCollapsed] = createSignal(false);
   const [archiveFilter, setArchiveFilter] = createSignal<'active' | 'archived'>('active');
@@ -191,6 +193,20 @@ export default function PlanSidebar() {
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+            </svg>
+          </button>
+          <button
+            onClick={() => { terminal.toggle(); closeIfMobile(); }}
+            title="控制台 (Ctrl+`)"
+            class={`w-8 h-8 rounded-lg flex items-center justify-center transition
+              ${terminal.visible()
+                ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)]'
+                : 'text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]'
+              }`}
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
             </svg>
           </button>
           <button
@@ -470,6 +486,21 @@ export default function PlanSidebar() {
             <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
           </svg>
           <span>文件浏览</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { terminal.toggle(); closeIfMobile(); }}
+          class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
+            ${terminal.visible()
+              ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
+              : 'text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]/50'
+            }`}
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" y1="19" x2="20" y2="19" />
+          </svg>
+          <span>控制台</span>
         </button>
       </div>
 

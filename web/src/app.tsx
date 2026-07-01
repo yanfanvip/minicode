@@ -11,7 +11,9 @@ import { FileExplorerProvider } from './context/file-explorer';
 import { NotificationProvider } from './context/notification';
 import { ThemeProvider } from './context/theme';
 import { MobileNavProvider } from './context/mobile-nav';
+import { TerminalProvider } from './context/terminal';
 import UpdateNotification from './components/update-notification';
+import TerminalPanel from './components/terminal-panel';
 import Home from './pages/home';
 import Chat from './pages/session';
 import PlanList from './pages/plan-list';
@@ -70,10 +72,15 @@ function AppWrapper(props: { children?: any }) {
                   <DocIndexProvider>
                     <FileExplorerProvider>
                     <NotificationProvider>
+                      <TerminalProvider>
                       <OnboardingGate />
-                      <div class="flex h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
-                        {props.children}
+                      <div class="flex flex-col h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
+                        <div class="flex-1 min-h-0 overflow-hidden flex flex-col">
+                          {props.children}
+                        </div>
+                        <TerminalPanel />
                       </div>
+                      </TerminalProvider>
                       <UpdateNotification />
                     </NotificationProvider>
                     </FileExplorerProvider>
