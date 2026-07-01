@@ -94,11 +94,36 @@ interface FileTreeProps {
 export default function FileTree(props: FileTreeProps) {
   const explorer = useFileExplorer();
   const [search, setSearch] = createSignal('');
+  const [refreshing, setRefreshing] = createSignal(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
     void explorer.loadRoot();
   });
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      // 清除当前缓存并重新加载
+      explorer.clearCache();
+      await explorer.loadRoot();
+      
+      // 如果当前有选中的路径,重新展开
+      const selectedPath = explorer.selectedPath();
+      if (selectedPath) {
+        const parts = selectedPath.split('/');
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          if (acc) {
+            await explorer.toggleExpand(acc);
+          }
+        }
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleSearchInput = (value: string) => {
     setSearch(value);
@@ -117,14 +142,39 @@ export default function FileTree(props: FileTreeProps) {
 
   return (
     <div class={`flex flex-col h-full min-h-0 ${props.compact ? '' : ''}`}>
-      <div class="shrink-0 p-2 border-b border-[color:var(--border-subtle)]">
+      <div class="shrink-0 p-2 border-b border-[color:var(--border-subtle)] flex items-center gap-2">
         <input
           type="search"
           placeholder="搜索文件名…"
           value={search()}
           onInput={(e) => handleSearchInput(e.currentTarget.value)}
-          class="w-full text-[12px] px-2.5 py-1.5 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-[color:var(--accent)]/50"
+          class="flex-1 text-[12px] px-2.5 py-1.5 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-[color:var(--accent)]/50"
         />
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={refreshing()}
+          title="刷新文件树"
+          class={`w-8 h-8 rounded-md flex items-center justify-center transition shrink-0
+            ${refreshing()
+              ? 'text-zinc-600 cursor-not-allowed'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]'
+            }`}
+        >
+          <svg
+            class={`w-4 h-4 ${refreshing() ? 'animate-spin' : ''}`}
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+            />
+          </svg>
+        </button>
       </div>
 
       <div class="flex-1 overflow-y-auto py-1">
