@@ -1,0 +1,291 @@
+import { createContext, useContext, type ParentComponent } from 'solid-js';
+import { createSignal, createEffect, on, onCleanup } from 'solid-js';
+import {
+  type FileEntry,
+  type FileContent,
+  listFileEntries,
+  getFileContent,
+  getFileStat,
+  searchFiles,
+} from '../api/client';
+import { useServer } from './server';
+
+const POLL_INTERVAL_MS = 1000;
+
+interface FileExplorerContextValue {
+  selectedPath: () => string | null;
+  expandedPaths: () => Set<string>;
+  entriesCache: () => Map<string, FileEntry[]>;
+  content: () => FileContent | null;
+  loadingContent: () => boolean;
+  error: () => string | null;
+  searchResults: () => FileEntry[] | null;
+  previewPanelOpen: () => boolean;
+  contentStale: () => boolean;
+  selectPath: (path: string | null) => void;
+  selectPathForPreview: (path: string) => void;
+  openPreviewPanel: () => void;
+  closePreviewPanel: () => void;
+  closeAllPanels: () => void;
+  confirmPreview: () => Promise<void>;
+  toggleExpand: (path: string) => Promise<void>;
+  loadRoot: () => Promise<void>;
+  loadContent: (path: string, confirmed?: boolean) => Promise<void>;
+  refreshContent: () => Promise<void>;
+  runSearch: (q: string) => Promise<void>;
+  clearSearch: () => void;
+  reset: () => void;
+}
+
+const FileExplorerContext = createContext<FileExplorerContextValue>();
+
+export const FileExplorerProvider: ParentComponent = (props) => {
+  const server = useServer();
+  const [selectedPath, setSelectedPath] = createSignal<string | null>(null);
+  const [expandedPaths, setExpandedPaths] = createSignal<Set<string>>(new Set(['']));
+  const [entriesCache, setEntriesCache] = createSignal<Map<string, FileEntry[]>>(new Map());
+  const [content, setContent] = createSignal<FileContent | null>(null);
+  const [loadingContent, setLoadingContent] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  const [searchResults, setSearchResults] = createSignal<FileEntry[] | null>(null);
+  const [previewPanelOpen, setPreviewPanelOpen] = createSignal(false);
+  const [confirmedLargePaths, setConfirmedLargePaths] = createSignal<Set<string>>(new Set());
+  const [contentStale, setContentStale] = createSignal(false);
+  const [loadingEntries, setLoadingEntries] = createSignal(false);
+
+  const reset = () => {
+    setSelectedPath(null);
+    setPreviewPanelOpen(false);
+    setExpandedPaths(new Set(['']));
+    setEntriesCache(new Map());
+    setContent(null);
+    setError(null);
+    setSearchResults(null);
+    setConfirmedLargePaths(new Set());
+    setContentStale(false);
+  };
+
+  createEffect(on(server.directory, () => {
+    reset();
+    void loadRoot();
+  }));
+
+  async function fetchEntries(path: string): Promise<FileEntry[]> {
+    const key = path || '';
+    const cached = entriesCache().get(key);
+    if (cached) return cached;
+
+    setLoadingEntries(true);
+    setError(null);
+    try {
+      const entries = await listFileEntries(path || undefined);
+      setEntriesCache((prev) => {
+        const next = new Map(prev);
+        next.set(key, entries);
+        return next;
+      });
+      return entries;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      return [];
+    } finally {
+      setLoadingEntries(false);
+    }
+  }
+
+  async function loadRoot() {
+    if (!server.directory()) return;
+    await fetchEntries('');
+  }
+
+  async function toggleExpand(path: string) {
+    const expanded = expandedPaths();
+    const next = new Set(expanded);
+    if (next.has(path)) {
+      next.delete(path);
+    } else {
+      next.add(path);
+      await fetchEntries(path);
+    }
+    setExpandedPaths(next);
+  }
+
+  function isConfirmedForPath(path: string): boolean {
+    return confirmedLargePaths().has(path);
+  }
+
+  async function loadContent(path: string, confirmed = false, silent = false) {
+    const useConfirm = confirmed || isConfirmedForPath(path);
+    if (!silent) {
+      setLoadingContent(true);
+      setError(null);
+    }
+    try {
+      const c = await getFileContent(path, undefined, undefined, useConfirm);
+      setContent(c);
+      setContentStale(false);
+      if (c.content && c.needsConfirm === false) {
+        // no-op
+      }
+    } catch (e) {
+      if (!silent) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+        setContent(null);
+      }
+    } finally {
+      if (!silent) {
+        setLoadingContent(false);
+      }
+    }
+  }
+
+  async function confirmPreview() {
+    const path = selectedPath();
+    if (!path) return;
+    setConfirmedLargePaths((prev) => {
+      const next = new Set(prev);
+      next.add(path);
+      return next;
+    });
+    await loadContent(path, true);
+  }
+
+  async function refreshContent() {
+    const path = selectedPath();
+    if (!path) return;
+    await loadContent(path, isConfirmedForPath(path));
+  }
+
+  function selectPath(path: string | null) {
+    setSelectedPath(path);
+    setSearchResults(null);
+    setContentStale(false);
+    if (path) {
+      void loadContent(path);
+    } else {
+      setContent(null);
+      setPreviewPanelOpen(false);
+    }
+  }
+
+  function selectPathForPreview(path: string) {
+    selectPath(path);
+    setPreviewPanelOpen(true);
+  }
+
+  function openPreviewPanel() {
+    if (selectedPath()) setPreviewPanelOpen(true);
+  }
+
+  function closePreviewPanel() {
+    setPreviewPanelOpen(false);
+  }
+
+  function closeAllPanels() {
+    setPreviewPanelOpen(false);
+    selectPath(null);
+  }
+
+  async function runSearch(q: string) {
+    const trimmed = q.trim();
+    if (!trimmed) {
+      setSearchResults(null);
+      return;
+    }
+    setError(null);
+    try {
+      const results = await searchFiles(trimmed);
+      setSearchResults(results);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setSearchResults([]);
+    }
+  }
+
+  function clearSearch() {
+    setSearchResults(null);
+  }
+
+  // Poll open file for external changes every second.
+  createEffect(() => {
+    const path = selectedPath();
+    const c = content();
+    if (!path) return;
+
+    let lastMod = c?.path === path ? (c.modTime ?? 0) : 0;
+    let lastSize = c?.path === path ? (c.size ?? 0) : 0;
+
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const stat = await getFileStat(path);
+          if (stat.modTime === lastMod && stat.size === lastSize) return;
+
+          lastMod = stat.modTime;
+          lastSize = stat.size;
+
+          const c = content();
+          const canReload =
+            !stat.binary &&
+            !stat.tooLarge &&
+            (!stat.needsConfirm || isConfirmedForPath(path));
+
+          if (canReload && c?.content) {
+            await loadContent(path, true, true);
+            setContentStale(true);
+            window.setTimeout(() => setContentStale(false), 2500);
+          } else {
+            await loadContent(path, isConfirmedForPath(path));
+          }
+        } catch {
+          // ignore transient poll errors
+        }
+      })();
+    }, POLL_INTERVAL_MS);
+
+    onCleanup(() => clearInterval(timer));
+  });
+
+  const value: FileExplorerContextValue = {
+    selectedPath,
+    expandedPaths,
+    entriesCache,
+    content,
+    loadingEntries,
+    loadingContent,
+    error,
+    searchResults,
+    previewPanelOpen,
+    contentStale,
+    selectPath,
+    selectPathForPreview,
+    openPreviewPanel,
+    closePreviewPanel,
+    closeAllPanels,
+    confirmPreview,
+    toggleExpand,
+    loadRoot,
+    loadContent,
+    refreshContent,
+    runSearch,
+    clearSearch,
+    reset,
+  };
+
+  return (
+    <FileExplorerContext.Provider value={value}>
+      {props.children}
+    </FileExplorerContext.Provider>
+  );
+};
+
+export function useFileExplorer(): FileExplorerContextValue {
+  const ctx = useContext(FileExplorerContext);
+  if (!ctx) {
+    throw new Error('useFileExplorer must be used within FileExplorerProvider');
+  }
+  return ctx;
+}

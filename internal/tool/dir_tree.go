@@ -6,20 +6,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/files"
 )
 
 const defaultFilesystemTreeMaxDepth = 3
-
-// nonExpandableDirNames are large or irrelevant dirs — listed but not recursed into.
-var nonExpandableDirNames = map[string]struct{}{
-	".git":         {},
-	".minicode":    {},
-	"node_modules": {},
-	"vendor":       {},
-	"dist":         {},
-	"build":        {},
-	"__pycache__":  {},
-}
 
 func formatFilesystemTree(rootPath string, maxDepth int) (string, error) {
 	info, err := os.Stat(rootPath)
@@ -53,16 +44,16 @@ func writeFilesystemTreeNodes(sb *strings.Builder, dirPath string, depth, maxDep
 		return entries[i].Name() < entries[j].Name()
 	})
 
-	var files, dirs []os.DirEntry
+	var fileEnts, dirs []os.DirEntry
 	for _, e := range entries {
 		if e.IsDir() {
 			dirs = append(dirs, e)
 		} else {
-			files = append(files, e)
+			fileEnts = append(fileEnts, e)
 		}
 	}
 
-	for _, e := range files {
+	for _, e := range fileEnts {
 		if maxDepth > 0 && depth >= maxDepth {
 			*truncated = true
 			continue
@@ -83,7 +74,7 @@ func writeFilesystemTreeNodes(sb *strings.Builder, dirPath string, depth, maxDep
 			*truncated = true
 			continue
 		}
-		if _, skip := nonExpandableDirNames[name]; skip {
+		if files.IsNonExpandableDir(name) {
 			continue
 		}
 		childPath := filepath.Join(dirPath, name)

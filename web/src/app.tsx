@@ -7,6 +7,7 @@ import { PlanProvider } from './context/plan';
 import { NoteProvider } from './context/note';
 import { CallGraphProvider } from './context/callgraph';
 import { DocIndexProvider } from './context/docindex';
+import { FileExplorerProvider } from './context/file-explorer';
 import { NotificationProvider } from './context/notification';
 import { ThemeProvider } from './context/theme';
 import { MobileNavProvider } from './context/mobile-nav';
@@ -21,6 +22,7 @@ import NotesPage from './pages/notes';
 import NoteDetailPage from './pages/note-detail';
 import CallGraphExplorer from './pages/callgraph';
 import DocIndexPage from './pages/docindex';
+import FilesPage from './pages/files';
 import SettingsLayout from './pages/settings/layout';
 import GeneralSettings from './pages/settings/general';
 import ModelsSettings from './pages/settings/models';
@@ -44,6 +46,7 @@ export default function App() {
       <Route path="/notes/:id" component={NoteDetailPage} />
       <Route path="/callgraph" component={CallGraphExplorer} />
       <Route path="/docindex" component={DocIndexPage} />
+      <Route path="/files" component={FilesPage} />
       <Route path="/settings" component={SettingsLayout}>
         <Route path="/" component={GeneralSettings} />
         <Route path="/models" component={ModelsSettings} />
@@ -65,6 +68,7 @@ function AppWrapper(props: { children?: any }) {
               <NoteProvider>
                 <CallGraphProvider>
                   <DocIndexProvider>
+                    <FileExplorerProvider>
                     <NotificationProvider>
                       <OnboardingGate />
                       <div class="flex h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
@@ -72,6 +76,7 @@ function AppWrapper(props: { children?: any }) {
                       </div>
                       <UpdateNotification />
                     </NotificationProvider>
+                    </FileExplorerProvider>
                   </DocIndexProvider>
                 </CallGraphProvider>
               </NoteProvider>

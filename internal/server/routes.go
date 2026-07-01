@@ -148,6 +148,14 @@ func (s *Server) routesHandler() http.Handler {
 			r.Post("/model", s.handleSetCallGraphModel)
 		})
 
+		// File explorer (read-only)
+		r.Route("/files", func(r chi.Router) {
+			r.Get("/entries", s.handleListFileEntries)
+			r.Get("/stat", s.handleGetFileStat)
+			r.Get("/content", s.handleGetFileContent)
+			r.Get("/search", s.handleSearchFiles)
+		})
+
 		// Doc index
 		r.Route("/docindex", func(r chi.Router) {
 			r.Get("/build", s.handleDocIndexBuildStatus)

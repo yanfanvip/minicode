@@ -6,8 +6,11 @@ import MessageList from '../components/message-list';
 import PromptInput from '../components/prompt-input';
 import SessionSidebar from '../components/session-sidebar';
 import PromptHistorySidebar from '../components/prompt-history-sidebar';
+import FileExplorerPanel from '../components/file-explorer-panel';
+import FilePreviewPanel from '../components/file-preview-panel';
 import MobileHeader from '../components/mobile-header';
 import TokenPill from '../components/token-pill';
+import { useFileExplorer } from '../context/file-explorer';
 import { getProviderPricing } from '../api/client';
 import { stripWebRoot } from '../lib/webroot';
 
@@ -59,10 +62,12 @@ export default function Chat() {
 function ChatContent() {
   const session = useSession();
   const server = useServer();
+  const explorer = useFileExplorer();
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [filesOpen, setFilesOpen] = createSignal(false);
 
   // Real-time pricing for OpenRouter and Ollama providers.
   const [dynamicPrices, setDynamicPrices] = createSignal<Record<string, number>>({});
@@ -91,7 +96,8 @@ function ChatContent() {
   return (
     <div class="app-page">
       <SessionSidebar />
-      <div class="app-main bg-[color:var(--bg-base)] relative">
+      <div class="flex flex-1 min-w-0 min-h-0">
+      <div class="app-main bg-[color:var(--bg-base)] relative flex-1 min-w-0">
         <MobileHeader
           title={session.activeSession()?.title || '新会话'}
           trailing={
@@ -107,6 +113,21 @@ function ChatContent() {
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c-.007-.38.138-.751.43-.992l1.004-.827a1.125 1.125 0 00.26-1.43l-1.298-2.247a1.125 1.125 0 00-1.37-.491l-1.216.456c-.356.133-.751.072-1.076-.124a6.47 6.47 0 01-.22-.128c-.331-.183-.581-.495-.644-.869l-.214-1.281z" />
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilesOpen((v) => !v)}
+                class={`w-9 h-9 flex items-center justify-center rounded-lg transition
+                  ${filesOpen()
+                    ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)]'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]'
+                  }`}
+                title="文件浏览"
+                aria-label="文件浏览"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
                 </svg>
               </button>
               <button
@@ -203,6 +224,21 @@ function ChatContent() {
             </button>
             <button
               type="button"
+              onClick={() => setFilesOpen((v) => !v)}
+              class={`w-7 h-7 flex items-center justify-center rounded-md transition
+                ${filesOpen()
+                  ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)]'
+                  : 'text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]'
+                }`}
+              title="文件浏览"
+              aria-label="文件浏览"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+              </svg>
+            </button>
+            <button
+              type="button"
               onClick={() => setHistoryOpen(true)}
               class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition"
               title="指令历史"
@@ -237,6 +273,19 @@ function ChatContent() {
 
         {/* Input */}
         <PromptInput />
+      </div>
+
+      <FileExplorerPanel
+        open={filesOpen}
+        onClose={() => {
+          setFilesOpen(false);
+          explorer.closePreviewPanel();
+        }}
+      />
+      <FilePreviewPanel
+        open={() => filesOpen() && explorer.previewPanelOpen() && !!explorer.selectedPath()}
+        onClose={() => explorer.closePreviewPanel()}
+      />
       </div>
     </div>
   );

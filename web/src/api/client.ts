@@ -895,3 +895,64 @@ export function addExclude(directory: string, pattern: string): Promise<ExcludeE
 export function deleteExclude(id: string): Promise<void> {
   return fetchAPI(`/docindex/excludes/${id}`, { method: 'DELETE' });
 }
+
+// File explorer API
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size?: number;
+  expandable: boolean;
+}
+
+export interface FileContent {
+  path: string;
+  language: string;
+  content: string;
+  totalLines: number;
+  offset: number;
+  limit: number;
+  truncated: boolean;
+  binary: boolean;
+  size: number;
+  modTime: number;
+  tooLarge?: boolean;
+  needsConfirm?: boolean;
+}
+
+export interface FileStat {
+  path: string;
+  size: number;
+  modTime: number;
+  binary: boolean;
+  needsConfirm: boolean;
+  tooLarge: boolean;
+}
+
+export function listFileEntries(path?: string): Promise<FileEntry[]> {
+  const q = path ? `?path=${encodeURIComponent(path)}` : '';
+  return fetchAPI(`/files/entries${q}`);
+}
+
+export function getFileStat(path: string): Promise<FileStat> {
+  return fetchAPI(`/files/stat?path=${encodeURIComponent(path)}`);
+}
+
+export function getFileContent(
+  path: string,
+  offset?: number,
+  limit?: number,
+  confirm?: boolean,
+): Promise<FileContent> {
+  const params = new URLSearchParams({ path });
+  if (offset !== undefined) params.set('offset', String(offset));
+  if (limit !== undefined) params.set('limit', String(limit));
+  if (confirm) params.set('confirm', '1');
+  return fetchAPI(`/files/content?${params.toString()}`);
+}
+
+export function searchFiles(q: string, limit?: number): Promise<FileEntry[]> {
+  const params = new URLSearchParams({ q });
+  if (limit !== undefined) params.set('limit', String(limit));
+  return fetchAPI(`/files/search?${params.toString()}`);
+}
