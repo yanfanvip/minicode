@@ -1,7 +1,7 @@
 package indexer
 
 // stopWords is a comprehensive set of English stop words used to filter
-// low-information tokens from PDF page text before indexing.
+// low-information tokens from page text before indexing.
 var stopWords = map[string]struct{}{
 	"a": {}, "about": {}, "above": {}, "after": {}, "again": {}, "against": {},
 	"ago": {}, "all": {}, "also": {}, "although": {}, "am": {}, "an": {},

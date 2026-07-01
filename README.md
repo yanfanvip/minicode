@@ -51,7 +51,7 @@ go build -o minicode.exe .
 | **Plan 模式**          | 在 Web UI 的 **Plan** 页面（`/plan`）描述目标、锁定计划、拆解任务并在 Kanban 上并行执行，自动提交并创建 PR。       |
 | **上下文工程**            | 通过知识图谱 `memory_recall`、调用图按需召回、历史压缩等方式，长会话显著降低 Token 消耗并提高相关性。                 |
 | **Agent 记忆**         | Topic → Concept → Fact 层级 + 向量检索，跨会话保留代码库与决策上下文（在 **设置 → 通用 → Agent 记忆** 中启用）。 |
-| **调用图 / 文档索引**       | 函数级调用关系可视化；支持 PDF 与 30+ 种源码文件的语义索引与 `codebase_map` 导航。                         |
+| **调用图 / 文档索引**       | 函数级调用关系可视化；支持 30+ 种源码/文本文件的语义索引与 `codebase_map` 导航。                         |
 | **多模型提供商**           | Anthropic、OpenAI、OpenRouter、Ollama；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启。           |
 | **权限与安全**            | 写文件、编辑、bash 等危险操作需逐项批准；只读工具自动放行。                                               |
 | **单二进制自托管**          | 内嵌 SolidJS 前端，无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。                        |
@@ -92,7 +92,7 @@ minicode [命令] [选项]
 | 命令      | 说明                                 |
 | ------- | ---------------------------------- |
 | `serve` | 启动 MiniCode 服务（默认命令）               |
-| `index` | 扫描工作区 PDF 与源码并建立语义索引               |
+| `index` | 扫描工作区源码/文本并建立语义索引               |
 | `run`   | 非交互式一次性执行 Agent prompt（输出到 stdout） |
 
 
@@ -177,7 +177,7 @@ git diff | minicode run --agent plan "审查这些变更"
 
 ### `minicode index`
 
-扫描工作区 PDF 与源码文件，使用 LLM 建立语义索引。
+扫描工作区源码与文本文件，使用 LLM 建立语义索引。
 
 ```bash
 minicode index [选项]

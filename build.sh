@@ -22,11 +22,7 @@ build_one() {
 }
 
 build_one linux   amd64 minicode-linux-amd64
-build_one linux   arm64 minicode-linux-arm64
-build_one darwin  amd64 minicode-darwin-amd64
-build_one darwin  arm64 minicode-darwin-arm64
 build_one windows amd64 minicode-windows-amd64.exe
-build_one windows arm64 minicode-windows-arm64.exe
 
 echo "==> Done. Artifacts in dist/"
 ls -lh dist/

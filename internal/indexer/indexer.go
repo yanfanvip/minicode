@@ -23,17 +23,17 @@ var skipDirs = map[string]struct{}{
 	"env": {}, "coverage": {}, ".next": {}, ".nuxt": {}, ".cache": {}, ".minicode": {},
 }
 
-// Indexer scans a workspace directory for PDF and text/code files and runs the
+// Indexer scans a workspace directory for text/code files and runs the
 // IndexAgent on batches of documents to produce semantic labels per page.
 type Indexer struct {
-	dir             string
-	model           string // optional model override for the IndexAgent
-	excludes        []string
-	docStore        *docindex.Store
-	loopRunner      *agent.LoopRunner
-	maxConcurrent   int // number of parallel indexing sessions (Solution 2)
+	dir              string
+	model            string // optional model override for the IndexAgent
+	excludes         []string
+	docStore         *docindex.Store
+	loopRunner       *agent.LoopRunner
+	maxConcurrent    int // number of parallel indexing sessions (Solution 2)
 	maxKeywordsBatch int // max keyword count per LLM batch (Solution 1)
-	progress        *ProgressTracker
+	progress         *ProgressTracker
 }
 
 // ProgressTracker tracks indexing progress and publishes events via the bus.
@@ -105,13 +105,12 @@ func (idx *Indexer) isExcluded(name string) bool {
 
 // docItem holds a file path and its extracted page corpora, ready for batching.
 type docItem struct {
-	path     string
-	corpora  []PageCorpus
-	isPDF    bool
+	path         string
+	corpora      []PageCorpus
 	keywordCount int // total keywords across all pages
 }
 
-// Run scans dir recursively for PDF and text/code files and indexes each one.
+// Run scans dir recursively for text/code files and indexes each one.
 // It groups small text files into batches (Solution 1), runs batches in parallel
 // (Solution 2), and publishes progress events (Solution 5).
 func (idx *Indexer) Run(ctx context.Context) error {
@@ -136,7 +135,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if ext == ".pdf" || IsTextFile(ext) {
+		if IsTextFile(ext) {
 			allFiles = append(allFiles, path)
 		}
 		return nil
@@ -181,14 +180,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		isPDF := strings.ToLower(filepath.Ext(filePath)) == ".pdf"
-		var pages []PageText
-		var err error
-		if isPDF {
-			pages, err = ExtractPages(filePath)
-		} else {
-			pages, err = ExtractTextFile(filePath)
-		}
+		pages, err := ExtractTextFile(filePath)
 		if err != nil {
 			slog.Warn("failed to extract text, skipping", "path", filePath, "err", err)
 			continue
@@ -205,7 +197,6 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		items = append(items, docItem{
 			path:         filePath,
 			corpora:      corpora,
-			isPDF:        isPDF,
 			keywordCount: kwCount,
 		})
 	}
@@ -240,58 +231,20 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	return nil
 }
 
-// batch represents a group of documents to be sent to a single LLM session,
-// or a single PDF document that needs its own session due to size.
+// batch represents a group of documents to be sent to a single LLM session.
 type batch struct {
-	// For multi-file batches (text/code files): multiple docItems
 	items []docItem
-	// For single-PDF batches: one PDF doc
-	isPDF bool
 }
 
-// assembleBatches groups documents into batches. PDFs always get their own batch
-// (they can be very large). Small text/code files are packed together based on
-// total keyword count to minimize LLM sessions while staying within context limits.
+// assembleBatches groups documents into keyword-count-bounded batches to minimize
+// LLM sessions while staying within context limits.
 func (idx *Indexer) assembleBatches(items []docItem) []*batch {
 	var batches []*batch
 
-	// Separate PDFs from text files.
-	var pdfs []docItem
-	var textFiles []docItem
-	for _, item := range items {
-		if item.isPDF {
-			pdfs = append(pdfs, item)
-		} else {
-			textFiles = append(textFiles, item)
-		}
-	}
-
-	// Each PDF gets its own batch (it may have hundreds of pages).
-	for _, pdf := range pdfs {
-		// Split large PDFs into page-range batches using the existing batchSize constant.
-		for start := 0; start < len(pdf.corpora); start += batchSize {
-			end := start + batchSize
-			if end > len(pdf.corpora) {
-				end = len(pdf.corpora)
-			}
-			batches = append(batches, &batch{
-				items: []docItem{{
-					path:         pdf.path,
-					corpora:      pdf.corpora[start:end],
-					isPDF:        true,
-					keywordCount: pdf.keywordCount,
-				}},
-				isPDF: true,
-			})
-		}
-	}
-
-	// Group text files into keyword-count-bounded batches (Solution 1).
 	var currentBatch []docItem
 	var currentKW int
-	for _, item := range textFiles {
+	for _, item := range items {
 		if len(currentBatch) > 0 && currentKW+item.keywordCount > idx.maxKeywordsBatch {
-			// Flush current batch
 			batches = append(batches, &batch{items: currentBatch})
 			currentBatch = nil
 			currentKW = 0
@@ -306,33 +259,13 @@ func (idx *Indexer) assembleBatches(items []docItem) []*batch {
 	return batches
 }
 
-// processBatch handles a single batch — either a multi-file text batch or
-// a single-PDF batch. It builds the prompt, creates a session, and runs the
-// IndexAgent loop.
+// processBatch handles a single batch. It builds the prompt, creates a session,
+// and runs the IndexAgent loop.
 func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
-	// Build the user prompt text from all documents in the batch.
 	var userText string
 	var title string
 
-	if b.isPDF {
-		// Single PDF: use the original per-file format.
-		item := b.items[0]
-		var sb strings.Builder
-		for _, c := range item.corpora {
-			kw := c.Keywords
-			if len(kw) == 0 {
-				kw = []string{"(empty)"}
-			}
-			fmt.Fprintf(&sb, "%d: %s\n", c.PageNum, strings.Join(kw, ","))
-		}
-		userText = fmt.Sprintf("Index this document: %s\n\nPages (page_num: keywords):\n%s",
-			item.path, sb.String())
-		title = fmt.Sprintf("Index: %s (p%d-%d)",
-			filepath.Base(item.path),
-			b.items[0].corpora[0].PageNum,
-			b.items[0].corpora[len(b.items[0].corpora)-1].PageNum)
-	} else if len(b.items) == 1 {
-		// Single text file: simple format.
+	if len(b.items) == 1 {
 		item := b.items[0]
 		var sb strings.Builder
 		for _, c := range item.corpora {
@@ -346,7 +279,6 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 			item.path, sb.String())
 		title = fmt.Sprintf("Index: %s", filepath.Base(item.path))
 	} else {
-		// Multi-file batch: format all documents together.
 		var sb strings.Builder
 		sb.WriteString("Index the following documents. Call submit_doc_index once per document.\n\n")
 		for _, item := range b.items {
@@ -364,7 +296,7 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		title = fmt.Sprintf("Index batch: %d files", len(b.items))
 	}
 
-	slog.Info("processing batch", "title", title, "files", len(b.items), "isPDF", b.isPDF)
+	slog.Info("processing batch", "title", title, "files", len(b.items))
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
@@ -410,7 +342,6 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 
 	ctx = idx.loopRunner.WithWorkspace(ctx, idx.dir)
 	if err := idx.loopRunner.RunLoop(ctx, sess.ID, "index", 0, 0); err != nil {
-		// Log but don't fail the entire indexing run — other batches can still succeed.
 		slog.Warn("index agent loop failed", "title", title, "err", err)
 		for range b.items {
 			idx.progress.Failed.Add(1)
@@ -432,31 +363,19 @@ func (idx *Indexer) publishProgress(ctx context.Context, phase string) {
 	}
 	idx.loopRunner.Bus.Publish("docindex.progress", map[string]any{
 		"directory": idx.dir,
-		"phase":    phase,
-		"total":    idx.progress.Total.Load(),
+		"phase":     phase,
+		"total":     idx.progress.Total.Load(),
 		"completed": idx.progress.Completed.Load(),
-		"failed":   idx.progress.Failed.Load(),
+		"failed":    idx.progress.Failed.Load(),
 	})
 }
 
-// batchSize is the number of pages sent to the IndexAgent per session for PDFs.
-// Compact keyword format keeps each batch well under 50KB.
-const batchSize = 100
-
-// IndexDocument extracts text from a PDF or text/code file, builds keyword corpora,
+// IndexDocument extracts text from a text/code file, builds keyword corpora,
 // then runs the IndexAgent in batches to produce labels.
-// This is the single-file entry point — it delegates to the batch infrastructure.
 func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 	slog.Info("indexing document", "path", filePath)
 
-	var pages []PageText
-	var err error
-	isPDF := strings.ToLower(filepath.Ext(filePath)) == ".pdf"
-	if isPDF {
-		pages, err = ExtractPages(filePath)
-	} else {
-		pages, err = ExtractTextFile(filePath)
-	}
+	pages, err := ExtractTextFile(filePath)
 	if err != nil {
 		return fmt.Errorf("extract pages: %w", err)
 	}
@@ -474,7 +393,6 @@ func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 	item := docItem{
 		path:         filePath,
 		corpora:      corpora,
-		isPDF:        isPDF,
 		keywordCount: kwCount,
 	}
 

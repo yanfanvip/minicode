@@ -1,6 +1,6 @@
 package docindex
 
-// PageEntry represents a single indexed page in a PDF document.
+// PageEntry represents a single indexed page in a document.
 type PageEntry struct {
 	ID        string   `json:"id"`
 	DocPath   string   `json:"docPath"`

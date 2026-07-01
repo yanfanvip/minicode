@@ -167,7 +167,6 @@ func (s *Server) routesHandler() http.Handler {
 		})
 
 		// LaTeX compilation and rendering
-		s.registerLatexRoutes(r)
 	})
 
 	// Serve embedded web UI (or placeholder for dev)

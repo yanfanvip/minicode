@@ -29,8 +29,7 @@ type Context struct {
 	Ask        func(req PermissionRequest) error
 	Metadata   func(meta MetadataUpdate) error
 	// ModelSupportsImages is true when the session's active model accepts image
-	// input. Tools may use this to decide whether to return an image (e.g. a
-	// rendered PDF page) instead of text.
+	// input. Tools may use this to return an image attachment alongside text.
 	ModelSupportsImages bool
 	// Model is the model ID the parent session is using.
 	Model string
@@ -59,9 +58,9 @@ type Result struct {
 	Title    string         `json:"title"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 	Output   string         `json:"output"`
-	// Image, when non-nil, is an image the tool wants the model to see (e.g. a
-	// rendered PDF page). It is delivered to the model alongside Output, in a
-	// provider-appropriate way. Only honored for vision-capable models.
+	// Image, when non-nil, is an image the tool wants the model to see. It is
+	// delivered to the model alongside Output, in a provider-appropriate way.
+	// Only honored for vision-capable models.
 	Image *ResultImage `json:"image,omitempty"`
 }
 

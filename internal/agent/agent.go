@@ -16,7 +16,7 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "Conversational assistant — reads the codebase but never writes",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
 	System: `You are a helpful assistant in a coding environment. Answer the user's questions clearly and accurately, grounded in the actual codebase when relevant.
 
 ` + projectIndexPrompt("chat") + `
@@ -45,7 +45,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "Full-access coding agent",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "read_pdf_page", "pdf_index", "codebase_map", "web_search", "latex_to_pdf"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
 	System: `You are a coding agent executing a single implementation task in a dedicated git worktree. You have full read/write access to the codebase.
 
 ` + projectIndexPrompt("build") + `
@@ -238,7 +238,7 @@ var NoteAgent = Agent{
    - Clear H1 title that captures the topic
    - Sections with H2/H3 headers
    - Code blocks with language tags for all code examples
-   - Mermaid diagrams, LaTeX math, LaTeX documents, Plotly charts, or Rough diagrams where they add genuine clarity (see Markdown output capabilities below)
+   - Mermaid diagrams, LaTeX math, Plotly charts, or Rough diagrams where they add genuine clarity (see Markdown output capabilities below)
    - Bullet lists for enumerations, tables for comparisons
    - Concrete file paths, function names, and line references (verified against the actual codebase)
 

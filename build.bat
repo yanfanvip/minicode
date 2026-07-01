@@ -20,15 +20,7 @@ set CGO_ENABLED=0
 
 call :build linux amd64 minicode-linux-amd64
 if errorlevel 1 exit /b 1
-call :build linux arm64 minicode-linux-arm64
-if errorlevel 1 exit /b 1
-call :build darwin amd64 minicode-darwin-amd64
-if errorlevel 1 exit /b 1
-call :build darwin arm64 minicode-darwin-arm64
-if errorlevel 1 exit /b 1
 call :build windows amd64 minicode-windows-amd64.exe
-if errorlevel 1 exit /b 1
-call :build windows arm64 minicode-windows-arm64.exe
 if errorlevel 1 exit /b 1
 
 echo ==^> Done. Artifacts in dist\

@@ -121,7 +121,7 @@ func (s *Store) ListDocsSummary(dirPrefix string) ([]*DocSummary, error) {
 	return summaries, rows.Err()
 }
 
-// ListTextFiles returns all indexed non-PDF entries whose doc_path starts with dirPrefix,
+// ListTextFiles returns indexed text/code entries whose doc_path starts with dirPrefix,
 // ordered by path. Each text/code file has exactly one entry (page 1).
 func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(

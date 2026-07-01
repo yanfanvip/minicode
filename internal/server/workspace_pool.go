@@ -192,10 +192,7 @@ func buildWorkspaceTools(h *WorkspaceHandle) *tool.Registry {
 	reg.Register(tool.NewEditPlanTool(h.PlanStore))
 	reg.Register(tool.NewCallGraphTool(h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
-	reg.Register(tool.ReadPdfPageTool{})
-	reg.Register(tool.NewPdfIndexTool(h.DocindexStore))
 	reg.Register(tool.NewProjectIndexTool(h.DocindexStore))
-	reg.Register(tool.LatexToPdfTool{})
 	return reg
 }
 
