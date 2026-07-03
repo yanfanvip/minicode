@@ -176,27 +176,42 @@ export const SessionProvider: ParentComponent = (props) => {
   };
 
   // Incremental merge: replace a single message in-place by ID, or append if new.
+  // Also filters out any temp messages (optimistic placeholders) once a real message
+  // with the same role arrives — this prevents the temp and real user messages from
+  // coexisting during races between SSE/polling and the prompt flow.
   const mergeSingleMessage = (updated: MessageWithParts) => {
     setMessagesRaw((prev) => {
-      const idx = prev.findIndex((m) => m.info.id === updated.info.id);
+      // When a real user message arrives, remove any temp user messages
+      let filtered = prev;
+      if (updated.info.role === 'user' && !updated.info.id.startsWith('temp-')) {
+        filtered = prev.filter((m) => !m.info.id.startsWith('temp-'));
+      }
+      const idx = filtered.findIndex((m) => m.info.id === updated.info.id);
       if (idx >= 0) {
-        if (shallowEqualMessage(prev[idx], updated)) return prev;
-        const next = [...prev];
+        if (shallowEqualMessage(filtered[idx], updated)) return filtered;
+        const next = [...filtered];
         next[idx] = updated;
         return next;
       }
-      return [...prev, updated];
+      return [...filtered, updated];
     });
   };
 
   // Incremental merge: append only messages whose IDs don't already exist.
+  // Also filters out temp messages (optimistic placeholders) when real messages arrive,
+  // preventing the temp and real user messages from coexisting.
   const mergeNewMessages = (newMsgs: MessageWithParts[]) => {
     if (newMsgs.length === 0) return;
     setMessagesRaw((prev) => {
-      const existingIds = new Set(prev.map((m) => m.info.id));
+      // If any real (non-temp) messages are being added, remove temp placeholders
+      const hasReal = newMsgs.some((m) => !m.info.id.startsWith('temp-'));
+      const cleaned = hasReal
+        ? prev.filter((m) => !m.info.id.startsWith('temp-'))
+        : prev;
+      const existingIds = new Set(cleaned.map((m) => m.info.id));
       const toAppend = newMsgs.filter((m) => !existingIds.has(m.info.id));
-      if (toAppend.length === 0) return prev;
-      return [...prev, ...toAppend];
+      if (toAppend.length === 0) return cleaned;
+      return [...cleaned, ...toAppend];
     });
   };
   // Track which session is currently loading (not a global flag)
@@ -730,6 +745,12 @@ export const SessionProvider: ParentComponent = (props) => {
     } catch (e) {
       console.error('send prompt failed:', e);
       setLoadingSessionId('');
+      // Remove the optimistic temp message on error — if the prompt was actually
+      // sent to the server, the real message will arrive via SSE/polling.
+      setMessagesRaw((prev) => {
+        const filtered = prev.filter((m) => !m.info.id.startsWith('temp-'));
+        return filtered.length === prev.length ? prev : filtered;
+      });
     }
   }
 
