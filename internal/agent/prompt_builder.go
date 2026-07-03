@@ -102,14 +102,24 @@ Decisions & rationale, patterns & conventions, architecture notes, gotchas & pit
 // ResponseLanguagePrompt instructs agents to use Simplified Chinese for user-facing text,
 // internal reasoning, and git commit messages.
 func ResponseLanguagePrompt() string {
-	return `## Response language
+	return `## ⚠️ Language requirement — MANDATORY
 
-Always use Simplified Chinese (简体中文) for ALL natural-language output:
-- User-facing text (replies, plans, summaries, questions, status updates)
-- Internal reasoning and chain-of-thought (including thinking/reasoning blocks — never English or mixed language)
+You MUST use Simplified Chinese (简体中文) for ALL natural-language output.
+
+### Thinking / reasoning language (CRITICAL)
+
+If your model has a thinking, reasoning, or chain-of-thought feature (e.g. <think> tags, extended thinking, reasoning_content), you MUST perform all internal reasoning and analysis in Chinese. This applies even if the system prompt, tool descriptions, or code identifiers are in English. Your thinking process is user-visible — it must never be in English or mixed language.
+
+### Response language
+
+- User-facing text: replies, plans, summaries, questions, status updates — all in Chinese.
 - Git commit messages — use Conventional Commits prefixes (feat/fix/chore/docs/refactor/test) with Chinese descriptions, e.g. ` + "`feat: 添加用户登录接口`" + `
 
-Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form. When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
+### Exceptions (may stay in English)
+
+Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
+
+When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
 }
 
 // markdownCapabilitiesPrompt returns the markdown output section that agents

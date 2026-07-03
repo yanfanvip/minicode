@@ -1693,6 +1693,9 @@ func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, ca
 Working directory: %s
 Platform: %s/%s`, a.System, workDir, runtime.GOOS, runtime.GOARCH)
 
+	// 放在 system prompt 开尾部，确保模型在生成 thinking/reasoning 时优先注意到语言要求
+	prompt += "\n\n" + ResponseLanguagePrompt()
+
 	prompt += fmt.Sprintf(`
 
 ## Project data
@@ -1835,8 +1838,6 @@ To retrieve specific past facts, decisions, or details, use the memory_recall to
 
 	// Inject viewport dimensions so agents can make responsive design decisions.
 	prompt += viewportPrompt(viewportWidth, viewportHeight)
-
-	prompt += "\n\n" + ResponseLanguagePrompt()
 
 	return prompt
 }

@@ -94,8 +94,8 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 	if strings.Contains(chatPrompt, "**edit**") {
 		t.Error("did not expect edit tool mention for read-only ChatAgent")
 	}
-	if !strings.Contains(chatPrompt, "Response language") {
-		t.Error("expected Response language section in ChatAgent prompt")
+	if !strings.Contains(chatPrompt, "Language requirement") {
+		t.Error("expected Language requirement section in ChatAgent prompt")
 	}
 
 	// NoteAgent has no write/edit tools — should get read-only instructions

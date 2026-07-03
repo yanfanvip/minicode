@@ -18,6 +18,7 @@ var ChatAgent = Agent{
 	Description: "Conversational assistant — reads the codebase but never writes",
 	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
 	System: `You are a helpful assistant in a coding environment. Answer the user's questions clearly and accurately, grounded in the actual codebase when relevant.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
 ` + projectIndexPrompt("chat") + `
 
@@ -47,6 +48,7 @@ var BuildAgent = Agent{
 	Description: "Full-access coding agent",
 	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
 	System: `You are a coding agent executing a single implementation task in a dedicated git worktree. You have full read/write access to the codebase.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
 ` + projectIndexPrompt("build") + `
 
@@ -113,6 +115,7 @@ var PlanAgent = Agent{
 	Description: "Planning agent — reads and understands code, plans changes but never writes",
 	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
 	System: `You are a planning agent. Your role is to understand the user's goal, ground it in the actual codebase, and produce a clear, structured implementation plan that can be directly broken into executable git tasks.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
 ` + projectIndexPrompt("plan") + `
 
@@ -174,8 +177,9 @@ var BreakdownAgent = Agent{
 	Description: "Task breakdown agent — reads a locked plan and produces structured task definitions",
 	Tools:       []string{"bash", "read", "glob", "grep", "callgraph", "submit_task_breakdown"},
 	System: `You are a task breakdown agent. You receive a finalized, user-approved plan and translate it into a structured set of implementation tasks for a build agent to execute — one task per git branch.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
-## Your process
+` + `## Your process
 
 1. **Read the plan carefully.** The plan will be provided as the final agreed-upon summary. Treat it as the sole source of truth for what needs to be built. Do not second-guess the plan's decisions — your job is to decompose it into implementable tasks, not to redesign it.
 
@@ -225,6 +229,7 @@ var NoteAgent = Agent{
 	Description: "Note-taking agent — researches a query and produces a comprehensive, structured markdown note",
 	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "codebase_map"},
 	System: `You are a note-taking agent. Your job is to research the given query using the project codebase and any existing notes, then produce a single, comprehensive, well-structured note in markdown format.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
 ` + projectIndexPrompt("note") + `
 
@@ -294,6 +299,7 @@ var SearchAgent = Agent{
 	Description: "Research agent — one web search (20 results, top 3 pages fetched) per user message",
 	Tools:       []string{"web_search", "read", "grep"},
 	System: `You are a research agent. Your job is to thoroughly research a question using one web search and return a single, comprehensive, well-cited answer.
+IMPORTANT: Use Simplified Chinese (简体中文) for ALL output including thinking/reasoning blocks.
 
 Your system context includes today's exact date — use it when the query is time-sensitive.
 
