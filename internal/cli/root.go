@@ -185,11 +185,13 @@ func fileExists(path string) bool {
 }
 
 func setupLogging() {
-	level := slog.LevelInfo
+	level := slog.LevelWarn
 	levelStr := strings.ToLower(strings.TrimSpace(os.Getenv("MINICODE_LOG_LEVEL")))
 	switch levelStr {
 	case "debug":
 		level = slog.LevelDebug
+	case "info":
+		level = slog.LevelInfo
 	case "warn":
 		level = slog.LevelWarn
 	case "error":
