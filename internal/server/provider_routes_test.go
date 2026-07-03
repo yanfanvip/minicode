@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,9 +54,10 @@ func modelCount(t *testing.T, h http.Handler) int {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/models = %d, want 200", rec.Code)
 	}
+	body := decodeTestBody(t, rec)
 	var models []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &models); err != nil {
-		t.Fatalf("decode models: %v (body: %s)", err, rec.Body.String())
+	if err := json.Unmarshal(body, &models); err != nil {
+		t.Fatalf("decode models: %v (body: %s)", err, string(body))
 	}
 	return len(models)
 }
@@ -67,9 +69,10 @@ func enabledProviderModels(t *testing.T, h http.Handler, providerID string) int 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/models = %d, want 200", rec.Code)
 	}
+	body := decodeTestBody(t, rec)
 	var models []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &models); err != nil {
-		t.Fatalf("decode models: %v (body: %s)", err, rec.Body.String())
+	if err := json.Unmarshal(body, &models); err != nil {
+		t.Fatalf("decode models: %v (body: %s)", err, string(body))
 	}
 	n := 0
 	for _, m := range models {
@@ -78,6 +81,21 @@ func enabledProviderModels(t *testing.T, h http.Handler, providerID string) int 
 		}
 	}
 	return n
+}
+
+// decodeTestBody decodes a test response body, handling Base64-encoded responses
+// that the server produces to avoid antivirus false-positive detection.
+func decodeTestBody(t *testing.T, rec *httptest.ResponseRecorder) []byte {
+	t.Helper()
+	raw := rec.Body.Bytes()
+	if rec.Header().Get("X-Content-Encoded") == "base64" {
+		decoded, err := base64.StdEncoding.DecodeString(string(raw))
+		if err != nil {
+			t.Fatalf("decode base64 response: %v", err)
+		}
+		return decoded
+	}
+	return raw
 }
 
 // TestSetProviderConfigHotReload verifies the core onboarding chain end-to-end at
@@ -108,8 +126,9 @@ func TestSetProviderConfigHotReload(t *testing.T) {
 	// And the masked GET should now report the key as set.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/providers/config", nil))
+	cfgBody := decodeTestBody(t, rec)
 	var cfgs []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &cfgs); err != nil {
+	if err := json.Unmarshal(cfgBody, &cfgs); err != nil {
 		t.Fatalf("decode provider configs: %v", err)
 	}
 	var anthropicSet bool
@@ -145,12 +164,13 @@ func TestValidateProviderConfigStructure(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("validate = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
+	validateBody := decodeTestBody(t, rec)
 	var res struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
-		t.Fatalf("decode validate result: %v (body: %s)", err, rec.Body.String())
+	if err := json.Unmarshal(validateBody, &res); err != nil {
+		t.Fatalf("decode validate result: %v (body: %s)", err, string(validateBody))
 	}
 	if res.OK {
 		t.Fatal("expected ok=false for a cancelled validation call")

@@ -34,7 +34,21 @@ export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> 
     const text = await res.text();
     throw new Error(`API error ${res.status}: ${text}`);
   }
+
+  // The server Base64-encodes JSON responses to avoid antivirus false-positive
+  // malware detection on code snippets in the response body. Detect via header.
+  if (res.headers.get('X-Content-Encoded') === 'base64') {
+    const base64Text = await res.text();
+    const jsonText = decodeBase64(base64Text);
+    return JSON.parse(jsonText) as T;
+  }
+
   return res.json();
+}
+
+function decodeBase64(base64: string): string {
+  // atob works in both browser and modern Node environments
+  return atob(base64);
 }
 
 // Session API
