@@ -875,7 +875,7 @@ func (s *Server) openChainPR(chainBranch string, p *plan.Plan) {
 		slog.Warn("chain PR: create failed", "branch", chainBranch, "plan", p.ID, "err", err)
 		return
 	}
-	slog.Info("chain PR opened", "plan", p.ID, "branch", chainBranch, "pr", pr.URL)
+	slog.Debug("chain PR opened", "plan", p.ID, "branch", chainBranch, "pr", pr.URL)
 }
 
 // standalonePRBody builds a professional PR description for a single standalone task.

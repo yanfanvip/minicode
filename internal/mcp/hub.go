@@ -65,7 +65,7 @@ func (h *Hub) ConnectAll(ctx context.Context, servers []ResolvedServer) error {
 			}
 			h.toolOwner[key] = s.ID
 		}
-		slog.Info("mcp server connected", "id", s.ID, "tools", len(client.Tools()))
+		slog.Debug("mcp server connected", "id", s.ID, "tools", len(client.Tools()))
 	}
 	if len(h.servers) == 0 && len(servers) > 0 && firstErr != nil {
 		return firstErr

@@ -580,7 +580,7 @@ func CreatePR(ctx context.Context, repoDir, branchName, title, body, baseBranch 
 
 	// Return the existing PR instead of failing when one is already open.
 	if existing, err := findExistingPR(ctx, repoDir, branchName); err == nil && existing != nil {
-		slog.Info("PR already exists for branch, reusing", "branch", branchName, "pr", existing.URL)
+		slog.Debug("PR already exists for branch, reusing", "branch", branchName, "pr", existing.URL)
 		return existing, nil
 	}
 

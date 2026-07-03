@@ -121,7 +121,7 @@ func downloadLightpanda(ctx context.Context, cacheDir, binPath string, asset lig
 		return fmt.Errorf("create lightpanda cache dir: %w", err)
 	}
 
-	slog.Info("websearch: downloading lightpanda",
+	slog.Debug("websearch: downloading lightpanda",
 		"version", lightpandaReleaseVersion,
 		"url", asset.url,
 		"dir", cacheDir)
@@ -180,7 +180,7 @@ func downloadLightpanda(ctx context.Context, cacheDir, binPath string, asset lig
 		slog.Warn("websearch: failed to write lightpanda version marker", "err", err)
 	}
 
-	slog.Info("websearch: lightpanda downloaded",
+	slog.Debug("websearch: lightpanda downloaded",
 		"bytes", n,
 		"duration", time.Since(start),
 		"path", binPath)

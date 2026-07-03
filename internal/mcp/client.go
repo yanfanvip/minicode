@@ -85,9 +85,9 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 		}
 	}
 
-	slog.Info("mcp client connected", "server", cfg.Command, "tools", len(c.tools))
+	slog.Debug("mcp client connected", "server", cfg.Command, "tools", len(c.tools))
 	for name := range c.tools {
-		slog.Info("mcp tool discovered", "name", name)
+		slog.Debug("mcp tool discovered", "name", name)
 	}
 
 	return c, nil
@@ -136,11 +136,11 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 	duration := time.Since(start)
 
 	if err != nil {
-		slog.Info("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(), "err", err)
+		slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(), "err", err)
 		return "", duration, fmt.Errorf("call tool %q: %w", name, err)
 	}
 
-	slog.Info("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds())
+	slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds())
 	return extractText(result), duration, nil
 }
 
