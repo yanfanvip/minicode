@@ -1,46 +1,33 @@
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
-import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
-import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
-import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
-import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
-
-let configured = false;
-
-/** Configure Monaco web workers once before creating editors. */
-export function ensureMonacoEnvironment(): void {
-  if (configured) return;
-  configured = true;
-
-  self.MonacoEnvironment = {
-    getWorker(_workerId: string, label: string) {
-      switch (label) {
-        case 'json':
-          return new jsonWorker();
-        case 'css':
-        case 'scss':
-        case 'less':
-          return new cssWorker();
-        case 'html':
-        case 'handlebars':
-        case 'razor':
-        case 'xml':
-          return new htmlWorker();
-        case 'typescript':
-        case 'javascript':
-          return new tsWorker();
-        default:
-          return new editorWorker();
-      }
-    },
-  };
-}
+import { loadScript, vendorUrl } from './vendor';
 
 let monacoPromise: Promise<typeof import('monaco-editor')> | null = null;
 
+/** Load Monaco from pre-built static assets (public/vendor/monaco). */
 export function loadMonaco(): Promise<typeof import('monaco-editor')> {
-  ensureMonacoEnvironment();
   if (!monacoPromise) {
-    monacoPromise = import('monaco-editor');
+    monacoPromise = (async () => {
+      const vsPath = vendorUrl('monaco/vs');
+
+      // AMD path must be set before loader.js runs.
+      self.require = { paths: { vs: vsPath } };
+      await loadScript(`${vsPath}/loader.js`);
+
+      return new Promise((resolve, reject) => {
+        const req = self.require;
+        if (!req) {
+          reject(new Error('Monaco AMD loader failed to initialize'));
+          return;
+        }
+        req(['vs/editor/editor.main'], () => {
+          const monaco = self.monaco;
+          if (!monaco) {
+            reject(new Error('Monaco editor.main loaded but global monaco is missing'));
+            return;
+          }
+          resolve(monaco);
+        }, reject);
+      });
+    })();
   }
   return monacoPromise;
 }

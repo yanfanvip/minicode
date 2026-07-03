@@ -1,37 +1,41 @@
-import { createMemo, createEffect } from 'solid-js';
+import { createMemo, createEffect, createSignal, onMount } from 'solid-js';
 import { marked } from 'marked';
-import { markedHighlight } from 'marked-highlight';
-import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
+import { loadScript, vendorUrl } from '../lib/vendor';
+import { ensureMarkdownReady } from '../lib/markdown-setup';
 
-// Dynamic imports for heavy libraries (code-splitting)
-let mermaidModule: typeof import('mermaid') | null = null;
+// Loaded from public/vendor/ at runtime (not bundled by Vite).
+let mermaidApi: NonNullable<typeof window.mermaid> | null = null;
 let mermaidInitialized = false;
 
 async function getMermaid() {
-  if (!mermaidModule) {
-    mermaidModule = await import('mermaid');
+  if (!mermaidApi) {
+    await loadScript(vendorUrl('mermaid.min.js'));
+    const mermaid = window.mermaid;
+    if (!mermaid) throw new Error('mermaid vendor script did not expose window.mermaid');
     if (!mermaidInitialized) {
-      mermaidModule.default.initialize({
+      mermaid.initialize({
         startOnLoad: false,
         theme: 'dark',
         securityLevel: 'strict',
       });
       mermaidInitialized = true;
     }
+    mermaidApi = mermaid;
   }
-  return mermaidModule.default;
+  return mermaidApi;
 }
 
-let plotlyModule: typeof import('plotly.js-dist-min') | null = null;
+let plotlyApi: NonNullable<typeof window.Plotly> | null = null;
 
 async function getPlotly() {
-  if (!plotlyModule) {
-    plotlyModule = await import('plotly.js-dist-min');
+  if (!plotlyApi) {
+    await loadScript(vendorUrl('plotly.min.js'));
+    const Plotly = window.Plotly;
+    if (!Plotly) throw new Error('plotly vendor script did not expose window.Plotly');
+    plotlyApi = Plotly;
   }
-  return plotlyModule.default;
+  return plotlyApi;
 }
 
 let roughRendererModule: typeof import('./rough-renderer') | null = null;
@@ -42,59 +46,6 @@ async function getRoughRenderer() {
   }
   return roughRendererModule;
 }
-
-marked.use({
-  extensions: [
-    {
-      name: 'blockMath',
-      level: 'block' as const,
-      start(src: string) { return src.indexOf('$$'); },
-      tokenizer(src: string) {
-        const match = /^\$\$([\s\S]+?)\$\$/.exec(src);
-        if (match) return { type: 'blockMath', raw: match[0], text: match[1].trim() };
-      },
-      renderer(token: any) {
-        try {
-          return `<div class="math-block">${katex.renderToString(token.text, { displayMode: true, throwOnError: false, output: 'html' })}</div>\n`;
-        } catch {
-          return `<div class="math-block">${token.text}</div>\n`;
-        }
-      },
-    },
-    {
-      name: 'inlineMath',
-      level: 'inline' as const,
-      start(src: string) { return src.indexOf('$'); },
-      tokenizer(src: string) {
-        const match = /^\$(?!\$)((?:[^$\n]|\\.)+?)\$/.exec(src);
-        if (match) return { type: 'inlineMath', raw: match[0], text: match[1].trim() };
-      },
-      renderer(token: any) {
-        try {
-          return katex.renderToString(token.text, { displayMode: false, throwOnError: false, output: 'html' });
-        } catch {
-          return `<span class="math-inline">${token.text}</span>`;
-        }
-      },
-    },
-  ],
-});
-
-marked.use(
-  markedHighlight({
-    emptyLangClass: 'hljs',
-    langPrefix: 'hljs language-',
-    highlight(code, lang) {
-      const language = hljs.getLanguage(lang) ? lang : 'plaintext';
-      return hljs.highlight(code, { language }).value;
-    },
-  })
-);
-
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-});
 
 // Encode HTML content for use in a data attribute, preserving all characters
 // including <script>, event handlers, etc. We use base64 to avoid any
@@ -109,12 +60,19 @@ function decodeHtmlFromSrcdoc(encoded: string): string {
 
 export default function MarkdownContent(props: { text: string; class?: string }) {
   let containerRef: HTMLDivElement | undefined;
+  const [ready, setReady] = createSignal(false);
+
+  onMount(() => {
+    void ensureMarkdownReady().then(() => setReady(true));
+  });
+
   // Holds encoded HTML blocks from the latest memo run. The memo always
   // executes before the effect (memo is a dependency), so this is always
   // current by the time the effect reads it.
   let currentHtmlBlocks: string[] = [];
 
   const html = createMemo(() => {
+    if (!ready()) return '';
     const raw = marked.parse(props.text, { async: false }) as string;
 
     // Extract HTML code blocks and replace them with placeholder divs BEFORE

@@ -268,6 +268,9 @@ type oaiModelEntry struct {
 // Returns nil if fetching fails (use static fallback). Returns an empty non-nil
 // slice if the endpoint returns an empty list (cached to avoid re-fetching).
 func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
+	if strings.TrimSpace(p.baseURL) == "" {
+		return nil
+	}
 	url := strings.TrimRight(p.baseURL, "/") + "/models"
 
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -382,6 +385,14 @@ var ollamaCloudFallback = []ModelInfo{
 	{ID: "mistral-large-3", Name: "Mistral Large 3", ProviderID: "ollama", ActiveByDefault: false},
 }
 
+// OllamaStaticCatalog returns the offline model list for settings UI previews
+// without contacting an Ollama endpoint.
+func OllamaStaticCatalog() []ModelInfo {
+	out := make([]ModelInfo, len(ollamaLocalFallback))
+	copy(out, ollamaLocalFallback)
+	return out
+}
+
 // openAICompatFallback is shown when a compatible endpoint has no models yet.
 func openAICompatFallback(providerID string) []ModelInfo {
 	return []ModelInfo{
@@ -428,6 +439,9 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 		p.modelsMu.Unlock()
 
 	case "ollama":
+		if strings.TrimSpace(p.baseURL) == "" {
+			return append([]ModelInfo(nil), ollamaLocalFallback...)
+		}
 		// Always fetch live from /v1/models (works for both local and cloud endpoints).
 		// Local: reflects what the user has actually pulled; all enabled.
 		// Cloud: mark curated subset active; rest disabled.

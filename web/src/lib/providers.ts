@@ -23,17 +23,21 @@ export function providerDefFromConfig(cfg: {
   displayName?: string;
   openaiCompat?: boolean;
   isCustom?: boolean;
+  providerType?: string;
 }): ProviderDef {
   const builtin = PROVIDER_DEFS.find((p) => p.id === cfg.providerId);
   if (builtin) return builtin;
+  const isOllama = cfg.providerType === 'ollama';
+  const isAnthropic = cfg.providerType === 'anthropic_compat';
   return {
     id: cfg.providerId,
     label: cfg.displayName || cfg.providerId.replace(/^custom\//, ''),
-    dot: 'bg-amber-400',
-    bg: 'bg-amber-500/10',
-    ring: 'ring-amber-400/20',
+    dot: isOllama ? 'bg-sky-400' : isAnthropic ? 'bg-orange-400' : 'bg-amber-400',
+    bg: isOllama ? 'bg-sky-500/10' : isAnthropic ? 'bg-orange-500/10' : 'bg-amber-500/10',
+    ring: isOllama ? 'ring-sky-400/20' : isAnthropic ? 'ring-orange-400/20' : 'ring-amber-400/20',
     hasBaseURL: true,
     supportsEmbed: cfg.openaiCompat ?? cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
+    openaiCompat: !isAnthropic && !isOllama,
     isCustom: cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
   };
 }
@@ -43,6 +47,7 @@ export function providerDefsFromConfigs(configs: Array<{
   displayName?: string;
   openaiCompat?: boolean;
   isCustom?: boolean;
+  providerType?: string;
 }>): ProviderDef[] {
   return configs.map((c) => providerDefFromConfig(c));
 }

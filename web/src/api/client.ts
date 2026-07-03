@@ -256,11 +256,12 @@ export function setMemoryConfig(cfg: Omit<MemoryConfig, 'updatedAt'>): Promise<M
 export interface ProviderConfig {
   providerId: string;
   displayName?: string;
-  apiKey: string;       // "__SET__" if stored in DB, "" otherwise
+  providerType?: 'ollama' | 'openai_compat' | 'anthropic_compat';
+  apiKey: string;
   baseUrl: string;
   updatedAt: number;
-  envKeySet: boolean;     // env var (e.g. ANTHROPIC_API_KEY) is present
-  envBaseURLSet: boolean; // env var (e.g. OPENAI_BASE_URL) is present
+  envKeySet: boolean;
+  envBaseURLSet: boolean;
   isCustom?: boolean;
   openaiCompat?: boolean;
 }
@@ -269,12 +270,18 @@ export function getProviderConfigs(): Promise<ProviderConfig[]> {
   return fetchAPI('/providers/config');
 }
 
+function providerConfigPath(id: string, suffix = ''): string {
+  const segments = id.split('/').map((s) => encodeURIComponent(s)).join('/');
+  return `/providers/config/${segments}${suffix}`;
+}
+
 export function setProviderConfig(id: string, cfg: {
   apiKey: string;
   baseUrl: string;
   displayName?: string;
+  providerType?: string;
 }): Promise<ProviderConfig> {
-  return fetchAPI(`/providers/config/${encodeURIComponent(id)}`, {
+  return fetchAPI(providerConfigPath(id), {
     method: 'POST',
     body: JSON.stringify(cfg),
   });
@@ -284,6 +291,7 @@ export function createCustomProvider(cfg: {
   name: string;
   baseUrl: string;
   apiKey?: string;
+  providerType?: 'ollama' | 'openai_compat' | 'anthropic_compat';
 }): Promise<ProviderConfig> {
   return fetchAPI('/providers/config', {
     method: 'POST',
@@ -292,7 +300,7 @@ export function createCustomProvider(cfg: {
 }
 
 export function deleteProviderConfig(id: string): Promise<void> {
-  return fetchAPI(`/providers/config/${encodeURIComponent(id)}`, {
+  return fetchAPI(providerConfigPath(id), {
     method: 'DELETE',
   });
 }
@@ -305,7 +313,7 @@ export interface ValidateResult {
 // Tests whether the given credentials work by making a minimal call to the
 // provider. Does not persist anything.
 export function validateProviderConfig(id: string, cfg: { apiKey: string; baseUrl: string }): Promise<ValidateResult> {
-  return fetchAPI(`/providers/config/${id}/validate`, {
+  return fetchAPI(providerConfigPath(id, '/validate'), {
     method: 'POST',
     body: JSON.stringify(cfg),
   });

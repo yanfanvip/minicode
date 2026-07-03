@@ -133,7 +133,10 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	}
 	ollamaKey := os.Getenv("OLLAMA_API_KEY")
 	ollamaBaseURL := os.Getenv("OLLAMA_BASE_URL")
-	if ollamaKey != "" || ollamaBaseURL != "" || fileExists("/usr/local/bin/ollama") || fileExists("/opt/homebrew/bin/ollama") {
+	if ollamaKey != "" || ollamaBaseURL != "" {
+		if ollamaBaseURL == "" {
+			ollamaBaseURL = "http://localhost:11434/v1"
+		}
 		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
 		registry.Register(p)
 	}
@@ -179,13 +182,8 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 func setupLogging() {
-	level := slog.LevelWarn
+	level := slog.LevelInfo
 	levelStr := strings.ToLower(strings.TrimSpace(os.Getenv("MINICODE_LOG_LEVEL")))
 	switch levelStr {
 	case "debug":

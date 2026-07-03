@@ -1,5 +1,5 @@
 import { Route, Router, useNavigate, useLocation } from '@solidjs/router';
-import { createEffect } from 'solid-js';
+import { createEffect, lazy, Suspense } from 'solid-js';
 import { ServerProvider } from './context/server';
 import { OnboardingProvider, useOnboarding } from './context/onboarding';
 import { SessionProvider } from './context/session';
@@ -15,25 +15,34 @@ import { TerminalProvider } from './context/terminal';
 import UpdateNotification from './components/update-notification';
 import TerminalPanel from './components/terminal-panel';
 import DocumentTitle from './components/document-title';
-import Home from './pages/home';
-import Chat from './pages/session';
-import PlanList from './pages/plan-list';
-import PlanDetail from './pages/plan-detail';
-import PlanTasksPage from './pages/plan-tasks';
-import TaskExecution from './pages/task-execution';
-import NotesPage from './pages/notes';
-import NoteDetailPage from './pages/note-detail';
-import CallGraphExplorer from './pages/callgraph';
-import DocIndexPage from './pages/docindex';
-import FilesPage from './pages/files';
-import SettingsLayout from './pages/settings/layout';
-import GeneralSettings from './pages/settings/general';
-import ModelsSettings from './pages/settings/models';
-import AboutSettings from './pages/settings/about';
-import MCPSettings from './pages/settings/mcp';
-import Onboarding from './pages/onboarding';
-import CacheMonitoring from './pages/cache-monitoring';
 import { getWebRoot } from './lib/webroot';
+
+const Home = lazy(() => import('./pages/home'));
+const Chat = lazy(() => import('./pages/session'));
+const PlanList = lazy(() => import('./pages/plan-list'));
+const PlanDetail = lazy(() => import('./pages/plan-detail'));
+const PlanTasksPage = lazy(() => import('./pages/plan-tasks'));
+const TaskExecution = lazy(() => import('./pages/task-execution'));
+const NotesPage = lazy(() => import('./pages/notes'));
+const NoteDetailPage = lazy(() => import('./pages/note-detail'));
+const CallGraphExplorer = lazy(() => import('./pages/callgraph'));
+const DocIndexPage = lazy(() => import('./pages/docindex'));
+const FilesPage = lazy(() => import('./pages/files'));
+const SettingsLayout = lazy(() => import('./pages/settings/layout'));
+const GeneralSettings = lazy(() => import('./pages/settings/general'));
+const ModelsSettings = lazy(() => import('./pages/settings/models'));
+const AboutSettings = lazy(() => import('./pages/settings/about'));
+const MCPSettings = lazy(() => import('./pages/settings/mcp'));
+const Onboarding = lazy(() => import('./pages/onboarding'));
+const CacheMonitoring = lazy(() => import('./pages/cache-monitoring'));
+
+function RouteFallback() {
+  return (
+    <div class="flex-1 flex items-center justify-center text-[13px] text-zinc-500">
+      加载中…
+    </div>
+  );
+}
 
 export default function App() {
   const base = getWebRoot();
@@ -80,7 +89,9 @@ function AppWrapper(props: { children?: any }) {
                       <DocumentTitle />
                       <div class="flex flex-col h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-[color:var(--bg-base)] text-zinc-100 antialiased">
                         <div class="flex-1 min-h-0 overflow-hidden flex flex-col">
-                          {props.children}
+                          <Suspense fallback={<RouteFallback />}>
+                            {props.children}
+                          </Suspense>
                         </div>
                         <TerminalPanel />
                       </div>

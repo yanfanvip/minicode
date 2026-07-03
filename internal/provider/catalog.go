@@ -14,15 +14,18 @@ func IsCustomProviderID(id string) bool {
 func AllCatalogModels() []ModelInfo {
 	var out []ModelInfo
 	for _, id := range BuiltinProviderIDs {
-		if id == "openai_compat" {
+		switch id {
+		case "openai_compat":
 			out = append(out, openAICompatFallback(id)...)
-			continue
+		case "ollama":
+			out = append(out, OllamaStaticCatalog()...)
+		default:
+			p, err := NewProviderWithConfig(id, "", "")
+			if err != nil {
+				continue
+			}
+			out = append(out, p.Models()...)
 		}
-		p, err := NewProviderWithConfig(id, "", "")
-		if err != nil {
-			continue
-		}
-		out = append(out, p.Models()...)
 	}
 	return out
 }

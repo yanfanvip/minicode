@@ -103,6 +103,8 @@ func New(opts Options) *Server {
 }
 
 func (s *Server) Start() error {
+	logLifecycle("MiniCode 正在启动…")
+
 	globalDBPath := paths.GlobalConfigDB()
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
@@ -112,11 +114,13 @@ func (s *Server) Start() error {
 		return fmt.Errorf("open global config database: %w", err)
 	}
 	s.globalDB = globalDatabase
+	logLifecycle("已打开全局配置库", "path", globalDBPath)
 
 	s.pool = NewWorkspacePool(s.openWorkspaceMemory)
 	if _, err := s.pool.Open(s.dir); err != nil {
 		return fmt.Errorf("open default workspace: %w", err)
 	}
+	logLifecycle("已打开工作区", "dir", s.dir)
 
 	s.bus = bus.New(256)
 	s.terminalMgr = terminal.NewManager()
@@ -125,9 +129,11 @@ func (s *Server) Start() error {
 	// variables (env takes precedence). Built here at startup and rebuilt in
 	// place by reloadProviders() when credentials change at runtime.
 	registry := provider.NewRegistry()
-	for _, p := range s.loadProviderMap() {
+	providerMap := s.loadProviderMap()
+	for _, p := range providerMap {
 		registry.Register(p)
 	}
+	logLifecycle("已加载 LLM 提供商", "count", len(providerMap), "providers", registry.List())
 
 	// Initialize global tools (web search) — workspace tools are per-project in the pool.
 	toolRegistry := tool.NewRegistry()
@@ -153,8 +159,10 @@ func (s *Server) Start() error {
 		}
 	}
 	if defaultProvider == nil {
-		slog.Warn("no LLM provider configured; set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY, or install Ollama")
+		slog.Warn("no LLM provider configured; add a provider in settings or set API keys in environment")
 		defaultProvider = provider.NewAnthropicProvider()
+	} else {
+		logLifecycle("默认 LLM 提供商", "provider", defaultProvider.ID())
 	}
 
 	s.registry = registry
@@ -182,6 +190,7 @@ func (s *Server) Start() error {
 		if ws, wsErr := s.pool.Open(s.dir); wsErr == nil {
 			mem = s.pool.Memory(ws)
 		}
+		logLifecycle("Agent 记忆已启用")
 	}
 
 	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
@@ -260,15 +269,17 @@ func (s *Server) Start() error {
 
 	switch s.listenType {
 	case ListenSocket:
-		slog.Info("starting MiniCode server", "listen", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
+		logLifecycle("MiniCode 已就绪", "listen", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
 	default:
 		url := s.publicURL()
-		slog.Info("starting MiniCode server", "addr", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
+		logLifecycle("MiniCode 已就绪", "url", url, "listen", listenDesc, "dir", s.dir, "webRoot", s.webRootOrDefault())
 		go openBrowser(url)
 	}
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	logLifecycle("HTTP 服务运行中，按 Ctrl+C 停止")
 
 	go func() {
 		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
@@ -278,48 +289,57 @@ func (s *Server) Start() error {
 	}()
 
 	<-quit
-	slog.Info("shutting down server...")
+	logLifecycle("收到退出信号，正在关闭 MiniCode…")
 
-	// Graceful shutdown with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if n := s.cancelAllRunningLoops(); n > 0 {
+		logLifecycle("已取消运行中的 Agent 会话", "count", n)
+	}
+
+	// Graceful shutdown with timeout; force-close if connections linger (e.g. SSE).
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Shutdown HTTP server (closes all connections and releases port)
+	logLifecycle("正在关闭 HTTP 服务…")
 	if err := srv.Shutdown(ctx); err != nil {
-		slog.Warn("server shutdown error", "err", err)
+		slog.Warn("graceful HTTP shutdown timed out, forcing close", "err", err)
+		_ = srv.Close()
 	}
 
-	// Close listener explicitly
-	if err := listener.Close(); err != nil {
-		slog.Warn("close listener", "err", err)
-	}
-
-	// Remove unix socket file on shutdown.
-	if s.listenType == ListenSocket && s.socketPath != "" {
-		if err := os.Remove(s.socketPath); err != nil && !os.IsNotExist(err) {
-			slog.Warn("remove unix socket", "path", s.socketPath, "err", err)
+	s.shutdownStep("正在关闭监听端口…", func() {
+		if err := listener.Close(); err != nil {
+			slog.Warn("close listener", "err", err)
 		}
+	})
+
+	if s.listenType == ListenSocket && s.socketPath != "" {
+		s.shutdownStep("正在移除 Unix Socket…", func() {
+			if err := os.Remove(s.socketPath); err != nil && !os.IsNotExist(err) {
+				slog.Warn("remove unix socket", "path", s.socketPath, "err", err)
+			}
+		})
 	}
 
 	if s.mcpManager != nil {
-		s.mcpManager.CloseAll()
+		s.shutdownStep("正在关闭 MCP 连接…", s.mcpManager.CloseAll)
 	}
 
 	if s.terminalMgr != nil {
-		s.terminalMgr.CloseAll()
+		s.shutdownStep("正在关闭终端会话…", s.terminalMgr.CloseAll)
 	}
 
 	if s.pool != nil {
-		s.pool.CloseAll()
+		s.shutdownStep("正在关闭工作区数据库…", s.pool.CloseAll)
 	}
 
 	if s.globalDB != nil {
-		if err := s.globalDB.Close(); err != nil {
-			slog.Warn("close global config database", "err", err)
-		}
+		s.shutdownStep("正在关闭全局配置库…", func() {
+			if err := s.globalDB.Close(); err != nil {
+				slog.Warn("close global config database", "err", err)
+			}
+		})
 	}
 
-	slog.Info("server stopped, port released")
+	logLifecycle("MiniCode 已停止")
 	return nil
 }
 
@@ -375,13 +395,9 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 	}
 	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
 	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
-	if ollamaKey != "" || ollamaBaseURL != "" || ollamaInstalled() {
-		// ✅ 修复: 如果没有配置 baseURL,使用默认值
+	if ollamaKey != "" || ollamaBaseURL != "" {
 		if ollamaBaseURL == "" {
 			ollamaBaseURL = "http://localhost:11434/v1"
-		}
-		if ollamaKey != "" {
-			slog.Warn("Ollama API key is set but no base URL configured; using http://localhost:11434/v1")
 		}
 		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
 		providers["ollama"] = p
@@ -424,19 +440,15 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 		if strings.TrimSpace(cfg.BaseURL) == "" {
 			continue
 		}
-		p, _ := provider.NewProviderWithConfig(id, cfg.APIKey, cfg.BaseURL)
+		providerType := cfg.ProviderType
+		if providerType == "" {
+			providerType = "openai_compat"
+		}
+		p, _ := provider.NewCustomProvider(id, providerType, cfg.APIKey, cfg.BaseURL)
 		providers[id] = p
-		slog.Info("registered custom provider", "id", id)
+		slog.Info("registered custom provider", "id", id, "type", providerType)
 	}
 	return providers
-}
-
-func ollamaInstalled() bool {
-	if fileExists("/usr/local/bin/ollama") || fileExists("/opt/homebrew/bin/ollama") {
-		return true
-	}
-	_, err := exec.LookPath("ollama")
-	return err == nil
 }
 
 // reloadProviders rebuilds the provider registry from the current DB + env

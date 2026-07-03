@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ var providerEnvVars = map[string]struct{ key, baseURL string }{
 type providerConfigResponse struct {
 	ProviderID    string `json:"providerId"`
 	DisplayName   string `json:"displayName,omitempty"`
+	ProviderType  string `json:"providerType,omitempty"`
 	APIKey        string `json:"apiKey"` // "__SET__" if stored in DB, "" otherwise
 	BaseURL       string `json:"baseUrl"`
 	UpdatedAt     int64  `json:"updatedAt"`
@@ -56,6 +58,66 @@ func providerDisplayName(id, stored string) string {
 		}
 		return id
 	}
+}
+
+func providerTypeForResponse(id, stored string) string {
+	if stored != "" {
+		return stored
+	}
+	switch id {
+	case "ollama":
+		return "ollama"
+	case "anthropic":
+		return "anthropic_compat"
+	case "openai", "openrouter", "openai_compat":
+		return "openai_compat"
+	default:
+		return "openai_compat"
+	}
+}
+
+// providerConfigIDFromRequest resolves the full provider id from the request path.
+// Custom ids contain a slash (custom/foo). Chi wildcard routes expose the tail as "*".
+func providerConfigIDFromRequest(r *http.Request) string {
+	if wild := chi.URLParam(r, "*"); wild != "" {
+		wild = strings.TrimPrefix(wild, "/")
+		if vIdx := strings.Index(wild, "/validate"); vIdx >= 0 {
+			wild = wild[:vIdx]
+		}
+		wild = strings.Trim(wild, "/")
+		if decoded, err := url.PathUnescape(wild); err == nil && decoded != "" {
+			wild = decoded
+		}
+		if wild != "" {
+			return wild
+		}
+	}
+
+	const marker = "/providers/config/"
+	idx := strings.Index(r.URL.Path, marker)
+	if idx >= 0 {
+		tail := r.URL.Path[idx+len(marker):]
+		if vIdx := strings.Index(tail, "/validate"); vIdx >= 0 {
+			tail = tail[:vIdx]
+		}
+		tail = strings.Trim(tail, "/")
+		if tail != "" {
+			if decoded, err := url.PathUnescape(tail); err == nil && decoded != "" {
+				tail = decoded
+			}
+			return tail
+		}
+	}
+	return chi.URLParam(r, "id")
+}
+
+// handleProviderConfigWildcardPost routes POST /providers/config/* to set or validate.
+func (s *Server) handleProviderConfigWildcardPost(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/validate") {
+		s.handleValidateProviderConfig(w, r)
+		return
+	}
+	s.handleSetProviderConfig(w, r)
 }
 
 func (s *Server) listProviderIDs() []string {
@@ -93,6 +155,7 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 		resp := providerConfigResponse{
 			ProviderID:    masked.ProviderID,
 			DisplayName:   providerDisplayName(id, masked.DisplayName),
+			ProviderType:  providerTypeForResponse(id, masked.ProviderType),
 			APIKey:        masked.APIKey,
 			BaseURL:       masked.BaseURL,
 			UpdatedAt:     masked.UpdatedAt,
@@ -108,7 +171,7 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 
 // handleSetProviderConfig upserts credentials for a single provider.
 func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id := providerConfigIDFromRequest(r)
 
 	var incoming session.ProviderConfig
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
@@ -136,6 +199,12 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	if incoming.DisplayName == "" {
 		incoming.DisplayName = existing.DisplayName
 	}
+	if incoming.ProviderType == "" {
+		incoming.ProviderType = existing.ProviderType
+	}
+	if incoming.ProviderType == "" {
+		incoming.ProviderType = providerTypeForResponse(id, "")
+	}
 
 	if err := session.SetProviderConfig(s.globalDB, &incoming); err != nil {
 		http.Error(w, "failed to save provider config", http.StatusInternalServerError)
@@ -147,7 +216,7 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 
 // handleDeleteProviderConfig removes a custom OpenAI-compatible provider.
 func (s *Server) handleDeleteProviderConfig(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id := providerConfigIDFromRequest(r)
 	if !provider.IsCustomProviderID(id) {
 		http.Error(w, "only custom providers can be deleted", http.StatusBadRequest)
 		return
@@ -163,7 +232,7 @@ func (s *Server) handleDeleteProviderConfig(w http.ResponseWriter, r *http.Reque
 // handleValidateProviderConfig tests whether the supplied credentials work by
 // making a minimal request to the provider. It never persists anything.
 func (s *Server) handleValidateProviderConfig(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id := providerConfigIDFromRequest(r)
 
 	var incoming session.ProviderConfig
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
@@ -180,11 +249,17 @@ func (s *Server) handleValidateProviderConfig(w http.ResponseWriter, r *http.Req
 		}
 		apiKey = existing.APIKey
 	}
+	providerType := incoming.ProviderType
+	if providerType == "" {
+		if existing, err := session.GetProviderConfig(s.globalDB, id); err == nil {
+			providerType = existing.ProviderType
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
-	if err := provider.ValidateCredentials(ctx, id, apiKey, incoming.BaseURL); err != nil {
+	if err := provider.ValidateCredentials(ctx, id, providerType, apiKey, incoming.BaseURL); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -194,9 +269,10 @@ func (s *Server) handleValidateProviderConfig(w http.ResponseWriter, r *http.Req
 // handleCreateCustomProvider registers a new OpenAI-compatible endpoint.
 func (s *Server) handleCreateCustomProvider(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name    string `json:"name"`
-		BaseURL string `json:"baseUrl"`
-		APIKey  string `json:"apiKey"`
+		Name         string `json:"name"`
+		BaseURL      string `json:"baseUrl"`
+		APIKey       string `json:"apiKey"`
+		ProviderType string `json:"providerType"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -210,6 +286,16 @@ func (s *Server) handleCreateCustomProvider(w http.ResponseWriter, r *http.Reque
 	}
 	if baseURL == "" {
 		http.Error(w, "baseUrl is required", http.StatusBadRequest)
+		return
+	}
+	providerType := strings.TrimSpace(input.ProviderType)
+	if providerType == "" {
+		providerType = "openai_compat"
+	}
+	switch providerType {
+	case "ollama", "openai_compat", "anthropic_compat":
+	default:
+		http.Error(w, "providerType must be ollama, openai_compat, or anthropic_compat", http.StatusBadRequest)
 		return
 	}
 	slug := strings.ToLower(name)
@@ -231,10 +317,11 @@ func (s *Server) handleCreateCustomProvider(w http.ResponseWriter, r *http.Reque
 	id := "custom/" + slug
 
 	cfg := &session.ProviderConfig{
-		ProviderID:  id,
-		DisplayName: name,
-		APIKey:      strings.TrimSpace(input.APIKey),
-		BaseURL:     baseURL,
+		ProviderID:   id,
+		DisplayName:  name,
+		ProviderType: providerType,
+		APIKey:       strings.TrimSpace(input.APIKey),
+		BaseURL:      baseURL,
 	}
 	if err := session.SetProviderConfig(s.globalDB, cfg); err != nil {
 		http.Error(w, "failed to save provider config", http.StatusInternalServerError)

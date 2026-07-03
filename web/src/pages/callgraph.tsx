@@ -7,10 +7,12 @@ import { getCallGraphNodeDetail, searchCallGraph } from '../api/client';
 import { providerColor, providerLabel, selectableModels } from '../lib/models';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
+import type * as D3 from 'd3';
+import { loadD3 } from '../lib/d3-vendor';
 
 // ─── D3 force graph ───
 
-interface SimNode extends d3.SimulationNodeDatum {
+interface SimNode extends D3.SimulationNodeDatum {
   id: number;
   symbol: string;
   pkg: string;
@@ -20,13 +22,11 @@ interface SimNode extends d3.SimulationNodeDatum {
   doc: string;
 }
 
-interface SimLink extends d3.SimulationLinkDatum<SimNode> {
+interface SimLink extends D3.SimulationLinkDatum<SimNode> {
   source: number | SimNode;
   target: number | SimNode;
   callType: string;
 }
-
-import * as d3 from 'd3';
 
 function Sidebar() {
   return <SessionSidebar />;
@@ -339,11 +339,14 @@ export default function CallGraphExplorer() {
   };
 
   // D3 force simulation
-  let simulation: d3.Simulation<SimNode, SimLink> | undefined;
-  let zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
+  let d3Api: D3 | undefined;
+  const [d3Ready, setD3Ready] = createSignal(false);
+  let simulation: D3.Simulation<SimNode, SimLink> | undefined;
+  let zoomBehavior: D3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
 
   const renderGraph = () => {
-    if (!svgRef || !containerRef) return;
+    const d3 = d3Api;
+    if (!d3 || !svgRef || !containerRef) return;
 
     const nodes = filteredNodes();
     const edges = filteredEdges();
@@ -368,7 +371,7 @@ export default function CallGraphExplorer() {
     // Zoom
     zoomBehavior = d3.zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.1, 4])
-      .on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
+      .on('zoom', (event: D3.D3ZoomEvent<SVGSVGElement, unknown>) => {
         g.attr('transform', event.transform.toString());
       });
 
@@ -440,16 +443,16 @@ export default function CallGraphExplorer() {
       .join('g')
       .attr('cursor', 'pointer')
       .call(d3.drag<SVGGElement, SimNode, SimNode>()
-        .on('start', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
+        .on('start', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
           if (!event.active) simulation?.alphaTarget(0.3).restart();
           event.subject.fx = event.subject.x;
           event.subject.fy = event.subject.y;
         })
-        .on('drag', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
+        .on('drag', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
           event.subject.fx = event.x;
           event.subject.fy = event.y;
         })
-        .on('end', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
+        .on('end', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
           if (!event.active) simulation?.alphaTarget(0);
           event.subject.fx = null;
           event.subject.fy = null;
@@ -574,10 +577,11 @@ export default function CallGraphExplorer() {
 
   // Re-render graph when data changes
   createEffect(() => {
+    d3Ready();
     // Track dependencies
     const nodeCount = filteredNodes().length;
     const edgeCount = filteredEdges().length;
-    if (nodeCount > 0) {
+    if (nodeCount > 0 && d3Api) {
       // Use requestAnimationFrame to ensure DOM is ready
       requestAnimationFrame(() => renderGraph());
     }
@@ -598,6 +602,10 @@ export default function CallGraphExplorer() {
   };
 
   onMount(() => {
+    void loadD3().then((d3) => {
+      d3Api = d3;
+      setD3Ready(true);
+    });
     window.addEventListener('resize', handleResize);
   });
 
@@ -869,8 +877,8 @@ export default function CallGraphExplorer() {
               <div class="absolute bottom-3 right-3 flex flex-col gap-1">
                 <button
                   onClick={() => {
-                    if (svgRef && zoomBehavior) {
-                      d3.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 1.3);
+                    if (svgRef && zoomBehavior && d3Api) {
+                      d3Api.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 1.3);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
@@ -882,8 +890,8 @@ export default function CallGraphExplorer() {
                 </button>
                 <button
                   onClick={() => {
-                    if (svgRef && zoomBehavior) {
-                      d3.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 0.7);
+                    if (svgRef && zoomBehavior && d3Api) {
+                      d3Api.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 0.7);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
@@ -895,8 +903,8 @@ export default function CallGraphExplorer() {
                 </button>
                 <button
                   onClick={() => {
-                    if (svgRef && zoomBehavior) {
-                      d3.select(svgRef).transition().duration(500).call(zoomBehavior.transform, d3.zoomIdentity);
+                    if (svgRef && zoomBehavior && d3Api) {
+                      d3Api.select(svgRef).transition().duration(500).call(zoomBehavior.transform, d3Api.zoomIdentity);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"

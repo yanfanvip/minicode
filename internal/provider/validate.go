@@ -11,8 +11,17 @@ import (
 // confirm the provider accepts them. It returns nil when the credentials work,
 // or an error describing the failure. Used by the settings/onboarding "test key"
 // flow. The caller is responsible for any timeout via ctx.
-func ValidateCredentials(ctx context.Context, providerID, apiKey, baseURL string) error {
-	p, err := NewProviderWithConfig(providerID, apiKey, baseURL)
+func ValidateCredentials(ctx context.Context, providerID, providerType, apiKey, baseURL string) error {
+	var p Provider
+	var err error
+	if IsCustomProviderID(providerID) {
+		if providerType == "" {
+			providerType = "openai_compat"
+		}
+		p, err = NewCustomProvider(providerID, providerType, apiKey, baseURL)
+	} else {
+		p, err = NewProviderWithConfig(providerID, apiKey, baseURL)
+	}
 	if err != nil {
 		return err
 	}

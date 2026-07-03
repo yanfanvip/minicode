@@ -280,9 +280,29 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 		return NewCompatibleProvider("openai_compat", apiKey, baseURL), nil
 	default:
 		if IsCustomProviderID(providerID) {
-			return NewCompatibleProvider(providerID, apiKey, baseURL), nil
+			return NewCustomProvider(providerID, "openai_compat", apiKey, baseURL)
 		}
 		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, ollama, openai_compat, or custom/<name>", providerID)
+	}
+}
+
+// NewCustomProvider creates a user-configured endpoint with an explicit API protocol.
+func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, error) {
+	switch providerType {
+	case "ollama":
+		p := NewOllamaProvider()
+		p.id = id
+		if apiKey != "" {
+			p.apiKey = apiKey
+		}
+		if baseURL != "" {
+			p.baseURL = baseURL
+		}
+		return p, nil
+	case "anthropic_compat":
+		return NewAnthropicCompatibleProvider(id, apiKey, baseURL), nil
+	default:
+		return NewCompatibleProvider(id, apiKey, baseURL), nil
 	}
 }
 

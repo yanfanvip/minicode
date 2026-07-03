@@ -15,6 +15,7 @@ embed-model/
 node_modules/
 web/dist/
 web/.solid/
+web/public/vendor/
 
 # Environment
 .env

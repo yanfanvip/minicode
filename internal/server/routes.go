@@ -69,9 +69,8 @@ func (s *Server) routesHandler() http.Handler {
 
 		r.Get("/providers/config", s.handleGetProviderConfigs)
 		r.Post("/providers/config", s.handleCreateCustomProvider)
-		r.Post("/providers/config/{id}", s.handleSetProviderConfig)
-		r.Delete("/providers/config/{id}", s.handleDeleteProviderConfig)
-		r.Post("/providers/config/{id}/validate", s.handleValidateProviderConfig)
+		r.Post("/providers/config/*", s.handleProviderConfigWildcardPost)
+		r.Delete("/providers/config/*", s.handleDeleteProviderConfig)
 
 		r.Get("/pricing", s.handleGetPricing)
 

@@ -9,11 +9,12 @@ import (
 
 // ProviderConfig holds credentials for a single LLM provider stored in the DB.
 type ProviderConfig struct {
-	ProviderID  string `json:"providerId"`
-	DisplayName string `json:"displayName,omitempty"`
-	APIKey      string `json:"apiKey"`
-	BaseURL     string `json:"baseUrl"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	ProviderID   string `json:"providerId"`
+	DisplayName  string `json:"displayName,omitempty"`
+	ProviderType string `json:"providerType,omitempty"` // ollama | openai_compat | anthropic_compat
+	APIKey       string `json:"apiKey"`
+	BaseURL      string `json:"baseUrl"`
+	UpdatedAt    int64  `json:"updatedAt"`
 }
 
 // GetProviderConfig returns the stored config for a provider. Returns a zero-value
@@ -22,9 +23,9 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 	var c ProviderConfig
 	var updated int64
 	err := database.QueryRow(
-		`SELECT provider_id, COALESCE(display_name, ''), api_key, base_url, time_updated FROM provider_config WHERE provider_id = ?`,
+		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, time_updated FROM provider_config WHERE provider_id = ?`,
 		providerID,
-	).Scan(&c.ProviderID, &c.DisplayName, &c.APIKey, &c.BaseURL, &updated)
+	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &updated)
 	if err == sql.ErrNoRows {
 		return &ProviderConfig{ProviderID: providerID}, nil
 	}
@@ -37,7 +38,7 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 
 // GetAllProviderConfigs returns stored configs for all providers.
 func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
-	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), api_key, base_url, time_updated FROM provider_config`)
+	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, time_updated FROM provider_config`)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -45,7 +46,7 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 	var out []*ProviderConfig
 	for rows.Next() {
 		var c ProviderConfig
-		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.APIKey, &c.BaseURL, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &c)
@@ -55,15 +56,19 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 
 // SetProviderConfig upserts a provider config row.
 func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
+	if c.ProviderType == "" {
+		c.ProviderType = "openai_compat"
+	}
 	_, err := database.Exec(`
-		INSERT INTO provider_config (provider_id, display_name, api_key, base_url, time_updated)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, time_updated)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider_id) DO UPDATE SET
-			display_name = excluded.display_name,
-			api_key      = excluded.api_key,
-			base_url     = excluded.base_url,
-			time_updated = excluded.time_updated
-	`, c.ProviderID, c.DisplayName, c.APIKey, c.BaseURL, Now())
+			display_name  = excluded.display_name,
+			provider_type = excluded.provider_type,
+			api_key       = excluded.api_key,
+			base_url      = excluded.base_url,
+			time_updated  = excluded.time_updated
+	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, Now())
 	if err != nil {
 		return fmt.Errorf("set provider config: %w", err)
 	}

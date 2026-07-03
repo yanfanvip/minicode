@@ -11,13 +11,20 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 // AnthropicProvider implements Provider for the Anthropic Messages API.
 type AnthropicProvider struct {
-	apiKey string
-	model  string
+	id      string
+	apiKey  string
+	model   string
+	baseURL string
+
+	cachedModels []ModelInfo
+	modelsOnce   sync.Once
+	modelsMu     sync.Mutex
 }
 
 func NewAnthropicProvider() *AnthropicProvider {
@@ -29,15 +36,67 @@ func NewAnthropicProvider() *AnthropicProvider {
 	return &AnthropicProvider{apiKey: apiKey, model: model}
 }
 
-func (p *AnthropicProvider) ID() string { return "anthropic" }
+// NewAnthropicCompatibleProvider creates an Anthropic Messages API client for a custom base URL.
+func NewAnthropicCompatibleProvider(id, apiKey, baseURL string) *AnthropicProvider {
+	model := os.Getenv("ANTHROPIC_MODEL")
+	if model == "" {
+		model = "claude-sonnet-4-6"
+	}
+	return &AnthropicProvider{
+		id:      id,
+		apiKey:  apiKey,
+		model:   model,
+		baseURL: baseURL,
+	}
+}
 
-func (p *AnthropicProvider) Models() []ModelInfo {
+func anthropicMessagesURL(baseURL string) string {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		return "https://api.anthropic.com/v1/messages"
+	}
+	if strings.HasSuffix(baseURL, "/v1/messages") {
+		return baseURL
+	}
+	if strings.HasSuffix(baseURL, "/v1") {
+		return baseURL + "/messages"
+	}
+	return baseURL + "/v1/messages"
+}
+
+func anthropicModelsURL(baseURL string) string {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		return "https://api.anthropic.com/v1/models"
+	}
+	if strings.HasSuffix(baseURL, "/v1/models") {
+		return baseURL
+	}
+	if strings.HasSuffix(baseURL, "/v1") {
+		return baseURL + "/models"
+	}
+	return baseURL + "/v1/models"
+}
+
+func (p *AnthropicProvider) ID() string {
+	if p.id != "" {
+		return p.id
+	}
+	return "anthropic"
+}
+
+func (p *AnthropicProvider) usesDynamicModels() bool {
+	return IsCustomProviderID(p.id)
+}
+
+func (p *AnthropicProvider) staticModels() []ModelInfo {
+	providerID := p.ID()
 	all := make([]ModelInfo, 0, len(AnthropicModels))
 	for _, m := range AnthropicModels {
 		all = append(all, ModelInfo{
 			ID:                  m.ID,
 			Name:                m.Name,
-			ProviderID:          "anthropic",
+			ProviderID:          providerID,
 			ActiveByDefault:     m.ActiveByDefault,
 			Default:             m.ID == p.model,
 			InputPricePerM:      m.InputPricePerM,
@@ -47,6 +106,102 @@ func (p *AnthropicProvider) Models() []ModelInfo {
 		})
 	}
 	return all
+}
+
+type anthropicModelsResponse struct {
+	Data []struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+	} `json:"data"`
+}
+
+func (p *AnthropicProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
+	if strings.TrimSpace(p.baseURL) == "" {
+		return nil
+	}
+	url := anthropicModelsURL(p.baseURL)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		slog.Warn("failed to create anthropic models request", "provider", p.ID(), "err", err)
+		return nil
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	if p.apiKey != "" {
+		req.Header.Set("x-api-key", p.apiKey)
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("failed to fetch anthropic models", "provider", p.ID(), "url", url, "err", err)
+		return nil
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		slog.Warn("anthropic models endpoint returned non-200", "provider", p.ID(), "status", resp.StatusCode, "body", string(body))
+		return nil
+	}
+
+	var listResp anthropicModelsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+		slog.Warn("failed to decode anthropic models response", "provider", p.ID(), "err", err)
+		return nil
+	}
+
+	providerID := p.ID()
+	var models []ModelInfo
+	for _, m := range listResp.Data {
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		models = append(models, ModelInfo{
+			ID:              m.ID,
+			Name:            name,
+			ProviderID:      providerID,
+			ActiveByDefault: true,
+			SupportsImages:  modelNameSuggestsVision(m.ID),
+		})
+	}
+	slog.Info("fetched anthropic models", "provider", providerID, "count", len(models))
+	if models == nil {
+		models = []ModelInfo{}
+	}
+	return models
+}
+
+// RefreshModels clears cached model list for compatible endpoints.
+func (p *AnthropicProvider) RefreshModels() {
+	p.modelsMu.Lock()
+	p.cachedModels = nil
+	p.modelsOnce = sync.Once{}
+	p.modelsMu.Unlock()
+}
+
+func (p *AnthropicProvider) Models() []ModelInfo {
+	if !p.usesDynamicModels() {
+		return p.staticModels()
+	}
+
+	p.modelsOnce.Do(func() {
+		fetched := p.fetchDynamicModels(context.Background())
+		p.modelsMu.Lock()
+		if len(fetched) > 0 {
+			p.cachedModels = fetched
+		} else {
+			// Compatible endpoints: do not inject the built-in Claude catalog on fetch failure.
+			p.cachedModels = []ModelInfo{}
+		}
+		p.modelsMu.Unlock()
+	})
+	p.modelsMu.Lock()
+	list := p.cachedModels
+	p.modelsMu.Unlock()
+	return list
 }
 
 func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (<-chan StreamEvent, error) {
@@ -221,7 +376,7 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", bytes.NewReader(jsonBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", anthropicMessagesURL(p.baseURL), bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
