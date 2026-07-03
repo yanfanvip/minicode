@@ -94,6 +94,8 @@ type matchResult struct {
 //  2. Normalize CRLF → LF
 //  3. Trim trailing whitespace on each line
 //  4. Trim leading/trailing whitespace of the entire needle
+//  5. Trim leading whitespace per line (ignore indentation differences)
+//  6. Normalize tabs ↔ spaces (4-space tab width)
 func fuzzyFind(haystack, needle string) (matchResult, bool) {
 	// 1. Exact match
 	if idx := strings.Index(haystack, needle); idx >= 0 {
@@ -134,6 +136,34 @@ func fuzzyFind(haystack, needle string) (matchResult, bool) {
 		}
 	}
 
+	// 5. Trim leading whitespace per line (ignore indentation differences)
+	//    Applied on CRLF-normalized string (independent of strategies 3-4)
+	lwHaystack := trimLinesLeadingSpace(normHaystack)
+	lwNeedle := trimLinesLeadingSpace(normNeedle)
+	if lwHaystack != normHaystack || lwNeedle != normNeedle {
+		if idx := strings.Index(lwHaystack, lwNeedle); idx >= 0 {
+			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx)
+			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx+len(lwNeedle))
+			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
+			return matchResult{Start: start, End: end, Strategy: "leading whitespace trimmed per line"}, true
+		}
+	}
+
+	// 6. Normalize tabs ↔ spaces (4-space tab width)
+	//    Applied on leading-whitespace-trimmed string
+	tabHaystack := normalizeTabs(lwHaystack)
+	tabNeedle := normalizeTabs(lwNeedle)
+	if tabHaystack != lwHaystack || tabNeedle != lwNeedle {
+		if idx := strings.Index(tabHaystack, tabNeedle); idx >= 0 {
+			lwIdx := mapTabNormalizedToTrimmed(lwHaystack, tabHaystack, idx)
+			lwEnd := mapTabNormalizedToTrimmed(lwHaystack, tabHaystack, idx+len(tabNeedle))
+			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, lwIdx)
+			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, lwEnd)
+			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
+			return matchResult{Start: start, End: end, Strategy: "tabs normalized to spaces"}, true
+		}
+	}
+
 	return matchResult{}, false
 }
 
@@ -144,6 +174,90 @@ func trimLinesTrailingSpace(s string) string {
 		lines[i] = strings.TrimRight(line, " \t")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// trimLinesLeadingSpace trims leading whitespace (spaces/tabs) from each line.
+func trimLinesLeadingSpace(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimLeft(line, " \t")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// normalizeTabs replaces tabs with spaces (4-space tab width).
+func normalizeTabs(s string) string {
+	return strings.ReplaceAll(s, "\t", "    ")
+}
+
+// trimLeadingTrailingBlankLines removes leading and trailing blank lines (only \n) from a string.
+func trimLeadingTrailingBlankLines(s string) string {
+	// Trim leading blank lines
+	for len(s) > 0 && s[0] == '\n' {
+		s = s[1:]
+	}
+	// Trim trailing blank lines
+	for len(s) > 0 && s[len(s)-1] == '\n' {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// mapLeadingTrimmedToNorm maps a byte position in the leading-whitespace-trimmed
+// string back to the corresponding position in the pre-trimmed (norm) string.
+// Leading whitespace (spaces/tabs) is removed from each line, so we account for
+// the removed bytes by adding back the leading whitespace length.
+func mapLeadingTrimmedToNorm(norm, trimmed string, trimmedPos int) int {
+	normLines := strings.Split(norm, "\n")
+	trimmedLines := strings.Split(trimmed, "\n")
+
+	normPos := 0
+	trimmedConsumed := 0
+
+	for i := 0; i < len(normLines) && i < len(trimmedLines); i++ {
+		normLineLen := len(normLines[i])
+		trimmedLineLen := len(trimmedLines[i])
+
+		if trimmedConsumed+trimmedLineLen >= trimmedPos {
+			offset := trimmedPos - trimmedConsumed
+			// Compute how many leading whitespace bytes were removed
+			leadingLen := normLineLen - trimmedLineLen
+			if offset >= trimmedLineLen {
+				return normPos + normLineLen
+			}
+			return normPos + leadingLen + offset
+		}
+
+		normPos += normLineLen + 1
+		trimmedConsumed += trimmedLineLen + 1
+	}
+
+	return normPos + (trimmedPos - trimmedConsumed)
+}
+
+// mapTabNormalizedToTrimmed maps a position in the tab-normalized string back
+// to the corresponding position in the pre-tab-normalized string.
+// Since tabs are replaced with exactly 4 spaces, each tab in the original maps
+// to 4 characters in the normalized version.
+func mapTabNormalizedToTrimmed(lead, tabNorm string, tabPos int) int {
+	leadPos := 0
+	tabConsumed := 0
+
+	for leadPos < len(lead) && tabConsumed < tabPos {
+		if lead[leadPos] == '\t' {
+			tabLen := 4 // each tab becomes 4 spaces
+			if tabConsumed+tabLen > tabPos {
+				return leadPos + (tabPos - tabConsumed)
+			}
+			tabConsumed += tabLen
+			leadPos++
+		} else {
+			tabConsumed++
+			leadPos++
+		}
+	}
+
+	return leadPos
 }
 
 // mapNormToOrig maps a position+length in the CRLF-normalized haystack back
