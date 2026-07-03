@@ -73,17 +73,21 @@ type ToolDefinition struct {
 
 type StreamRequest struct {
 	Model       string           `json:"model"`
-	System      []string        `json:"system"`
-	Messages    []ModelMessage  `json:"messages"`
-	Tools       []ToolDefinition `json:"tools"`
-	Temperature float64          `json:"temperature,omitempty"`
-	MaxTokens   int              `json:"maxTokens,omitempty"`
-	Abort       context.Context  `json:"-"`
-	
-	// ✅ P1新增: SessionID用于会话关联,支持KV Cache
-	SessionID   string          `json:"sessionId,omitempty"`
-	
-	// ✅ P1新增: CacheControl用于精确控制缓存策略
+	System      []string         `json:"system"`
+	// BaseSystem is the stable agent prompt (L0). Cached separately from summary.
+	BaseSystem string `json:"baseSystem,omitempty"`
+	// SessionSummary is persisted compaction context (L1). Not merged into BaseSystem.
+	SessionSummary string           `json:"sessionSummary,omitempty"`
+	Messages       []ModelMessage   `json:"messages"`
+	Tools          []ToolDefinition `json:"tools"`
+	Temperature    float64          `json:"temperature,omitempty"`
+	MaxTokens      int              `json:"maxTokens,omitempty"`
+	Abort          context.Context  `json:"-"`
+
+	// SessionID用于会话关联,支持KV Cache
+	SessionID string `json:"sessionId,omitempty"`
+
+	// CacheControl用于精确控制缓存策略
 	CacheControl *CacheControl `json:"cacheControl,omitempty"`
 }
 
@@ -94,14 +98,15 @@ type CacheControl struct {
 }
 
 type ModelInfo struct {
-	ID              string  `json:"id"`
-	Name            string  `json:"name"`
-	ProviderID      string  `json:"providerId"`
-	Default         bool    `json:"default"`
-	ActiveByDefault bool    `json:"activeByDefault"`
-	InputPricePerM  float64 `json:"inputPricePerM"`
-	OutputPricePerM float64 `json:"outputPricePerM"`
-	SupportsImages  bool    `json:"supportsImages"`
+	ID                  string  `json:"id"`
+	Name                string  `json:"name"`
+	ProviderID          string  `json:"providerId"`
+	Default             bool    `json:"default"`
+	ActiveByDefault     bool    `json:"activeByDefault"`
+	InputPricePerM      float64 `json:"inputPricePerM"`
+	OutputPricePerM     float64 `json:"outputPricePerM"`
+	SupportsImages      bool    `json:"supportsImages"`
+	ContextWindowTokens int     `json:"contextWindowTokens,omitempty"`
 }
 
 type Provider interface {

@@ -35,14 +35,15 @@ func (p *AnthropicProvider) Models() []ModelInfo {
 	all := make([]ModelInfo, 0, len(AnthropicModels))
 	for _, m := range AnthropicModels {
 		all = append(all, ModelInfo{
-			ID:              m.ID,
-			Name:            m.Name,
-			ProviderID:      "anthropic",
-			ActiveByDefault: m.ActiveByDefault,
-			Default:         m.ID == p.model,
-			InputPricePerM:  m.InputPricePerM,
-			OutputPricePerM: m.OutputPricePerM,
-			SupportsImages:  m.SupportsImages,
+			ID:                  m.ID,
+			Name:                m.Name,
+			ProviderID:          "anthropic",
+			ActiveByDefault:     m.ActiveByDefault,
+			Default:             m.ID == p.model,
+			InputPricePerM:      m.InputPricePerM,
+			OutputPricePerM:     m.OutputPricePerM,
+			SupportsImages:      m.SupportsImages,
+			ContextWindowTokens: defaultContextWindowTokens(m.ID, m.ContextWindowTokens),
 		})
 	}
 	return all
@@ -167,22 +168,33 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		}
 	}
 
-	// ✅ P1修改: 构建system blocks以支持cache_control
+	// Build system blocks: stable base (cached) + dynamic session summary (not cached).
 	var systemBlocks any
-	if req.CacheControl != nil && req.CacheControl.Enabled && len(req.System) > 0 {
-		// 使用blocks数组,为每个block添加cache_control
-		blocks := make([]anthropicSystemBlock, len(req.System))
-		for i, sys := range req.System {
-			blocks[i] = anthropicSystemBlock{
-				Type:         "text",
-				Text:         sys,
-				CacheControl: &anthropicCacheControl{Type: "ephemeral"},
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled
+	if req.BaseSystem != "" || req.SessionSummary != "" || len(req.System) > 0 {
+		var blocks []anthropicSystemBlock
+		if req.BaseSystem != "" {
+			block := anthropicSystemBlock{Type: "text", Text: req.BaseSystem}
+			if cacheEnabled {
+				block.CacheControl = &anthropicCacheControl{Type: "ephemeral"}
 			}
+			blocks = append(blocks, block)
+		} else if len(req.System) > 0 {
+			block := anthropicSystemBlock{Type: "text", Text: strings.Join(req.System, "\n\n")}
+			if cacheEnabled {
+				block.CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+			}
+			blocks = append(blocks, block)
+		}
+		if req.SessionSummary != "" {
+			blocks = append(blocks, anthropicSystemBlock{
+				Type: "text",
+				Text: req.SessionSummary,
+			})
 		}
 		systemBlocks = blocks
 	} else {
-		// 保持原有行为: 合并为字符串
-		systemBlocks = strings.Join(req.System, "\n\n")
+		systemBlocks = ""
 	}
 
 	tools := make([]anthropicTool, 0, len(req.Tools))

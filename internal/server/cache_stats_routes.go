@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -69,6 +70,8 @@ type OverallCacheStats struct {
 	TimeRange          string  `json:"timeRange"` // "today", "week", "month", "all"
 	TopModels          []ModelUsage `json:"topModels"`
 	Sessions           []SessionUsage `json:"sessions"`
+	TotalCompactions   int                      `json:"totalCompactions"`
+	CompactionSessions []SessionCompactionUsage `json:"compactionSessions"`
 }
 
 type ModelUsage struct {
@@ -76,6 +79,32 @@ type ModelUsage struct {
 	RequestCount  int     `json:"requestCount"`
 	CacheHitRate  float64 `json:"cacheHitRate"`
 	TotalCost     float64 `json:"totalCost"`
+}
+
+// CompactionEventRecord is one persisted context compaction event.
+type CompactionEventRecord struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"sessionId"`
+	Reason         string `json:"reason"`
+	TokensBefore   int    `json:"tokensBefore"`
+	TokensAfter    int    `json:"tokensAfter"`
+	MessagesBefore int    `json:"messagesBefore"`
+	MessagesAfter  int    `json:"messagesAfter"`
+	Timestamp      int64  `json:"timestamp"`
+}
+
+// SessionCompactionUsage aggregates compaction events for one session.
+type SessionCompactionUsage struct {
+	SessionID        string                  `json:"sessionId"`
+	Title            string                  `json:"title"`
+	SessionType      string                  `json:"sessionType"`
+	Model            string                  `json:"model"`
+	TotalCompactions int                     `json:"totalCompactions"`
+	LastCompactionAt int64                   `json:"lastCompactionAt"`
+	LastReason       string                  `json:"lastReason"`
+	HasSummary       bool                    `json:"hasSummary"`
+	SummaryLength    int                     `json:"summaryLength"`
+	RecentEvents     []CompactionEventRecord `json:"recentEvents"`
 }
 
 
@@ -331,5 +360,91 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 		overall.TopModels = append(overall.TopModels, *ms)
 	}
 
+	overall.TotalCompactions, overall.CompactionSessions = s.buildCompactionStats(ws, sessions, cutoffTime)
+
 	writeJSON(w, http.StatusOK, overall)
+}
+
+const maxRecentCompactionEventsPerSession = 5
+
+func (s *Server) buildCompactionStats(ws *WorkspaceHandle, sessions []*session.Session, cutoffTime int64) (int, []SessionCompactionUsage) {
+	events, err := ws.Store.ListCompactionEvents(ws.Dir, cutoffTime)
+	if err != nil {
+		return 0, nil
+	}
+	if len(events) == 0 {
+		return 0, nil
+	}
+
+	sessionMeta := make(map[string]*session.Session, len(sessions))
+	for _, sess := range sessions {
+		sessionMeta[string(sess.ID)] = sess
+	}
+
+	type agg struct {
+		usage SessionCompactionUsage
+	}
+	bySession := make(map[string]*agg)
+
+	for _, ev := range events {
+		sid := string(ev.SessionID)
+		a, ok := bySession[sid]
+		if !ok {
+			meta := sessionMeta[sid]
+			title := ""
+			model := ""
+			sessionType := "coding"
+			hasSummary := false
+			summaryLen := 0
+			if meta != nil {
+				title = meta.Title
+				model = meta.Model
+				if meta.SessionType == "plan" {
+					sessionType = "plan"
+				}
+				hasSummary = meta.CompactionSummary != ""
+				summaryLen = len(meta.CompactionSummary)
+			}
+			a = &agg{usage: SessionCompactionUsage{
+				SessionID:   sid,
+				Title:       title,
+				SessionType: sessionType,
+				Model:       model,
+				HasSummary:  hasSummary,
+				SummaryLength: summaryLen,
+			}}
+			bySession[sid] = a
+		}
+
+		a.usage.TotalCompactions++
+		if a.usage.LastCompactionAt == 0 || ev.CreatedAt > a.usage.LastCompactionAt {
+			a.usage.LastCompactionAt = ev.CreatedAt
+			a.usage.LastReason = ev.Reason
+		}
+		if len(a.usage.RecentEvents) < maxRecentCompactionEventsPerSession {
+			a.usage.RecentEvents = append(a.usage.RecentEvents, CompactionEventRecord{
+				ID:             string(ev.ID),
+				SessionID:      sid,
+				Reason:         ev.Reason,
+				TokensBefore:   ev.TokensBefore,
+				TokensAfter:    ev.TokensAfter,
+				MessagesBefore: ev.MessagesBefore,
+				MessagesAfter:  ev.MessagesAfter,
+				Timestamp:      ev.CreatedAt,
+			})
+		}
+	}
+
+	total := len(events)
+	result := make([]SessionCompactionUsage, 0, len(bySession))
+	for _, a := range bySession {
+		result = append(result, a.usage)
+	}
+
+	// Sort by last compaction time descending.
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].LastCompactionAt > result[j].LastCompactionAt
+	})
+
+	return total, result
 }

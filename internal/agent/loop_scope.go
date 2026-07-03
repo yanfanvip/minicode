@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
@@ -40,6 +41,20 @@ func (lr *LoopRunner) storeOf(ctx context.Context) *session.Store {
 		return s
 	}
 	return lr.Store
+}
+
+func (lr *LoopRunner) recordCompactionEvent(ctx context.Context, sessionID session.SessionID, reason string, tokensBefore, tokensAfter, messagesBefore, messagesAfter int) {
+	ev := &session.CompactionEvent{
+		SessionID:      sessionID,
+		Reason:         reason,
+		TokensBefore:   tokensBefore,
+		TokensAfter:    tokensAfter,
+		MessagesBefore: messagesBefore,
+		MessagesAfter:  messagesAfter,
+	}
+	if err := lr.storeOf(ctx).RecordCompactionEvent(ev); err != nil {
+		slog.Error("record compaction event", "session", sessionID, "err", err)
+	}
 }
 
 func (lr *LoopRunner) noteStoreOf(ctx context.Context) *note.Store {

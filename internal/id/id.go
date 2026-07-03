@@ -19,6 +19,7 @@ type PartID string
 type PermissionID string
 type PlanID string
 type TaskID string
+type CompactionEventID string
 
 func NewSessionID() SessionID {
 	return SessionID("ses_" + newULID())
@@ -42,6 +43,10 @@ func NewPlanID() PlanID {
 
 func NewTaskID() TaskID {
 	return TaskID("tsk_" + newULID())
+}
+
+func NewCompactionEventID() CompactionEventID {
+	return CompactionEventID("cmp_" + newULID())
 }
 
 func NewNoteID() string {

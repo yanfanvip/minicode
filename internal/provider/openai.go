@@ -498,13 +498,14 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 		list = make([]ModelInfo, 0, len(OpenAIModels))
 		for _, m := range OpenAIModels {
 			list = append(list, ModelInfo{
-				ID:              m.ID,
-				Name:            m.Name,
-				ProviderID:      "openai",
-				ActiveByDefault: m.ActiveByDefault,
-				InputPricePerM:  m.InputPricePerM,
-				OutputPricePerM: m.OutputPricePerM,
-				SupportsImages:  m.SupportsImages,
+				ID:                  m.ID,
+				Name:                m.Name,
+				ProviderID:          "openai",
+				ActiveByDefault:     m.ActiveByDefault,
+				InputPricePerM:      m.InputPricePerM,
+				OutputPricePerM:     m.OutputPricePerM,
+				SupportsImages:      m.SupportsImages,
+				ContextWindowTokens: defaultContextWindowTokens(m.ID, m.ContextWindowTokens),
 			})
 		}
 	}
@@ -523,13 +524,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		model = p.model
 	}
 
-	messages := make([]oaiMessage, 0, len(req.Messages)+len(req.System))
-	if len(req.System) > 0 {
-		messages = append(messages, oaiMessage{
-			Role:    "system",
-			Content: strings.Join(req.System, "\n\n"),
-		})
-	}
+	messages := make([]oaiMessage, 0, len(req.Messages)+4)
+	messages = appendOpenAISystemMessages(messages, req, p.id)
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -560,12 +556,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			flushImages()
 		}
 		msg := oaiMessage{Role: m.Role}
-		
-		// ✅ P1新增: 为system message添加cache_control标记 (仅OpenAI支持)
-		if req.CacheControl != nil && req.CacheControl.Enabled && m.Role == "system" && p.id != "ollama" {
-			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
-		}
-		
+
+		// cache_control on conversation messages is not used; stable prefix is in BaseSystem.
 		if m.ToolCallID != "" {
 			// Tool result message: role=tool, content=output, tool_call_id, name
 			msg.ToolCallID = m.ToolCallID
@@ -865,6 +857,27 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	if !finishSent {
 		emitFinish("stop")
 	}
+}
+
+func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string) []oaiMessage {
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && providerID != "ollama"
+	if req.BaseSystem != "" {
+		msg := oaiMessage{Role: "system", Content: req.BaseSystem}
+		if cacheEnabled {
+			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		}
+		messages = append(messages, msg)
+	} else if len(req.System) > 0 {
+		msg := oaiMessage{Role: "system", Content: strings.Join(req.System, "\n\n")}
+		if cacheEnabled {
+			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		}
+		messages = append(messages, msg)
+	}
+	if req.SessionSummary != "" {
+		messages = append(messages, oaiMessage{Role: "system", Content: req.SessionSummary})
+	}
+	return messages
 }
 
 // OpenAI API types

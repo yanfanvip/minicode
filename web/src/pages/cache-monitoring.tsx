@@ -45,6 +45,26 @@ function sessionTypeLabel(t: string): string {
   return '编码';
 }
 
+function compactionReasonLabel(reason: string): string {
+  if (!reason) return '-';
+  if (reason.startsWith('context-length-')) {
+    const sub = reason.slice('context-length-'.length);
+    if (sub === 'soft-limit-llm') return '上下文超限 · LLM 摘要';
+    if (sub === 'hard-limit-truncate') return '上下文超限 · 截断';
+    return `上下文超限 · ${sub}`;
+  }
+  if (reason === 'soft-limit-llm') return '软限制 · LLM 摘要';
+  if (reason === 'hard-limit-truncate') return '硬限制 · 截断';
+  return reason;
+}
+
+function tokenDelta(before: number, after: number): string {
+  if (before <= 0) return '-';
+  const saved = before - after;
+  if (saved <= 0) return formatTokens(after);
+  return `${formatTokens(after)} (-${formatTokens(saved)})`;
+}
+
 export default function CacheMonitoring() {
   return <CacheMonitoringContent />;
 }
@@ -84,9 +104,9 @@ function CacheMonitoringContent() {
         {/* Header */}
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 sm:mb-6">
           <div>
-            <h1 class="text-xl sm:text-2xl font-bold text-[color:var(--fg-default)]">KV Cache 监控</h1>
+            <h1 class="text-xl sm:text-2xl font-bold text-[color:var(--fg-default)]">缓存与压缩监控</h1>
             <p class="text-xs sm:text-sm text-[color:var(--fg-muted)] mt-1">
-              实时监控缓存命中率和Token使用情况
+              KV Cache 命中率、Token 用量与上下文压缩事件
             </p>
           </div>
 
@@ -122,7 +142,7 @@ function CacheMonitoringContent() {
         {!loading() && !error() && stats() && (
           <div class="space-y-6">
             {/* Overview Cards */}
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
               {/* Total Requests */}
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">总请求数</div>
@@ -170,6 +190,17 @@ function CacheMonitoringContent() {
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
                   缓存节省: {formatCost(stats()!.totalCost * stats()!.avgCacheHitRate * 0.5)}
+                </div>
+              </div>
+
+              {/* Context Compactions */}
+              <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5 col-span-2 lg:col-span-1">
+                <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">上下文压缩</div>
+                <div class="text-xl sm:text-3xl font-bold text-amber-600 dark:text-amber-400">
+                  {stats()!.totalCompactions ?? 0}
+                </div>
+                <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
+                  {(stats()!.compactionSessions ?? []).length} 个会话发生过压缩
                 </div>
               </div>
             </div>
@@ -249,6 +280,80 @@ function CacheMonitoringContent() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            {/* Per-Session Compaction */}
+            <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
+              <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-1">上下文压缩（按会话）</h2>
+              <p class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-3 sm:mb-4">
+                当对话接近模型上下文窗口时会自动压缩历史；下方按会话汇总压缩次数与最近事件。
+              </p>
+              {(stats()!.compactionSessions ?? []).length === 0 ? (
+                <div class="text-sm text-[color:var(--fg-muted)] py-6 text-center">
+                  所选时间范围内暂无压缩记录
+                </div>
+              ) : (
+                <div class="overflow-x-auto space-y-4">
+                  {(stats()!.compactionSessions ?? []).map((sess) => (
+                    <div class="border border-[color:var(--border-subtle)] rounded-lg overflow-hidden">
+                      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 sm:px-4 py-3 bg-[color:var(--bg-secondary)]">
+                        <div class="font-medium text-sm text-[color:var(--fg-default)] max-w-[240px] truncate" title={sess.title}>
+                          {sess.title || sess.sessionId.slice(0, 8)}
+                        </div>
+                        <span class={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-medium ${
+                          sess.sessionType === 'plan'
+                            ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
+                            : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                        }`}>
+                          {sessionTypeLabel(sess.sessionType)}
+                        </span>
+                        <span class="text-xs text-[color:var(--fg-muted)]">
+                          压缩 {sess.totalCompactions} 次
+                        </span>
+                        <span class="text-xs text-[color:var(--fg-muted)]">
+                          最近: {formatTimestamp(sess.lastCompactionAt)}
+                        </span>
+                        <span class="text-xs text-[color:var(--fg-muted)] truncate max-w-[280px]" title={sess.lastReason}>
+                          {compactionReasonLabel(sess.lastReason)}
+                        </span>
+                        {sess.hasSummary && (
+                          <span class="text-xs text-amber-600 dark:text-amber-400">
+                            摘要 {sess.summaryLength.toLocaleString()} 字符
+                          </span>
+                        )}
+                      </div>
+                      <table class="w-full min-w-[560px]">
+                        <thead>
+                          <tr class="border-b border-[color:var(--border-default)]">
+                            <th class="text-left py-2 px-3 sm:px-4 text-xs font-medium text-[color:var(--fg-muted)]">时间</th>
+                            <th class="text-left py-2 px-3 sm:px-4 text-xs font-medium text-[color:var(--fg-muted)]">原因</th>
+                            <th class="text-right py-2 px-3 sm:px-4 text-xs font-medium text-[color:var(--fg-muted)]">消息数</th>
+                            <th class="text-right py-2 px-3 sm:px-4 text-xs font-medium text-[color:var(--fg-muted)]">Token 估算</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(sess.recentEvents || []).map((ev) => (
+                            <tr class="border-b border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-secondary)]/50">
+                              <td class="py-2 px-3 sm:px-4 text-xs text-[color:var(--fg-default)] whitespace-nowrap">
+                                {formatTimestamp(ev.timestamp)}
+                              </td>
+                              <td class="py-2 px-3 sm:px-4 text-xs text-[color:var(--fg-muted)]">
+                                {compactionReasonLabel(ev.reason)}
+                              </td>
+                              <td class="py-2 px-3 sm:px-4 text-xs text-right text-[color:var(--fg-default)]">
+                                {ev.messagesBefore} → {ev.messagesAfter}
+                              </td>
+                              <td class="py-2 px-3 sm:px-4 text-xs text-right text-[color:var(--fg-default)]">
+                                {tokenDelta(ev.tokensBefore, ev.tokensAfter)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Per-Session Consumption */}

@@ -1,0 +1,229 @@
+package agent
+
+import (
+	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+)
+
+// ModelContextProfile describes context limits for the active chat model.
+type ModelContextProfile struct {
+	ModelID              string
+	ProviderID           string
+	ContextWindowTokens  int
+	ReservedOutputTokens int
+	ReservedToolTokens   int
+	SoftLimitTokens      int
+	HardLimitTokens      int
+	RecentBudgetTokens   int
+	MaxSummaryChars      int
+	UseLLMSummary        bool
+	SummarizerModelID    string
+}
+
+// CompactionStrategy is derived from ModelContextProfile for a compaction pass.
+type CompactionStrategy struct {
+	RecentBudgetTokens int
+	MaxSummaryChars    int
+	UseLLMSummary      bool
+	SummarizerModelID  string
+}
+
+const (
+	defaultContextWindow = 128000
+	defaultOutputReserve = 8192
+	defaultToolReserve   = 4096
+)
+
+// ResolveContextProfile returns token budgets for modelID using registry metadata
+// and provider-aware heuristics when catalog data is missing.
+func ResolveContextProfile(registry *provider.Registry, modelID string, p provider.Provider) *ModelContextProfile {
+	profile := &ModelContextProfile{
+		ModelID:              modelID,
+		ContextWindowTokens:  defaultContextWindow,
+		ReservedOutputTokens: defaultOutputReserve,
+		ReservedToolTokens:   defaultToolReserve,
+		UseLLMSummary:        true,
+		MaxSummaryChars:      30000,
+	}
+
+	if p != nil {
+		profile.ProviderID = p.ID()
+		for _, m := range p.Models() {
+			if m.ID == modelID {
+				if m.ContextWindowTokens > 0 {
+					profile.ContextWindowTokens = m.ContextWindowTokens
+				}
+				profile.ProviderID = m.ProviderID
+				break
+			}
+		}
+	}
+
+	if profile.ContextWindowTokens == defaultContextWindow {
+		profile.ContextWindowTokens = inferContextWindow(modelID, profile.ProviderID)
+	}
+
+	inputBudget := profile.ContextWindowTokens - profile.ReservedOutputTokens - profile.ReservedToolTokens
+	if inputBudget < 4096 {
+		inputBudget = 4096
+	}
+
+	profile.SoftLimitTokens = int(float64(inputBudget) * 0.75)
+	profile.HardLimitTokens = int(float64(inputBudget) * 0.90)
+	profile.RecentBudgetTokens = int(float64(inputBudget) * 0.35)
+	if profile.RecentBudgetTokens < 2048 {
+		profile.RecentBudgetTokens = 2048
+	}
+
+	profile.SummarizerModelID = selectSummarizerModel(profile.ProviderID, modelID)
+	if profile.ContextWindowTokens <= 16000 {
+		profile.UseLLMSummary = false
+		profile.RecentBudgetTokens = inputBudget / 3
+	}
+
+	return profile
+}
+
+func (p *ModelContextProfile) Strategy() CompactionStrategy {
+	return CompactionStrategy{
+		RecentBudgetTokens: p.RecentBudgetTokens,
+		MaxSummaryChars:    p.MaxSummaryChars,
+		UseLLMSummary:      p.UseLLMSummary,
+		SummarizerModelID:  p.SummarizerModelID,
+	}
+}
+
+func inferContextWindow(modelID, providerID string) int {
+	id := strings.ToLower(modelID)
+	switch {
+	case strings.Contains(id, "claude"):
+		return 200000
+	case strings.Contains(id, "gpt-5"), strings.Contains(id, "gpt-4.1"):
+		if strings.Contains(id, "nano") || strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 256000
+	case strings.Contains(id, "gpt-4o"):
+		return 128000
+	case strings.HasPrefix(id, "o1"), strings.HasPrefix(id, "o3"), strings.HasPrefix(id, "o4"):
+		return 200000
+	case providerID == "ollama":
+		if strings.Contains(id, "128k") {
+			return 128000
+		}
+		if strings.Contains(id, "32k") {
+			return 32000
+		}
+		return 32000
+	default:
+		return defaultContextWindow
+	}
+}
+
+func selectSummarizerModel(providerID, chatModelID string) string {
+	id := strings.ToLower(chatModelID)
+	switch providerID {
+	case "anthropic":
+		if strings.Contains(id, "haiku") {
+			return chatModelID
+		}
+		return "claude-haiku-4-5-20251001"
+	case "openai", "openrouter", "openai_compat":
+		if strings.Contains(id, "mini") || strings.Contains(id, "nano") {
+			return chatModelID
+		}
+		return "gpt-4o-mini"
+	default:
+		if strings.Contains(id, "mini") || strings.Contains(id, "haiku") || strings.Contains(id, "nano") {
+			return chatModelID
+		}
+		return chatModelID
+	}
+}
+
+func estimateTextTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	return len(s)/4 + 1
+}
+
+func estimateMessageTokens(m provider.ModelMessage) int {
+	tokens := estimateTextTokens(m.Role) + estimateTextTokens(m.Name) + estimateTextTokens(m.ToolCallID)
+	if m.Content != nil {
+		tokens += estimateTextTokens(string(m.Content))
+	}
+	if m.ToolCalls != nil {
+		tokens += estimateTextTokens(string(m.ToolCalls))
+	}
+	for _, img := range m.Images {
+		tokens += len(img.Data)/4 + 85
+	}
+	return tokens
+}
+
+func estimateToolTokens(tools []provider.ToolDefinition) int {
+	total := 0
+	for _, t := range tools {
+		total += estimateTextTokens(t.Name) + estimateTextTokens(t.Description) + estimateTextTokens(string(t.Parameters))
+	}
+	return total
+}
+
+// estimateRequestTokens approximates input tokens for a stream request.
+func estimateRequestTokens(req provider.StreamRequest) int {
+	total := 0
+	if req.BaseSystem != "" {
+		total += estimateTextTokens(req.BaseSystem)
+	} else {
+		for _, s := range req.System {
+			total += estimateTextTokens(s)
+		}
+	}
+	total += estimateTextTokens(req.SessionSummary)
+	for _, m := range req.Messages {
+		total += estimateMessageTokens(m)
+	}
+	total += estimateToolTokens(req.Tools)
+	return total
+}
+
+// estimateRequestSize is a byte-based fallback kept for logging compatibility.
+func estimateRequestSize(req provider.StreamRequest) int {
+	size := 0
+	if req.BaseSystem != "" {
+		size += len(req.BaseSystem)
+	} else {
+		for _, s := range req.System {
+			size += len(s)
+		}
+	}
+	size += len(req.SessionSummary)
+	for _, m := range req.Messages {
+		size += len(m.Role)
+		if m.Content != nil {
+			size += len(m.Content)
+		}
+		if m.ToolCalls != nil {
+			size += len(m.ToolCalls)
+		}
+		size += len(m.ToolCallID) + len(m.Name)
+		for _, img := range m.Images {
+			size += len(img.Data)
+		}
+	}
+	for _, t := range req.Tools {
+		size += len(t.Name) + len(t.Description) + len(t.Parameters)
+	}
+	return size
+}
+
+func buildStreamRequestForEstimate(baseSystem, sessionSummary string, messages []provider.ModelMessage, tools []provider.ToolDefinition) provider.StreamRequest {
+	return provider.StreamRequest{
+		BaseSystem:     baseSystem,
+		SessionSummary: sessionSummary,
+		Messages:       messages,
+		Tools:          tools,
+	}
+}

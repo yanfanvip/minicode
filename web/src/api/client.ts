@@ -1056,6 +1056,30 @@ export interface SessionUsage {
   lastRequestAt: number;
 }
 
+export interface CompactionEventRecord {
+  id: string;
+  sessionId: string;
+  reason: string;
+  tokensBefore: number;
+  tokensAfter: number;
+  messagesBefore: number;
+  messagesAfter: number;
+  timestamp: number;
+}
+
+export interface SessionCompactionUsage {
+  sessionId: string;
+  title: string;
+  sessionType: string;
+  model: string;
+  totalCompactions: number;
+  lastCompactionAt: number;
+  lastReason: string;
+  hasSummary: boolean;
+  summaryLength: number;
+  recentEvents: CompactionEventRecord[];
+}
+
 export interface OverallCacheStats {
   totalSessions: number;
   totalRequests: number;
@@ -1068,6 +1092,8 @@ export interface OverallCacheStats {
   timeRange: string;
   topModels: ModelUsage[];
   sessions: SessionUsage[];
+  totalCompactions: number;
+  compactionSessions: SessionCompactionUsage[];
 }
 
 export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {

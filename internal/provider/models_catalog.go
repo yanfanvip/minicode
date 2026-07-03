@@ -1,5 +1,7 @@
 package provider
 
+import "strings"
+
 // =============================================================================
 // MODEL CATALOG
 // =============================================================================
@@ -29,12 +31,40 @@ package provider
 // CatalogModel is a statically-known model for a provider that does not expose
 // a live /v1/models discovery endpoint.
 type CatalogModel struct {
-	ID              string
-	Name            string
-	ActiveByDefault bool
-	InputPricePerM  float64 // USD per 1M input tokens (0 = unknown)
-	OutputPricePerM float64 // USD per 1M output tokens (0 = unknown)
-	SupportsImages  bool    // whether the model accepts image input
+	ID                  string
+	Name                string
+	ActiveByDefault     bool
+	InputPricePerM      float64 // USD per 1M input tokens (0 = unknown)
+	OutputPricePerM     float64 // USD per 1M output tokens (0 = unknown)
+	SupportsImages      bool    // whether the model accepts image input
+	ContextWindowTokens int     // model context window (0 = infer at runtime)
+}
+
+// DefaultContextWindowForModel returns a conservative context window for a catalog model ID.
+func DefaultContextWindowForModel(modelID string) int {
+	id := strings.ToLower(modelID)
+	switch {
+	case strings.Contains(id, "claude"):
+		return 200000
+	case strings.Contains(id, "gpt-5"), strings.Contains(id, "gpt-4.1"):
+		if strings.Contains(id, "nano") || strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 256000
+	case strings.Contains(id, "gpt-4o"):
+		return 128000
+	case strings.HasPrefix(id, "o1"), strings.HasPrefix(id, "o3"), strings.HasPrefix(id, "o4"):
+		return 200000
+	default:
+		return 128000
+	}
+}
+
+func defaultContextWindowTokens(modelID string, explicit int) int {
+	if explicit > 0 {
+		return explicit
+	}
+	return DefaultContextWindowForModel(modelID)
 }
 
 // AnthropicModels is the authoritative list of Anthropic models.

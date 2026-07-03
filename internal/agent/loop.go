@@ -292,12 +292,26 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			return fmt.Errorf("load messages: %w", err)
 		}
 
+		profile := ResolveContextProfile(lr.Registry, modelID, p)
+
 		// Check if we should continue: last assistant finished means done
 		if shouldBreak(messages) {
 			last := messages[len(messages)-1]
 			finish := "stop"
 			if last.Info.Finish != nil {
 				finish = *last.Info.Finish
+			}
+			if !memoryEnabled && finish == "stop" {
+				turnStartIdx := findLastTextUserMessageIndex(messages)
+				if turnStartIdx >= 0 {
+					turnMsgs := toProviderMessages(messages[turnStartIdx:], "")
+					if merged, ok := lr.SummarizeTurn(ctx, p, modelID, profile, turnMsgs, compactionSummary); ok {
+						compactionSummary = merged
+						if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
+							slog.Error("persist turn summary", "err", err)
+						}
+					}
+				}
 			}
 			slog.Info("agent loop breaking", "session", sessionID, "reason", "last assistant finished", "finish", finish, "totalMessages", len(messages))
 			exitReason = finish
@@ -355,70 +369,65 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 		system := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, viewportWidth, viewportHeight)
 
-		systemPrompts := []string{system}
 		var modelMessages []provider.ModelMessage
-
 		if memoryEnabled {
-			// Agentic memory path: memory handles context compression by filtering
-			// history to the last user message and injecting <prior_context>.
-			// Compaction is completely bypassed when memory is active.
+			// Agentic memory: last user turn + prior_context in user message.
 			modelMessages = toProviderMessages(messages, memoryText)
 		} else {
-			// Compaction path (memory disabled): compaction operates on user-turn
-			// boundaries, not individual tool steps. The full current user turn (from
-			// the last text-user message forward) is always sent intact. Previous
-			// turns are represented by the compactionSummary injected into the
-			// system prompt so the model never loses the thread of the session.
+			// Compaction path: current user turn messages; earlier turns live in SessionSummary (L1).
 			turnStartIdx := findLastTextUserMessageIndex(messages)
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
 				modelMessages = toProviderMessages(messages[turnStartIdx:], "")
 			} else {
 				modelMessages = toProviderMessages(messages, "")
 			}
-			if compactionSummary != "" {
-				systemPrompts = append(systemPrompts, compactionSummary)
-			}
 		}
 
-		// Stream from LLM with retry for transient errors
-		streamReq := provider.StreamRequest{
-			Model:    modelID,
-			System:   systemPrompts,
-			Messages: modelMessages,
-			Tools:    providerTools,
-			Abort:    ctx,
-			// ✅ P1新增: 传递SessionID和CacheControl支持KV Cache
-			SessionID:    string(sessionID),
-			CacheControl: &provider.CacheControl{Enabled: true},
-		}
-
-		compactionCount := 0
-
-		// Proactive compaction: estimate the request body size and compact
-		// before sending if it exceeds a safe threshold. This prevents sending
-		// requests that will fail with context-length errors (especially with
-		// smaller local models like Ollama). We only do this once per step
-		// to avoid compaction loops.
-		const maxRequestBodyBytes = 280 * 1024 // proactive compaction threshold
-		estimatedSize := estimateRequestSize(streamReq)
-		if !memoryEnabled && estimatedSize > maxRequestBodyBytes && compactionCount == 0 {
-			before := len(streamReq.Messages)
-			slog.Info("proactive compaction: estimated request body exceeds threshold", "session", sessionID, "estimatedBytes", estimatedSize, "threshold", maxRequestBodyBytes, "messages", before)
-			summaryAddendum, compactedMsgs := lr.llmCompact(ctx, p, modelID, streamReq.Messages)
-			streamReq.Messages = compactedMsgs
-			if summaryAddendum != "" {
-				streamReq.System = append(streamReq.System, summaryAddendum)
-				compactionSummary = summaryAddendum
-				if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
+		planResult := lr.PlanContext(PlanContextParams{
+			Ctx:            ctx,
+			Provider:       p,
+			ChatModelID:    modelID,
+			Profile:        profile,
+			BaseSystem:     system,
+			SessionSummary: compactionSummary,
+			Messages:       modelMessages,
+			Tools:          providerTools,
+		})
+		if planResult.DidCompact {
+			if planResult.SessionSummary != compactionSummary {
+				compactionSummary = planResult.SessionSummary
+				if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
 					slog.Error("persist compaction summary", "err", err)
 				}
 			}
-			compactionCount++
-			slog.Info("proactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "newEstimatedBytes", estimateRequestSize(streamReq))
-			lr.Bus.Publish("loop.compacted", map[string]string{"sessionId": string(sessionID)})
+			lr.recordCompactionEvent(ctx, sessionID, planResult.Reason,
+				planResult.TokensBefore, planResult.TokensAfter,
+				len(modelMessages), len(planResult.Messages))
+			lr.Bus.Publish("loop.compacted", map[string]string{
+				"sessionId": string(sessionID),
+				"reason":    planResult.Reason,
+			})
 		}
 
-		slog.Info("calling LLM", "session", sessionID, "step", step, "model", modelID, "messages", len(streamReq.Messages))
+		streamReq := provider.StreamRequest{
+			Model:          modelID,
+			BaseSystem:     system,
+			SessionSummary: planResult.SessionSummary,
+			Messages:       planResult.Messages,
+			Tools:          providerTools,
+			Abort:          ctx,
+			SessionID:      string(sessionID),
+			CacheControl:   &provider.CacheControl{Enabled: true},
+		}
+
+		compactionCount := 0
+		if planResult.DidCompact {
+			compactionCount = 1
+		}
+
+		slog.Info("calling LLM", "session", sessionID, "step", step, "model", modelID,
+			"messages", len(streamReq.Messages), "tokensEst", planResult.TokensAfter,
+			"contextWindow", profile.ContextWindowTokens, "softLimit", profile.SoftLimitTokens)
 
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
@@ -433,28 +442,39 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				break
 			}
 			slog.Warn("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
-			// Context length exceeded: summarize old history with the LLM and retry.
-			// Only used when agentic memory is OFF; with memory active the context is
-			// already compressed via <prior_context> so compaction should not run.
-			if !memoryEnabled && compactionCount < maxCompactions && isContextLengthError(streamErr) {
+			if compactionCount < maxCompactions && isContextLengthError(streamErr) {
 				before := len(streamReq.Messages)
-				slog.Info("context length exceeded, using LLM to compact history", "session", sessionID, "messages", before)
-				summaryAddendum, compactedMsgs := lr.llmCompact(ctx, p, modelID, streamReq.Messages)
-				streamReq.Messages = compactedMsgs
-				if summaryAddendum != "" {
-					streamReq.System = append(streamReq.System, summaryAddendum)
-					// Persist so future steps and future turns reuse the same summary.
-					// Use the column-specific updater to avoid overwriting concurrent
-					// changes to other session fields (title, model, etc.).
-					compactionSummary = summaryAddendum
-					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, summaryAddendum); err != nil {
+				slog.Info("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
+				reactive := lr.PlanContext(PlanContextParams{
+					Ctx:            ctx,
+					Provider:       p,
+					ChatModelID:    modelID,
+					Profile:        profile,
+					BaseSystem:     system,
+					SessionSummary: streamReq.SessionSummary,
+					Messages:       streamReq.Messages,
+					Tools:          providerTools,
+					Force:          true,
+				})
+				streamReq.SessionSummary = reactive.SessionSummary
+				streamReq.Messages = reactive.Messages
+				if reactive.SessionSummary != compactionSummary {
+					compactionSummary = reactive.SessionSummary
+					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
 						slog.Error("persist compaction summary", "err", err)
 					}
 				}
 				compactionCount++
-				slog.Info("llm-compacted context", "session", sessionID, "before", before, "after", len(streamReq.Messages))
-				lr.Bus.Publish("loop.compacted", map[string]string{"sessionId": string(sessionID)})
-				attempt-- // don't count compaction as a retry attempt
+				slog.Info("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
+				reason := "context-length-" + reactive.Reason
+				lr.recordCompactionEvent(ctx, sessionID, reason,
+					reactive.TokensBefore, reactive.TokensAfter,
+					before, len(reactive.Messages))
+				lr.Bus.Publish("loop.compacted", map[string]string{
+					"sessionId": string(sessionID),
+					"reason":    reason,
+				})
+				attempt--
 				continue
 			}
 			if attempt < maxRetries && isTransientError(streamErr) {
@@ -1924,138 +1944,6 @@ func isContextLengthError(err error) bool {
 		(strings.Contains(lower, "api error 400") && strings.HasSuffix(strings.TrimSpace(lower), "400:"))
 }
 
-// llmCompact summarizes the older portion of the conversation using the LLM itself,
-// producing a rich technical summary that replaces the trimmed middle section.
-// It returns a system-prompt addendum containing the summary and the recent messages
-// to keep verbatim. Falls back to mechanical truncation if the LLM call fails.
-func (lr *LoopRunner) llmCompact(ctx context.Context, p provider.Provider, modelID string, messages []provider.ModelMessage) (systemAddendum string, compacted []provider.ModelMessage) {
-	const keepRecent = 12
-	if len(messages) <= keepRecent {
-		return "", messages
-	}
-
-	oldMessages := messages[:len(messages)-keepRecent]
-	recent := messages[len(messages)-keepRecent:]
-
-	// Ensure recent starts with a user message (required for valid conversation structure)
-	recent = ensureStartsWithUser(recent)
-	if len(recent) == 0 {
-		return "", compactMessagesTruncate(messages)
-	}
-
-	// Render old messages into readable text for the summarizer
-	var history strings.Builder
-	for _, m := range oldMessages {
-		var content string
-		if m.Content != nil {
-			json.Unmarshal(m.Content, &content)
-		}
-		switch {
-		case m.Role == "tool":
-			if content != "" {
-				out := content
-				if len(out) > 800 {
-					out = out[:800] + "...(truncated)"
-				}
-				fmt.Fprintf(&history, "[tool result %s]: %s\n\n", m.Name, out)
-			}
-		case m.ToolCalls != nil:
-			fmt.Fprintf(&history, "[assistant tool calls]: %s\n\n", string(m.ToolCalls))
-		case content != "":
-			fmt.Fprintf(&history, "[%s]: %s\n\n", m.Role, content)
-		}
-	}
-
-	if history.Len() == 0 {
-		return "", recent
-	}
-
-	historyText := history.String()
-	if len(historyText) > 30_000 {
-		historyText = historyText[:30_000] + "\n...(较早的历史已截断)"
-	}
-
-	summarizerPrompt := "请简洁地总结以下对话历史。捕获：原始任务/目标、" +
-		"做出的关键决策、修改的文件（含路径）、编写或更改的代码、遇到的错误" +
-		"及其解决方式，以及当前工作状态。对技术细节要具体——" +
-		"文件路径、函数名、变量名、执行的命令。此摘要将替代完整的" +
-		"历史记录，以便对话能在模型的上下文窗口内继续。" +
-		"\n\n" + historyText
-
-	// json.Marshal properly encodes the combined string, including any special
-	// characters in historyText, producing a valid JSON string value for Content.
-	summarizerContent, _ := json.Marshal(summarizerPrompt)
-
-	summaryReq := provider.StreamRequest{
-		Model: modelID,
-		System: []string{
-			"你是一个精确的技术对话摘要生成器。生成简洁但完整的摘要，" +
-				"保留继续有效工作所需的所有技术细节。" +
-				"使用简体中文撰写摘要。",
-		},
-		Messages: []provider.ModelMessage{
-			{Role: "user", Content: summarizerContent},
-		},
-		Abort: ctx,
-	}
-
-	ch, err := p.StreamChat(ctx, summaryReq)
-	if err != nil {
-		slog.Warn("llm compact: summary call failed, falling back to truncation", "err", err)
-		return "", compactMessagesTruncate(messages)
-	}
-
-	var summary strings.Builder
-	for evt := range ch {
-		if evt.Type == provider.EventTextDelta {
-			summary.WriteString(evt.Text)
-		}
-	}
-
-	if summary.Len() == 0 {
-		slog.Warn("llm compact: empty summary received, falling back to truncation")
-		return "", compactMessagesTruncate(messages)
-	}
-
-	addendum := "\n\n## 已压缩的对话历史（AI 生成的摘要）\n\n" +
-		"早期的对话交换已被裁剪以适应上下文窗口。" +
-		"以下摘要是权威的——将其视为已经完成的工作：\n\n" +
-		summary.String()
-
-	return addendum, recent
-}
-
-// compactMessagesTruncate is the mechanical fallback: keeps the original first
-// message and the most recent exchanges, discarding the middle verbatim.
-func compactMessagesTruncate(messages []provider.ModelMessage) []provider.ModelMessage {
-	const keepRecent = 15
-	if len(messages) <= keepRecent+1 {
-		return messages
-	}
-
-	original := messages[0]
-	recent := messages[len(messages)-keepRecent:]
-
-	recent = ensureStartsWithUser(recent)
-	if len(recent) == 0 {
-		return messages
-	}
-
-	note := "[上下文已自动压缩：早期对话已省略。原始请求保留在上方。] "
-	var existingContent string
-	if recent[0].Content != nil {
-		json.Unmarshal(recent[0].Content, &existingContent)
-	}
-	annotated := recent[0]
-	annotated.Content, _ = json.Marshal(note + existingContent)
-
-	result := make([]provider.ModelMessage, 0, len(recent)+1)
-	result = append(result, original)
-	result = append(result, annotated)
-	result = append(result, recent[1:]...)
-	return result
-}
-
 // RunSearchSession creates an ephemeral search-agent session, runs the full loop,
 // and returns the synthesised assistant text. The session is deleted on completion.
 func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model string) (string, error) {
@@ -2158,38 +2046,4 @@ func truncateText(s string, max int) string {
 		return s
 	}
 	return s[:max] + "…"
-}
-
-// estimateRequestSize provides a rough byte-size estimate of the request that
-// will be serialized and sent to the LLM provider. It walks the messages and
-// system prompts, summing content lengths, so it is fast and allocation-free.
-// The estimate is deliberately conservative (over-counts) to trigger proactive
-// compaction before the actual serialized body hits the model's context limit.
-func estimateRequestSize(req provider.StreamRequest) int {
-	size := 0
-	for _, s := range req.System {
-		size += len(s)
-	}
-	for _, m := range req.Messages {
-		size += len(m.Role)
-		if m.Content != nil {
-			size += len(m.Content)
-		}
-		if m.ToolCalls != nil {
-			size += len(m.ToolCalls)
-		}
-		if m.ToolCallID != "" {
-			size += len(m.ToolCallID)
-		}
-		if m.Name != "" {
-			size += len(m.Name)
-		}
-		for _, img := range m.Images {
-			size += len(img.Data)
-		}
-	}
-	for _, t := range req.Tools {
-		size += len(t.Name) + len(t.Description) + len(t.Parameters)
-	}
-	return size
 }
