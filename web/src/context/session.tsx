@@ -139,8 +139,28 @@ export const SessionProvider: ParentComponent = (props) => {
 
     // Preserve older messages loaded by the user (via scroll-up / loadMore)
     // that aren't included in the current fetch (which only returns the latest page).
-    const olderMsgs = prev.filter((m) => !incomingIds.has(m.info.id));
+    // Filter out temp messages (from optimistic prompt) — they'll be replaced by
+    // the real message in the incoming set.
+    const olderMsgs = prev.filter(
+      (m) => !incomingIds.has(m.info.id) && !m.info.id.startsWith('temp-'),
+    );
     if (olderMsgs.length > 0) {
+      // Ensure correct ordering: split olderMsgs into messages that are genuinely
+      // older than the oldest incoming message, and any stragglers that are newer
+      // (e.g. added via mergeSingleMessage during a race with the full fetch).
+      if (incoming.length > 0) {
+        const oldestIncomingId = incoming[0].info.id;
+        const trulyOlder: MessageWithParts[] = [];
+        const newerStragglers: MessageWithParts[] = [];
+        for (const m of olderMsgs) {
+          if (m.info.id < oldestIncomingId) {
+            trulyOlder.push(m);
+          } else {
+            newerStragglers.push(m);
+          }
+        }
+        return [...trulyOlder, ...merged, ...newerStragglers];
+      }
       return [...olderMsgs, ...merged];
     }
     return merged;
@@ -319,6 +339,7 @@ export const SessionProvider: ParentComponent = (props) => {
     try {
       const msgs = await getMessages(sess.id);
       setMessages(msgs);
+      setHasMore(msgs.length >= 50);
     } catch (e) {
       console.error('refresh after abort failed:', e);
     }
@@ -452,12 +473,20 @@ export const SessionProvider: ParentComponent = (props) => {
     setLoadingMore(true);
     try {
       const older = await getMessages(sess.id, oldestId);
+      // Guard: if the session changed while we were fetching, discard the result
+      // to avoid cross-session contamination.
+      if (activeSession()?.id !== sess.id) return;
       if (older.length === 0) {
         setHasMore(false);
         return;
       }
-      // Prepend older messages to the beginning.
-      setMessagesRaw((prev) => [...older, ...prev]);
+      // Prepend older messages, deduplicating against the current state
+      // (which may have been updated by a poll/SSE during the await).
+      setMessagesRaw((prev) => {
+        const existingIds = new Set(prev.map((m) => m.info.id));
+        const deduped = older.filter((m) => !existingIds.has(m.info.id));
+        return [...deduped, ...prev];
+      });
       // If we got fewer than a full page, no more messages to load.
       if (older.length < 50) {
         setHasMore(false);
@@ -694,6 +723,7 @@ export const SessionProvider: ParentComponent = (props) => {
       // Immediately fetch to get the real user message + start seeing assistant
       const msgs = await getMessages(session.id);
       setMessages(msgs);
+      setHasMore(msgs.length >= 50);
       // Ensure background poll is running, then start the fast poll for the loop
       startBgPoll(session.id);
       startPolling(session.id);
@@ -717,6 +747,7 @@ export const SessionProvider: ParentComponent = (props) => {
     getMessages(sess.id).then((msgs) => {
       if (activeSession()?.id !== sess.id) return;
       setMessages(msgs);
+      setHasMore(msgs.length >= 50);
       lastSSEUpdate = Date.now();
     }).catch(() => {});
   }));
@@ -744,6 +775,8 @@ export const SessionProvider: ParentComponent = (props) => {
         getMessages(sess.id).then((msgs) => {
           if (activeSession()?.id !== sess.id) return;
           setMessages(msgs);
+          // Update hasMore so the load-more button reflects the actual state.
+          setHasMore(msgs.length >= 50);
           lastSSEUpdate = Date.now();
           setLoadingSessionId('');
           stopFastPoll(); // background poll keeps running
@@ -793,6 +826,7 @@ export const SessionProvider: ParentComponent = (props) => {
           const msgs = await getMessages(targetSessionId);
           if (activeSession()?.id !== targetSessionId) return;
           setMessages(msgs);
+          setHasMore(msgs.length >= 50);
         }
         lastSSEUpdate = Date.now();
         // Don't clear loading here — loop.done is the authoritative completion signal.
