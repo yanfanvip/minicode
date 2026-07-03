@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"time"
 )
+
+// newShellCommand is implemented in bash_unix.go and bash_windows.go
 
 type BashTool struct{}
 
@@ -41,8 +42,9 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(cmdCtx, "sh", "-c", input.Command)
-	cmd.Dir = tctx.SessionDir
+	// Use platform-specific shell command setup
+	// This ensures the user's shell is used and .bashrc is loaded
+	cmd := newShellCommand(cmdCtx, input.Command, tctx.SessionDir)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
