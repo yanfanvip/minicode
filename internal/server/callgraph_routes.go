@@ -118,6 +118,9 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 
 	go func(store *callgraph.Store) {
 		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("callgraph build panicked", "dir", dir, "recover", r)
+			}
 			s.cgBuildMu.Lock()
 			s.cgBuildRunning = false
 			s.cgBuildDir = ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -158,6 +159,24 @@ func (s *Store) DeleteNodesByFile(directory, filePath string) (int64, error) {
 	return deleted, nil
 }
 
+// ListNodeIDsByFile returns the set of node IDs belonging to a specific file path.
+func (s *Store) ListNodeIDsByFile(directory, filePath string) (map[int64]struct{}, error) {
+	rows, err := s.db.Query(`SELECT id FROM call_node WHERE directory = ? AND file_path = ?`, directory, filePath)
+	if err != nil {
+		return nil, fmt.Errorf("query node ids by file: %w", err)
+	}
+	defer rows.Close()
+	ids := make(map[int64]struct{})
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan node id: %w", err)
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, rows.Err()
+}
+
 // DeleteNodesByDirectory removes all call nodes and edges for a directory.
 func (s *Store) DeleteNodesByDirectory(directory string) error {
 	_, err := s.db.Exec(`DELETE FROM call_edge WHERE directory = ?`, directory)
@@ -208,11 +227,17 @@ func (s *Store) AddEdgesBatch(edges []CallEdge) error {
 	defer stmt.Close()
 
 	now := time.Now().UnixMilli()
+	inserted := 0
 	for _, e := range edges {
 		_, err := stmt.Exec(e.Directory, e.CallerID, e.CalleeID, string(e.CallType), now)
 		if err != nil {
-			return fmt.Errorf("insert edge: %w", err)
+			slog.Warn("skip edge insert (dangling FK or constraint)", "caller", e.CallerID, "callee", e.CalleeID, "type", e.CallType, "err", err)
+			continue
 		}
+		inserted++
+	}
+	if inserted == 0 && len(edges) > 0 {
+		return fmt.Errorf("all %d edge inserts failed", len(edges))
 	}
 	return tx.Commit()
 }

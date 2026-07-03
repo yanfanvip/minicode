@@ -65,6 +65,9 @@ func (SubmitDocIndexTool) Parameters() json.RawMessage {
 }
 
 func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ Context) (Result, error) {
+	if t.Store == nil {
+		return Result{Title: "Submit Doc Index", Output: "Doc index store is not available."}, nil
+	}
 	var params struct {
 		DocPath string `json:"doc_path"`
 		Pages   []struct {

@@ -50,6 +50,9 @@ func (ProjectIndexTool) Parameters() json.RawMessage {
 }
 
 func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	if t.Store == nil {
+		return Result{Title: "Project Index", Output: "Doc index store is not available — run Index Docs first to build the project index"}, nil
+	}
 	var params struct {
 		Subdir   string `json:"subdir"`
 		Path     string `json:"path"`

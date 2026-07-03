@@ -91,13 +91,29 @@ func SyncFile(store *Store, directory, relFilePath string) error {
 	}
 	relPath = filepath.ToSlash(relPath)
 
-	if _, err := store.DeleteNodesByFile(directory, relPath); err != nil {
-		return err
+	// Snapshot existing node IDs for this file so we can clean up removed symbols
+	// after re-parsing while preserving IDs for symbols that still exist (keeping
+	// cross-file edges intact).
+	oldIDs, err := store.ListNodeIDsByFile(directory, relPath)
+	if err != nil {
+		// Fallback: if we cannot read old IDs, fall back to full delete.
+		if _, dErr := store.DeleteNodesByFile(directory, relPath); dErr != nil {
+			return dErr
+		}
+		oldIDs = nil
 	}
 
 	fs, err := ExtractFile(absPath, directory)
 	if err != nil {
 		if os.IsNotExist(err) {
+			// File was deleted — clean up all its nodes.
+			if oldIDs != nil {
+				for id := range oldIDs {
+					_ = store.DeleteNode(id)
+				}
+			} else {
+				_, _ = store.DeleteNodesByFile(directory, relPath)
+			}
 			return nil
 		}
 		return err
@@ -107,8 +123,25 @@ func SyncFile(store *Store, directory, relFilePath string) error {
 	}
 
 	b := &Builder{Store: store, Directory: directory}
-	_, err = b.ingestFiles([]*fileSymbols{fs})
-	return err
+	if _, err := b.ingestFiles([]*fileSymbols{fs}); err != nil {
+		return err
+	}
+
+	// Remove symbols that were previously in this file but no longer exist in
+	// the re-parsed output. Their cross-file edges are cascade-deleted.
+	if oldIDs != nil {
+		// Collect the IDs that survived (still exist after upsert).
+		newIDs, err := store.ListNodeIDsByFile(directory, relPath)
+		if err == nil {
+			for id := range oldIDs {
+				if _, still := newIDs[id]; !still {
+					_ = store.DeleteNode(id)
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 func (b *Builder) ingestFiles(extracted []*fileSymbols) (*BuildResult, error) {

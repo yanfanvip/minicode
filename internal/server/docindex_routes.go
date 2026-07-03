@@ -86,6 +86,9 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 	docStore := ws.DocindexStore
 	go func() {
 		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("docindex build panicked", "dir", dir, "recover", r)
+			}
 			s.docindexMu.Lock()
 			s.docindexRunning = false
 			s.indexerProgress = nil

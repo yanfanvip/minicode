@@ -308,7 +308,11 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
-	if err := idx.loopRunner.StoreForDir(idx.dir).Create(sess); err != nil {
+	store := idx.loopRunner.StoreForDir(idx.dir)
+	if store == nil {
+		return fmt.Errorf("session store unavailable for %s", idx.dir)
+	}
+	if err := store.Create(sess); err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
 
@@ -318,10 +322,6 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		Role:      session.RoleUser,
 		Agent:     "index",
 		CreatedAt: session.Now(),
-	}
-	store := idx.loopRunner.StoreForDir(idx.dir)
-	if store == nil {
-		return fmt.Errorf("session store unavailable")
 	}
 	if err := store.CreateMessage(userMsg); err != nil {
 		return fmt.Errorf("create user message: %w", err)
