@@ -38,6 +38,28 @@ import {
   writeStoredModelId,
 } from '../lib/model-selection';
 
+function shallowEqualPart(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.type !== b.type) return false;
+  if (a.updatedAt !== b.updatedAt) return false;
+  return true;
+}
+
+function shallowEqualMessage(a: MessageWithParts, b: MessageWithParts): boolean {
+  if (a === b) return true;
+  if (a.info.id !== b.info.id) return false;
+  if (a.info.finish !== b.info.finish) return false;
+  if (a.info.error !== b.info.error) return false;
+  const ap = a.parts || [];
+  const bp = b.parts || [];
+  if (ap.length !== bp.length) return false;
+  for (let i = 0; i < ap.length; i++) {
+    if (!shallowEqualPart(ap[i], bp[i])) return false;
+  }
+  return true;
+}
+
 interface PlanContextValue {
   plans: () => Plan[];
   activePlan: () => Plan | null;
@@ -99,11 +121,54 @@ export const PlanProvider: ParentComponent = (props) => {
   const [hasMore, setHasMore] = createSignal(true);
   const [loadingMore, setLoadingMore] = createSignal(false);
 
+  // Merge incoming messages with existing state, preserving object references
+  // for unchanged entries and keeping older messages loaded by the user via scroll-up.
+  const mergeMessages = (prev: MessageWithParts[], incoming: MessageWithParts[]): MessageWithParts[] => {
+    const currentPlan = activePlan();
+    const currentSessionId = currentPlan?.sessionId;
+
+    // Safety check: if no messages yet or session unknown, just use incoming
+    if (!prev || prev.length === 0 || !currentSessionId) {
+      return incoming.map((m) => ({ info: m.info, parts: m.parts || [] }));
+    }
+
+    // Verify all messages are for the current plan's session before merging
+    for (const msg of incoming) {
+      if (msg.info.sessionId !== currentSessionId) {
+        return incoming.map((m) => ({ info: m.info, parts: m.parts || [] }));
+      }
+    }
+
+    // Safe to merge now — all messages belong to the current plan's session
+    const incomingIds = new Set(incoming.map((m) => m.info.id));
+    const prevById = new Map(prev.map((m) => [m.info.id, m]));
+    const merged = incoming.map((m) => {
+      const normalized = { info: m.info, parts: m.parts || [] };
+      const existing = prevById.get(m.info.id);
+      if (!existing) return normalized;
+      if (shallowEqualMessage(existing, normalized)) return existing;
+      const newParts = normalized.parts.map((p) => {
+        const prevPart = (existing.parts || []).find((pp) => pp.id === p.id);
+        if (prevPart && shallowEqualPart(prevPart, p)) return prevPart;
+        return p;
+      });
+      return { info: m.info, parts: newParts };
+    });
+
+    // Preserve older messages loaded by the user (via scroll-up / loadMore)
+    // that aren't included in the current fetch (which only returns the latest page).
+    const olderMsgs = prev.filter((m) => !incomingIds.has(m.info.id));
+    if (olderMsgs.length > 0) {
+      return [...olderMsgs, ...merged];
+    }
+    return merged;
+  };
+
   const setMessages = (next: MessageWithParts[] | ((prev: MessageWithParts[]) => MessageWithParts[])) => {
     if (typeof next === 'function') {
-      setMessagesRaw(next as (prev: MessageWithParts[]) => MessageWithParts[]);
+      setMessagesRaw((prev) => mergeMessages(prev, (next as (prev: MessageWithParts[]) => MessageWithParts[])(prev)));
     } else {
-      setMessagesRaw(next);
+      setMessagesRaw((prev) => mergeMessages(prev, next));
     }
   };
 
@@ -379,7 +444,7 @@ export const PlanProvider: ParentComponent = (props) => {
       setPlanDocument(null);
       stopPolling();
       stopTitlePoll();
-      setMessages([]);
+      setMessagesRaw([]);
       setHasMore(true);
     }
 
@@ -450,7 +515,7 @@ export const PlanProvider: ParentComponent = (props) => {
     const plan = await createPlan(server.directory(), title, model || selectedModel());
     setPlans((prev) => prev.find((p) => p.id === plan.id) ? prev : [plan, ...prev]);
     setActivePlan(plan);
-    setMessages([]);
+    setMessagesRaw([]);
     setTasks([]);
     setPlanDocument(null);
     setLockError('');
@@ -666,7 +731,7 @@ export const PlanProvider: ParentComponent = (props) => {
 
   function clearPlanSessionState() {
     setActivePlan(null);
-    setMessages([]);
+    setMessagesRaw([]);
     setTasks([]);
     setPlanDocument(null);
     setLoadingPlanId('');

@@ -121,8 +121,9 @@ export const SessionProvider: ParentComponent = (props) => {
     }
 
     // Safe to merge now — all messages are for current session
+    const incomingIds = new Set(incoming.map((m) => m.info.id));
     const prevById = new Map(prev.map((m) => [m.info.id, m]));
-    return incoming.map((m) => {
+    const merged = incoming.map((m) => {
       const normalized = { info: m.info, parts: m.parts || [] };
       const existing = prevById.get(m.info.id);
       if (!existing) return normalized;
@@ -135,6 +136,14 @@ export const SessionProvider: ParentComponent = (props) => {
       });
       return { info: m.info, parts: newParts };
     });
+
+    // Preserve older messages loaded by the user (via scroll-up / loadMore)
+    // that aren't included in the current fetch (which only returns the latest page).
+    const olderMsgs = prev.filter((m) => !incomingIds.has(m.info.id));
+    if (olderMsgs.length > 0) {
+      return [...olderMsgs, ...merged];
+    }
+    return merged;
   };
 
   const setMessages = (next: MessageWithParts[] | ((prev: MessageWithParts[]) => MessageWithParts[])) => {
@@ -399,7 +408,7 @@ export const SessionProvider: ParentComponent = (props) => {
       setLoadingSessionId('');
       setCompacted(false);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
-      setMessages([]);
+      setMessagesRaw([]);
       setHasMore(true);
     }
     // Re-entering the same session keeps cached messages and refreshes in place.
@@ -473,7 +482,7 @@ export const SessionProvider: ParentComponent = (props) => {
       setPersistedWorkspace(session.directory);
     }
     setPendingMode(sessionTypeToMode(session.sessionType));
-    setMessages([]);
+    setMessagesRaw([]);
     return session;
   }
 
