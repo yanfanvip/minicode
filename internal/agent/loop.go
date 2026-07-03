@@ -2038,7 +2038,7 @@ func compactMessagesTruncate(messages []provider.ModelMessage) []provider.ModelM
 		return messages
 	}
 
-	note := "[Context auto-compacted: earlier conversation omitted. Original request preserved above.] "
+	note := "[上下文已自动压缩：早期对话已省略。原始请求保留在上方。] "
 	var existingContent string
 	if recent[0].Content != nil {
 		json.Unmarshal(recent[0].Content, &existingContent)

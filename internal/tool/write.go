@@ -52,6 +52,6 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 
 	return Result{
 		Title:  filepath.Base(path),
-		Output: fmt.Sprintf("Wrote %d bytes to %s", len(input.Content), path),
+		Output: fmt.Sprintf("已写入 %d 字节到 %s", len(input.Content), path),
 	}, nil
 }

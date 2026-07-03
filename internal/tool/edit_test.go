@@ -267,11 +267,11 @@ func TestEditTool_ExactMatchPreferred(t *testing.T) {
 		t.Fatalf("expected success, got error: %v", err)
 	}
 	// Should not mention any fuzzy strategy
-	if contains(result.Output, "matched via") {
+	if contains(result.Output, "匹配") {
 		t.Errorf("expected exact match (no fuzzy strategy), got: %s", result.Output)
 	}
-	if !contains(result.Output, "replaced 1 occurrence") {
-		t.Errorf("expected 'replaced 1 occurrence' in output, got: %s", result.Output)
+	if !contains(result.Output, "替换了 1 处") {
+		t.Errorf("expected '替换了 1 处' in output, got: %s", result.Output)
 	}
 }
 
@@ -314,7 +314,7 @@ func TestEditTool_FuzzyMatchReported(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected success, got error: %v", err)
 	}
-	if !contains(result.Output, "matched via") {
+	if !contains(result.Output, "匹配") {
 		t.Errorf("expected fuzzy match report in output, got: %s", result.Output)
 	}
 }

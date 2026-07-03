@@ -67,18 +67,18 @@ func (t ReadPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 	if content == "" {
 		return Result{
 			Title:  planDisplayTitle(p),
-			Output: "No plan draft yet — call submit_plan with the initial document.",
+			Output: "尚无计划草稿——请使用 submit_plan 创建初始文档。",
 		}, nil
 	}
 
 	output, totalLines := formatNumberedPlanLines(p.DraftContent, input.Offset, input.Limit)
-	title := fmt.Sprintf("%s (%d lines)", planDisplayTitle(p), totalLines)
+	title := fmt.Sprintf("%s（%d 行）", planDisplayTitle(p), totalLines)
 	if input.Limit > 0 || input.Offset > 0 {
 		shown := strings.Count(output, "\n") + 1
 		if output == "" {
 			shown = 0
 		}
-		title = fmt.Sprintf("%s (lines %d–%d of %d)", planDisplayTitle(p), input.Offset+1, input.Offset+shown, totalLines)
+		title = fmt.Sprintf("%s（第 %d–%d 行，共 %d 行）", planDisplayTitle(p), input.Offset+1, input.Offset+shown, totalLines)
 	}
 
 	return Result{

@@ -71,7 +71,7 @@ func TestReadPlanTool_OffsetLimit(t *testing.T) {
 	if !strings.Contains(result.Output, "Build feature A.") {
 		t.Fatalf("expected line 3, got:\n%s", result.Output)
 	}
-	if !strings.Contains(result.Title, "lines 3") {
+	if !strings.Contains(result.Title, "第 3") {
 		t.Fatalf("unexpected title: %s", result.Title)
 	}
 }
@@ -82,7 +82,7 @@ func TestReadPlanTool_NoDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Output, "No plan draft yet") {
+	if !strings.Contains(result.Output, "尚无计划草稿") {
 		t.Fatalf("got: %s", result.Output)
 	}
 }
@@ -101,7 +101,7 @@ func TestEditPlanTool_UniqueReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Output, "replaced 1 occurrence") {
+	if !strings.Contains(result.Output, "替换了 1 处") {
 		t.Fatalf("got: %s", result.Output)
 	}
 
@@ -120,7 +120,7 @@ func TestEditPlanTool_RejectsDuplicateMatch(t *testing.T) {
 	}
 
 	_, err := NewEditPlanTool(store).Execute(context.Background(), []byte(`{"old_string":"foo","new_string":"baz"}`), Context{SessionID: sid})
-	if err == nil || !strings.Contains(err.Error(), "2 times") {
+	if err == nil || !strings.Contains(err.Error(), "2 次") {
 		t.Fatalf("expected duplicate match error, got: %v", err)
 	}
 }

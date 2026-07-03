@@ -315,7 +315,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 		ID:          session.NewSessionID(),
 		ProjectID:   repoDir,
 		Directory:   wt.Path,
-		Title:       "Task: " + t.Title,
+		Title:       "任务：" + t.Title,
 		Model:       "",
 		SessionType: "build",
 		CreatedAt:   session.Now(),
@@ -358,16 +358,16 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 	t.UpdatedAt = task.Now()
 
 	promptContent := fmt.Sprintf(
-		"**Task**: %s\n\n"+
-			"**Branch**: `%s`\n\n"+
-			"---\n\n%s\n\n---\n\n"+
-			"You are already checked out on branch `%s` in the task worktree. "+
-			"Implement the task, then commit ALL your changes before finishing:\n"+
+		"**任务**：%s\n\n"+
+			"**分支**：`%s`\n\n"+
+			"---\n\n%s\n\n---\\n\n"+
+			"你已经在任务工作树的分支 `%s` 上检出。"+
+			"实现任务，然后在完成前提交所有更改：\n"+
 			"```\n"+
 			"git add -A && git commit -m 'feat: 用简体中文简要描述本次改动'\n"+
 			"```\n\n"+
-			"Commit messages MUST be in Simplified Chinese (简体中文).\n\n"+
-			"Focus only on what this task requires.",
+			"提交信息必须使用简体中文。\n\n"+
+			"仅关注此任务所需的内容。",
 		t.Title, wt.BranchName, t.Description, wt.BranchName)
 
 	userMsg := &session.MessageInfo{

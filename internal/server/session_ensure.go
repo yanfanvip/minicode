@@ -47,7 +47,7 @@ func (s *Server) ensureSession(ws *WorkspaceHandle, opts ensureSessionOpts) (*se
 	}
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
-		title = "New session"
+		title = "新会话"
 	}
 
 	sess := &session.Session{

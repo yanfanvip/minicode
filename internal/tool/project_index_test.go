@@ -53,7 +53,7 @@ func TestFormatProjectTreeText_DefaultDepth(t *testing.T) {
 	if !strings.Contains(got, "… (+1 files") {
 		t.Fatalf("expected collapsed summary for dir2:\n%s", got)
 	}
-	if !strings.Contains(got, "truncated at depth 3") {
+	if !strings.Contains(got, "树在深度 3 处被截断") {
 		t.Fatalf("expected truncation footer:\n%s", got)
 	}
 }
@@ -90,7 +90,7 @@ func TestFormatProjectTreeText_CompactFiles(t *testing.T) {
 	if !strings.Contains(got, "… (+5 more files — use subdir=\"bigdir\")") {
 		t.Fatalf("expected hidden file summary:\n%s", got)
 	}
-	if !strings.Contains(got, "at most 20 files") {
+	if !strings.Contains(got, "文件夹最多显示 20 个文件") {
 		t.Fatalf("expected compaction footer:\n%s", got)
 	}
 }

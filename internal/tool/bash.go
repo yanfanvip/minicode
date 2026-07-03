@@ -60,7 +60,7 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	}
 
 	if err != nil && cmdCtx.Err() == context.DeadlineExceeded {
-		output += "\n[command timed out]"
+		output += "\n[命令执行超时]"
 	}
 
 	return Result{

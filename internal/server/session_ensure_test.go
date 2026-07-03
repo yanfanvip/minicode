@@ -36,7 +36,7 @@ func TestEnsureSession_RecreatesMissingSession(t *testing.T) {
 		Directory:   ws.Dir,
 		Model:       "test/model",
 		SessionType: "build",
-		Title:       "New session",
+		Title:       "新会话",
 	})
 	if err != nil {
 		t.Fatal(err)

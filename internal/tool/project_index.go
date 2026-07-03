@@ -51,7 +51,7 @@ func (ProjectIndexTool) Parameters() json.RawMessage {
 
 func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.Store == nil {
-		return Result{Title: "Project Index", Output: "Doc index store is not available — run Index Docs first to build the project index"}, nil
+		return Result{Title: "项目索引", Output: "文档索引存储不可用——请先运行「索引文档」来构建项目索引"}, nil
 	}
 	var params struct {
 		Subdir   string `json:"subdir"`
@@ -67,14 +67,14 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 	maxDepth := resolveProjectTreeMaxDepth(params.MaxDepth)
 
 	prefix := tctx.SessionDir
-	title := "Project Index"
+	title := "项目索引"
 	rootLabel := filepath.Base(tctx.SessionDir)
 	if rootLabel == "" || rootLabel == "." {
 		rootLabel = "."
 	}
 	if params.Subdir != "" {
 		prefix = filepath.Join(tctx.SessionDir, filepath.FromSlash(params.Subdir))
-		title = fmt.Sprintf("Project Index / %s", params.Subdir)
+		title = fmt.Sprintf("项目索引 / %s", params.Subdir)
 		rootLabel = filepath.ToSlash(params.Subdir)
 	}
 
@@ -83,9 +83,9 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 		return Result{}, fmt.Errorf("list text files: %w", err)
 	}
 	if len(entries) == 0 {
-		msg := "no indexed files found — run Index Docs first to build the project index"
+		msg := "未找到已索引文件——请先运行「索引文档」来构建项目索引"
 		if params.Subdir != "" {
-			msg = fmt.Sprintf("no indexed files found under %q", params.Subdir)
+			msg = fmt.Sprintf("在 %q 下未找到已索引文件", params.Subdir)
 		}
 		return Result{Title: title, Output: msg}, nil
 	}
@@ -94,7 +94,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 	out := formatProjectTreeText(rootLabel, tree, maxDepth)
 
 	return Result{
-		Title:  fmt.Sprintf("%s (%d files)", title, len(entries)),
+		Title:  fmt.Sprintf("%s（%d 个文件）", title, len(entries)),
 		Output: out,
 	}, nil
 }
@@ -166,10 +166,10 @@ func formatProjectTreeText(rootLabel string, root map[string]any, maxDepth int) 
 	sb.WriteByte('\n')
 	writeProjectTreeNodes(&sb, root, 1, maxDepth, state, "")
 	if state.compacted {
-		sb.WriteString(fmt.Sprintf("(Folders list at most %d files — use subdir on a folder for the full listing)\n", maxFilesPerDir))
+		sb.WriteString(fmt.Sprintf("（文件夹最多显示 %d 个文件——使用 subdir 获取完整列表）\n", maxFilesPerDir))
 	}
 	if state.truncated && maxDepth > 0 {
-		sb.WriteString(fmt.Sprintf("(Tree truncated at depth %d — use subdir on a folder or max_depth=0 for more)\n", maxDepth))
+		sb.WriteString(fmt.Sprintf("（树在深度 %d 处被截断——使用 subdir 或 max_depth=0 获取更多）\n", maxDepth))
 	}
 	return strings.TrimRight(sb.String(), "\n") + "\n"
 }

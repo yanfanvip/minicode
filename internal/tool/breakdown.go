@@ -82,7 +82,7 @@ func (t BreakdownTool) Execute(_ context.Context, args json.RawMessage, _ Contex
 		return Result{}, fmt.Errorf("parse breakdown input: %w", err)
 	}
 	if len(input.Tasks) == 0 {
-		return Result{}, fmt.Errorf("at least one task is required")
+		return Result{}, fmt.Errorf("至少需要一个任务")
 	}
 	return Result{
 		Title:  fmt.Sprintf("任务分解：%d 个任务", len(input.Tasks)),

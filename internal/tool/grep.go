@@ -100,12 +100,12 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if len(results) == 0 {
 		return Result{
 			Title:  input.Pattern,
-			Output: "No matches found",
+			Output: "未找到匹配项",
 		}, nil
 	}
 
 	return Result{
-		Title:  fmt.Sprintf("%s (%d matches)", input.Pattern, len(results)),
+		Title:  fmt.Sprintf("%s（%d 个匹配）", input.Pattern, len(results)),
 		Output: LimitToolOutput(strings.Join(results, "\n")),
 	}, nil
 }

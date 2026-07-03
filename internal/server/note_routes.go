@@ -382,14 +382,13 @@ func (s *Server) rewriteNoteQuery(sourceSessionID, originalQuery, model string) 
 	}
 
 	promptText := fmt.Sprintf(
-		"You are a note-writing assistant. The user wants to save notes about a topic from their conversation.\n\n"+
-			"Here is the conversation context (recent user messages):\n\n%s\n\n"+
-			"The user's current message they want to save as a note: \"%s\"\n\n"+
-			"Based on the conversation context, rewrite the user's message into a detailed, self-contained "+
-			"description of what the note should cover. The note agent will use this to research and prepare "+
-			"comprehensive notes. Include relevant specifics from the conversation (file names, function names, "+
-			"technical details, decisions made, etc.). Respond with ONLY the rewritten description, "+
-			"no preamble or explanation.",
+		"你是一个笔记撰写助手。用户希望保存关于对话中某个主题的笔记。\n\n"+
+			"以下是对话上下文（最近的用户消息）：\n\n%s\n\n"+
+			"用户当前想要保存为笔记的消息：\"%s\"\n\n"+
+			"基于对话上下文，将用户的消息重写为详细的、自包含的描述，"+
+			"说明笔记应涵盖的内容。笔记代理将使用此描述来研究和准备全面的笔记。"+
+			"包含对话中的相关细节（文件名、函数名、技术细节、做出的决策等）。"+
+			"仅返回重写后的描述，不要前言或解释。",
 		contextText, originalQuery,
 	)
 

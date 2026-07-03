@@ -56,7 +56,7 @@ func (t EditPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 		return Result{}, fmt.Errorf("parse edit_plan input: %w", err)
 	}
 	if input.OldString == "" {
-		return Result{}, fmt.Errorf("old_string is required")
+		return Result{}, fmt.Errorf("old_string 是必需的")
 	}
 
 	p, err := loadEditablePlan(t.PlanStore, string(tctx.SessionID))
@@ -66,18 +66,18 @@ func (t EditPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 
 	content := p.DraftContent
 	if strings.TrimSpace(content) == "" {
-		return Result{}, fmt.Errorf("no plan draft yet — use submit_plan to create the initial document")
+		return Result{}, fmt.Errorf("尚无计划草稿——请使用 submit_plan 创建初始文档")
 	}
 
 	match, ok := fuzzyFind(content, input.OldString)
 	if !ok {
-		return Result{}, fmt.Errorf("old_string not found in plan draft")
+		return Result{}, fmt.Errorf("在计划草稿中未找到 old_string")
 	}
 
 	matchedText := content[match.Start:match.End]
 	count := strings.Count(content, matchedText)
 	if count > 1 {
-		return Result{}, fmt.Errorf("old_string appears %d times in plan draft — edit requires a unique match", count)
+		return Result{}, fmt.Errorf("old_string 在计划草稿中出现了 %d 次——编辑需要唯一匹配", count)
 	}
 
 	newContent := content[:match.Start] + input.NewString + content[match.End:]
@@ -86,7 +86,7 @@ func (t EditPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 	}
 
 	return Result{
-		Title:  "Plan updated: " + planDisplayTitle(p),
-		Output: "Plan draft edited (replaced 1 occurrence). Use read_plan to verify if needed.",
+		Title:  "计划已更新：" + planDisplayTitle(p),
+		Output: "计划草稿已编辑（替换了 1 处）。如需验证请使用 read_plan。",
 	}, nil
 }

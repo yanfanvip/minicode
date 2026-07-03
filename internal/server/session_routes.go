@@ -62,7 +62,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		ID:          session.NewSessionID(),
 		ProjectID:   dir,
 		Directory:   dir,
-		Title:       "New session",
+		Title:       "新会话",
 		Model:       input.Model,
 		SessionType: sessionType,
 		CreatedAt:   session.Now(),
@@ -377,7 +377,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			Directory:   ws.Dir,
 			Model:       input.Model,
 			SessionType: agentName,
-			Title:       "New session",
+			Title:       "新会话",
 		})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -407,8 +407,8 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Auto-generate session title from first message content
-	// Only generate if the title is still the default "New session"
-	if sess.Title == "New session" && strings.TrimSpace(input.Content) != "" {
+	// Only generate if the title is still the default — don't overwrite a user-set title
+	if sess.Title == "新会话" && strings.TrimSpace(input.Content) != "" {
 		go s.generateTitle(ws.Dir, sessionID, input.Content, input.Model)
 	}
 
@@ -585,7 +585,7 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		return
 	}
 	// Only update if the title is still the default — don't overwrite a user-set title
-	if sess.Title != "New session" {
+	if sess.Title != "新会话" {
 		slog.Info("generateTitle: title was manually changed, skipping", "session", sessionID)
 		return
 	}

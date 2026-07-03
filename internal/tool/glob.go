@@ -68,12 +68,12 @@ func (GlobTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if len(matches) == 0 {
 		return Result{
 			Title:  input.Pattern,
-			Output: "No files found",
+			Output: "未找到文件",
 		}, nil
 	}
 
 	return Result{
-		Title:  fmt.Sprintf("%s (%d files)", input.Pattern, len(matches)),
+		Title:  fmt.Sprintf("%s（%d 个文件）", input.Pattern, len(matches)),
 		Output: strings.Join(matches, "\n"),
 	}, nil
 }

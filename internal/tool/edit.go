@@ -65,9 +65,9 @@ func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	SyncCallGraphAfterWrite(tctx, path)
 
-	output := fmt.Sprintf("Edited %s (replaced 1 occurrence)", path)
+	output := fmt.Sprintf("已编辑 %s（替换了 1 处）", path)
 	if match.Strategy != "" {
-		output += fmt.Sprintf(" (matched via %s)", match.Strategy)
+		output += fmt.Sprintf("（通过 %s 匹配）", match.Strategy)
 	}
 
 	return Result{
