@@ -69,15 +69,18 @@ func (t EditPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 		return Result{}, fmt.Errorf("no plan draft yet — use submit_plan to create the initial document")
 	}
 
-	if !strings.Contains(content, input.OldString) {
+	match, ok := fuzzyFind(content, input.OldString)
+	if !ok {
 		return Result{}, fmt.Errorf("old_string not found in plan draft")
 	}
-	count := strings.Count(content, input.OldString)
+
+	matchedText := content[match.Start:match.End]
+	count := strings.Count(content, matchedText)
 	if count > 1 {
 		return Result{}, fmt.Errorf("old_string appears %d times in plan draft — edit requires a unique match", count)
 	}
 
-	newContent := strings.Replace(content, input.OldString, input.NewString, 1)
+	newContent := content[:match.Start] + input.NewString + content[match.End:]
 	if err := savePlanDraft(t.PlanStore, p, newContent); err != nil {
 		return Result{}, fmt.Errorf("save plan draft: %w", err)
 	}
