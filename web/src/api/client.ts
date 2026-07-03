@@ -994,6 +994,22 @@ export interface ModelUsage {
   totalCost: number;
 }
 
+export interface SessionUsage {
+  sessionId: string;
+  title: string;
+  model: string;
+  sessionType: string;
+  totalRequests: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheRead: number;
+  totalCacheWrite: number;
+  avgCacheHitRate: number;
+  totalCost: number;
+  firstRequestAt: number;
+  lastRequestAt: number;
+}
+
 export interface OverallCacheStats {
   totalSessions: number;
   totalRequests: number;
@@ -1005,6 +1021,7 @@ export interface OverallCacheStats {
   totalCost: number;
   timeRange: string;
   topModels: ModelUsage[];
+  sessions: SessionUsage[];
 }
 
 export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {

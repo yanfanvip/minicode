@@ -39,6 +39,23 @@ type SessionCacheSummary struct {
 	LastRequestAt    int64   `json:"lastRequestAt"`
 }
 
+// SessionUsage 单个会话的消耗统计
+type SessionUsage struct {
+	SessionID        string  `json:"sessionId"`
+	Title            string  `json:"title"`
+	Model            string  `json:"model"`
+	SessionType      string  `json:"sessionType"` // "coding", "plan", etc.
+	TotalRequests    int     `json:"totalRequests"`
+	TotalInputTokens int     `json:"totalInputTokens"`
+	TotalOutputTokens int    `json:"totalOutputTokens"`
+	TotalCacheRead   int     `json:"totalCacheRead"`
+	TotalCacheWrite  int     `json:"totalCacheWrite"`
+	AvgCacheHitRate  float64 `json:"avgCacheHitRate"`
+	TotalCost        float64 `json:"totalCost"`
+	FirstRequestAt   int64   `json:"firstRequestAt"`
+	LastRequestAt    int64   `json:"lastRequestAt"`
+}
+
 // OverallCacheStats 整体统计
 type OverallCacheStats struct {
 	TotalSessions      int     `json:"totalSessions"`
@@ -51,6 +68,7 @@ type OverallCacheStats struct {
 	TotalCost          float64 `json:"totalCost"`
 	TimeRange          string  `json:"timeRange"` // "today", "week", "month", "all"
 	TopModels          []ModelUsage `json:"topModels"`
+	Sessions           []SessionUsage `json:"sessions"`
 }
 
 type ModelUsage struct {
@@ -175,7 +193,7 @@ func (s *Server) handleGetSessionCacheSummary(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, summary)
 }
 
-// handleGetOverallCacheStats 获取整体缓存统计
+// handleGetOverallCacheStats 获取整体缓存统计（含每个会话明细）
 func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.requestWorkspace(w, r)
 	if !ok {
@@ -201,7 +219,8 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 		cutoffTime = 0
 	}
 
-	sessions, err := ws.Store.List(ws.Dir)
+	// 使用 ListAll 获取所有会话（包括编码和计划看板）
+	sessions, err := ws.Store.ListAll(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -219,6 +238,23 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			continue
 		}
+
+		// 每个会话的消耗统计
+		var sessUsage SessionUsage
+		sessUsage.SessionID = string(sess.ID)
+		sessUsage.Title = sess.Title
+		sessUsage.Model = sess.Model
+
+		// 确定会话类型标签
+		switch sess.SessionType {
+		case "plan":
+			sessUsage.SessionType = "plan"
+		default:
+			sessUsage.SessionType = "coding"
+		}
+
+		sessHitRates := 0.0
+		sessHitRateCount := 0
 
 		hasData := false
 		for _, msg := range messages {
@@ -241,6 +277,23 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 			if tokens.Input > 0 {
 				hitRate := float64(tokens.CacheRead) / float64(tokens.Input)
 				totalHitRates += hitRate
+				sessHitRates += hitRate
+				sessHitRateCount++
+			}
+
+			// 累加到会话级统计
+			sessUsage.TotalRequests++
+			sessUsage.TotalInputTokens += tokens.Input
+			sessUsage.TotalOutputTokens += tokens.Output
+			sessUsage.TotalCacheRead += tokens.CacheRead
+			sessUsage.TotalCacheWrite += tokens.CacheWrite
+			sessUsage.TotalCost += msg.Info.Cost
+
+			if sessUsage.FirstRequestAt == 0 || msg.Info.CreatedAt < sessUsage.FirstRequestAt {
+				sessUsage.FirstRequestAt = msg.Info.CreatedAt
+			}
+			if msg.Info.CreatedAt > sessUsage.LastRequestAt {
+				sessUsage.LastRequestAt = msg.Info.CreatedAt
 			}
 
 			// 按模型统计
@@ -259,6 +312,10 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 
 		if hasData {
 			overall.TotalSessions++
+			if sessHitRateCount > 0 {
+				sessUsage.AvgCacheHitRate = sessHitRates / float64(sessHitRateCount)
+			}
+			overall.Sessions = append(overall.Sessions, sessUsage)
 		}
 	}
 

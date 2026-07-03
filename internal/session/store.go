@@ -75,6 +75,31 @@ func (s *Store) List(directory string) ([]*Session, error) {
 	return sessions, nil
 }
 
+// ListAll returns all sessions for a directory regardless of session_type,
+// used by cache monitoring to include plan/coding sessions in usage stats.
+func (s *Store) ListAll(directory string) ([]*Session, error) {
+	rows, err := s.db.Query(
+		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, memory_tokens_saved, time_created, time_updated
+		 FROM session
+		 WHERE directory = ?
+		 ORDER BY time_updated DESC`, directory,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list all sessions: %w", err)
+	}
+	defer rows.Close()
+
+	var sessions []*Session
+	for rows.Next() {
+		var sess Session
+		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, &sess)
+	}
+	return sessions, nil
+}
+
 func (s *Store) Update(session *Session) error {
 	_, err := s.db.Exec(
 		`UPDATE session SET project_id = ?, directory = ?, title = ?, model = ?, session_type = ?, permission = ?, compaction_summary = ?, time_updated = ? WHERE id = ?`,

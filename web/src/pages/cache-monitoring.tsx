@@ -30,6 +30,21 @@ function formatTimeRange(range: string): string {
   return map[range] || range;
 }
 
+function formatTimestamp(ts: number): string {
+  if (!ts) return '-';
+  const d = new Date(ts);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function sessionTypeLabel(t: string): string {
+  if (t === 'plan') return '计划看板';
+  return '编码';
+}
+
 export default function CacheMonitoring() {
   return <CacheMonitoringContent />;
 }
@@ -236,6 +251,70 @@ function CacheMonitoringContent() {
               </div>
             </div>
 
+            {/* Per-Session Consumption */}
+            <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
+              <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">会话消耗明细</h2>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[640px]">
+                  <thead>
+                    <tr class="border-b border-[color:var(--border-default)]">
+                      <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">会话</th>
+                      <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">类型</th>
+                      <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">模型</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">请求数</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输入</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输出</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">缓存命中率</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">总成本</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(stats()!.sessions || []).map((sess) => (
+                      <tr class="border-b border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-secondary)]">
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-[color:var(--fg-default)] max-w-[200px] truncate" title={sess.title}>
+                          {sess.title || sess.sessionId.slice(0, 8)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm">
+                          <span class={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-medium ${
+                            sess.sessionType === 'plan'
+                              ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
+                              : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                          }`}>
+                            {sessionTypeLabel(sess.sessionType)}
+                          </span>
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-[color:var(--fg-muted)]">
+                          {sess.model ? sess.model.split('/').pop() : '-'}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {sess.totalRequests}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(sess.totalInputTokens)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(sess.totalOutputTokens)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right">
+                          <span class={`font-medium ${
+                            sess.avgCacheHitRate >= 0.7
+                              ? 'text-green-600 dark:text-green-400'
+                              : sess.avgCacheHitRate >= 0.4
+                                ? 'text-yellow-600 dark:text-yellow-400'
+                                : 'text-red-600 dark:text-red-400'
+                          }`}>
+                            {formatPercent(sess.avgCacheHitRate)}
+                          </span>
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatCost(sess.totalCost)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
           </div>
         )}
