@@ -267,7 +267,6 @@ function ChatContent() {
         <PromptHistorySidebar
           open={historyOpen}
           onClose={() => setHistoryOpen(false)}
-          messages={session.messages}
           sessionId={() => session.activeSession()?.id}
         />
 

@@ -1,22 +1,6 @@
-import { For, Show, createMemo } from 'solid-js';
-import type { MessageWithParts, TextPartData } from '../api/client';
+import { For, Show, createSignal, createEffect, on } from 'solid-js';
+import { getUserPrompts, type UserPrompt } from '../api/client';
 import { scrollToMessage } from '../lib/scroll-to-message';
-
-function parseText(data: unknown): string {
-  if (!data || typeof data !== 'object') return '';
-  const d = data as TextPartData;
-  return d.text || '';
-}
-
-function extractUserText(msg: MessageWithParts): string {
-  for (const p of msg.parts) {
-    if (p.type === 'text') {
-      const text = parseText(p.data);
-      if (text) return text;
-    }
-  }
-  return '';
-}
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -37,24 +21,25 @@ function truncate(text: string, max = 120): string {
 interface PromptHistorySidebarProps {
   open: () => boolean;
   onClose: () => void;
-  messages: () => MessageWithParts[];
   sessionId: () => string | undefined;
 }
 
 export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
-  const userPrompts = createMemo(() => {
-    const sid = props.sessionId();
-    if (!sid) return [];
-    return props
-      .messages()
-      .filter((m) => m.info.sessionId === sid && m.info.role === 'user')
-      .map((m) => ({
-        id: m.info.id,
-        text: extractUserText(m),
-        createdAt: m.info.createdAt,
-      }))
-      .filter((m) => m.text.length > 0);
-  });
+  const [prompts, setPrompts] = createSignal<UserPrompt[]>([]);
+  const [loading, setLoading] = createSignal(false);
+
+  // Fetch prompts from the database when the sidebar opens or session changes.
+  createEffect(on(
+    [props.open, props.sessionId],
+    ([isOpen, sid]) => {
+      if (!isOpen || !sid) return;
+      setLoading(true);
+      getUserPrompts(sid)
+        .then((data) => setPrompts(data || []))
+        .catch(() => setPrompts([]))
+        .finally(() => setLoading(false));
+    },
+  ));
 
   const handleSelect = (messageId: string) => {
     scrollToMessage(messageId);
@@ -83,7 +68,7 @@ export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <h3 class="text-[13px] font-semibold text-zinc-100">History</h3>
-            <span class="text-[11px] text-zinc-500">{userPrompts().length} 条</span>
+            <span class="text-[11px] text-zinc-500">{prompts().length} 条</span>
           </div>
           <button
             type="button"
@@ -98,17 +83,9 @@ export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
         </header>
 
         <div class="flex-1 overflow-y-auto">
-          <Show
-            when={userPrompts().length > 0}
-            fallback={
-              <div class="flex flex-col items-center justify-center py-16 px-6 text-center">
-                <p class="text-[13px] text-zinc-400 mb-1">暂无指令记录</p>
-                <p class="text-[12px] text-zinc-600">发送消息后，你的输入会显示在这里。</p>
-              </div>
-            }
-          >
+          <Show when={!loading() && prompts().length > 0}>
             <ul class="py-2">
-              <For each={userPrompts()}>
+              <For each={prompts()}>
                 {(item, index) => (
                   <li>
                     <button
@@ -130,6 +107,20 @@ export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
                 )}
               </For>
             </ul>
+          </Show>
+
+          <Show when={loading()}>
+            <div class="flex flex-col items-center justify-center py-16 px-6 text-center">
+              <div class="w-5 h-5 border-[1.5px] border-zinc-500 border-t-transparent rounded-full animate-spin mb-3" />
+              <p class="text-[12px] text-zinc-500">加载中...</p>
+            </div>
+          </Show>
+
+          <Show when={!loading() && prompts().length === 0}>
+            <div class="flex flex-col items-center justify-center py-16 px-6 text-center">
+              <p class="text-[13px] text-zinc-400 mb-1">暂无指令记录</p>
+              <p class="text-[12px] text-zinc-600">发送消息后，你的输入会显示在这里。</p>
+            </div>
           </Show>
         </div>
       </aside>

@@ -323,6 +323,24 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, msg)
 }
 
+func (s *Server) handleGetUserPrompts(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
+	if !ok {
+		return
+	}
+
+	prompts, err := ws.Store.GetUserPrompts(sessionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if prompts == nil {
+		prompts = []*session.UserPrompt{}
+	}
+	writeJSON(w, http.StatusOK, prompts)
+}
+
 func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)

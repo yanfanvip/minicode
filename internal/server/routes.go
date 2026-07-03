@@ -84,6 +84,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Post("/abort", s.handleAbortSession)
 				r.Post("/prompt", s.handlePrompt)
 				r.Get("/message", s.handleGetMessages)
+				r.Get("/message/user-prompts", s.handleGetUserPrompts)
 				r.Get("/message/{messageID}", s.handleGetMessage)
 				r.Post("/permission/{permissionID}", s.handlePermissionReply)
 				// Cache monitoring routes

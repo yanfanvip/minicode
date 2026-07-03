@@ -158,6 +158,16 @@ export function getMessage(sessionId: string, messageId: string): Promise<Messag
   return fetchAPI(`/session/${sessionId}/message/${encodeURIComponent(messageId)}`);
 }
 
+export interface UserPrompt {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export function getUserPrompts(sessionId: string): Promise<UserPrompt[]> {
+  return fetchAPI(`/session/${sessionId}/message/user-prompts`);
+}
+
 export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number, agent?: string): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;

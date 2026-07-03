@@ -131,7 +131,19 @@ export default function MessageList() {
 
   const handleLoadMore = async () => {
     if (!scrollRef) return;
+    // Record scroll state before loading so we can restore the user's position.
+    const prevScrollHeight = scrollRef.scrollHeight;
+    const prevScrollTop = scrollRef.scrollTop;
     await session.loadMoreMessages();
+    // New messages were prepended above — compensate for the added height
+    // so the user sees the same messages they were looking at before.
+    requestAnimationFrame(() => {
+      if (!scrollRef) return;
+      const delta = scrollRef.scrollHeight - prevScrollHeight;
+      if (delta > 0) {
+        scrollRef.scrollTop = prevScrollTop + delta;
+      }
+    });
   };
 
   return (

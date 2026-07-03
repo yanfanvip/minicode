@@ -269,6 +269,56 @@ func (s *Store) GetMessage(messageID MessageID) (*MessageWithParts, error) {
 	return &MessageWithParts{Info: msg, Parts: parts}, nil
 }
 
+// UserPrompt is a lightweight struct returned by GetUserPrompts, containing only
+// the information needed by the history sidebar — no full parts are loaded.
+type UserPrompt struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// GetUserPrompts returns all user text messages for a session, extracting the
+// first text part's content from the part table. This is used by the history
+// sidebar to show all user questions without loading the full message+parts array.
+func (s *Store) GetUserPrompts(sessionID SessionID) ([]*UserPrompt, error) {
+	rows, err := s.db.Query(
+		`SELECT m.id, m.time_created, p.data
+		 FROM message m
+		 JOIN part p ON p.message_id = m.id AND p.type = 'text'
+		 WHERE m.session_id = ?
+		   AND json_extract(m.data, '$.role') = 'user'
+		 ORDER BY m.id ASC`, sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get user prompts: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*UserPrompt
+	for rows.Next() {
+		var id string
+		var timeCreated int64
+		var partData string
+		if err := rows.Scan(&id, &timeCreated, &partData); err != nil {
+			return nil, err
+		}
+		var text string
+		var tp TextPartData
+		if err := json.Unmarshal([]byte(partData), &tp); err == nil {
+			text = tp.Text
+		}
+		if text == "" {
+			continue
+		}
+		result = append(result, &UserPrompt{
+			ID:        id,
+			Text:      text,
+			CreatedAt: timeCreated,
+		})
+	}
+	return result, nil
+}
+
 // Part operations — store the full Part JSON (including type) in the data column.
 
 func (s *Store) CreatePart(part *Part) error {
