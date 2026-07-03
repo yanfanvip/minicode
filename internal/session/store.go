@@ -282,7 +282,7 @@ type UserPrompt struct {
 // sidebar to show all user questions without loading the full message+parts array.
 func (s *Store) GetUserPrompts(sessionID SessionID) ([]*UserPrompt, error) {
 	rows, err := s.db.Query(
-		`SELECT m.id, m.time_created, p.data
+		`SELECT m.id, m.time_created, json_extract(p.data, '$.data')
 		 FROM message m
 		 JOIN part p ON p.message_id = m.id AND json_extract(p.data, '$.type') = 'text'
 		 WHERE m.session_id = ?
