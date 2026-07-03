@@ -30,6 +30,11 @@ import {
   resolveSelectedModelId,
   writeStoredModelId,
 } from '../lib/model-selection';
+import {
+  MESSAGE_PAGE_SIZE,
+  hasMoreFromLatestFetch,
+  oldestMessageId,
+} from '../lib/message-pagination';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -94,6 +99,12 @@ export const SessionProvider: ParentComponent = (props) => {
   // Pagination: track whether there are more (older) messages to load.
   const [hasMore, setHasMore] = createSignal(true);
   const [loadingMore, setLoadingMore] = createSignal(false);
+
+  function syncHasMoreFromLatestFetch(msgs: MessageWithParts[]) {
+    const sessionId = activeSession()?.id;
+    if (!sessionId) return;
+    setHasMore(hasMoreFromLatestFetch(messagesRaw(), msgs, sessionId));
+  }
   // Version counter: incremented on each session selection.
   // SSE handler ignores any event whose version doesn't match — this prevents
   // a race where an SSE event from a previous selection arrives after the new
@@ -365,7 +376,7 @@ export const SessionProvider: ParentComponent = (props) => {
     try {
       const msgs = await getMessages(sess.id);
       setMessages(msgs);
-      setHasMore(msgs.length >= 50);
+      syncHasMoreFromLatestFetch(msgs);
     } catch (e) {
       console.error('refresh after abort failed:', e);
     }
@@ -462,8 +473,7 @@ export const SessionProvider: ParentComponent = (props) => {
     try {
       const msgs = await getMessages(id);
       setMessages(msgs);
-      // If we got fewer than the page size, there are no older messages.
-      setHasMore(msgs.length >= 50);
+      syncHasMoreFromLatestFetch(msgs);
 
       // Fetch the authoritative session record so we have the real memoryTokensSaved,
       // not the potentially-stale cached value.
@@ -492,10 +502,8 @@ export const SessionProvider: ParentComponent = (props) => {
   async function loadMoreMessages() {
     const sess = activeSession();
     if (!sess || loadingMore() || !hasMore()) return;
-    const currentMsgs = messagesRaw();
-    if (currentMsgs.length === 0) return;
-    // Use the oldest message ID as the cursor for "before".
-    const oldestId = currentMsgs[0].info.id;
+    const oldestId = oldestMessageId(messagesRaw(), sess.id);
+    if (!oldestId) return;
     setLoadingMore(true);
     try {
       const older = await getMessages(sess.id, oldestId);
@@ -508,13 +516,20 @@ export const SessionProvider: ParentComponent = (props) => {
       }
       // Prepend older messages, deduplicating against the current state
       // (which may have been updated by a poll/SSE during the await).
+      let appended = 0;
       setMessagesRaw((prev) => {
         const existingIds = new Set(prev.map((m) => m.info.id));
         const deduped = older.filter((m) => !existingIds.has(m.info.id));
+        appended = deduped.length;
+        if (deduped.length === 0) return prev;
         return [...deduped, ...prev];
       });
+      if (appended === 0) {
+        setHasMore(false);
+        return;
+      }
       // If we got fewer than a full page, no more messages to load.
-      if (older.length < 50) {
+      if (older.length < MESSAGE_PAGE_SIZE) {
         setHasMore(false);
       }
     } catch (e) {
@@ -735,7 +750,7 @@ export const SessionProvider: ParentComponent = (props) => {
       // Immediately fetch to get the real user message + start seeing assistant
       const msgs = await getMessages(session.id);
       setMessages(msgs);
-      setHasMore(msgs.length >= 50);
+      syncHasMoreFromLatestFetch(msgs);
       // Ensure background poll is running, then start the fast poll for the loop
       startBgPoll(session.id);
       startPolling(session.id);
@@ -765,7 +780,7 @@ export const SessionProvider: ParentComponent = (props) => {
     getMessages(sess.id).then((msgs) => {
       if (activeSession()?.id !== sess.id) return;
       setMessages(msgs);
-      setHasMore(msgs.length >= 50);
+      syncHasMoreFromLatestFetch(msgs);
       lastSSEUpdate = Date.now();
     }).catch(() => {});
   }));
@@ -798,8 +813,7 @@ export const SessionProvider: ParentComponent = (props) => {
         getMessages(sess.id).then((msgs) => {
           if (activeSession()?.id !== sess.id) return;
           setMessages(msgs);
-          // Update hasMore so the load-more button reflects the actual state.
-          setHasMore(msgs.length >= 50);
+          syncHasMoreFromLatestFetch(msgs);
           lastSSEUpdate = Date.now();
           setLoadingSessionId('');
           stopFastPoll(); // background poll keeps running
@@ -869,7 +883,7 @@ export const SessionProvider: ParentComponent = (props) => {
             const msgs = await getMessages(targetSessionId);
             if (activeSession()?.id !== targetSessionId) return;
             setMessages(msgs);
-            setHasMore(msgs.length >= 50);
+            syncHasMoreFromLatestFetch(msgs);
           }
         }
         lastSSEUpdate = Date.now();

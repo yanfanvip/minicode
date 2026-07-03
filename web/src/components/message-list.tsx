@@ -138,11 +138,13 @@ export default function MessageList() {
     // New messages were prepended above — compensate for the added height
     // so the user sees the same messages they were looking at before.
     requestAnimationFrame(() => {
-      if (!scrollRef) return;
-      const delta = scrollRef.scrollHeight - prevScrollHeight;
-      if (delta > 0) {
-        scrollRef.scrollTop = prevScrollTop + delta;
-      }
+      requestAnimationFrame(() => {
+        if (!scrollRef) return;
+        const delta = scrollRef.scrollHeight - prevScrollHeight;
+        if (delta > 0) {
+          scrollRef.scrollTop = prevScrollTop + delta;
+        }
+      });
     });
   };
 

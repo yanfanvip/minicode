@@ -125,11 +125,13 @@ export default function PlanMessageList() {
     const prevScrollTop = scrollRef.scrollTop;
     await plan.loadMoreMessages();
     requestAnimationFrame(() => {
-      if (!scrollRef) return;
-      const delta = scrollRef.scrollHeight - prevScrollHeight;
-      if (delta > 0) {
-        scrollRef.scrollTop = prevScrollTop + delta;
-      }
+      requestAnimationFrame(() => {
+        if (!scrollRef) return;
+        const delta = scrollRef.scrollHeight - prevScrollHeight;
+        if (delta > 0) {
+          scrollRef.scrollTop = prevScrollTop + delta;
+        }
+      });
     });
   };
 

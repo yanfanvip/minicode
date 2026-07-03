@@ -774,9 +774,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// and without any error event, the stream was likely interrupted (network,
 		// timeout, etc.). Do NOT default to "stop" — that silently kills long loops.
 		if finishReason == "" {
-			if currentText.Len() > 0 || len(pendingToolCalls) > 0 {
+			if ctx.Err() != nil {
+				slog.Info("stream ended after cancellation", "session", sessionID)
+				finishReason = "aborted"
+			} else if currentText.Len() > 0 || currentReasoning.Len() > 0 || len(pendingToolCalls) > 0 {
 				// We received content but no finish signal — stream was interrupted
-				slog.Warn("stream ended without finish_reason, treating as error", "session", sessionID, "textLen", currentText.Len(), "toolCalls", len(pendingToolCalls))
+				slog.Warn("stream ended without finish_reason, treating as error", "session", sessionID, "textLen", currentText.Len(), "reasoningLen", currentReasoning.Len(), "toolCalls", len(pendingToolCalls))
 				finishReason = "error"
 				errStr := "stream interrupted: LLM connection closed without finish signal"
 				assistantMsg.Error = &errStr

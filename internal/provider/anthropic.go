@@ -247,6 +247,14 @@ func (p *AnthropicProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEve
 	var currentToolName string
 	usage := TokenUsage{}
 	usageDirty := false
+	finishSent := false
+	emitFinish := func(reason string) {
+		if finishSent {
+			return
+		}
+		finishSent = true
+		ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
+	}
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -331,11 +339,19 @@ func (p *AnthropicProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEve
 				if reason == "max_tokens" {
 					reason = "length"
 				}
-				ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
+				emitFinish(reason)
 			}
 		case "error":
 			ch <- StreamEvent{Type: EventError, Error: evt.Error}
 		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error: %v", err)}
+		return
+	}
+	if !finishSent {
+		emitFinish("stop")
 	}
 }
 

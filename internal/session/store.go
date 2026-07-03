@@ -171,9 +171,15 @@ func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([
 	var rows *sql.Rows
 	var err error
 	if before != "" {
+		// Return the N messages immediately before the cursor, in ascending order.
+		// Fetching DESC then re-sorting ASC mirrors the initial-load path and avoids
+		// returning the oldest N messages in the session instead of the previous page.
 		rows, err = s.db.Query(
-			`SELECT id, session_id, data, time_created FROM message
-			 WHERE session_id = ? AND id < ? ORDER BY id ASC LIMIT ?`,
+			`SELECT id, session_id, data, time_created FROM (
+			   SELECT id, session_id, data, time_created FROM message
+			   WHERE session_id = ? AND id < ?
+			   ORDER BY id DESC LIMIT ?
+			 ) ORDER BY id ASC`,
 			sessionID, before, limit,
 		)
 	} else {

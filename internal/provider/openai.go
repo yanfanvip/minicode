@@ -760,6 +760,14 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 	// Track active tool calls by index so we can match deltas
 	activeToolCalls := make(map[int]string) // index -> callID
+	finishSent := false
+	emitFinish := func(reason string) {
+		if finishSent {
+			return
+		}
+		finishSent = true
+		ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
+	}
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -801,9 +809,8 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		delta := choice.Delta
 
 		if delta == nil {
-			// Still check finish_reason
 			if choice.FinishReason != nil && *choice.FinishReason != "" {
-				ch <- StreamEvent{Type: EventFinish, FinishReason: choice.FinishReason}
+				emitFinish(*choice.FinishReason)
 			}
 			continue
 		}
@@ -841,11 +848,22 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		if delta.Reasoning != "" {
 			ch <- StreamEvent{Type: EventReasoning, Text: delta.Reasoning}
 		}
-
-		// Check finish reason on the same chunk as the delta
-		if choice.FinishReason != nil && *choice.FinishReason != "" {
-			ch <- StreamEvent{Type: EventFinish, FinishReason: choice.FinishReason}
+		if delta.Thinking != "" {
+			ch <- StreamEvent{Type: EventReasoning, Text: delta.Thinking}
 		}
+
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			emitFinish(*choice.FinishReason)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error: %v", err)}
+		return
+	}
+	// Some providers (Ollama, OpenRouter routes) close with [DONE] but omit finish_reason.
+	if !finishSent {
+		emitFinish("stop")
 	}
 }
 
@@ -927,6 +945,7 @@ type oaiDelta struct {
 	ToolCalls        []oaiToolCallDelta `json:"tool_calls,omitempty"`
 	ReasoningContent string           `json:"reasoning_content,omitempty"`
 	Reasoning        string           `json:"reasoning,omitempty"`
+	Thinking         string           `json:"thinking,omitempty"`
 }
 
 type oaiToolCallDelta struct {
