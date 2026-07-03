@@ -33,6 +33,7 @@ func (s *Server) routesHandler() http.Handler {
 	r.Use(httpAccessLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
+	r.Use(gzipCompression)
 	r.Use(securityHeaders)
 
 	r.Route("/api", func(r chi.Router) {
