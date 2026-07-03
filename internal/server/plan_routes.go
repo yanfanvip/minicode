@@ -534,6 +534,7 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 							slog.Info("cancelled tool call", "session", sessionID, "tool", toolData.Tool, "callId", toolData.CallID)
 							s.bus.Publish("message.part.updated", map[string]string{
 								"sessionId": string(sessionID),
+								"messageId": string(m.Info.ID),
 								"partId":    string(part.ID),
 							})
 						}
@@ -1013,9 +1014,15 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 
 	sessionID := session.SessionID(p.SessionID)
 	before := session.MessageID(r.URL.Query().Get("before"))
+	after := session.MessageID(r.URL.Query().Get("after"))
 	limit := 50
 
-	messages, err := ws.Store.GetMessages(sessionID, before, limit)
+	var messages []*session.MessageWithParts
+	if after != "" {
+		messages, err = ws.Store.GetMessagesAfter(sessionID, after, limit)
+	} else {
+		messages, err = ws.Store.GetMessages(sessionID, before, limit)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1024,6 +1031,31 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 		messages = []*session.MessageWithParts{}
 	}
 	writeJSON(w, http.StatusOK, messages)
+}
+
+func (s *Server) handleGetPlanMessage(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	planID := chi.URLParam(r, "planID")
+	messageID := session.MessageID(chi.URLParam(r, "messageID"))
+	p, err := ws.PlanStore.Get(planID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
+	}
+
+	msg, err := ws.Store.GetMessage(messageID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if msg == nil {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, msg)
 }
 
 // generatePlanMarkdown renders a plan document for export and archives.

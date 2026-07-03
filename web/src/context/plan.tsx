@@ -15,6 +15,8 @@ import {
   retryPlanIntegrationMerge as retryPlanIntegrationMergeAPI,
   sendPlanPrompt,
   getPlanMessages,
+  getPlanMessagesAfter,
+  getPlanMessage,
   abortPlan as abortPlanAPI,
   listTasks,
   createTasks,
@@ -103,6 +105,30 @@ export const PlanProvider: ParentComponent = (props) => {
     } else {
       setMessagesRaw(next);
     }
+  };
+
+  // Incremental merge: replace a single message in-place by ID, or append if new.
+  const mergeSingleMessage = (updated: MessageWithParts) => {
+    setMessagesRaw((prev) => {
+      const idx = prev.findIndex((m) => m.info.id === updated.info.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+  };
+
+  // Incremental merge: append only messages whose IDs don't already exist.
+  const mergeNewMessages = (newMsgs: MessageWithParts[]) => {
+    if (newMsgs.length === 0) return;
+    setMessagesRaw((prev) => {
+      const existingIds = new Set(prev.map((m) => m.info.id));
+      const toAppend = newMsgs.filter((m) => !existingIds.has(m.info.id));
+      if (toAppend.length === 0) return prev;
+      return [...prev, ...toAppend];
+    });
   };
 
   const [loadingPlanId, setLoadingPlanId] = createSignal<string>('');
@@ -231,9 +257,17 @@ export const PlanProvider: ParentComponent = (props) => {
         return;
       }
       try {
-        const msgs = await getPlanMessages(planId);
-        if (activePlan()?.id !== planId) return;
-        setMessages(msgs);
+        const currentMsgs = messagesRaw();
+        const lastId = currentMsgs.at(-1)?.info.id;
+        if (lastId) {
+          const newMsgs = await getPlanMessagesAfter(planId, lastId);
+          if (activePlan()?.id !== planId) return;
+          mergeNewMessages(newMsgs);
+        } else {
+          const msgs = await getPlanMessages(planId);
+          if (activePlan()?.id !== planId) return;
+          setMessages(msgs);
+        }
       } catch (_e) {
         // background — ignore
       }
@@ -269,10 +303,25 @@ export const PlanProvider: ParentComponent = (props) => {
         }
         if (Date.now() - lastSSEUpdate < 2000) return;
 
-        const msgs = await getPlanMessages(planId);
-        setMessages(msgs);
+        const currentMsgs = messagesRaw();
+        const lastId = currentMsgs.at(-1)?.info.id;
 
-        if (!isAgentLoopActive(msgs)) {
+        if (lastId) {
+          const newMsgs = await getPlanMessagesAfter(planId, lastId);
+          if (activePlan()?.id !== planId) return;
+          mergeNewMessages(newMsgs);
+          try {
+            const lastMsg = await getPlanMessage(planId, lastId);
+            if (activePlan()?.id !== planId) return;
+            mergeSingleMessage(lastMsg);
+          } catch { /* message may not exist yet */ }
+        } else {
+          const msgs = await getPlanMessages(planId);
+          if (activePlan()?.id !== planId) return;
+          setMessages(msgs);
+        }
+
+        if (!isAgentLoopActive(messagesRaw())) {
           setLoadingPlanId('');
           stopFastPoll();
           refreshPlanDocument(planId);
@@ -844,13 +893,23 @@ export const PlanProvider: ParentComponent = (props) => {
     const evtSessionId = last.properties?.sessionId || last.properties?.id;
     if (evtSessionId && evtSessionId !== plan.sessionId) return;
 
+    // Extract the specific message ID for incremental fetch
+    const evtMessageId = last.type === 'message.updated'
+      ? (last.properties?.id as string | undefined)
+      : (last.properties?.messageId as string | undefined);
     const targetPlanId = plan.id;
     sseRefreshDebounce = setTimeout(async () => {
       if (activePlan()?.id !== targetPlanId) return;
       try {
-        const msgs = await getPlanMessages(targetPlanId);
-        if (activePlan()?.id !== targetPlanId) return;
-        setMessages(msgs);
+        if (evtMessageId) {
+          const msg = await getPlanMessage(targetPlanId, evtMessageId);
+          if (activePlan()?.id !== targetPlanId) return;
+          mergeSingleMessage(msg);
+        } else {
+          const msgs = await getPlanMessages(targetPlanId);
+          if (activePlan()?.id !== targetPlanId) return;
+          setMessages(msgs);
+        }
         lastSSEUpdate = Date.now();
       } catch (e) {
         console.error('SSE-triggered plan refresh failed:', e);

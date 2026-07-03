@@ -7,6 +7,8 @@ import {
   listSessions,
   createSession,
   getMessages,
+  getMessagesAfter,
+  getMessage,
   sendPrompt,
   getModels,
   updateSession,
@@ -142,6 +144,31 @@ export const SessionProvider: ParentComponent = (props) => {
     } else {
       setMessagesRaw((prev) => mergeMessages(prev, next));
     }
+  };
+
+  // Incremental merge: replace a single message in-place by ID, or append if new.
+  const mergeSingleMessage = (updated: MessageWithParts) => {
+    setMessagesRaw((prev) => {
+      const idx = prev.findIndex((m) => m.info.id === updated.info.id);
+      if (idx >= 0) {
+        if (shallowEqualMessage(prev[idx], updated)) return prev;
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+  };
+
+  // Incremental merge: append only messages whose IDs don't already exist.
+  const mergeNewMessages = (newMsgs: MessageWithParts[]) => {
+    if (newMsgs.length === 0) return;
+    setMessagesRaw((prev) => {
+      const existingIds = new Set(prev.map((m) => m.info.id));
+      const toAppend = newMsgs.filter((m) => !existingIds.has(m.info.id));
+      if (toAppend.length === 0) return prev;
+      return [...prev, ...toAppend];
+    });
   };
   // Track which session is currently loading (not a global flag)
   const [loadingSessionId, setLoadingSessionId] = createSignal<string>('');
@@ -471,6 +498,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Background poll: always active for the current session (15 s interval).
   // Keeps the message list in sync when SSE events are missed or the loop is idle.
+  // Uses incremental fetching: only fetches new messages since last known.
   function startBgPoll(sessionId: string) {
     stopBgPoll();
     bgPollInterval = setInterval(async () => {
@@ -479,9 +507,17 @@ export const SessionProvider: ParentComponent = (props) => {
         return;
       }
       try {
-        const msgs = await getMessages(sessionId);
-        if (activeSession()?.id !== sessionId) return;
-        setMessages(msgs);
+        const currentMsgs = messagesRaw();
+        const lastId = currentMsgs.at(-1)?.info.id;
+        if (lastId) {
+          const newMsgs = await getMessagesAfter(sessionId, lastId);
+          if (activeSession()?.id !== sessionId) return;
+          mergeNewMessages(newMsgs);
+        } else {
+          const msgs = await getMessages(sessionId);
+          if (activeSession()?.id !== sessionId) return;
+          setMessages(msgs);
+        }
       } catch (_e) {
         // background — non-critical, ignore errors
       }
@@ -558,6 +594,8 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Fast poll: 3 s, runs only while the agent loop is active.
   // Stops itself (reverts to background poll) when the loop is done.
+  // Uses incremental fetching: only fetches new messages and the latest state
+  // of the last message (for finish state / part updates during streaming).
   function startPolling(sessionId: string) {
     stopFastPoll();
     fastPollInterval = setInterval(async () => {
@@ -570,10 +608,31 @@ export const SessionProvider: ParentComponent = (props) => {
         if (Date.now() - lastSSEUpdate < 2000) {
           return;
         }
-        const msgs = await getMessages(sessionId);
-        setMessages(msgs);
 
-        const loopActive = isAgentLoopActive(msgs);
+        const currentMsgs = messagesRaw();
+        const lastId = currentMsgs.at(-1)?.info.id;
+
+        if (lastId) {
+          // Fetch only new messages since last known
+          const newMsgs = await getMessagesAfter(sessionId, lastId);
+          if (activeSession()?.id !== sessionId) return;
+          mergeNewMessages(newMsgs);
+
+          // Fetch latest state of the last message (for finish state / streaming parts)
+          try {
+            const lastMsg = await getMessage(sessionId, lastId);
+            if (activeSession()?.id !== sessionId) return;
+            mergeSingleMessage(lastMsg);
+          } catch { /* message may not exist yet */ }
+        } else {
+          // No messages yet — do a full fetch
+          const msgs = await getMessages(sessionId);
+          if (activeSession()?.id !== sessionId) return;
+          setMessages(msgs);
+        }
+
+        // Re-check loop state after merges
+        const loopActive = isAgentLoopActive(messagesRaw());
 
         if (!loopActive) {
           setLoadingSessionId('');
@@ -704,6 +763,10 @@ export const SessionProvider: ParentComponent = (props) => {
     // Only refresh if the event is for the active session
     const evtSessionId = last.properties?.sessionId || last.properties?.id;
     if (evtSessionId && evtSessionId !== sess.id) return;
+    // Extract the specific message ID from the event for incremental fetch
+    const evtMessageId = last.type === 'message.updated'
+      ? (last.properties?.id as string | undefined)
+      : (last.properties?.messageId as string | undefined);
     // Capture current session ID to detect if session changes before timer fires
     const targetSessionId = sess.id;
     // Debounce: coalesce rapid bursts of events into a single fetch
@@ -711,10 +774,17 @@ export const SessionProvider: ParentComponent = (props) => {
       // Guard: if the user switched sessions while the timer was pending, discard
       if (activeSession()?.id !== targetSessionId) return;
       try {
-        const msgs = await getMessages(targetSessionId);
-        // Double-check session is still active before writing
-        if (activeSession()?.id !== targetSessionId) return;
-        setMessages(msgs);
+        if (evtMessageId) {
+          // Incremental: fetch only the specific message that changed
+          const msg = await getMessage(targetSessionId, evtMessageId);
+          if (activeSession()?.id !== targetSessionId) return;
+          mergeSingleMessage(msg);
+        } else {
+          // Fallback: full fetch if we can't determine the message ID
+          const msgs = await getMessages(targetSessionId);
+          if (activeSession()?.id !== targetSessionId) return;
+          setMessages(msgs);
+        }
         lastSSEUpdate = Date.now();
         // Don't clear loading here — loop.done is the authoritative completion signal.
         // Clearing on message.updated causes premature unblocking when the server

@@ -262,6 +262,7 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 								slog.Info("cancelled tool call", "session", sessionID, "tool", toolData.Tool, "callId", toolData.CallID)
 								s.bus.Publish("message.part.updated", map[string]string{
 									"sessionId": string(sessionID),
+									"messageId": string(m.Info.ID),
 									"partId":    string(part.ID),
 								})
 							}
@@ -282,9 +283,16 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := session.MessageID(r.URL.Query().Get("before"))
+	after := session.MessageID(r.URL.Query().Get("after"))
 	limit := 50
 
-	messages, err := ws.Store.GetMessages(sessionID, before, limit)
+	var messages []*session.MessageWithParts
+	var err error
+	if after != "" {
+		messages, err = ws.Store.GetMessagesAfter(sessionID, after, limit)
+	} else {
+		messages, err = ws.Store.GetMessages(sessionID, before, limit)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -293,6 +301,26 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 		messages = []*session.MessageWithParts{}
 	}
 	writeJSON(w, http.StatusOK, messages)
+}
+
+func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	messageID := session.MessageID(chi.URLParam(r, "messageID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
+	if !ok {
+		return
+	}
+
+	msg, err := ws.Store.GetMessage(messageID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if msg == nil {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, msg)
 }
 
 func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {

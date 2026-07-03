@@ -150,6 +150,14 @@ export function getMessages(sessionId: string, before?: string): Promise<Message
   return fetchAPI(`/session/${sessionId}/message${params}`);
 }
 
+export function getMessagesAfter(sessionId: string, after: string): Promise<MessageWithParts[]> {
+  return fetchAPI(`/session/${sessionId}/message?after=${encodeURIComponent(after)}`);
+}
+
+export function getMessage(sessionId: string, messageId: string): Promise<MessageWithParts> {
+  return fetchAPI(`/session/${sessionId}/message/${encodeURIComponent(messageId)}`);
+}
+
 export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number, agent?: string): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;
@@ -484,6 +492,14 @@ export function sendPlanPrompt(id: string, content: string, model?: string, view
 export function getPlanMessages(id: string, before?: string): Promise<MessageWithParts[]> {
   const params = before ? `?before=${encodeURIComponent(before)}` : '';
   return fetchAPI(`/plans/${id}/message${params}`);
+}
+
+export function getPlanMessagesAfter(id: string, after: string): Promise<MessageWithParts[]> {
+  return fetchAPI(`/plans/${id}/message?after=${encodeURIComponent(after)}`);
+}
+
+export function getPlanMessage(planId: string, messageId: string): Promise<MessageWithParts> {
+  return fetchAPI(`/plans/${planId}/message/${encodeURIComponent(messageId)}`);
 }
 
 export function abortPlan(id: string): Promise<void> {

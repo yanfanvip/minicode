@@ -213,6 +213,39 @@ func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([
 	return result, nil
 }
 
+// GetMessagesAfter returns messages with id > after for the given session,
+// ordered ascending. Used by the incremental polling API.
+func (s *Store) GetMessagesAfter(sessionID SessionID, after MessageID, limit int) ([]*MessageWithParts, error) {
+	rows, err := s.db.Query(
+		`SELECT id, session_id, data, time_created FROM message
+		 WHERE session_id = ? AND id > ? ORDER BY id ASC LIMIT ?`,
+		sessionID, after, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get messages after: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*MessageWithParts
+	for rows.Next() {
+		var id, sessionID, data string
+		var timeCreated int64
+		if err := rows.Scan(&id, &sessionID, &data, &timeCreated); err != nil {
+			return nil, err
+		}
+		var msg MessageInfo
+		if err := json.Unmarshal([]byte(data), &msg); err != nil {
+			return nil, fmt.Errorf("unmarshal message: %w", err)
+		}
+		parts, err := s.GetParts(MessageID(id))
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, &MessageWithParts{Info: msg, Parts: parts})
+	}
+	return result, nil
+}
+
 func (s *Store) GetMessage(messageID MessageID) (*MessageWithParts, error) {
 	row := s.db.QueryRow(
 		`SELECT id, session_id, data, time_created FROM message WHERE id = ?`, messageID,

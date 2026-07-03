@@ -526,6 +526,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			lr.storeOf(ctx).UpdatePart(streamReasoningPart)
 			lastReasoningFlush = time.Now()
 			lr.Bus.Publish("message.part.updated", map[string]string{
+				"messageId": string(assistantID),
 				"sessionId": string(sessionID),
 				"partId":    string(streamReasoningPart.ID),
 			})
@@ -544,6 +545,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			lr.storeOf(ctx).UpdatePart(streamTextPart)
 			lastTextFlush = time.Now()
 			lr.Bus.Publish("message.part.updated", map[string]string{
+				"messageId": string(assistantID),
 				"sessionId": string(sessionID),
 				"partId":    string(streamTextPart.ID),
 			})
@@ -585,6 +587,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						streamTextPart = newTextPart
 						lastTextFlush = time.Now()
 						lr.Bus.Publish("message.part.updated", map[string]string{
+							"messageId": string(assistantID),
 							"sessionId": string(sessionID),
 							"partId":    string(newTextPart.ID),
 						})
@@ -636,6 +639,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				pendingToolCalls[len(pendingToolCalls)-1] = tc
 
 				lr.Bus.Publish("message.part.updated", map[string]string{
+					"messageId": string(assistantID),
 					"sessionId": string(sessionID),
 					"partId":    string(toolPart.ID),
 				})
@@ -682,6 +686,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						streamReasoningPart = newReasoningPart
 						lastReasoningFlush = time.Now()
 						lr.Bus.Publish("message.part.updated", map[string]string{
+							"messageId": string(assistantID),
 							"sessionId": string(sessionID),
 							"partId":    string(newReasoningPart.ID),
 						})
@@ -854,6 +859,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					part.UpdatedAt = session.Now()
 					lr.storeOf(ctx).UpdatePart(part)
 					lr.Bus.Publish("message.part.updated", map[string]string{
+						"messageId": string(assistantID),
 						"sessionId": string(sessionID),
 						"partId":    string(part.ID),
 					})
@@ -931,6 +937,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 
 				lr.Bus.Publish("message.part.updated", map[string]string{
+					"messageId": string(assistantID),
 					"sessionId": string(sessionID),
 					"partId":    string(part.ID),
 				})

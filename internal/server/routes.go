@@ -84,6 +84,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Post("/abort", s.handleAbortSession)
 				r.Post("/prompt", s.handlePrompt)
 				r.Get("/message", s.handleGetMessages)
+				r.Get("/message/{messageID}", s.handleGetMessage)
 				r.Post("/permission/{permissionID}", s.handlePermissionReply)
 				// Cache monitoring routes
 				r.Get("/cache-stats", s.handleGetSessionCacheStats)
@@ -104,6 +105,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Post("/abort", s.handleAbortPlan)
 				r.Post("/prompt", s.handlePlanPrompt)
 				r.Get("/message", s.handleGetPlanMessages)
+				r.Get("/message/{messageID}", s.handleGetPlanMessage)
 				r.Get("/document", s.handleGetPlanDocument)
 				r.Get("/export", s.handleExportPlan)
 				r.Get("/tasks", s.handleListTasks)
