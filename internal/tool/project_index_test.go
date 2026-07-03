@@ -20,7 +20,7 @@ func TestFormatProjectTreeText_Unlimited(t *testing.T) {
 |-- file1
 |-- file2  [api]
 |-- dir1
-|--|-- file1  [nested]
+|--|-- dir1/file1  [nested]
 `)
 	if strings.TrimSpace(got) != want {
 		t.Fatalf("unexpected tree output:\n%s", got)
@@ -44,7 +44,7 @@ func TestFormatProjectTreeText_DefaultDepth(t *testing.T) {
 	if !strings.Contains(got, "|-- dir1") {
 		t.Fatalf("missing depth-1 dir:\n%s", got)
 	}
-	if !strings.Contains(got, "|--|-- file2") {
+	if !strings.Contains(got, "|--|-- dir1/file2") {
 		t.Fatalf("missing depth-2 file:\n%s", got)
 	}
 	if strings.Contains(got, "deep.go") {

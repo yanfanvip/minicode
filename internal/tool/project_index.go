@@ -90,7 +90,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 		return Result{Title: title, Output: msg}, nil
 	}
 
-	tree := buildProjectTree(tctx.SessionDir, entries)
+	tree := buildProjectTree(prefix, entries)
 	out := formatProjectTreeText(rootLabel, tree, maxDepth)
 
 	return Result{
@@ -189,7 +189,7 @@ func writeProjectTreeNodes(sb *strings.Builder, node map[string]any, depth, maxD
 			state.truncated = true
 			continue
 		}
-		writeFileLine(sb, name, node[name], depth)
+		writeFileLine(sb, name, node[name], depth, relPath)
 	}
 	if hiddenFiles > 0 {
 		writeHiddenFilesLine(sb, depth, relPath, hiddenFiles)
@@ -217,9 +217,14 @@ func writeProjectTreeNodes(sb *strings.Builder, node map[string]any, depth, maxD
 	}
 }
 
-func writeFileLine(sb *strings.Builder, name string, val any, depth int) {
+func writeFileLine(sb *strings.Builder, name string, val any, depth int, relPath string) {
 	sb.WriteString(treeLinePrefix(depth))
-	sb.WriteString(name)
+	// 输出完整相对路径而不是仅文件名
+	if relPath != "" {
+		sb.WriteString(relPath + "/" + name)
+	} else {
+		sb.WriteString(name)
+	}
 	if labels, ok := val.([]string); ok && len(labels) > 0 {
 		sb.WriteString("  [")
 		sb.WriteString(strings.Join(labels, ", "))
