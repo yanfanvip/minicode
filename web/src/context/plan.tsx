@@ -777,6 +777,8 @@ export const PlanProvider: ParentComponent = (props) => {
 
   // SSE-driven updates for plan conversations
   let sseRefreshDebounce: ReturnType<typeof setTimeout> | null = null;
+  let pendingSSEMessageIds: Set<string> = new Set();
+  let pendingSSEPlanId: string = '';
   createEffect(on([server.eventTick, activePlan], ([_tick, plan]) => {
     if (sseRefreshDebounce) {
       clearTimeout(sseRefreshDebounce);
@@ -962,18 +964,36 @@ export const PlanProvider: ParentComponent = (props) => {
     const evtMessageId = last.type === 'message.updated'
       ? (last.properties?.id as string | undefined)
       : (last.properties?.messageId as string | undefined);
+
+    // Accumulate message IDs across the debounce window
+    if (pendingSSEPlanId !== plan.id) {
+      pendingSSEMessageIds = new Set();
+      pendingSSEPlanId = plan.id;
+    }
+    if (evtMessageId) {
+      pendingSSEMessageIds.add(evtMessageId);
+    }
+
     const targetPlanId = plan.id;
     sseRefreshDebounce = setTimeout(async () => {
       if (activePlan()?.id !== targetPlanId) return;
       try {
-        if (evtMessageId) {
-          const msg = await getPlanMessage(targetPlanId, evtMessageId);
-          if (activePlan()?.id !== targetPlanId) return;
-          mergeSingleMessage(msg);
-        } else {
-          const msgs = await getPlanMessages(targetPlanId);
-          if (activePlan()?.id !== targetPlanId) return;
-          setMessages(msgs);
+        const ids = [...pendingSSEMessageIds];
+        pendingSSEMessageIds = new Set();
+        if (ids.length > 0) {
+          if (ids.length <= 3) {
+            for (const id of ids) {
+              try {
+                const msg = await getPlanMessage(targetPlanId, id);
+                if (activePlan()?.id !== targetPlanId) return;
+                mergeSingleMessage(msg);
+              } catch { /* skip */ }
+            }
+          } else {
+            const msgs = await getPlanMessages(targetPlanId);
+            if (activePlan()?.id !== targetPlanId) return;
+            setMessages(msgs);
+          }
         }
         lastSSEUpdate = Date.now();
       } catch (e) {

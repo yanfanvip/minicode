@@ -774,6 +774,11 @@ export const SessionProvider: ParentComponent = (props) => {
   // or message.part.updated events for the active session, fetch fresh messages
   // immediately instead of waiting for the next poll tick.
   let sseRefreshDebounce: ReturnType<typeof setTimeout> | null = null;
+  // Accumulate message IDs across rapid SSE events within the debounce window.
+  // Without this, only the LAST event's messageId is fetched, causing intermediate
+  // message updates to be lost (messages appear "cut in half" during streaming).
+  let pendingSSEMessageIds: Set<string> = new Set();
+  let pendingSSESessionId: string = '';
   createEffect(on([server.eventTick, activeSession], ([_tick, sess]) => {
     // Cancel any pending SSE refresh from a previous session
     if (sseRefreshDebounce) {
@@ -827,6 +832,17 @@ export const SessionProvider: ParentComponent = (props) => {
     const evtMessageId = last.type === 'message.updated'
       ? (last.properties?.id as string | undefined)
       : (last.properties?.messageId as string | undefined);
+
+    // Accumulate message IDs across the debounce window so we fetch ALL changed
+    // messages, not just the last one.  Reset the set when the session changes.
+    if (pendingSSESessionId !== sess.id) {
+      pendingSSEMessageIds = new Set();
+      pendingSSESessionId = sess.id;
+    }
+    if (evtMessageId) {
+      pendingSSEMessageIds.add(evtMessageId);
+    }
+
     // Capture current session ID to detect if session changes before timer fires
     const targetSessionId = sess.id;
     // Debounce: coalesce rapid bursts of events into a single fetch
@@ -834,17 +850,27 @@ export const SessionProvider: ParentComponent = (props) => {
       // Guard: if the user switched sessions while the timer was pending, discard
       if (activeSession()?.id !== targetSessionId) return;
       try {
-        if (evtMessageId) {
-          // Incremental: fetch only the specific message that changed
-          const msg = await getMessage(targetSessionId, evtMessageId);
-          if (activeSession()?.id !== targetSessionId) return;
-          mergeSingleMessage(msg);
-        } else {
-          // Fallback: full fetch if we can't determine the message ID
-          const msgs = await getMessages(targetSessionId);
-          if (activeSession()?.id !== targetSessionId) return;
-          setMessages(msgs);
-          setHasMore(msgs.length >= 50);
+        const ids = [...pendingSSEMessageIds];
+        pendingSSEMessageIds = new Set();
+        if (ids.length > 0) {
+          if (ids.length <= 3) {
+            // Few messages changed — fetch each individually
+            for (const id of ids) {
+              try {
+                const msg = await getMessage(targetSessionId, id);
+                if (activeSession()?.id !== targetSessionId) return;
+                mergeSingleMessage(msg);
+              } catch {
+                // individual message may have been deleted; skip
+              }
+            }
+          } else {
+            // Many messages changed — fall back to a full fetch
+            const msgs = await getMessages(targetSessionId);
+            if (activeSession()?.id !== targetSessionId) return;
+            setMessages(msgs);
+            setHasMore(msgs.length >= 50);
+          }
         }
         lastSSEUpdate = Date.now();
         // Don't clear loading here — loop.done is the authoritative completion signal.
