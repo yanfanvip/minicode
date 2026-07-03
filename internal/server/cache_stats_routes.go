@@ -51,7 +51,6 @@ type OverallCacheStats struct {
 	TotalCost          float64 `json:"totalCost"`
 	TimeRange          string  `json:"timeRange"` // "today", "week", "month", "all"
 	TopModels          []ModelUsage `json:"topModels"`
-	HourlyDistribution []HourlyStat `json:"hourlyDistribution"`
 }
 
 type ModelUsage struct {
@@ -61,11 +60,6 @@ type ModelUsage struct {
 	TotalCost     float64 `json:"totalCost"`
 }
 
-type HourlyStat struct {
-	Hour         int     `json:"hour"` // 0-23
-	RequestCount int     `json:"requestCount"`
-	CacheHitRate float64 `json:"cacheHitRate"`
-}
 
 // handleGetSessionCacheStats 获取单个会话的缓存统计
 func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +212,6 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 	}
 
 	modelStats := make(map[string]*ModelUsage)
-	hourlyStats := make(map[int]*HourlyStat)
 	var totalHitRates float64
 
 	for _, sess := range sessions {
@@ -262,18 +255,6 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 				ms.CacheHitRate += float64(tokens.CacheRead) / float64(tokens.Input)
 			}
 			ms.TotalCost += msg.Info.Cost
-
-			// 按小时统计
-			t := time.UnixMilli(msg.Info.CreatedAt)
-			hour := t.Hour()
-			if _, exists := hourlyStats[hour]; !exists {
-				hourlyStats[hour] = &HourlyStat{Hour: hour}
-			}
-			hs := hourlyStats[hour]
-			hs.RequestCount++
-			if tokens.Input > 0 {
-				hs.CacheHitRate += float64(tokens.CacheRead) / float64(tokens.Input)
-			}
 		}
 
 		if hasData {
@@ -291,14 +272,6 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 			ms.CacheHitRate = ms.CacheHitRate / float64(ms.RequestCount)
 		}
 		overall.TopModels = append(overall.TopModels, *ms)
-	}
-
-	// 转换小时统计
-	for _, hs := range hourlyStats {
-		if hs.RequestCount > 0 {
-			hs.CacheHitRate = hs.CacheHitRate / float64(hs.RequestCount)
-		}
-		overall.HourlyDistribution = append(overall.HourlyDistribution, *hs)
 	}
 
 	writeJSON(w, http.StatusOK, overall)

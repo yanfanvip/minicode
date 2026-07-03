@@ -994,12 +994,6 @@ export interface ModelUsage {
   totalCost: number;
 }
 
-export interface HourlyStat {
-  hour: number;
-  requestCount: number;
-  cacheHitRate: number;
-}
-
 export interface OverallCacheStats {
   totalSessions: number;
   totalRequests: number;
@@ -1011,7 +1005,6 @@ export interface OverallCacheStats {
   totalCost: number;
   timeRange: string;
   topModels: ModelUsage[];
-  hourlyDistribution: HourlyStat[];
 }
 
 export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {

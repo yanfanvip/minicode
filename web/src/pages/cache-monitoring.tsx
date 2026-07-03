@@ -236,58 +236,7 @@ function CacheMonitoringContent() {
               </div>
             </div>
 
-            {/* Hourly Distribution */}
-            <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
-              <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">小时分布</h2>
-              <div class="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
-                <div class="h-48 sm:h-64 flex items-end gap-0.5 sm:gap-1 min-w-[600px] sm:min-w-0">
-                  {Array.from({ length: 24 }, (_, hour) => {
-                    const stat = stats()!.hourlyDistribution.find(h => h.hour === hour);
-                    const count = stat?.requestCount || 0;
-                    const hitRate = stat?.cacheHitRate || 0;
-                    const maxCount = Math.max(...stats()!.hourlyDistribution.map(h => h.requestCount), 1);
-                    const height = (count / maxCount) * 100;
-                    
-                    return (
-                      <div class="flex-1 flex flex-col items-center gap-0.5 sm:gap-1 group relative">
-                        {/* Tooltip */}
-                        <div class="absolute bottom-full mb-2 hidden group-hover:block group-active:block bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg p-2 text-[10px] sm:text-xs whitespace-nowrap z-10">
-                          <div>{hour}:00 - {hour}:59</div>
-                          <div>请求: {count}</div>
-                          <div>命中率: {formatPercent(hitRate)}</div>
-                        </div>
-                        
-                        <div 
-                          class={`w-full rounded-t transition-all ${
-                            hitRate >= 0.7 
-                              ? 'bg-green-500 dark:bg-green-600' 
-                              : hitRate >= 0.4 
-                                ? 'bg-yellow-500 dark:bg-yellow-600'
-                                : 'bg-gray-400 dark:bg-gray-600'
-                          }`}
-                          style={{ height: `${Math.max(height, 2)}%` }}
-                        />
-                        <div class="text-[8px] sm:text-xs text-[color:var(--fg-muted)]">{hour}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <div class="flex flex-wrap items-center justify-center gap-3 sm:gap-6 mt-3 sm:mt-4 text-[10px] sm:text-xs text-[color:var(--fg-muted)]">
-                <div class="flex items-center gap-1.5 sm:gap-2">
-                  <div class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded bg-green-500 dark:bg-green-600"></div>
-                  <span>高命中率 (≥70%)</span>
-                </div>
-                <div class="flex items-center gap-1.5 sm:gap-2">
-                  <div class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded bg-yellow-500 dark:bg-yellow-600"></div>
-                  <span>中等命中率 (40-70%)</span>
-                </div>
-                <div class="flex items-center gap-1.5 sm:gap-2">
-                  <div class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded bg-gray-400 dark:bg-gray-600"></div>
-                  <span>低命中率 (&lt;40%)</span>
-                </div>
-              </div>
-            </div>
+
           </div>
         )}
             </div>
