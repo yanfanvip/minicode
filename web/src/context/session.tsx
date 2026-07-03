@@ -219,40 +219,51 @@ export const SessionProvider: ParentComponent = (props) => {
   // Compute loading state: true only if active session is the one loading
   const loading = () => loadingSessionId() === activeSession()?.id && loadingSessionId() !== '';
 
+  // Helper: check if a single message has tool parts with running/pending status.
+  function hasToolPartsRunning(msg: MessageWithParts): boolean {
+    if (!msg.parts) return false;
+    for (const part of msg.parts) {
+      if (part.type === 'tool') {
+        try {
+          const toolData = JSON.parse(typeof part.data === 'string' ? part.data : JSON.stringify(part.data));
+          const status = toolData?.state?.status;
+          if (status === 'running' || status === 'pending') {
+            return true;
+          }
+        } catch (_e) {
+          // Ignore parse errors
+        }
+      }
+    }
+    return false;
+  }
+
   // Check if any tools are currently running or pending.
-  // If the last assistant message has finished (stop/error/aborted), stale tool
-  // statuses shouldn't block the UI — the loop is done and won't update them.
+  // Only the last assistant message's tool parts are checked when finish is set
+  // (stop/error/aborted), because earlier iterations' tool parts are always
+  // completed before the loop continues. This prevents stale "pending" statuses
+  // from earlier iterations (e.g. missed SSE events) from keeping the UI stuck
+  // in a "thinking" state after the loop is done.
   const hasRunningTools = (): boolean => {
     const msgs = messagesRaw();
-    // Only treat tools as stale when the loop was explicitly cancelled or errored.
-    // finish="stop" with pending tools means tools are about to execute — not stale.
-    let toolsAreStale = false;
+    // Find the last assistant message
     for (let i = msgs.length - 1; i >= 0; i--) {
       if (msgs[i].info.role === 'assistant') {
         const finish = msgs[i].info.finish;
-        if (finish === 'error' || finish === 'aborted') {
-          toolsAreStale = true;
-        }
+        // If the last assistant message finished with error or aborted,
+        // all tool statuses are stale — the loop won't update them.
+        if (finish === 'error' || finish === 'aborted') return false;
+        // If finish is set (stop), check only this message's tool parts.
+        // Earlier iterations' tools are guaranteed completed before the next
+        // assistant message is created.
+        if (finish === 'stop') return hasToolPartsRunning(msgs[i]);
+        // No finish yet (still streaming) — fall through to check all messages
         break;
       }
     }
+    // Still streaming: check all messages for running/pending tools
     for (const msg of msgs) {
-      if (msg.parts) {
-        for (const part of msg.parts) {
-          if (part.type === 'tool') {
-            try {
-              const toolData = JSON.parse(typeof part.data === 'string' ? part.data : JSON.stringify(part.data));
-              const status = toolData?.state?.status;
-              if (status === 'running' || status === 'pending') {
-                if (toolsAreStale) continue;
-                return true;
-              }
-            } catch (e) {
-              // Ignore parse errors
-            }
-          }
-        }
-      }
+      if (hasToolPartsRunning(msg)) return true;
     }
     return false;
   };
@@ -610,37 +621,23 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   // Check if any message in the list has a tool part that is still running or pending.
-  // If the last assistant has finished, stale tool statuses are ignored.
+  // Uses the same logic as hasRunningTools: only the last assistant message's tool
+  // parts are checked when finish is set, preventing stale tool statuses from
+  // earlier iterations from blocking the loop-active detection.
   function messagesHaveRunningTools(msgs: MessageWithParts[]): boolean {
-    // Only treat tools as stale when the loop was explicitly cancelled or errored.
-    // finish="stop" alongside pending tools means execution is still in progress.
-    let toolsAreStale = false;
+    // Find the last assistant message
     for (let i = msgs.length - 1; i >= 0; i--) {
       if (msgs[i].info.role === 'assistant') {
         const finish = msgs[i].info.finish;
-        if (finish === 'error' || finish === 'aborted') {
-          toolsAreStale = true;
-        }
+        if (finish === 'error' || finish === 'aborted') return false;
+        if (finish === 'stop') return hasToolPartsRunning(msgs[i]);
+        // No finish yet (still streaming) — fall through to check all messages
         break;
       }
     }
+    // Still streaming: check all messages for running/pending tools
     for (const msg of msgs) {
-      if (msg.parts) {
-        for (const part of msg.parts) {
-          if (part.type === 'tool') {
-            try {
-              const toolData = JSON.parse(typeof part.data === 'string' ? part.data : JSON.stringify(part.data));
-              const status = toolData?.state?.status;
-              if (status === 'running' || status === 'pending') {
-                if (toolsAreStale) continue;
-                return true;
-              }
-            } catch (e) {
-              // Ignore parse errors
-            }
-          }
-        }
-      }
+      if (hasToolPartsRunning(msg)) return true;
     }
     return false;
   }

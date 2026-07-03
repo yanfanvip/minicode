@@ -42,14 +42,11 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := input.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(tctx.SessionDir, path)
-	}
+	path := ResolveSessionPath(tctx.SessionDir, input.Path)
 
 	info, err := os.Stat(path)
 	if err != nil {
-		return Result{}, fmt.Errorf("stat %s: %w", path, err)
+		return Result{}, fmt.Errorf("stat %s (resolved from %s): %w", path, input.Path, err)
 	}
 
 	if info.IsDir() {
