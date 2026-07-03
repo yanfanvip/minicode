@@ -1013,7 +1013,7 @@ func (s *Server) handleGetPlanMessages(w http.ResponseWriter, r *http.Request) {
 
 	sessionID := session.SessionID(p.SessionID)
 	before := session.MessageID(r.URL.Query().Get("before"))
-	limit := 300
+	limit := 50
 
 	messages, err := ws.Store.GetMessages(sessionID, before, limit)
 	if err != nil {

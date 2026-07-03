@@ -282,7 +282,7 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := session.MessageID(r.URL.Query().Get("before"))
-	limit := 300
+	limit := 50
 
 	messages, err := ws.Store.GetMessages(sessionID, before, limit)
 	if err != nil {

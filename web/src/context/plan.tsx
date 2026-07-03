@@ -79,6 +79,9 @@ interface PlanContextValue {
   rerunTaskById: (id: string) => Promise<void>;
   startAllTasks: () => Promise<void>;
   deletePlan: (id: string) => Promise<void>;
+  hasMoreMessages: () => boolean;
+  loadingMore: () => boolean;
+  loadMoreMessages: () => Promise<void>;
 }
 
 const PlanContext = createContext<PlanContextValue>();
@@ -90,6 +93,9 @@ export const PlanProvider: ParentComponent = (props) => {
   const [tasks, setTasks] = createSignal<Task[]>([]);
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
   const messages = messagesRaw;
+  // Pagination: track whether there are more (older) messages to load.
+  const [hasMore, setHasMore] = createSignal(true);
+  const [loadingMore, setLoadingMore] = createSignal(false);
 
   const setMessages = (next: MessageWithParts[] | ((prev: MessageWithParts[]) => MessageWithParts[])) => {
     if (typeof next === 'function') {
@@ -325,6 +331,7 @@ export const PlanProvider: ParentComponent = (props) => {
       stopPolling();
       stopTitlePoll();
       setMessages([]);
+      setHasMore(true);
     }
 
     try {
@@ -333,6 +340,7 @@ export const PlanProvider: ParentComponent = (props) => {
       const msgs = await getPlanMessages(id);
       if (!promptInFlight) {
         setMessages(msgs);
+        setHasMore(msgs.length >= 50);
       }
 
       // Restore persisted token savings for this plan's session.
@@ -362,6 +370,30 @@ export const PlanProvider: ParentComponent = (props) => {
       if (activePlan()?.id === id) {
         clearPlanSessionState();
       }
+    }
+  }
+
+  async function loadMoreMessages() {
+    const plan = activePlan();
+    if (!plan || loadingMore() || !hasMore()) return;
+    const currentMsgs = messagesRaw();
+    if (currentMsgs.length === 0) return;
+    const oldestId = currentMsgs[0].info.id;
+    setLoadingMore(true);
+    try {
+      const older = await getPlanMessages(plan.id, oldestId);
+      if (older.length === 0) {
+        setHasMore(false);
+        return;
+      }
+      setMessagesRaw((prev) => [...older, ...prev]);
+      if (older.length < 50) {
+        setHasMore(false);
+      }
+    } catch (e) {
+      console.error('load more plan messages failed:', e);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -989,6 +1021,9 @@ export const PlanProvider: ParentComponent = (props) => {
     rerunTaskById,
     startAllTasks,
     deletePlan,
+    hasMoreMessages: hasMore,
+    loadingMore,
+    loadMoreMessages,
   };
 
   return (

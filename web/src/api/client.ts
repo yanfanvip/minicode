@@ -145,8 +145,9 @@ export interface MessageWithParts {
   parts: Part[];
 }
 
-export function getMessages(sessionId: string): Promise<MessageWithParts[]> {
-  return fetchAPI(`/session/${sessionId}/message`);
+export function getMessages(sessionId: string, before?: string): Promise<MessageWithParts[]> {
+  const params = before ? `?before=${encodeURIComponent(before)}` : '';
+  return fetchAPI(`/session/${sessionId}/message${params}`);
 }
 
 export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number, agent?: string): Promise<void> {

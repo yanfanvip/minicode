@@ -75,6 +75,9 @@ interface SessionContextValue {
   removeCustomModel: (id: string) => Promise<void>;
   refresh: () => void;
   memorySavedTokens: () => number;
+  hasMoreMessages: () => boolean;
+  loadingMore: () => boolean;
+  loadMoreMessages: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue>();
@@ -86,6 +89,9 @@ export const SessionProvider: ParentComponent = (props) => {
   const [memorySavedTokens, setMemorySavedTokens] = createSignal(0);
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
   const messages = messagesRaw;
+  // Pagination: track whether there are more (older) messages to load.
+  const [hasMore, setHasMore] = createSignal(true);
+  const [loadingMore, setLoadingMore] = createSignal(false);
   // Version counter: incremented on each session selection.
   // SSE handler ignores any event whose version doesn't match — this prevents
   // a race where an SSE event from a previous selection arrives after the new
@@ -367,11 +373,14 @@ export const SessionProvider: ParentComponent = (props) => {
       setCompacted(false);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
       setMessages([]);
+      setHasMore(true);
     }
     // Re-entering the same session keeps cached messages and refreshes in place.
     try {
       const msgs = await getMessages(id);
       setMessages(msgs);
+      // If we got fewer than the page size, there are no older messages.
+      setHasMore(msgs.length >= 50);
 
       // Fetch the authoritative session record so we have the real memoryTokensSaved,
       // not the potentially-stale cached value.
@@ -394,6 +403,33 @@ export const SessionProvider: ParentComponent = (props) => {
       }
     } catch (e) {
       console.error('load messages failed:', e);
+    }
+  }
+
+  async function loadMoreMessages() {
+    const sess = activeSession();
+    if (!sess || loadingMore() || !hasMore()) return;
+    const currentMsgs = messagesRaw();
+    if (currentMsgs.length === 0) return;
+    // Use the oldest message ID as the cursor for "before".
+    const oldestId = currentMsgs[0].info.id;
+    setLoadingMore(true);
+    try {
+      const older = await getMessages(sess.id, oldestId);
+      if (older.length === 0) {
+        setHasMore(false);
+        return;
+      }
+      // Prepend older messages to the beginning.
+      setMessagesRaw((prev) => [...older, ...prev]);
+      // If we got fewer than a full page, no more messages to load.
+      if (older.length < 50) {
+        setHasMore(false);
+      }
+    } catch (e) {
+      console.error('load more messages failed:', e);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -729,6 +765,9 @@ export const SessionProvider: ParentComponent = (props) => {
     removeCustomModel,
     refresh,
     memorySavedTokens,
+    hasMoreMessages: hasMore,
+    loadingMore,
+    loadMoreMessages,
   };
 
   return (
