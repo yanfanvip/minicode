@@ -4,13 +4,13 @@ import MessageItem from './message-item';
 import { saveScroll, getScroll } from '../lib/scroll-memory';
 
 function isToolResultMessage(msg: any): boolean {
-  if (msg.info.role !== 'user') return false;
+  if (msg?.info?.role !== 'user') return false;
   const parts = msg.parts || [];
   return parts.length > 0 && parts.every((p: any) => p.type === 'tool');
 }
 
 function isEmptyInProgress(msg: any): boolean {
-  if (msg.info.role !== 'assistant') return false;
+  if (msg?.info?.role !== 'assistant') return false;
   if (msg.info.finish || msg.info.error) return false;
   return (msg.parts || []).length === 0;
 }
@@ -45,7 +45,7 @@ export default function PlanMessageList() {
   const visibleMessages = () => {
     const activeId = plan.activePlan()?.sessionId;
     return plan.messages()
-      .filter((msg: any) => msg.info.sessionId === activeId)
+      .filter((msg: any) => msg?.info?.sessionId === activeId)
       .filter((msg: any) => !isToolResultMessage(msg) && !isEmptyInProgress(msg));
   };
 
@@ -291,8 +291,8 @@ export default function PlanMessageList() {
                 style={{ position: 'absolute', top: `${item.top}px`, left: 0, right: 0, 'padding-left': '12px', 'padding-right': '12px' }}
                 ref={(el) => measureItem(item.index, el)}
               >
-                <MessageItem msg={visibleMessages()[item.index]} />
-                <Show when={visibleMessages()[item.index].info.role === 'assistant' && visibleMessages()[item.index].info.error}>
+                <MessageItem msg={visibleMessages()[item.index]!} />
+                <Show when={visibleMessages()[item.index]?.info?.role === 'assistant' && visibleMessages()[item.index]?.info?.error}>
                   <div class="flex gap-3">
                     <div class="w-7 h-7 shrink-0 rounded-lg bg-red-500/20 border border-red-500/30 flex items-center justify-center">
                       <svg class="w-3.5 h-3.5 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
@@ -301,7 +301,7 @@ export default function PlanMessageList() {
                     </div>
                     <div class="flex-1 min-w-0 py-1">
                       <p class="text-[13px] text-red-400 font-medium">Agent 错误</p>
-                      <p class="text-[12px] text-red-400/70 mt-0.5 break-all">{visibleMessages()[item.index].info.error}</p>
+                      <p class="text-[12px] text-red-400/70 mt-0.5 break-all">{visibleMessages()[item.index]?.info?.error}</p>
                     </div>
                   </div>
                 </Show>

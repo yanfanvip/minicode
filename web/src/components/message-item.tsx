@@ -508,13 +508,15 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
 }
 
 export default function MessageItem(props: { msg: MessageWithParts }) {
-  const isUser = () => props.msg.info.role === 'user';
+  const isUser = () => props.msg?.info?.role === 'user';
 
   return (
-    <div data-message-id={props.msg.info.id}>
-      <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} />}>
-        <UserMessage msg={props.msg} />
-      </Show>
-    </div>
+    <Show when={props.msg?.info}>
+      <div data-message-id={props.msg.info.id}>
+        <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} />}>
+          <UserMessage msg={props.msg} />
+        </Show>
+      </div>
+    </Show>
   );
 }

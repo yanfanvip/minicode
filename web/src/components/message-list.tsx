@@ -4,13 +4,13 @@ import MessageItem from './message-item';
 import { saveScroll, getScroll } from '../lib/scroll-memory';
 
 function isToolResultMessage(msg: any): boolean {
-  if (msg.info.role !== 'user') return false;
+  if (msg?.info?.role !== 'user') return false;
   const parts = msg.parts || [];
   return parts.length > 0 && parts.every((p: any) => p.type === 'tool');
 }
 
 function isEmptyInProgress(msg: any): boolean {
-  if (msg.info.role !== 'assistant') return false;
+  if (msg?.info?.role !== 'assistant') return false;
   if (msg.info.finish || msg.info.error) return false;
   return (msg.parts || []).length === 0;
 }
@@ -51,7 +51,7 @@ export default function MessageList() {
   const visibleMessages = () => {
     const activeId = session.activeSession()?.id;
     return session.messages()
-      .filter((msg: any) => msg.info.sessionId === activeId)
+      .filter((msg: any) => msg?.info?.sessionId === activeId)
       .filter((msg: any) => !isToolResultMessage(msg) && !isEmptyInProgress(msg));
   };
 
@@ -322,7 +322,7 @@ export default function MessageList() {
                 style={{ position: 'absolute', top: `${item.top}px`, left: 0, right: 0, 'padding-left': '16px', 'padding-right': '16px' }}
                 ref={(el) => measureItem(item.index, el)}
               >
-                <MessageItem msg={visibleMessages()[item.index]} />
+                <MessageItem msg={visibleMessages()[item.index]!} />
               </div>
             )}
           </For>
