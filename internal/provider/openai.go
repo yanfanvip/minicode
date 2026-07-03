@@ -320,7 +320,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			SupportsImages: modelNameSuggestsVision(m.ID),
 		})
 	}
-	slog.Info("dynamically fetched models from endpoint", "provider", p.id, "count", len(models))
+	slog.Debug("dynamically fetched models from endpoint", "provider", p.id, "count", len(models))
 	// Ensure we return a non-nil (possibly empty) slice so the caller can cache it.
 	if models == nil {
 		models = []ModelInfo{}
@@ -668,7 +668,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	url := strings.TrimRight(p.baseURL, "/") + "/chat/completions"
-	slog.Info("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody))
+	slog.Debug("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody))
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -750,7 +750,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		resp.Body.Close()
 		return nil, fmt.Errorf("%s API error %d: %s", p.id, resp.StatusCode, string(body))
 	}
-	slog.Info("stream connected", "provider", p.id, "model", model)
+	slog.Debug("stream connected", "provider", p.id, "model", model)
 
 	ch := make(chan StreamEvent, 256)
 	go p.streamEvents(resp.Body, ch)

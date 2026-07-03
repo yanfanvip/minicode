@@ -96,12 +96,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Static catalog so the settings UI is never empty before credentials are saved.
-	for _, m := range provider.AllCatalogModels() {
-		addEntry(m, false)
-	}
-
-	// Overlay live models from registered providers (dynamic lists, refreshed catalogs).
+	// Live models from registered custom providers (dynamic lists).
 	for _, m := range s.registry.ListModels() {
 		addEntry(m, false)
 	}

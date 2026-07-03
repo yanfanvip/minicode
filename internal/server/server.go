@@ -149,18 +149,15 @@ func (s *Server) Start() error {
 
 	// memory_recall is registered per workspace when memory is enabled
 
-	// Determine default provider with stable priority
 	var defaultProvider provider.Provider
-	priority := []string{"anthropic", "openai", "openrouter", "ollama"}
-	for _, id := range priority {
+	for _, id := range registry.List() {
 		if p := registry.Get(id); p != nil {
 			defaultProvider = p
 			break
 		}
 	}
 	if defaultProvider == nil {
-		slog.Warn("no LLM provider configured; add a provider in settings or set API keys in environment")
-		defaultProvider = provider.NewAnthropicProvider()
+		slog.Warn("no LLM provider configured; add a custom provider in settings")
 	} else {
 		logLifecycle("默认 LLM 提供商", "provider", defaultProvider.ID())
 	}
@@ -348,105 +345,26 @@ func (s *Server) Start() error {
 // at startup and by reloadProviders to apply credential changes without a
 // restart. Requires s.globalDB to be initialized.
 func (s *Server) loadProviderMap() map[string]provider.Provider {
-	providers := make(map[string]provider.Provider)
-
 	dbProviderCfgs, err := session.GetAllProviderConfigs(s.globalDB)
 	if err != nil {
 		slog.Warn("failed to load provider configs from DB", "err", err)
+		return map[string]provider.Provider{}
 	}
-	dbProviderMap := make(map[string]*session.ProviderConfig)
-	for _, c := range dbProviderCfgs {
-		dbProviderMap[c.ProviderID] = c
-	}
-	resolveKey := func(envKey, providerID string) string {
-		if envKey != "" {
-			return envKey
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.APIKey
-		}
-		return ""
-	}
-	resolveBaseURL := func(envURL, providerID string) string {
-		if envURL != "" {
-			return envURL
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.BaseURL
-		}
-		return ""
-	}
-
-	if key := resolveKey(os.Getenv("ANTHROPIC_API_KEY"), "anthropic"); key != "" {
-		p, _ := provider.NewProviderWithConfig("anthropic", key, "")
-		providers["anthropic"] = p
-		slog.Info("registered anthropic provider")
-	}
-	if key := resolveKey(os.Getenv("OPENAI_API_KEY"), "openai"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("OPENAI_BASE_URL"), "openai")
-		p, _ := provider.NewProviderWithConfig("openai", key, baseURL)
-		providers["openai"] = p
-		slog.Info("registered openai provider")
-	}
-	if key := resolveKey(os.Getenv("OPENROUTER_API_KEY"), "openrouter"); key != "" {
-		p, _ := provider.NewProviderWithConfig("openrouter", key, "")
-		providers["openrouter"] = p
-		slog.Info("registered openrouter provider")
-	}
-	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
-	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
-	if ollamaKey != "" || ollamaBaseURL != "" {
-		if ollamaBaseURL == "" {
-			ollamaBaseURL = "http://localhost:11434/v1"
-		}
-		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
-		providers["ollama"] = p
-		slog.Info("registered ollama provider", "base_url", ollamaBaseURL)
-	}
-
-	compatKey := resolveKey(os.Getenv("OPENAI_COMPAT_API_KEY"), "openai_compat")
-	compatBaseURL := resolveBaseURL(os.Getenv("OPENAI_COMPAT_BASE_URL"), "openai_compat")
-	if compatKey != "" || compatBaseURL != "" {
-		p, _ := provider.NewProviderWithConfig("openai_compat", compatKey, compatBaseURL)
-		providers["openai_compat"] = p
-		slog.Info("registered openai_compat provider")
-	}
-
+	customCfgs := make([]provider.CustomConfig, 0, len(dbProviderCfgs))
 	for _, cfg := range dbProviderCfgs {
-		id := cfg.ProviderID
-		if id == "openai_compat" {
-			if _, ok := providers[id]; ok {
-				continue
-			}
-			if strings.TrimSpace(cfg.BaseURL) == "" {
-				continue
-			}
-			key := cfg.APIKey
-			if envKey := os.Getenv("OPENAI_COMPAT_API_KEY"); envKey != "" {
-				key = envKey
-			}
-			baseURL := cfg.BaseURL
-			if envURL := os.Getenv("OPENAI_COMPAT_BASE_URL"); envURL != "" {
-				baseURL = envURL
-			}
-			p, _ := provider.NewProviderWithConfig("openai_compat", key, baseURL)
-			providers[id] = p
-			slog.Info("registered openai_compat provider from DB")
+		if !provider.IsCustomProviderID(cfg.ProviderID) {
 			continue
 		}
-		if !provider.IsCustomProviderID(id) {
-			continue
-		}
-		if strings.TrimSpace(cfg.BaseURL) == "" {
-			continue
-		}
-		providerType := cfg.ProviderType
-		if providerType == "" {
-			providerType = "openai_compat"
-		}
-		p, _ := provider.NewCustomProvider(id, providerType, cfg.APIKey, cfg.BaseURL)
-		providers[id] = p
-		slog.Info("registered custom provider", "id", id, "type", providerType)
+		customCfgs = append(customCfgs, provider.CustomConfig{
+			ID:           cfg.ProviderID,
+			ProviderType: cfg.ProviderType,
+			APIKey:       cfg.APIKey,
+			BaseURL:      cfg.BaseURL,
+		})
+	}
+	providers := provider.BuildCustomProviders(customCfgs)
+	for id := range providers {
+		slog.Info("registered custom provider", "id", id)
 	}
 	return providers
 }

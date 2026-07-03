@@ -116,41 +116,43 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	sessionStore := session.NewStore(database)
 	docindexStore := docindex.NewStore(database)
 
-	// Register providers using the same priority logic as the server.
+	globalDBPath := paths.GlobalConfigDB()
+	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
+		return fmt.Errorf("create global config dir: %w", err)
+	}
+	globalDatabase, err := db.Open(globalDBPath)
+	if err != nil {
+		return fmt.Errorf("open global config database: %w", err)
+	}
+	defer globalDatabase.Close()
+
 	registry := provider.NewRegistry()
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
-		p, _ := provider.NewProviderWithConfig("anthropic", key, "")
-		registry.Register(p)
-	}
-	if key := os.Getenv("OPENAI_API_KEY"); key != "" {
-		baseURL := os.Getenv("OPENAI_BASE_URL")
-		p, _ := provider.NewProviderWithConfig("openai", key, baseURL)
-		registry.Register(p)
-	}
-	if key := os.Getenv("OPENROUTER_API_KEY"); key != "" {
-		p, _ := provider.NewProviderWithConfig("openrouter", key, "")
-		registry.Register(p)
-	}
-	ollamaKey := os.Getenv("OLLAMA_API_KEY")
-	ollamaBaseURL := os.Getenv("OLLAMA_BASE_URL")
-	if ollamaKey != "" || ollamaBaseURL != "" {
-		if ollamaBaseURL == "" {
-			ollamaBaseURL = "http://localhost:11434/v1"
+	dbProviderCfgs, _ := session.GetAllProviderConfigs(globalDatabase)
+	customCfgs := make([]provider.CustomConfig, 0, len(dbProviderCfgs))
+	for _, c := range dbProviderCfgs {
+		if !provider.IsCustomProviderID(c.ProviderID) {
+			continue
 		}
-		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
+		customCfgs = append(customCfgs, provider.CustomConfig{
+			ID:           c.ProviderID,
+			ProviderType: c.ProviderType,
+			APIKey:       c.APIKey,
+			BaseURL:      c.BaseURL,
+		})
+	}
+	for _, p := range provider.BuildCustomProviders(customCfgs) {
 		registry.Register(p)
 	}
 
 	var defaultProvider provider.Provider
-	priority := []string{"anthropic", "openai", "openrouter", "ollama"}
-	for _, pid := range priority {
+	for _, pid := range registry.List() {
 		if p := registry.Get(pid); p != nil {
 			defaultProvider = p
 			break
 		}
 	}
 	if defaultProvider == nil {
-		return fmt.Errorf("no LLM provider configured; set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or OLLAMA_API_KEY")
+		return fmt.Errorf("no LLM provider configured; add a custom provider in settings")
 	}
 
 	toolRegistry := tool.NewRegistry()

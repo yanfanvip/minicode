@@ -169,17 +169,17 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	var p provider.Provider
 	var modelID string
 	if sess != nil && sess.Model != "" {
-		slog.Info("resolving model for session", "session", sessionID, "requestedModel", sess.Model)
+		slog.Debug("resolving model for session", "session", sessionID, "requestedModel", sess.Model)
 		p = lr.Registry.ResolveProvider(sess.Model)
 		modelID = sess.Model
 		if p != nil {
-			slog.Info("resolved provider for model", "session", sessionID, "model", sess.Model, "provider", p.ID())
+			slog.Debug("resolved provider for model", "session", sessionID, "model", sess.Model, "provider", p.ID())
 		} else {
 			slog.Warn("failed to resolve provider for model, using default", "session", sessionID, "model", sess.Model)
 		}
 	}
 	if p == nil {
-		slog.Info("using default provider", "session", sessionID)
+		slog.Debug("using default provider", "session", sessionID)
 		// Prefer the registry's current default so credential changes applied at
 		// runtime (onboarding/settings) take effect; fall back to the immutable
 		// startup default only when no provider is configured at all.
@@ -201,7 +201,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		compactionSummary = sess.CompactionSummary
 	}
 
-	slog.Info("agent loop starting", "session", sessionID, "agent", agent.ID, "model", modelID)
+	slog.Debug("agent loop starting", "session", sessionID, "agent", agent.ID, "model", modelID)
 
 	// Agentic memory: read graph context before the loop
 	var memoryText string
@@ -267,11 +267,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if step == maxSteps {
 			slog.Warn("agent loop reached MaxSteps limit", "session", sessionID, "maxSteps", maxSteps)
 		}
-		slog.Info("agent loop step", "session", sessionID, "step", step)
+		slog.Debug("agent loop step", "session", sessionID, "step", step)
 
 		// Check for context cancellation at the start of each loop iteration
 		if ctx.Err() != nil {
-			slog.Info("agent loop cancelled", "session", sessionID, "step", step)
+			slog.Debug("agent loop cancelled", "session", sessionID, "step", step)
 			exitReason = "aborted"
 			return ctx.Err()
 		}
@@ -313,7 +313,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					}
 				}
 			}
-			slog.Info("agent loop breaking", "session", sessionID, "reason", "last assistant finished", "finish", finish, "totalMessages", len(messages))
+			slog.Debug("agent loop breaking", "session", sessionID, "reason", "last assistant finished", "finish", finish, "totalMessages", len(messages))
 			exitReason = finish
 			if memoryEnabled {
 				lr.writeMemory(ctx, sessionID, p, modelID)
@@ -360,7 +360,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				})
 			}
 		}
-		slog.Info("resolved tools", "count", len(providerTools))
+		slog.Debug("resolved tools", "count", len(providerTools))
 
 		// Build system prompt
 		var mcpTools map[string]mcp.ToolDef
@@ -425,7 +425,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			compactionCount = 1
 		}
 
-		slog.Info("calling LLM", "session", sessionID, "step", step, "model", modelID,
+		slog.Debug("calling LLM", "session", sessionID, "step", step, "model", modelID,
 			"messages", len(streamReq.Messages), "tokensEst", planResult.TokensAfter,
 			"contextWindow", profile.ContextWindowTokens, "softLimit", profile.SoftLimitTokens)
 
@@ -444,7 +444,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			slog.Warn("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
 			if compactionCount < maxCompactions && isContextLengthError(streamErr) {
 				before := len(streamReq.Messages)
-				slog.Info("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
+				slog.Debug("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
 				reactive := lr.PlanContext(PlanContextParams{
 					Ctx:            ctx,
 					Provider:       p,
@@ -465,7 +465,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					}
 				}
 				compactionCount++
-				slog.Info("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
+				slog.Debug("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
 				reason := "context-length-" + reactive.Reason
 				lr.recordCompactionEvent(ctx, sessionID, reason,
 					reactive.TokensBefore, reactive.TokensAfter,
@@ -479,7 +479,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 			if attempt < maxRetries && isTransientError(streamErr) {
 				backoff := time.Duration(attempt*attempt) * time.Second
-				slog.Info("retrying stream chat", "session", sessionID, "backoff", backoff)
+				slog.Debug("retrying stream chat", "session", sessionID, "backoff", backoff)
 				select {
 				case <-ctx.Done():
 					exitReason = "aborted"
@@ -574,7 +574,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		for evt := range streamCh {
 			// Check for context cancellation while processing stream events
 			if ctx.Err() != nil {
-				slog.Info("agent loop cancelled during stream processing", "session", sessionID)
+				slog.Debug("agent loop cancelled during stream processing", "session", sessionID)
 				flushTextPart(true)
 				flushReasoningPart(true)
 				// Mark the assistant message as aborted
@@ -795,7 +795,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// timeout, etc.). Do NOT default to "stop" — that silently kills long loops.
 		if finishReason == "" {
 			if ctx.Err() != nil {
-				slog.Info("stream ended after cancellation", "session", sessionID)
+				slog.Debug("stream ended after cancellation", "session", sessionID)
 				finishReason = "aborted"
 			} else if currentText.Len() > 0 || currentReasoning.Len() > 0 || len(pendingToolCalls) > 0 {
 				// We received content but no finish signal — stream was interrupted
@@ -847,11 +847,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		if toolCallsExecuted {
 			if len(readyCalls) > 1 {
-				slog.Info("executing tool calls in parallel", "session", sessionID, "count", len(readyCalls), "tools", toolNames(readyCalls))
+				slog.Debug("executing tool calls in parallel", "session", sessionID, "count", len(readyCalls), "tools", toolNames(readyCalls))
 			}
 			// Check for context cancellation before starting any execution
 			if ctx.Err() != nil {
-				slog.Info("agent loop cancelled before tool execution", "session", sessionID)
+				slog.Debug("agent loop cancelled before tool execution", "session", sessionID)
 				exitReason = "aborted"
 				return ctx.Err()
 			}
@@ -970,7 +970,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// tool-result message must not be created — it would contain
 			// partial/missing outputs for unexecuted tool calls.
 			if ctx.Err() != nil {
-				slog.Info("agent loop cancelled after tool execution", "session", sessionID)
+				slog.Debug("agent loop cancelled after tool execution", "session", sessionID)
 				exitReason = "aborted"
 				return ctx.Err()
 			}
@@ -980,7 +980,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// finish_reason — some providers send "stop" even alongside tool calls.
 		// Only break when there are no tool calls to feed back.
 		if !toolCallsExecuted {
-			slog.Info("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
+			slog.Debug("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
 			exitReason = finishReason
 			if memoryEnabled {
 				lr.writeMemory(ctx, sessionID, p, modelID)
@@ -1075,18 +1075,18 @@ func (lr *LoopRunner) writeMemory(ctx context.Context, sessionID session.Session
 		}
 	}
 	if userText == "" {
-		slog.Info("writeMemory: no user text found, skipping")
+		slog.Debug("writeMemory: no user text found, skipping")
 		return
 	}
 
 	// Build response trace from assistant messages after the user message
 	responseText := buildTurnResponse(messages, userMsgIdx)
 	if responseText == "" {
-		slog.Info("writeMemory: no response text, skipping")
+		slog.Debug("writeMemory: no response text, skipping")
 		return
 	}
 
-	slog.Info("writeMemory: persisting turn", "session", sessionID, "questionLen", len(userText), "responseLen", len(responseText))
+	slog.Debug("writeMemory: persisting turn", "session", sessionID, "questionLen", len(userText), "responseLen", len(responseText))
 	var chat memory.ChatClient
 	if chatProvider != nil {
 		chat = memory.NewChatClient(chatProvider, chatModel)
@@ -1182,7 +1182,7 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 	}); serr != nil {
 		slog.Warn("failed to persist model capability", "model", modelID, "err", serr)
 	}
-	slog.Info("probed model image support", "model", modelID, "supportsImages", supports)
+	slog.Debug("probed model image support", "model", modelID, "supportsImages", supports)
 	return supports
 }
 
@@ -1220,7 +1220,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	}
 	t := tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
 	if t != nil {
-		slog.Info("executing built-in tool", "tool", t.ID(), "requested", tc.Name)
+		slog.Debug("executing built-in tool", "tool", t.ID(), "requested", tc.Name)
 		tctx := tool.Context{
 			SessionID:           sessionID,
 			MessageID:           messageID,
@@ -1286,7 +1286,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	if activeMCP != nil {
 		for name, td := range activeMCP.Tools() {
 			if name == tc.Name {
-				slog.Info("executing MCP tool", "tool", name)
+				slog.Debug("executing MCP tool", "tool", name)
 				var args map[string]any
 				if err := json.Unmarshal(tc.Input, &args); err != nil {
 					return tool.Result{}, fmt.Errorf("parse MCP tool input: %w", err)

@@ -94,7 +94,7 @@ func (e *LocalEmbedder) EnsureModelDownloaded(ctx context.Context) error {
 	if err := e.prepareModel(ctx); err != nil {
 		return err
 	}
-	slog.Info("local embedder: model ready", "duration", time.Since(t0))
+	slog.Debug("local embedder: model ready", "duration", time.Since(t0))
 	return nil
 }
 
@@ -134,7 +134,7 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 
 	// Materialize the small embedded assets (tokenizer/config). These are tiny
 	// (~700 KB) so we always write them; they double as a freshness marker.
-	slog.Info("local embedder: materializing embedded tokenizer assets", "dir", e.baseDir)
+	slog.Debug("local embedder: materializing embedded tokenizer assets", "dir", e.baseDir)
 	for _, name := range embedmodel.AssetNames {
 		dest := filepath.Join(e.baseDir, name)
 		if err := os.WriteFile(dest, embedmodel.ReadAsset(name), 0o644); err != nil {
@@ -151,7 +151,7 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 	if existing, err := os.ReadFile(markerPath); err == nil &&
 		string(existing) == embedmodel.ModelSHA256 {
 		if _, statErr := os.Stat(modelPath); statErr == nil {
-			slog.Info("local embedder: using cached model", "dir", e.baseDir)
+			slog.Debug("local embedder: using cached model", "dir", e.baseDir)
 			return nil
 		}
 	}
@@ -169,7 +169,7 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 // file and verifying the SHA-256 before atomically renaming into place. It
 // respects context cancellation.
 func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error {
-	slog.Info("local embedder: downloading model weights", "url", embedmodel.ModelURL, "dir", e.baseDir)
+	slog.Debug("local embedder: downloading model weights", "url", embedmodel.ModelURL, "dir", e.baseDir)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, embedmodel.ModelURL, nil)
 	if err != nil {
@@ -212,7 +212,7 @@ func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error
 		os.Remove(tmpPath)
 		return fmt.Errorf("local embedder: move model into place: %w", err)
 	}
-	slog.Info("local embedder: model downloaded",
+	slog.Debug("local embedder: model downloaded",
 		"bytes", n, "duration", time.Since(start), "path", modelPath)
 	return nil
 }
@@ -234,7 +234,7 @@ func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
 		return fmt.Errorf("local embedder: build pipeline: %w", err)
 	}
 	e.pipeline = pipeline
-	slog.Info("local embedder ready", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
+	slog.Debug("local embedder ready", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
 	return nil
 }
 

@@ -240,50 +240,12 @@ func (r *Registry) ResolveProvider(modelID string) Provider {
 	return nil
 }
 
-// NewProviderWithConfig creates a Provider with explicit credentials, used when
-// credentials come from the DB rather than environment variables.
-// providerID must be "anthropic", "openai", "openrouter", or "ollama".
-// Env-var values are used as the base; apiKey and baseURL override them when non-empty.
+// NewProviderWithConfig creates a Provider for a custom endpoint from saved credentials.
 func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error) {
-	switch providerID {
-	case "anthropic":
-		p := NewAnthropicProvider()
-		if apiKey != "" {
-			p.apiKey = apiKey
-		}
-		return p, nil
-	case "openai":
-		p := NewOpenAIProvider()
-		if apiKey != "" {
-			p.apiKey = apiKey
-		}
-		if baseURL != "" {
-			p.baseURL = baseURL
-		}
-		return p, nil
-	case "openrouter":
-		p := NewOpenRouterProvider()
-		if apiKey != "" {
-			p.apiKey = apiKey
-		}
-		return p, nil
-	case "ollama":
-		p := NewOllamaProvider()
-		if apiKey != "" {
-			p.apiKey = apiKey
-		}
-		if baseURL != "" {
-			p.baseURL = baseURL
-		}
-		return p, nil
-	case "openai_compat":
-		return NewCompatibleProvider("openai_compat", apiKey, baseURL), nil
-	default:
-		if IsCustomProviderID(providerID) {
-			return NewCustomProvider(providerID, "openai_compat", apiKey, baseURL)
-		}
-		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, ollama, openai_compat, or custom/<name>", providerID)
+	if !IsCustomProviderID(providerID) {
+		return nil, fmt.Errorf("unknown provider %q; only custom/<name> providers are supported", providerID)
 	}
+	return NewCustomProvider(providerID, "openai_compat", apiKey, baseURL)
 }
 
 // NewCustomProvider creates a user-configured endpoint with an explicit API protocol.

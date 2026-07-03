@@ -466,7 +466,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if old, ok := s.running[sessionID]; ok {
 		old()
-		slog.Info("cancelled previous running loop", "session", sessionID)
+		slog.Debug("cancelled previous running loop", "session", sessionID)
 	}
 	s.nextToken++
 	token := s.nextToken
@@ -587,7 +587,7 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 	}
 	// Only update if the title is still the default — don't overwrite a user-set title
 	if sess.Title != "新会话" {
-		slog.Info("generateTitle: title was manually changed, skipping", "session", sessionID)
+		slog.Debug("generateTitle: title was manually changed, skipping", "session", sessionID)
 		return
 	}
 
@@ -599,7 +599,7 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 	}
 
 	s.bus.Publish("session.updated", sess)
-	slog.Info("generateTitle: updated session title", "session", sessionID, "title", generated)
+	slog.Debug("generateTitle: updated session title", "session", sessionID, "title", generated)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

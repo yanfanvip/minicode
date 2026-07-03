@@ -167,7 +167,7 @@ func (p *AnthropicProvider) fetchDynamicModels(ctx context.Context) []ModelInfo 
 			SupportsImages:  modelNameSuggestsVision(m.ID),
 		})
 	}
-	slog.Info("fetched anthropic models", "provider", providerID, "count", len(models))
+	slog.Debug("fetched anthropic models", "provider", providerID, "count", len(models))
 	if models == nil {
 		models = []ModelInfo{}
 	}
@@ -390,7 +390,7 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 	if err != nil {
 		return nil, fmt.Errorf("send request: %w", err)
 	}
-	slog.Info("anthropic stream connected", "model", model, "status", resp.StatusCode)
+	slog.Debug("anthropic stream connected", "model", model, "status", resp.StatusCode)
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)

@@ -105,65 +105,34 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("open global config database: %w", err)
 	}
 
-	// Build provider registry — env vars take precedence over DB-stored keys
+	// Build provider registry from custom providers saved in global DB.
 	dbProviderCfgs, _ := session.GetAllProviderConfigs(globalDatabase)
-	dbProviderMap := make(map[string]*session.ProviderConfig)
+	customCfgs := make([]provider.CustomConfig, 0, len(dbProviderCfgs))
 	for _, c := range dbProviderCfgs {
-		dbProviderMap[c.ProviderID] = c
+		if !provider.IsCustomProviderID(c.ProviderID) {
+			continue
+		}
+		customCfgs = append(customCfgs, provider.CustomConfig{
+			ID:           c.ProviderID,
+			ProviderType: c.ProviderType,
+			APIKey:       c.APIKey,
+			BaseURL:      c.BaseURL,
+		})
 	}
-	resolveKey := func(envKey, providerID string) string {
-		if envKey != "" {
-			return envKey
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.APIKey
-		}
-		return ""
-	}
-	resolveBaseURL := func(envURL, providerID string) string {
-		if envURL != "" {
-			return envURL
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.BaseURL
-		}
-		return ""
-	}
-
 	registry := provider.NewRegistry()
-	if key := resolveKey(os.Getenv("ANTHROPIC_API_KEY"), "anthropic"); key != "" {
-		if p, e := provider.NewProviderWithConfig("anthropic", key, ""); e == nil {
-			registry.Register(p)
-		}
-	}
-	if key := resolveKey(os.Getenv("OPENAI_API_KEY"), "openai"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("OPENAI_BASE_URL"), "openai")
-		if p, e := provider.NewProviderWithConfig("openai", key, baseURL); e == nil {
-			registry.Register(p)
-		}
-	}
-	if key := resolveKey(os.Getenv("OPENROUTER_API_KEY"), "openrouter"); key != "" {
-		if p, e := provider.NewProviderWithConfig("openrouter", key, ""); e == nil {
-			registry.Register(p)
-		}
-	}
-	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
-	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
-	if ollamaKey != "" || ollamaBaseURL != "" {
-		if p, e := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL); e == nil {
-			registry.Register(p)
-		}
+	for _, p := range provider.BuildCustomProviders(customCfgs) {
+		registry.Register(p)
 	}
 
 	var defaultProvider provider.Provider
-	for _, pid := range []string{"anthropic", "openai", "openrouter", "ollama"} {
+	for _, pid := range registry.List() {
 		if p := registry.Get(pid); p != nil {
 			defaultProvider = p
 			break
 		}
 	}
 	if defaultProvider == nil {
-		return fmt.Errorf("no provider configured — set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or OLLAMA_BASE_URL")
+		return fmt.Errorf("no provider configured — add a custom provider in settings")
 	}
 
 	// Tool registry (same as server, minus BreakdownTool which is a no-op for standalone runs)

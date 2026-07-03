@@ -99,7 +99,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("note query rewrite failed, using original query", "session", input.SessionID, "err", err)
 		} else if rewritten != "" {
 			query = rewritten
-			slog.Info("note query rewritten", "original", truncate(input.Query, 80), "rewritten", truncate(rewritten, 80))
+			slog.Debug("note query rewritten", "original", truncate(input.Query, 80), "rewritten", truncate(rewritten, 80))
 		}
 	}
 

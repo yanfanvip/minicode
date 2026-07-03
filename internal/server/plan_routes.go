@@ -632,7 +632,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	ctx, cancel := context.WithTimeout(context.Background(), breakdownTimeout)
 	defer cancel()
 
-	slog.Info("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
+	slog.Debug("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
 	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Error("breakdown agent loop timed out", "plan", p.ID, "timeout", breakdownTimeout)
@@ -707,7 +707,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		}
 	}
 
-	slog.Info("parsed breakdown tasks", "plan", p.ID, "count", len(taskDefs))
+	slog.Debug("parsed breakdown tasks", "plan", p.ID, "count", len(taskDefs))
 
 	// Detect circular dependencies before creating any task records.
 	if breakdownHasCycle(taskDefs) {
@@ -806,7 +806,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 		"warnings": warningMsg,
 	}
 	s.bus.Publish("plan.breakdown.completed", eventProps)
-	slog.Info("breakdown completed", "plan", p.ID, "tasks", len(createdTasks), "failures", failures)
+	slog.Debug("breakdown completed", "plan", p.ID, "tasks", len(createdTasks), "failures", failures)
 	s.syncPlanFile(p)
 	if len(createdTasks) > 0 {
 		s.autoStartDependentTasks(p.ID, p.Directory)
@@ -896,10 +896,10 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 
 	// Update session and plan model if provided and different
 	if input.Model != "" {
-		slog.Info("updating plan model", "plan", p.ID, "newModel", input.Model)
+		slog.Debug("updating plan model", "plan", p.ID, "newModel", input.Model)
 		sess, err := ws.Store.Get(sessionID)
 		if err == nil && sess != nil && sess.Model != input.Model {
-			slog.Info("updating session model", "session", sessionID, "oldModel", sess.Model, "newModel", input.Model)
+			slog.Debug("updating session model", "session", sessionID, "oldModel", sess.Model, "newModel", input.Model)
 			sess.Model = input.Model
 			sess.UpdatedAt = session.Now()
 			if err := ws.Store.Update(sess); err != nil {
@@ -908,7 +908,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		}
 		// Also update the plan's model to keep them in sync
 		if p.Model != input.Model {
-			slog.Info("updating plan object model", "plan", p.ID, "oldModel", p.Model, "newModel", input.Model)
+			slog.Debug("updating plan object model", "plan", p.ID, "oldModel", p.Model, "newModel", input.Model)
 			p.Model = input.Model
 			p.UpdatedAt = plan.Now()
 			if err := ws.PlanStore.Update(p); err != nil {
@@ -948,11 +948,11 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 	s.bus.Publish("message.updated", userMsg)
 
 	// Auto-generate a plan title from the first user message
-	slog.Info("plan prompt: title check", "plan", p.ID, "title", p.Title)
+	slog.Debug("plan prompt: title check", "plan", p.ID, "title", p.Title)
 	if p.Title == "" || p.Title == "Untitled" {
 		go s.autoNamePlan(p, input.Content)
 	} else {
-		slog.Info("plan prompt: skipping auto-name, title already set", "plan", p.ID, "title", p.Title)
+		slog.Debug("plan prompt: skipping auto-name, title already set", "plan", p.ID, "title", p.Title)
 	}
 
 	// Mark any unfinished assistant messages as aborted
@@ -973,7 +973,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if old, ok := s.running[sessionID]; ok {
 		old()
-		slog.Info("cancelled previous running loop", "session", sessionID)
+		slog.Debug("cancelled previous running loop", "session", sessionID)
 	}
 	s.nextToken++
 	token := s.nextToken
@@ -1283,7 +1283,7 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 		return
 	}
 	if fresh.Title != "" && fresh.Title != "Untitled" {
-		slog.Info("auto-name plan: title already set, skipping", "plan", p.ID, "title", fresh.Title)
+		slog.Debug("auto-name plan: title already set, skipping", "plan", p.ID, "title", fresh.Title)
 		return
 	}
 
@@ -1304,7 +1304,7 @@ func (s *Server) autoNamePlan(p *plan.Plan, userMessage string) {
 	}
 
 	s.bus.Publish("plan.updated", fresh)
-	slog.Info("auto-named plan", "plan", p.ID, "title", title)
+	slog.Debug("auto-named plan", "plan", p.ID, "title", title)
 	s.syncPlanFile(fresh)
 }
 

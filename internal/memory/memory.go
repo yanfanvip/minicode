@@ -82,14 +82,14 @@ func (m *Memory) ReadMemory(ctx context.Context, sessionID string) string {
 		return ""
 	}
 	if len(facts) == 0 {
-		slog.Info("memory graph empty", "session", sessionID)
+		slog.Debug("memory graph empty", "session", sessionID)
 		return ""
 	}
 	result := skeletonTreeText(tree)
 	if strings.TrimSpace(result) == "" {
 		return ""
 	}
-	slog.Info("memory graph returned context", "session", sessionID, "len", len(result))
+	slog.Debug("memory graph returned context", "session", sessionID, "len", len(result))
 	return result
 }
 
@@ -126,7 +126,7 @@ func (m *Memory) RecallMemory(ctx context.Context, sessionID, question string, c
 	} else {
 		display = result.Answer
 	}
-	slog.Info("memory recall returned context", "session", sessionID, "len", len(display))
+	slog.Debug("memory recall returned context", "session", sessionID, "len", len(display))
 	return display
 }
 
@@ -154,7 +154,7 @@ func (m *Memory) WriteMemory(ctx context.Context, sessionID, question, response 
 		if err != nil {
 			slog.Warn("memory_add call failed", "err", err)
 		} else {
-			slog.Info("memory_add succeeded", "session", sessionID)
+			slog.Debug("memory_add succeeded", "session", sessionID)
 		}
 	}()
 }

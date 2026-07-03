@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -13,15 +12,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
-
-// providerEnvVars maps each built-in provider ID to env vars for key/base URL.
-var providerEnvVars = map[string]struct{ key, baseURL string }{
-	"anthropic":     {key: "ANTHROPIC_API_KEY"},
-	"openai":        {key: "OPENAI_API_KEY", baseURL: "OPENAI_BASE_URL"},
-	"openrouter":    {key: "OPENROUTER_API_KEY"},
-	"ollama":        {key: "OLLAMA_API_KEY", baseURL: "OLLAMA_BASE_URL"},
-	"openai_compat": {key: "OPENAI_COMPAT_API_KEY", baseURL: "OPENAI_COMPAT_BASE_URL"},
-}
 
 // providerConfigResponse extends ProviderConfig with env-sourced status flags.
 type providerConfigResponse struct {
@@ -41,39 +31,17 @@ func providerDisplayName(id, stored string) string {
 	if stored != "" {
 		return stored
 	}
-	switch id {
-	case "anthropic":
-		return "Anthropic"
-	case "openai":
-		return "OpenAI"
-	case "openrouter":
-		return "OpenRouter"
-	case "ollama":
-		return "Ollama"
-	case "openai_compat":
-		return "OpenAI Compatible"
-	default:
-		if provider.IsCustomProviderID(id) {
-			return strings.TrimPrefix(id, "custom/")
-		}
-		return id
+	if provider.IsCustomProviderID(id) {
+		return strings.TrimPrefix(id, "custom/")
 	}
+	return id
 }
 
 func providerTypeForResponse(id, stored string) string {
 	if stored != "" {
 		return stored
 	}
-	switch id {
-	case "ollama":
-		return "ollama"
-	case "anthropic":
-		return "anthropic_compat"
-	case "openai", "openrouter", "openai_compat":
-		return "openai_compat"
-	default:
-		return "openai_compat"
-	}
+	return "openai_compat"
 }
 
 // providerConfigIDFromRequest resolves the full provider id from the request path.
@@ -121,15 +89,9 @@ func (s *Server) handleProviderConfigWildcardPost(w http.ResponseWriter, r *http
 }
 
 func (s *Server) listProviderIDs() []string {
+	cfgs, _ := session.GetAllProviderConfigs(s.globalDB)
 	seen := make(map[string]bool)
 	var ids []string
-	for _, id := range provider.BuiltinProviderIDs {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	cfgs, _ := session.GetAllProviderConfigs(s.globalDB)
 	for _, c := range cfgs {
 		if provider.IsCustomProviderID(c.ProviderID) && !seen[c.ProviderID] {
 			seen[c.ProviderID] = true
@@ -151,7 +113,6 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 		}
 		masked := session.MaskedProviderConfig(cfg)
 
-		envVars := providerEnvVars[id]
 		resp := providerConfigResponse{
 			ProviderID:    masked.ProviderID,
 			DisplayName:   providerDisplayName(id, masked.DisplayName),
@@ -159,10 +120,8 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 			APIKey:        masked.APIKey,
 			BaseURL:       masked.BaseURL,
 			UpdatedAt:     masked.UpdatedAt,
-			EnvKeySet:     envVars.key != "" && os.Getenv(envVars.key) != "",
-			EnvBaseURLSet: envVars.baseURL != "" && os.Getenv(envVars.baseURL) != "",
-			IsCustom:      provider.IsCustomProviderID(id),
-			OpenAICompat:  id == "openai_compat" || provider.IsCustomProviderID(id),
+			IsCustom:      true,
+			OpenAICompat:  masked.ProviderType != "anthropic_compat" && masked.ProviderType != "ollama",
 		}
 		out = append(out, resp)
 	}
@@ -172,6 +131,10 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 // handleSetProviderConfig upserts credentials for a single provider.
 func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request) {
 	id := providerConfigIDFromRequest(r)
+	if !provider.IsCustomProviderID(id) {
+		http.Error(w, "only custom providers can be configured", http.StatusBadRequest)
+		return
+	}
 
 	var incoming session.ProviderConfig
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
@@ -180,11 +143,9 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	}
 	incoming.ProviderID = id
 
-	if id == "openai_compat" || provider.IsCustomProviderID(id) {
-		if strings.TrimSpace(incoming.BaseURL) == "" {
-			http.Error(w, "baseUrl is required for OpenAI-compatible providers", http.StatusBadRequest)
-			return
-		}
+	if strings.TrimSpace(incoming.BaseURL) == "" {
+		http.Error(w, "baseUrl is required", http.StatusBadRequest)
+		return
 	}
 
 	// Preserve existing API key when the sentinel is sent.
@@ -233,6 +194,10 @@ func (s *Server) handleDeleteProviderConfig(w http.ResponseWriter, r *http.Reque
 // making a minimal request to the provider. It never persists anything.
 func (s *Server) handleValidateProviderConfig(w http.ResponseWriter, r *http.Request) {
 	id := providerConfigIDFromRequest(r)
+	if !provider.IsCustomProviderID(id) {
+		http.Error(w, "only custom providers can be validated", http.StatusBadRequest)
+		return
+	}
 
 	var incoming session.ProviderConfig
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
