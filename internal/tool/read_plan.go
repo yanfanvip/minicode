@@ -22,12 +22,12 @@ func NewReadPlanTool(store *plan.Store) ReadPlanTool {
 func (ReadPlanTool) ID() string { return "read_plan" }
 
 func (ReadPlanTool) Description() string {
-	return `Read the saved plan document for this planning session with optional line offset and limit.
+	return `读取本次规划会话中保存的计划文档，支持可选的行偏移量和行数限制。
 
-Use this before revising a plan to inspect the current draft section by section.
-Line numbers are 1-based in the output. offset is 0-based (offset 0 = first line).
+在修订计划前使用此工具逐节检查当前草稿。
+输出中的行号从 1 开始。offset 从 0 开始（offset 0 = 第一行）。
 
-If no draft exists yet, returns a short message — use submit_plan to create the initial document.`
+如果尚无草稿，返回一条简短消息——使用 submit_plan 创建初始文档。`
 }
 
 func (ReadPlanTool) Parameters() json.RawMessage {
@@ -36,11 +36,11 @@ func (ReadPlanTool) Parameters() json.RawMessage {
 		"properties": {
 			"offset": {
 				"type": "integer",
-				"description": "0-based line number to start reading from (default 0)"
+				"description": "开始读取的行号（基于 0，默认 0）"
 			},
 			"limit": {
 				"type": "integer",
-				"description": "Maximum number of lines to return (default: all remaining lines)"
+				"description": "返回的最大行数（默认：所有剩余行）"
 			}
 		}
 	}`)

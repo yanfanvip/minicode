@@ -13,13 +13,13 @@ import (
 type BashTool struct{}
 
 func (BashTool) ID() string          { return "bash" }
-func (BashTool) Description() string { return "Execute a shell command and return the output" }
+func (BashTool) Description() string { return "执行 shell 命令并返回输出" }
 func (BashTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"command": {"type": "string", "description": "The shell command to execute"},
-			"timeout": {"type": "number", "description": "Timeout in seconds (default 120)"}
+			"command": {"type": "string", "description": "要执行的 shell 命令"},
+			"timeout": {"type": "number", "description": "超时时间（秒），默认 120"}
 		},
 		"required": ["command"]
 	}`)

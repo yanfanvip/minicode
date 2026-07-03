@@ -22,7 +22,7 @@ type WebSearchTool struct {
 
 func (WebSearchTool) ID() string { return "web_search" }
 func (WebSearchTool) Description() string {
-	return "Search the web once per user message (百度/搜狗/Bing). Returns up to 20 ranked results and automatically fetches the top 3 most relevant pages. Do not call again for the same user request."
+	return "每条用户消息执行一次网络搜索（百度/搜狗/Bing）。返回最多 20 条排序结果并自动抓取最相关的 3 个页面。同一用户请求不要重复调用。"
 }
 func (WebSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -30,7 +30,7 @@ func (WebSearchTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The search query — make it specific; only one web search is allowed per user message"
+				"description": "搜索查询词——要精准具体；每条用户消息只允许一次网络搜索"
 			}
 		},
 		"required": ["query"]
@@ -45,7 +45,7 @@ func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 	if strings.TrimSpace(input.Query) == "" {
-		return Result{Output: "query is required"}, nil
+		return Result{Output: "query 参数是必需的"}, nil
 	}
 
 	searchCtx, cancel := context.WithTimeout(ctx, webSearchTimeout)
@@ -53,7 +53,7 @@ func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 
 	output, err := t.Run(searchCtx, tctx.SessionID, input.Query)
 	if err != nil {
-		return Result{Output: fmt.Sprintf("Search failed: %s", err)}, nil
+		return Result{Output: fmt.Sprintf("搜索失败：%s", err)}, nil
 	}
 
 	return Result{

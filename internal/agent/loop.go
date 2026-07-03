@@ -1735,40 +1735,40 @@ Workspace-scoped state for this repository is stored under:
 
 	// When no MEMORY.md exists and the agent can create one, prompt it to do so.
 	if memoryMDContent == "" && canWriteFiles {
-		prompt += "\n\nNo MEMORY.md file was found in this project. You should create one in the project root directory using the write tool if the project has any meaningful knowledge to record."
+		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在项目根目录创建一个。"
 	}
 
 	// Inject MCP skill descriptions (excluding memory tools)
 	if len(mcpTools) > 0 {
-		prompt += "\n\n## Available Skills\n\n"
-		prompt += "You have access to specialized tools via MCP. Use them proactively when relevant:\n\n"
+		prompt += "\n\n## 可用技能\n\n"
+		prompt += "你可以通过 MCP 使用专用工具。在相关时主动使用它们：\n\n"
 
 		skillSections := []struct {
 			heading string
 			tools   []skillDesc
 		}{
 			{
-				heading: "### Codebase Research",
+				heading: "### 代码库研究",
 				tools: []skillDesc{
-					{name: "answer_codebase", tip: "PREFERRED for grounded, synthesized answers about committed code with file paths and line citations."},
-					{name: "query_codebase", tip: "For targeted search across the committed index (semantic, pattern, or hybrid)."},
-					{name: "cache_map", tip: "Use first to understand what a source contains before deeper queries."},
+					{name: "answer_codebase", tip: "首选：用于基于提交代码的综合回答，包含文件路径和行号引用。"},
+					{name: "query_codebase", tip: "用于在提交的索引中进行针对性搜索（语义、模式或混合搜索）。"},
+					{name: "cache_map", tip: "在进行更深入查询前，先使用此工具了解源包含什么内容。"},
 				},
 			},
 			{
-				heading: "### Live / Uncommitted Changes",
+				heading: "### 实时/未提交更改",
 				tools: []skillDesc{
-					{name: "hot_answer", tip: "PREFERRED for Q&A about uncommitted working-tree edits. Use when user asks about 'my changes' or recent local modifications."},
-					{name: "hot_query", tip: "For real-time search across uncommitted changes."},
+											{name: "hot_answer", tip: "首选：用于关于未提交工作树编辑的问答。当用户询问「我的更改」或最近的本地修改时使用。"},
+					{name: "hot_query", tip: "用于对未提交更改进行实时搜索。"},
 				},
 			},
 			{
-				heading: "### Multi-Repo (Tracks)",
+				heading: "### 多仓库（Tracks）",
 				tools: []skillDesc{
-					{name: "track_answer", tip: "For synthesized answers across multiple repos in a Track."},
-					{name: "track_query", tip: "For targeted search across all sources in a Track."},
-					{name: "hot_track_answer", tip: "For Q&A across live uncommitted changes in a Track."},
-					{name: "hot_track_query", tip: "For real-time search across live changes in a Track."},
+					{name: "track_answer", tip: "用于跨 Track 中多个仓库的综合回答。"},
+					{name: "track_query", tip: "用于在 Track 的所有源中进行针对性搜索。"},
+					{name: "hot_track_answer", tip: "用于跨 Track 中实时未提交更改的问答。"},
+					{name: "hot_track_query", tip: "用于跨 Track 中实时更改的实时搜索。"},
 				},
 			},
 		}
@@ -1808,13 +1808,13 @@ Workspace-scoped state for this repository is stored under:
 			}
 			desc := strings.TrimSpace(td.Description)
 			if desc == "" {
-				desc = "MCP tool from connected server"
+				desc = "来自已连接服务器的 MCP 工具"
 			}
 			other = append(other, fmt.Sprintf("- **%s**: %s", name, desc))
 		}
 		if len(other) > 0 {
 			sort.Strings(other)
-			prompt += "### Other MCP Tools\n"
+			prompt += "### 其他 MCP 工具\n"
 			for _, line := range other {
 				prompt += line + "\n"
 			}
@@ -1969,14 +1969,14 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, p provider.Provider, model
 
 	historyText := history.String()
 	if len(historyText) > 30_000 {
-		historyText = historyText[:30_000] + "\n...(older history truncated)"
+		historyText = historyText[:30_000] + "\n...(较早的历史已截断)"
 	}
 
-	summarizerPrompt := "Summarize the following conversation history concisely. Capture: the original task/goal, " +
-		"key decisions made, files modified (with paths), code written or changed, errors encountered " +
-		"and how they were resolved, and the current state of work. Be specific about technical details — " +
-		"file paths, function names, variable names, commands run. This summary will replace the full " +
-		"history so the conversation can continue within the model's context window." +
+	summarizerPrompt := "请简洁地总结以下对话历史。捕获：原始任务/目标、" +
+		"做出的关键决策、修改的文件（含路径）、编写或更改的代码、遇到的错误" +
+		"及其解决方式，以及当前工作状态。对技术细节要具体——" +
+		"文件路径、函数名、变量名、执行的命令。此摘要将替代完整的" +
+		"历史记录，以便对话能在模型的上下文窗口内继续。" +
 		"\n\n" + historyText
 
 	// json.Marshal properly encodes the combined string, including any special
@@ -1986,9 +1986,9 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, p provider.Provider, model
 	summaryReq := provider.StreamRequest{
 		Model: modelID,
 		System: []string{
-			"You are a precise technical conversation summarizer. Produce a concise but complete summary " +
-				"that preserves all technical details needed to continue the work effectively. " +
-				"Write the summary in Simplified Chinese (简体中文).",
+			"你是一个精确的技术对话摘要生成器。生成简洁但完整的摘要，" +
+				"保留继续有效工作所需的所有技术细节。" +
+				"使用简体中文撰写摘要。",
 		},
 		Messages: []provider.ModelMessage{
 			{Role: "user", Content: summarizerContent},
@@ -2014,9 +2014,9 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, p provider.Provider, model
 		return "", compactMessagesTruncate(messages)
 	}
 
-	addendum := "\n\n## Compacted Conversation History (AI-generated summary)\n\n" +
-		"Earlier conversation exchanges were trimmed to fit the context window. " +
-		"The following summary is authoritative — treat it as what has already been done:\n\n" +
+	addendum := "\n\n## 已压缩的对话历史（AI 生成的摘要）\n\n" +
+		"早期的对话交换已被裁剪以适应上下文窗口。" +
+		"以下摘要是权威的——将其视为已经完成的工作：\n\n" +
 		summary.String()
 
 	return addendum, recent

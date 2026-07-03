@@ -11,21 +11,21 @@ import (
 func projectIndexPrompt(role string) string {
 	// The final workflow step differs by role: write-capable agents make changes,
 	// read-only agents produce their plan/note instead.
-	finalStep := "Then make changes"
+	finalStep := "然后进行代码修改"
 	switch role {
 	case "plan":
-		finalStep = "Then produce your plan"
+		finalStep = "然后输出你的计划"
 	case "chat":
-		finalStep = "Then answer the user's question clearly"
+		finalStep = "然后清晰地回答用户的问题"
 	case "note":
-		finalStep = "Then produce your note"
+		finalStep = "然后输出你的笔记"
 	}
 
-	return `## Project index (codebase_map)
+	return `## 项目索引（codebase_map）
 
-Before reading files or listing directories, call **codebase_map** with an appropriate **subdir** (default depth 3). Use labels to pick files, then **read** with offset/limit. Fall back to glob/grep only for unindexed paths or string literals.
+在读取文件或列出目录之前，必须先调用 **codebase_map** 并指定合适的 **subdir**（默认深度 3）。利用标签选择文件，然后使用 **read** 并配合 offset/limit 读取内容。仅在路径未被索引或需要搜索字符串字面量时，才回退到 glob/grep。
 
-Workflow: codebase_map(subdir=...) -> read specific files -> ` + finalStep
+工作流：codebase_map(subdir=...) → 读取指定文件 → ` + finalStep
 }
 
 // callGraphPrompt returns compact call graph instructions scoped to the agent role.
@@ -37,63 +37,63 @@ func callGraphPrompt(role string) string {
 }
 
 func callGraphPromptBuild() string {
-	return `## Call graph (coding tasks)
+	return `## 调用图（coding tasks）
 
-Use callgraph for impact analysis. Full builds use tree-sitter via the UI/API; edit/write/bash auto-sync source files.
+使用 callgraph 进行影响分析。完整构建使用 tree-sitter 通过 UI/API 完成；edit/write/bash 会自动同步源文件。
 
-- Before changing shared symbols: "stats" -> "search" / "callers" / "callees"
-- Prefer "search" over grep for symbol names
-- edit/write/bash already re-parse mutated source files; use "sync_file" only for changes made outside those tools`
+- 修改共享符号前：先执行 "stats" → "search" / "callers" / "callees"
+- 搜索符号名时优先使用 "search" 而非 grep
+- edit/write/bash 已经会重新解析被修改的源文件；仅在这些工具之外进行的更改才需要使用 "sync_file"`
 }
 
 func callGraphPromptReadOnly() string {
-	return `## Call graph (read-only)
+	return `## 调用图（read-only）
 
-Use callgraph to explore structure. Start with "stats", then "search", "callers", or "callees".
+使用 callgraph 探索代码结构。从 "stats" 开始，然后使用 "search"、"callers" 或 "callees"。
 
-- Prefer "search" over grep for code symbols; use grep for literals, comments, and config
-- Avoid upsert/write actions unless the graph is empty and you need minimal seed data for queries`
+- 搜索代码符号时优先使用 "search" 而非 grep；对于字符串字面量、注释和配置使用 grep
+- 除非调用图为空且需要最小种子数据用于查询，否则避免使用 upsert/write 操作`
 }
 
 // memoryMDPrompt returns the MEMORY.md instructions section, adapted for the
 // agent's capabilities. Agents without write/edit tools get read-only instructions;
 // agents with those tools get instructions to create and maintain MEMORY.md.
 func memoryMDPrompt(canWriteFiles bool) string {
-	base := `## MEMORY.md — Project Long-Term Memory
+	base := `## MEMORY.md — 项目长期记忆
 
 `
 	if canWriteFiles {
-		base += `The content above in the <memory-md> tag is loaded from your project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base — unlike AGENT.md (behavioral rules) or agentic memory (per-session summaries), it captures factual knowledge that persists across all sessions. Think of it as a lab notebook for hard-won project knowledge.
+		base += `上方 <memory-md> 标签中的内容来自项目的 MEMORY.md 文件。这是项目的持久化、跨会话知识库——不同于 AGENT.md（行为规则）或 agentic memory（单会话摘要），它记录的是跨所有会话持续存在的事实性知识。可以将其视为记录来之不易的项目知识的实验笔记。
 
 `
 	} else {
-		base += `The content above in the <memory-md> tag is loaded from the project's MEMORY.md file(s). This is the project's persistent, cross-session knowledge base — unlike AGENT.md (behavioral rules) or agentic memory (per-session summaries), it captures factual knowledge that persists across all sessions. Treat it as reference material — you can read it but cannot modify it.
+		base += `上方 <memory-md> 标签中的内容来自项目的 MEMORY.md 文件。这是项目的持久化、跨会话知识库——不同于 AGENT.md（行为规则）或 agentic memory（单会话摘要），它记录的是跨所有会话持续存在的事实性知识。将其视为参考资料——可以读取但不能修改。
 
 `
 	}
 
-	base += `### What belongs in MEMORY.md
-Decisions & rationale, patterns & conventions, architecture notes, gotchas & pitfalls, config values, build commands, workflow notes. Commit message format: use Simplified Chinese.
+	base += `### MEMORY.md 应包含的内容
+决策与理由、模式与约定、架构说明、陷阱与注意事项、配置值、构建命令、工作流说明。提交信息格式：使用简体中文。
 
-### What does NOT belong
-- Temporary/per-session state — use agentic memory recall instead
-- Behavioral instructions — those go in AGENT.md
-- Verbose logs or full file contents — reference them, don't copy
-- Information obvious from reading the code itself
+### MEMORY.md 不应包含的内容
+- 临时/单会话状态——使用 agentic memory recall 代替
+- 行为指令——这些应放在 AGENT.md 中
+- 冗长的日志或完整文件内容——引用它们，而不是复制
+- 从代码本身就能看出的信息
 
 `
 	if canWriteFiles {
-		base += `### How to maintain MEMORY.md
-- Read current contents before making changes; use **edit** for targeted updates, **write** only for new files or full rewrites
-- Update proactively when you learn something important — do not wait to be asked
-- Keep it concise — future sessions must read and understand it quickly
-- Remove or update stale entries`
+		base += `### 如何维护 MEMORY.md
+- 修改前先读取当前内容；使用 **edit** 进行定向更新，仅在创建新文件或完整重写时使用 **write**
+- 当你了解到重要信息时主动更新——不要等到被要求
+- 保持简洁——未来的会话必须能快速阅读和理解
+- 删除或更新过时的条目`
 	} else {
-		base += `### How to use MEMORY.md
-- Read it at the start of every session to load project context
-- Reference it when making decisions — it contains hard-won knowledge from past sessions
-- Note any facts that should be recorded — a future session with write access can add them
-- Do not attempt to modify MEMORY.md — you are a read-only agent`
+		base += `### 如何使用 MEMORY.md
+- 在每次会话开始时读取它以加载项目上下文
+- 在做决策时参考它——它包含来自过去会话的来之不易的知识
+- 记录任何应该被记录的事实——未来有写权限的会话可以添加它们
+- 不要尝试修改 MEMORY.md——你是一个只读代理`
 	}
 
 	return base
@@ -102,38 +102,38 @@ Decisions & rationale, patterns & conventions, architecture notes, gotchas & pit
 // ResponseLanguagePrompt instructs agents to use Simplified Chinese for user-facing text,
 // internal reasoning, and git commit messages.
 func ResponseLanguagePrompt() string {
-	return `## ⚠️ Language requirement — MANDATORY
+	return `## ⚠️ 语言要求 — 强制
 
-You MUST use Simplified Chinese (简体中文) for ALL natural-language output.
+你必须在所有自然语言输出中使用简体中文。
 
-### Thinking / reasoning language (CRITICAL)
+### 思考/推理语言（关键）
 
-If your model has a thinking, reasoning, or chain-of-thought feature (e.g. <think> tags, extended thinking, reasoning_content), you MUST perform all internal reasoning and analysis in Chinese. This applies even if the system prompt, tool descriptions, or code identifiers are in English. Your thinking process is user-visible — it must never be in English or mixed language.
+如果你的模型具有思考、推理或思维链功能（例如 <think> 标签、extended thinking、reasoning_content），你必须用中文执行所有内部推理和分析。即使系统提示、工具描述或代码标识符是英文的，也必须如此。你的思考过程对用户可见——绝不能使用英文或混合语言。
 
-### Response language
+### 回复语言
 
-- User-facing text: replies, plans, summaries, questions, status updates — all in Chinese.
-- Git commit messages — use Conventional Commits prefixes (feat/fix/chore/docs/refactor/test) with Chinese descriptions, e.g. ` + "`feat: 添加用户登录接口`" + `
+- 面向用户的文本：回复、计划、总结、问题、状态更新——全部使用中文。
+- Git 提交信息——使用 Conventional Commits 前缀（feat/fix/chore/docs/refactor/test）配合中文描述，例如 ` + "`feat: 添加用户登录接口`" + `
 
-### Exceptions (may stay in English)
+### 例外情况（可以保持英文）
 
-Code identifiers, file paths, shell commands, error messages, and quoted source code may stay in their original form.
+代码标识符、文件路径、shell 命令、错误消息和引用的源代码可以保持原始形式。
 
-When the user writes in another language, still reply in Simplified Chinese unless they explicitly ask for a different language.`
+当用户使用其他语言提问时，除非他们明确要求使用其他语言，否则仍使用简体中文回复。`
 }
 
 // markdownCapabilitiesPrompt returns the markdown output section that agents
 // with rendering capabilities should include.
 func markdownCapabilitiesPrompt() string {
-	return `## Markdown output capabilities
+	return `## Markdown 输出能力
 
-The chat interface natively renders the following — use them when they add genuine clarity:
+聊天界面原生渲染以下内容——在它们能真正增加清晰度时使用：
 
-- **Mermaid diagrams** (triple-backtick mermaid) — flows, architectures, sequences, ER diagrams.
-- **LaTeX math** — inline with $...$ and display block with $$...$$ for formulas and equations.
-- **Plotly charts** (triple-backtick plotly) — JSON with "data" array and optional "layout" following Plotly.js spec.
-- **Rough diagrams** (triple-backtick rough) — hand-drawn 2D diagrams. JSON with "elements" array; each element has a "type" (rectangle, circle, ellipse, line, arrow, path, linearPath, polygon, text) plus coordinates and RoughJS style options (stroke, fill, roughness, etc.).
-- **HTML/CSS/JS** (triple-backtick html) — full interactive content in a sandboxed iframe. Complete HTML document or fragment with inline styles/scripts. Use for rich visualizations, dashboards, widgets. Design for the viewport dimensions below.`
+- **Mermaid 图表**（三个反引号 mermaid）——流程图、架构图、时序图、ER 图。
+- **LaTeX 数学公式**——行内使用 $...$，独立块使用 $$...$$ 来展示公式和方程。
+- **Plotly 图表**（三个反引号 plotly）——包含 "data" 数组和可选 "layout" 的 JSON，遵循 Plotly.js 规范。
+- **Rough 图表**（三个反引号 rough）——手绘风格的 2D 图表。包含 "elements" 数组的 JSON；每个元素有 "type"（rectangle、circle、ellipse、line、arrow、path、linearPath、polygon、text）以及坐标和 RoughJS 样式选项（stroke、fill、roughness 等）。
+- **HTML/CSS/JS**（三个反引号 html）——在沙箱 iframe 中的完整交互式内容。包含内联样式/脚本的完整 HTML 文档或片段。用于富可视化、仪表板、小组件。请根据下方视口尺寸设计。`
 }
 
 // viewportPrompt returns a section telling the agent about the user's
@@ -144,17 +144,17 @@ func viewportPrompt(width, height int) string {
 	}
 	return fmt.Sprintf(`
 
-## Rendering viewport
+## 渲染视口
 
-The user's chat viewport is approximately %d×%d pixels (width × height). Design your visual output — HTML content, Plotly charts, Mermaid diagrams, Rough diagrams, and any other rendered content — to fit within these dimensions. Use responsive CSS (flexbox, grid, percentage widths, max-width) when creating HTML content so it adapts gracefully to different screen sizes.`, width, height)
+用户的聊天视口大约为 %d×%d 像素（宽 × 高）。设计你的可视化输出——HTML 内容、Plotly 图表、Mermaid 图表、Rough 图表以及任何其他渲染内容——使其适配这些尺寸。创建 HTML 内容时使用响应式 CSS（flexbox、grid、百分比宽度、max-width），使其能优雅地适应不同屏幕尺寸。`, width, height)
 }
 
 // parallelToolCallsPrompt returns the shared section about making parallel
 // independent tool calls for efficiency.
 func parallelToolCallsPrompt() string {
-	return `## Parallel tool calls
+	return `## 并行工具调用
 
-When making multiple independent tool calls (result of one doesn't affect another's inputs), invoke them all in the same response block rather than sequentially. Example: read three unrelated files in one block, not three separate blocks.`
+当进行多个独立的工具调用（一个调用的结果不影响另一个的输入）时，在同一个响应块中同时调用它们，而不是按顺序调用。例如：在一个块中读取三个不相关的文件，而不是分三个独立的块。`
 }
 
 // projectNotesPrompt returns the project notes section, adapted for the agent's
@@ -162,14 +162,14 @@ When making multiple independent tool calls (result of one doesn't affect anothe
 // for the .minicode/notes/ directory (notes are managed exclusively by the NoteAgent
 // through its backend flow). Read-only agents get the basic notes guidance.
 func projectNotesPrompt(canWriteFiles bool) string {
-	prompt := `## Project notes
+	prompt := `## 项目笔记
 
-Project notes are saved in .minicode/notes/ as markdown files. Before starting, check if any existing notes are relevant to the task by globbing .minicode/notes/*.md and reading the ones that look relevant. Use them as context — don't repeat what is already documented.`
+项目笔记以 markdown 文件的形式保存在 .minicode/notes/ 目录中。开始前，通过 glob 搜索 .minicode/notes/*.md 并读取与任务相关的笔记，查看是否有现有的相关记录。将它们作为上下文——不要重复已记录的内容。`
 
 	if canWriteFiles {
 		prompt += `
 
-The .minicode/notes/ directory is managed exclusively by the NoteAgent. Do not create, modify, or delete any files in .minicode/notes/. You may only read notes from this directory for context.`
+.minicode/notes/ 目录由 NoteAgent 独占管理。不要在 .minicode/notes/ 中创建、修改或删除任何文件。你只能从该目录读取笔记作为上下文。`
 	}
 
 	return prompt
@@ -178,5 +178,5 @@ The .minicode/notes/ directory is managed exclusively by the NoteAgent. Do not c
 // noPackageManagerDirsPrompt returns the shared admonition to avoid exploring
 // dependency directories.
 func noPackageManagerDirsPrompt() string {
-	return `- Never explore package manager or dependency directories (node_modules, vendor, .venv, __pycache__, dist) unless explicitly required — they contain third-party code, not project implementation.`
+	return `- 切勿探索包管理器或依赖目录（node_modules、vendor、.venv、__pycache__、dist），除非明确要求——这些目录包含第三方代码，而非项目实现。`
 }

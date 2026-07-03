@@ -30,7 +30,7 @@ func NewProjectIndexTool(store *docindex.Store) ProjectIndexTool {
 func (ProjectIndexTool) ID() string { return "codebase_map" }
 
 func (ProjectIndexTool) Description() string {
-	return "Return an ASCII directory tree of indexed text and code files (default max_depth=3, max 20 files per folder). Each file line may include topic labels in [brackets]. Use subdir to scope results (e.g. \"internal/auth\"). Call again with subdir on a collapsed directory, or max_depth=0 for the full tree."
+	return "返回已索引的文本和代码文件的 ASCII 目录树（默认 max_depth=3，每个文件夹最多 20 个文件）。每行文件可能包含 [方括号] 中的主题标签。使用 subdir 限定结果范围（例如 \"internal/auth\"）。对折叠的目录再次调用时传入 subdir，或设 max_depth=0 获取完整树。"
 }
 
 func (ProjectIndexTool) Parameters() json.RawMessage {
@@ -39,11 +39,11 @@ func (ProjectIndexTool) Parameters() json.RawMessage {
 		"properties": {
 			"subdir": {
 				"type": "string",
-				"description": "Optional subdirectory path relative to the project root (e.g. \"internal/auth\"). Scopes results to that folder and its children. Omit to return the full project index."
+				"description": "可选的相对于项目根目录的子目录路径（例如 \"internal/auth\"）。将结果限定到该文件夹及其子项。省略以返回完整项目索引。"
 			},
 			"max_depth": {
 				"type": "integer",
-				"description": "Maximum directory depth to expand (default 3). Depth 1 = direct children of root. Deeper content is summarized as \"… (+N files, M subdirs)\". Set to 0 for unlimited depth."
+				"description": "展开的最大目录深度（默认 3）。深度 1 = 根目录的直接子项。更深的内容摘要为 \"… (+N files, M subdirs)\"。设为 0 表示无限制。"
 			}
 		}
 	}`)

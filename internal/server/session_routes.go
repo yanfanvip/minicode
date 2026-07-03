@@ -537,14 +537,14 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 	defer cancel()
 
 	promptContent, _ := json.Marshal(
-		"Generate a very short title (5-8 words max) in Simplified Chinese for a conversation that starts with this message. " +
-			"Respond with ONLY the title, no quotes, no punctuation at the end, no explanation. " +
-			"The title should capture the main topic or intent.\n\nMessage: " + content,
+		"请为以下消息开始的对话生成一个非常简短的标题（最多 5-8 个词）。" +
+			"仅输出标题，不要引号、不要末尾标点、不要解释。" +
+			"标题应捕捉主要主题或意图。\n\n消息：" + content,
 	)
 
 	req := provider.StreamRequest{
 		Model:    titleModel,
-		System:   []string{"You generate concise, descriptive titles in Simplified Chinese. Respond with only the title text, nothing else."},
+		System:   []string{"你生成简体中文的简洁描述性标题。仅输出标题文本，不要其他内容。"},
 		Messages: []provider.ModelMessage{{Role: "user", Content: promptContent}},
 		Abort:    ctx,
 	}

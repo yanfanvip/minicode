@@ -12,14 +12,14 @@ import (
 type EditTool struct{}
 
 func (EditTool) ID() string          { return "edit" }
-func (EditTool) Description() string { return "Make a search-and-replace edit to a file" }
+func (EditTool) Description() string { return "对文件进行搜索并替换编辑" }
 func (EditTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "File path to edit"},
-			"old_string": {"type": "string", "description": "Text to find in the file"},
-			"new_string": {"type": "string", "description": "Text to replace it with"}
+			"path": {"type": "string", "description": "要编辑的文件路径"},
+			"old_string": {"type": "string", "description": "要查找的文本"},
+			"new_string": {"type": "string", "description": "替换后的文本"}
 		},
 		"required": ["path", "old_string", "new_string"]
 	}`)

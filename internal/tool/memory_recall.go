@@ -22,7 +22,7 @@ func NewMemoryRecallTool(mem *memory.Memory, registry *provider.Registry) Memory
 }
 
 func (t MemoryRecallTool) ID() string        { return "memory_recall" }
-func (t MemoryRecallTool) Description() string { return "Search the agentic memory graph for past facts, context, and prior reasoning relevant to a specific question. Use this when you need precise historical details (e.g., exact config values, file paths, decisions made earlier) that may be summarized too coarsely in <prior_context>." }
+func (t MemoryRecallTool) Description() string { return "在 agentic 记忆图谱中搜索与特定问题相关的历史事实、上下文和先前推理。当你需要精确的历史细节（如确切的配置值、文件路径、先前做出的决策）时使用此工具，这些内容在 <prior_context> 中可能被过于粗略地摘要。" }
 
 func (t MemoryRecallTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -31,7 +31,7 @@ func (t MemoryRecallTool) Parameters() json.RawMessage {
 		"properties": {
 			"question": {
 				"type": "string",
-				"description": "A clear, specific question to look up in the memory graph."
+				"description": "在记忆图谱中查找的清晰、具体的问题。"
 			}
 		}
 	}`)
@@ -39,7 +39,7 @@ func (t MemoryRecallTool) Parameters() json.RawMessage {
 
 func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.Memory == nil || !t.Memory.Enabled() {
-		return Result{Title: "Memory Recall", Output: "Agentic memory is not enabled."}, nil
+		return Result{Title: "记忆回溯", Output: "Agentic 记忆未启用。"}, nil
 	}
 
 	var params struct {
@@ -49,7 +49,7 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 		return Result{}, err
 	}
 	if params.Question == "" {
-		return Result{Title: "Memory Recall", Output: "No question provided."}, nil
+		return Result{Title: "记忆回溯", Output: "未提供问题。"}, nil
 	}
 
 	slog.Info("memory_recall tool invoked", "question", params.Question, "session", tctx.SessionID)
@@ -66,8 +66,8 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 
 	recall := t.Memory.RecallMemory(ctx, string(tctx.SessionID), params.Question, chat)
 	if recall == "" {
-		return Result{Title: "Memory Recall", Output: "No relevant past context found in memory."}, nil
+		return Result{Title: "记忆回溯", Output: "在记忆中未找到相关的历史上下文。"}, nil
 	}
 
-	return Result{Title: "Memory Recall", Output: recall}, nil
+	return Result{Title: "记忆回溯", Output: recall}, nil
 }

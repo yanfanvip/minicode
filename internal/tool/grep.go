@@ -14,14 +14,14 @@ import (
 type GrepTool struct{}
 
 func (GrepTool) ID() string          { return "grep" }
-func (GrepTool) Description() string { return "Search file contents for a pattern" }
+func (GrepTool) Description() string { return "搜索文件内容中的模式" }
 func (GrepTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"pattern": {"type": "string", "description": "Regex pattern to search for"},
-			"path": {"type": "string", "description": "Directory or file to search in"},
-			"include": {"type": "string", "description": "File glob to include (e.g. *.go)"}
+			"pattern": {"type": "string", "description": "要搜索的正则表达式模式"},
+			"path": {"type": "string", "description": "要搜索的目录或文件"},
+			"include": {"type": "string", "description": "要包含的文件 glob（例如 *.go）"}
 		},
 		"required": ["pattern"]
 	}`)

@@ -12,14 +12,14 @@ type WriteTool struct{}
 
 func (WriteTool) ID() string { return "write" }
 func (WriteTool) Description() string {
-	return "Write content to a file, creating it if it doesn't exist"
+	return "将内容写入文件，如果文件不存在则创建"
 }
 func (WriteTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "File path to write to"},
-			"content": {"type": "string", "description": "Content to write"}
+			"path": {"type": "string", "description": "要写入的文件路径"},
+			"content": {"type": "string", "description": "要写入的内容"}
 		},
 		"required": ["path", "content"]
 	}`)

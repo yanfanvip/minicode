@@ -12,12 +12,12 @@ import (
 type GlobTool struct{}
 
 func (GlobTool) ID() string          { return "glob" }
-func (GlobTool) Description() string { return "Find files matching a glob pattern" }
+func (GlobTool) Description() string { return "查找匹配 glob 模式的文件" }
 func (GlobTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"pattern": {"type": "string", "description": "Glob pattern to match (e.g. **/*.go)"}
+			"pattern": {"type": "string", "description": "要匹配的 glob 模式（例如 **/*.go）"}
 		},
 		"required": ["pattern"]
 	}`)

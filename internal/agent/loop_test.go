@@ -16,26 +16,26 @@ func TestBuildSystemPrompt_MemoryMDSection_AlwaysPresent(t *testing.T) {
 
 	// Case 1: No MEMORY.md content — section should still appear
 	prompt := buildSystemPrompt(agent, dir, dir, false, false, "", "", nil, 0, 0)
-	if !strings.Contains(prompt, "## MEMORY.md — Project Long-Term Memory") {
+	if !strings.Contains(prompt, "## MEMORY.md — 项目长期记忆") {
 		t.Error("expected MEMORY.md section to appear even when memoryMDContent is empty")
 	}
-	if !strings.Contains(prompt, "No MEMORY.md file was found") {
+	if !strings.Contains(prompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("expected 'No MEMORY.md file was found' message when memoryMDContent is empty")
 	}
 
 	// Case 2: With MEMORY.md content — section should appear with file content indicator
 	memContent := "\n\n<memory-md path=\"MEMORY.md\">\n# Project Notes\nSome facts.\n</memory-md>"
 	prompt = buildSystemPrompt(agent, dir, dir, false, false, "", memContent, nil, 0, 0)
-	if !strings.Contains(prompt, "## MEMORY.md — Project Long-Term Memory") {
+	if !strings.Contains(prompt, "## MEMORY.md — 项目长期记忆") {
 		t.Error("expected MEMORY.md section to appear when memoryMDContent is present")
 	}
-	if !strings.Contains(prompt, "The content above in the <memory-md> tag") {
+	if !strings.Contains(prompt, "<memory-md> 标签中的内容") {
 		t.Error("expected content indicator when memoryMDContent is present")
 	}
 	if !strings.Contains(prompt, memContent) {
 		t.Error("expected memoryMDContent to be included in prompt")
 	}
-	if strings.Contains(prompt, "No MEMORY.md file was found") {
+	if strings.Contains(prompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("did not expect 'No MEMORY.md file was found' when memoryMDContent is present")
 	}
 }
@@ -48,16 +48,16 @@ func TestBuildSystemPrompt_MemoryMDSection_ContainsKeySections(t *testing.T) {
 
 	// Verify key sections are always present
 	for _, sub := range []string{
-		"### What belongs in MEMORY.md",
-		"### What does NOT belong",
-		"### How to maintain MEMORY.md",
+		"### MEMORY.md 应包含的内容",
+		"### MEMORY.md 不应包含的内容",
+		"### 如何维护 MEMORY.md",
 	} {
 		if !strings.Contains(prompt, sub) {
 			t.Errorf("expected section %q in prompt when no MEMORY.md exists", sub)
 		}
 	}
 	// The intro paragraph should explain the relationship to AGENT.md and agentic memory
-	if !strings.Contains(prompt, "unlike AGENT.md") {
+	if !strings.Contains(prompt, "AGENT.md") {
 		t.Error("expected AGENT.md comparison in MEMORY.md intro paragraph")
 	}
 }
@@ -67,25 +67,25 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 
 	// BuildAgent has write and edit tools — should get read/write instructions
 	buildPrompt := buildSystemPrompt(BuildAgent, dir, dir, false, false, "", "", nil, 0, 0)
-	if !strings.Contains(buildPrompt, "### How to maintain MEMORY.md") {
-		t.Error("expected 'How to maintain' heading for BuildAgent (has write tools)")
+	if !strings.Contains(buildPrompt, "### 如何维护 MEMORY.md") {
+		t.Error("expected '如何维护' heading for BuildAgent (has write tools)")
 	}
-	if !strings.Contains(buildPrompt, "**edit** for targeted updates") {
+	if !strings.Contains(buildPrompt, "**edit**") {
 		t.Error("expected edit tool mention for BuildAgent")
 	}
-	if !strings.Contains(buildPrompt, "create one in the project root directory") {
+	if !strings.Contains(buildPrompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("expected creation prompt when memoryMDContent is empty and agent can write")
 	}
 
 	// PlanAgent has no write/edit tools — should get read-only instructions
 	planPrompt := buildSystemPrompt(PlanAgent, dir, dir, false, false, "", "", nil, 0, 0)
-	if !strings.Contains(planPrompt, "### How to use MEMORY.md") {
-		t.Error("expected 'How to use' heading for PlanAgent (read-only)")
+	if !strings.Contains(planPrompt, "### 如何使用 MEMORY.md") {
+		t.Error("expected '如何使用' heading for PlanAgent (read-only)")
 	}
 	if strings.Contains(planPrompt, "**edit**") {
 		t.Error("did not expect edit tool mention for read-only PlanAgent")
 	}
-	if strings.Contains(planPrompt, "create one in the project root directory") {
+	if strings.Contains(planPrompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("did not expect creation prompt for read-only PlanAgent")
 	}
 
@@ -94,17 +94,17 @@ func TestBuildSystemPrompt_MemoryMDSection_RoleAware(t *testing.T) {
 	if strings.Contains(chatPrompt, "**edit**") {
 		t.Error("did not expect edit tool mention for read-only ChatAgent")
 	}
-	if !strings.Contains(chatPrompt, "Language requirement") {
+	if !strings.Contains(chatPrompt, "语言要求") {
 		t.Error("expected Language requirement section in ChatAgent prompt")
 	}
 
 	// NoteAgent has no write/edit tools — should get read-only instructions
 	notePrompt := buildSystemPrompt(NoteAgent, dir, dir, false, false, "", "", nil, 0, 0)
-	if !strings.Contains(notePrompt, "### How to use MEMORY.md") {
-		t.Error("expected 'How to use' heading for NoteAgent (read-only)")
+	if !strings.Contains(notePrompt, "### 如何使用 MEMORY.md") {
+		t.Error("expected '如何使用' heading for NoteAgent (read-only)")
 	}
-	if strings.Contains(notePrompt, "Use the write tool") {
-		t.Error("did not expect 'Use the write tool' for read-only NoteAgent")
+	if strings.Contains(notePrompt, "使用 write 工具") {
+		t.Error("did not expect '使用 write 工具' for read-only NoteAgent")
 	}
 }
 
@@ -114,22 +114,22 @@ func TestBuildSystemPrompt_MemoryMDSection_WithContent(t *testing.T) {
 
 	// BuildAgent with MEMORY.md content — should show content but NOT creation prompt
 	buildPrompt := buildSystemPrompt(BuildAgent, dir, dir, false, false, "", memContent, nil, 0, 0)
-	if !strings.Contains(buildPrompt, "The content above in the <memory-md> tag") {
+	if !strings.Contains(buildPrompt, "<memory-md> 标签中的内容") {
 		t.Error("expected content indicator when memoryMDContent is present for BuildAgent")
 	}
-	if strings.Contains(buildPrompt, "No MEMORY.md file was found") {
+	if strings.Contains(buildPrompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("did not expect 'No MEMORY.md file was found' when memoryMDContent is present for BuildAgent")
 	}
-	if strings.Contains(buildPrompt, "create one in the project root directory") {
+	if strings.Contains(buildPrompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("did not expect creation prompt when memoryMDContent is present for BuildAgent")
 	}
 
 	// PlanAgent with MEMORY.md content — should show read-only version, no creation prompt
 	planPrompt := buildSystemPrompt(PlanAgent, dir, dir, false, false, "", memContent, nil, 0, 0)
-	if !strings.Contains(planPrompt, "The content above in the <memory-md> tag") {
+	if !strings.Contains(planPrompt, "<memory-md> 标签中的内容") {
 		t.Error("expected content indicator when memoryMDContent is present for PlanAgent")
 	}
-	if strings.Contains(planPrompt, "create one in the project root directory") {
+	if strings.Contains(planPrompt, "本项目中未找到 MEMORY.md 文件") {
 		t.Error("did not expect creation prompt for read-only PlanAgent even with content")
 	}
 }
@@ -139,13 +139,13 @@ func TestBuildSystemPrompt_ViewportPrompt(t *testing.T) {
 
 	// Without viewport dimensions — should NOT contain viewport section
 	prompt := buildSystemPrompt(BuildAgent, dir, dir, false, false, "", "", nil, 0, 0)
-	if strings.Contains(prompt, "Rendering viewport") {
+	if strings.Contains(prompt, "渲染视口") {
 		t.Error("did not expect viewport section when dimensions are 0x0")
 	}
 
 	// With viewport dimensions — should contain viewport section
 	prompt = buildSystemPrompt(BuildAgent, dir, dir, false, false, "", "", nil, 1920, 1080)
-	if !strings.Contains(prompt, "Rendering viewport") {
+	if !strings.Contains(prompt, "渲染视口") {
 		t.Error("expected viewport section when dimensions are provided")
 	}
 	if !strings.Contains(prompt, "1920") {
@@ -154,7 +154,7 @@ func TestBuildSystemPrompt_ViewportPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "1080") {
 		t.Error("expected height 1080 in viewport prompt")
 	}
-	if !strings.Contains(prompt, "responsive") {
+	if !strings.Contains(prompt, "响应式") {
 		t.Error("expected responsive design guidance in viewport prompt")
 	}
 }

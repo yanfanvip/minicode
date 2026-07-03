@@ -22,12 +22,12 @@ func NewEditPlanTool(store *plan.Store) EditPlanTool {
 func (EditPlanTool) ID() string { return "edit_plan" }
 
 func (EditPlanTool) Description() string {
-	return `Apply a single search-and-replace edit to the saved plan document for this planning session.
+	return `对本次规划会话中保存的计划文档应用单个搜索并替换编辑。
 
-Use for small revisions after read_plan. old_string must match exactly once in the draft.
-For large rewrites or a first draft, use submit_plan instead.
+在 read_plan 之后用于小幅修订。old_string 必须在草稿中精确匹配一次。
+对于大幅重写或首次起草，请改用 submit_plan。
 
-This tool only modifies the plan document — it cannot edit project source files.`
+此工具仅修改计划文档——不能编辑项目源文件。`
 }
 
 func (EditPlanTool) Parameters() json.RawMessage {
@@ -36,11 +36,11 @@ func (EditPlanTool) Parameters() json.RawMessage {
 		"properties": {
 			"old_string": {
 				"type": "string",
-				"description": "Exact text to find in the plan draft (must be unique)"
+				"description": "在计划草稿中要查找的精确文本（必须唯一）"
 			},
 			"new_string": {
 				"type": "string",
-				"description": "Replacement text"
+				"description": "替换后的文本"
 			}
 		},
 		"required": ["old_string", "new_string"]

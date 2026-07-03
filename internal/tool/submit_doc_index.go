@@ -22,14 +22,14 @@ func NewSubmitDocIndexTool(store *docindex.Store) SubmitDocIndexTool {
 func (SubmitDocIndexTool) ID() string { return "submit_doc_index" }
 
 func (SubmitDocIndexTool) Description() string {
-	return `Submit semantic page labels for an indexed document.
+	return `为已索引的文档提交语义页面标签。
 
-Call this tool once you have analyzed all page keyword corpora and determined
-2-5 concise semantic labels per page. Include ALL pages — do not skip any.
+在你分析完所有页面关键词语料库并确定每个页面的 2-5 个简洁语义标签后，调用此工具。
+包含所有页面——不要跳过任何页面。
 
-Parameters:
-- doc_path: absolute path to the document being indexed
-- pages: array of {page_num, labels} objects covering every page`
+参数：
+- doc_path: 正在索引的文档的绝对路径
+- pages: 包含每一页的 {page_num, labels} 对象数组`
 }
 
 func (SubmitDocIndexTool) Parameters() json.RawMessage {
@@ -39,22 +39,22 @@ func (SubmitDocIndexTool) Parameters() json.RawMessage {
 		"properties": {
 			"doc_path": {
 				"type": "string",
-				"description": "Absolute path to the document being indexed"
+				"description": "正在索引的文档的绝对路径"
 			},
 			"pages": {
 				"type": "array",
-				"description": "Array of page label objects, one per page",
+				"description": "页面标签对象数组，每页一个",
 				"items": {
 					"type": "object",
 					"required": ["page_num", "labels"],
 					"properties": {
 						"page_num": {
 							"type": "integer",
-							"description": "1-based page number"
+							"description": "从 1 开始的页码"
 						},
 						"labels": {
 							"type": "array",
-							"description": "2-5 concise semantic labels for this page",
+							"description": "此页面的 2-5 个简洁语义标签",
 							"items": {"type": "string"}
 						}
 					}
@@ -66,7 +66,7 @@ func (SubmitDocIndexTool) Parameters() json.RawMessage {
 
 func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ Context) (Result, error) {
 	if t.Store == nil {
-		return Result{Title: "Submit Doc Index", Output: "Doc index store is not available."}, nil
+		return Result{Title: "文档索引", Output: "文档索引存储不可用。"}, nil
 	}
 	var params struct {
 		DocPath string `json:"doc_path"`
@@ -79,10 +79,10 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 		return Result{}, fmt.Errorf("parse submit_doc_index args: %w", err)
 	}
 	if params.DocPath == "" {
-		return Result{Title: "Submit Doc Index", Output: "doc_path is required"}, nil
+		return Result{Title: "文档索引", Output: "doc_path 参数是必需的"}, nil
 	}
 	if len(params.Pages) == 0 {
-		return Result{Title: "Submit Doc Index", Output: "pages array is empty"}, nil
+		return Result{Title: "文档索引", Output: "pages 数组为空"}, nil
 	}
 
 	var updated int
@@ -106,7 +106,7 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 	}
 
 	return Result{
-		Title:  "Submit Doc Index",
-		Output: fmt.Sprintf("Updated labels for %d pages of %s", updated, params.DocPath),
+		Title:  "文档索引",
+		Output: fmt.Sprintf("已更新 %s 的 %d 个页面标签", params.DocPath, updated),
 	}, nil
 }

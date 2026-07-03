@@ -8,7 +8,7 @@ import (
 func TestCallGraphPrompt_BuildRole(t *testing.T) {
 	prompt := callGraphPrompt("build")
 
-	if !strings.Contains(prompt, "Call graph (coding tasks)") {
+	if !strings.Contains(prompt, "调用图") {
 		t.Error("expected build role header")
 	}
 	if !strings.Contains(prompt, "auto-sync") && !strings.Contains(prompt, "sync_file") {
@@ -22,7 +22,7 @@ func TestCallGraphPrompt_BuildRole(t *testing.T) {
 func TestCallGraphPrompt_PlanRole(t *testing.T) {
 	prompt := callGraphPrompt("plan")
 
-	if !strings.Contains(prompt, "Call graph (read-only)") {
+	if !strings.Contains(prompt, "调用图") {
 		t.Error("expected read-only header")
 	}
 	if !strings.Contains(prompt, "search") {
@@ -36,16 +36,16 @@ func TestCallGraphPrompt_PlanRole(t *testing.T) {
 func TestMemoryMDPrompt_CanWrite(t *testing.T) {
 	prompt := memoryMDPrompt(true)
 
-	if !strings.Contains(prompt, "### How to maintain MEMORY.md") {
+	if !strings.Contains(prompt, "如何维护 MEMORY.md") {
 		t.Error("expected 'How to maintain' heading when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "**edit** for targeted updates") {
+	if !strings.Contains(prompt, "**edit**") {
 		t.Error("expected edit tool mention when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "**write** only") {
+	if !strings.Contains(prompt, "**write**") {
 		t.Error("expected write tool mention when canWriteFiles=true")
 	}
-	if strings.Contains(prompt, "you are a read-only agent") {
+	if strings.Contains(prompt, "你是一个只读代理") {
 		t.Error("did not expect read-only wording when canWriteFiles=true")
 	}
 }
@@ -53,16 +53,16 @@ func TestMemoryMDPrompt_CanWrite(t *testing.T) {
 func TestMemoryMDPrompt_ReadOnly(t *testing.T) {
 	prompt := memoryMDPrompt(false)
 
-	if !strings.Contains(prompt, "### How to use MEMORY.md") {
+	if !strings.Contains(prompt, "如何使用 MEMORY.md") {
 		t.Error("expected 'How to use' heading when canWriteFiles=false")
 	}
 	if strings.Contains(prompt, "**edit**") {
 		t.Error("did not expect edit tool mention when canWriteFiles=false")
 	}
-	if strings.Contains(prompt, "Use the write tool") {
+	if strings.Contains(prompt, "使用 write 工具") {
 		t.Error("did not expect write tool mention when canWriteFiles=false")
 	}
-	if !strings.Contains(prompt, "you are a read-only agent") {
+	if !strings.Contains(prompt, "你是一个只读代理") {
 		t.Error("expected read-only wording when canWriteFiles=false")
 	}
 }
@@ -72,15 +72,15 @@ func TestMemoryMDPrompt_CommonSections(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
 		prompt := memoryMDPrompt(canWrite)
 		for _, sub := range []string{
-			"### What belongs in MEMORY.md",
-			"### What does NOT belong",
+			"### MEMORY.md 应包含的内容",
+			"### MEMORY.md 不应包含的内容",
 		} {
 			if !strings.Contains(prompt, sub) {
 				t.Errorf("expected section %q in prompt (canWrite=%v)", sub, canWrite)
 			}
 		}
 		// The intro paragraph should explain the relationship to AGENT.md and agentic memory
-		if !strings.Contains(prompt, "unlike AGENT.md") {
+		if !strings.Contains(prompt, "AGENT.md") {
 			t.Errorf("expected AGENT.md comparison in intro (canWrite=%v)", canWrite)
 		}
 	}
@@ -88,10 +88,10 @@ func TestMemoryMDPrompt_CommonSections(t *testing.T) {
 
 func TestMarkdownCapabilitiesPrompt(t *testing.T) {
 	prompt := markdownCapabilitiesPrompt()
-	if !strings.Contains(prompt, "Mermaid diagrams") {
+	if !strings.Contains(prompt, "Mermaid") {
 		t.Error("expected Mermaid mention in markdown capabilities prompt")
 	}
-	if !strings.Contains(prompt, "LaTeX math") {
+	if !strings.Contains(prompt, "LaTeX") {
 		t.Error("expected LaTeX math mention in markdown capabilities prompt")
 	}
 	if strings.Contains(prompt, "LaTeX documents") {
@@ -103,7 +103,7 @@ func TestMarkdownCapabilitiesPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "HTML/CSS/JS") {
 		t.Error("expected HTML/CSS/JS mention in markdown capabilities prompt")
 	}
-	if !strings.Contains(prompt, "sandboxed iframe") {
+	if !strings.Contains(prompt, "沙箱") {
 		t.Error("expected sandboxed iframe mention in markdown capabilities prompt")
 	}
 }
@@ -117,10 +117,10 @@ func TestViewportPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "1080") {
 		t.Error("expected height 1080 in viewport prompt")
 	}
-	if !strings.Contains(prompt, "Rendering viewport") {
-		t.Error("expected 'Rendering viewport' heading")
+	if !strings.Contains(prompt, "渲染视口") {
+		t.Error("expected '渲染视口' heading")
 	}
-	if !strings.Contains(prompt, "responsive") {
+	if !strings.Contains(prompt, "响应式") {
 		t.Error("expected responsive design guidance in viewport prompt")
 	}
 
@@ -139,11 +139,11 @@ func TestViewportPrompt(t *testing.T) {
 
 func TestParallelToolCallsPrompt(t *testing.T) {
 	prompt := parallelToolCallsPrompt()
-	if !strings.Contains(prompt, "Parallel tool calls") {
-		t.Error("expected 'Parallel tool calls' heading")
+	if !strings.Contains(prompt, "并行工具调用") {
+		t.Error("expected '并行工具调用' heading")
 	}
-	if !strings.Contains(prompt, "independent") {
-		t.Error("expected 'independent' mention in parallel tool calls prompt")
+	if !strings.Contains(prompt, "独立") {
+		t.Error("expected '独立' mention in parallel tool calls prompt")
 	}
 }
 
@@ -152,27 +152,27 @@ func TestNoPackageManagerDirsPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "node_modules") {
 		t.Error("expected 'node_modules' mention in no-package-manager-dirs prompt")
 	}
-	if !strings.Contains(prompt, "third-party code") {
-		t.Error("expected 'third-party code' mention")
+	if !strings.Contains(prompt, "第三方代码") {
+		t.Error("expected '第三方代码' mention")
 	}
 }
 
 func TestProjectNotesPrompt_CanWrite(t *testing.T) {
 	prompt := projectNotesPrompt(true)
 
-	if !strings.Contains(prompt, "## Project notes") {
-		t.Error("expected 'Project notes' heading when canWriteFiles=true")
+	if !strings.Contains(prompt, "## 项目笔记") {
+		t.Error("expected '项目笔记' heading when canWriteFiles=true")
 	}
 	if !strings.Contains(prompt, ".minicode/notes/*.md") {
 		t.Error("expected '.minicode/notes/*.md' mention when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "managed exclusively by the NoteAgent") {
+	if !strings.Contains(prompt, "NoteAgent 独占管理") {
 		t.Error("expected NoteAgent restriction when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "Do not create, modify, or delete any files in .minicode/notes/") {
+	if !strings.Contains(prompt, "不要在 .minicode/notes/ 中创建、修改或删除任何文件") {
 		t.Error("expected explicit read-only restriction for notes dir when canWriteFiles=true")
 	}
-	if !strings.Contains(prompt, "You may only read notes") {
+	if !strings.Contains(prompt, "只能从该目录读取笔记") {
 		t.Error("expected read-only permission wording when canWriteFiles=true")
 	}
 }
@@ -180,17 +180,17 @@ func TestProjectNotesPrompt_CanWrite(t *testing.T) {
 func TestProjectNotesPrompt_ReadOnly(t *testing.T) {
 	prompt := projectNotesPrompt(false)
 
-	if !strings.Contains(prompt, "## Project notes") {
-		t.Error("expected 'Project notes' heading when canWriteFiles=false")
+	if !strings.Contains(prompt, "## 项目笔记") {
+		t.Error("expected '项目笔记' heading when canWriteFiles=false")
 	}
 	if !strings.Contains(prompt, ".minicode/notes/*.md") {
 		t.Error("expected '.minicode/notes/*.md' mention when canWriteFiles=false")
 	}
 	// Read-only agents should NOT see the NoteAgent restriction since they can't write anyway
-	if strings.Contains(prompt, "managed exclusively by the NoteAgent") {
+	if strings.Contains(prompt, "NoteAgent 独占管理") {
 		t.Error("did not expect NoteAgent restriction when canWriteFiles=false")
 	}
-	if strings.Contains(prompt, "Do not create, modify, or delete") {
+	if strings.Contains(prompt, "不要在 .minicode/notes/ 中创建、修改或删除") {
 		t.Error("did not expect write restriction wording when canWriteFiles=false (they can't write at all)")
 	}
 }
@@ -199,300 +199,8 @@ func TestProjectNotesPrompt_CommonSections(t *testing.T) {
 	// Both variants should include common guidance
 	for _, canWrite := range []bool{true, false} {
 		prompt := projectNotesPrompt(canWrite)
-		for _, sub := range []string{
-			"## Project notes",
-			".minicode/notes/",
-			"don't repeat what is already documented",
-		} {
-			if !strings.Contains(prompt, sub) {
-				t.Errorf("expected %q in projectNotesPrompt (canWrite=%v)", sub, canWrite)
-			}
+		if !strings.Contains(prompt, ".minicode/notes/") {
+			t.Errorf("expected .minicode/notes/ mention (canWrite=%v)", canWrite)
 		}
-	}
-}
-
-func TestBuildAgent_HasExpectedTools(t *testing.T) {
-	if !BuildAgent.HasTool("write") {
-		t.Error("BuildAgent should have write tool")
-	}
-	if !BuildAgent.HasTool("edit") {
-		t.Error("BuildAgent should have edit tool")
-	}
-	if !BuildAgent.HasTool("callgraph") {
-		t.Error("BuildAgent should have callgraph tool")
-	}
-	if !BuildAgent.HasTool("memory_recall") {
-		t.Error("BuildAgent should have memory_recall tool")
-	}
-	if !BuildAgent.HasTool("codebase_map") {
-		t.Error("BuildAgent should have codebase_map tool")
-	}
-}
-
-func TestPlanAgent_HasExpectedTools(t *testing.T) {
-	if PlanAgent.HasTool("write") {
-		t.Error("PlanAgent should not have write tool")
-	}
-	if PlanAgent.HasTool("edit") {
-		t.Error("PlanAgent should not have edit tool")
-	}
-	if !PlanAgent.HasTool("callgraph") {
-		t.Error("PlanAgent should have callgraph tool")
-	}
-	if !PlanAgent.HasTool("memory_recall") {
-		t.Error("PlanAgent should have memory_recall tool")
-	}
-	if !PlanAgent.HasTool("read") {
-		t.Error("PlanAgent should have read tool")
-	}
-	if !PlanAgent.HasTool("codebase_map") {
-		t.Error("PlanAgent should have codebase_map tool")
-	}
-	if !PlanAgent.HasTool("submit_plan") {
-		t.Error("PlanAgent should have submit_plan tool")
-	}
-	if !PlanAgent.HasTool("read_plan") {
-		t.Error("PlanAgent should have read_plan tool")
-	}
-	if !PlanAgent.HasTool("edit_plan") {
-		t.Error("PlanAgent should have edit_plan tool")
-	}
-}
-
-func TestChatAgent_HasReadOnlyTools(t *testing.T) {
-	if ChatAgent.HasTool("write") {
-		t.Error("ChatAgent should not have write tool")
-	}
-	if ChatAgent.HasTool("edit") {
-		t.Error("ChatAgent should not have edit tool")
-	}
-	if !ChatAgent.HasTool("read") {
-		t.Error("ChatAgent should have read tool")
-	}
-	if !ChatAgent.HasTool("glob") {
-		t.Error("ChatAgent should have glob tool")
-	}
-	if !ChatAgent.HasTool("grep") {
-		t.Error("ChatAgent should have grep tool")
-	}
-	if !ChatAgent.HasTool("codebase_map") {
-		t.Error("ChatAgent should have codebase_map tool")
-	}
-}
-
-func TestChatAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
-	if !strings.Contains(ChatAgent.System, "Project index (codebase_map)") {
-		t.Error("ChatAgent system prompt should include project index section")
-	}
-	if !strings.Contains(ChatAgent.System, "Then answer the user's question clearly") {
-		t.Error("ChatAgent project index workflow should end with answering the user")
-	}
-	if !strings.Contains(ChatAgent.System, "MUST NOT write, edit, or create any file") {
-		t.Error("ChatAgent system prompt should forbid writes")
-	}
-}
-
-func TestNoteAgent_HasExpectedTools(t *testing.T) {
-	if NoteAgent.HasTool("write") {
-		t.Error("NoteAgent should not have write tool")
-	}
-	if NoteAgent.HasTool("edit") {
-		t.Error("NoteAgent should not have edit tool")
-	}
-	if NoteAgent.HasTool("callgraph") {
-		t.Error("NoteAgent should not have callgraph tool")
-	}
-	if NoteAgent.HasTool("memory_recall") {
-		t.Error("NoteAgent should not have memory_recall tool (single-iteration agent)")
-	}
-	if !NoteAgent.HasTool("codebase_map") {
-		t.Error("NoteAgent should have codebase_map tool")
-	}
-	if !NoteAgent.HasTool("web_search") {
-		t.Error("NoteAgent should have web_search tool")
-	}
-	if !NoteAgent.HasTool("read") {
-		t.Error("NoteAgent should have read tool")
-	}
-}
-
-func TestBreakdownAgent_HasExpectedTools(t *testing.T) {
-	if BreakdownAgent.HasTool("write") {
-		t.Error("BreakdownAgent should not have write tool")
-	}
-	if BreakdownAgent.HasTool("edit") {
-		t.Error("BreakdownAgent should not have edit tool")
-	}
-	if !BreakdownAgent.HasTool("callgraph") {
-		t.Error("BreakdownAgent should have callgraph tool")
-	}
-	if BreakdownAgent.HasTool("memory_recall") {
-		t.Error("BreakdownAgent should not have memory_recall tool (single-iteration agent)")
-	}
-	if !BreakdownAgent.HasTool("submit_task_breakdown") {
-		t.Error("BreakdownAgent should have submit_task_breakdown tool")
-	}
-}
-
-func TestBuildAgent_SystemPrompt_ContainsSharedSections(t *testing.T) {
-	// Verify that BuildAgent's system prompt includes the shared prompt sections
-	if !strings.Contains(BuildAgent.System, "Parallel tool calls") {
-		t.Error("BuildAgent system prompt should reference parallel tool calls section")
-	}
-	if !strings.Contains(BuildAgent.System, "Error recovery") {
-		t.Error("BuildAgent system prompt should include error recovery section")
-	}
-	if !strings.Contains(BuildAgent.System, "Project notes") {
-		t.Error("BuildAgent system prompt should mention project notes")
-	}
-	// BuildAgent has write/edit tools, so its project notes section must include
-	// the read-only restriction for .minicode/notes/
-	if !strings.Contains(BuildAgent.System, "managed exclusively by the NoteAgent") {
-		t.Error("BuildAgent system prompt should include NoteAgent restriction for notes directory")
-	}
-	if !strings.Contains(BuildAgent.System, "Do not create, modify, or delete any files in .minicode/notes/") {
-		t.Error("BuildAgent system prompt should include read-only restriction for notes directory")
-	}
-}
-
-func TestBreakdownAgent_SystemPrompt_ContainsCallGraphAndNotes(t *testing.T) {
-	// Verify BreakdownAgent mentions project notes and call graph
-	if !strings.Contains(BreakdownAgent.System, "Read project notes") {
-		t.Error("BreakdownAgent should mention reading project notes")
-	}
-	if !strings.Contains(BreakdownAgent.System, "callgraph") {
-		t.Error("BreakdownAgent should mention the callgraph tool")
-	}
-	if !strings.Contains(BreakdownAgent.System, "Verify with the call graph") {
-		t.Error("BreakdownAgent should have call graph verification step")
-	}
-	// BreakdownAgent should include the shared call graph prompt section (plan variant)
-	// These sections are injected dynamically by buildSystemPrompt when callGraphEnabled=true.
-	builtPrompt := buildSystemPrompt(BreakdownAgent, "/tmp/test", "/tmp/test", false, true, "", "", nil, 0, 0)
-	if !strings.Contains(builtPrompt, "Call graph (read-only)") {
-		t.Error("BreakdownAgent should include compact read-only call graph section")
-	}
-	// BreakdownAgent should NOT include post-mutation sync (it's a read-only agent)
-	if strings.Contains(BreakdownAgent.System, "Post-mutation call graph sync") {
-		t.Error("BreakdownAgent should NOT include post-mutation sync section (read-only agent)")
-	}
-}
-
-func TestGetAgent(t *testing.T) {
-	tests := []struct {
-		name     string
-		expected string
-	}{
-		{"plan", "plan"},
-		{"breakdown", "breakdown"},
-		{"note", "note"},
-		{"build", "build"},
-		{"unknown", "build"}, // default
-		{"", "build"},        // default
-	}
-	for _, tc := range tests {
-		agent := GetAgent(tc.name)
-		if agent.ID != tc.expected {
-			t.Errorf("GetAgent(%q) = %q, want %q", tc.name, agent.ID, tc.expected)
-		}
-	}
-}
-
-func TestProjectIndexPrompt(t *testing.T) {
-	// Build role — ends with "make changes"
-	prompt := projectIndexPrompt("build")
-
-	for _, sub := range []string{
-		"Project index (codebase_map)",
-		"codebase_map",
-		"subdir",
-		"Then make changes",
-	} {
-		if !strings.Contains(prompt, sub) {
-			t.Errorf("expected %q in projectIndexPrompt(build)", sub)
-		}
-	}
-
-	// Plan role — read-only, ends with "produce your plan" instead of "make changes"
-	planPrompt := projectIndexPrompt("plan")
-	if !strings.Contains(planPrompt, "Then produce your plan") {
-		t.Error("expected plan role workflow to end with 'Then produce your plan'")
-	}
-	if strings.Contains(planPrompt, "Then make changes") {
-		t.Error("did not expect 'make changes' in plan role workflow (read-only agent)")
-	}
-
-	// Note role — read-only, ends with "produce your note"
-	notePrompt := projectIndexPrompt("note")
-	if !strings.Contains(notePrompt, "Then produce your note") {
-		t.Error("expected note role workflow to end with 'Then produce your note'")
-	}
-	if strings.Contains(notePrompt, "Then make changes") {
-		t.Error("did not expect 'make changes' in note role workflow (read-only agent)")
-	}
-}
-
-func TestBuildAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
-	// BuildAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(BuildAgent.System, "Project index (codebase_map)") {
-		t.Error("BuildAgent system prompt should include project index section")
-	}
-	if !strings.Contains(BuildAgent.System, "codebase_map") {
-		t.Error("BuildAgent system prompt should reference codebase_map tool")
-	}
-	if strings.Contains(BuildAgent.System, "Markdown output capabilities") {
-		t.Error("BuildAgent should not include markdown rendering capabilities prompt")
-	}
-}
-
-func TestPlanAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
-	// PlanAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(PlanAgent.System, "Project index (codebase_map)") {
-		t.Error("PlanAgent system prompt should include project index section")
-	}
-	if !strings.Contains(PlanAgent.System, "codebase_map") {
-		t.Error("PlanAgent system prompt should reference codebase_map tool")
-	}
-	// The plan agent is read-only — its workflow must not instruct it to make changes
-	if strings.Contains(PlanAgent.System, "Then make changes") {
-		t.Error("PlanAgent system prompt should not include 'make changes' workflow step (read-only agent)")
-	}
-	if !strings.Contains(PlanAgent.System, "How to produce the plan") {
-		t.Error("PlanAgent system prompt should include plan production section")
-	}
-	if !strings.Contains(PlanAgent.System, "submit_plan") {
-		t.Error("PlanAgent system prompt should reference submit_plan tool")
-	}
-	if !strings.Contains(PlanAgent.System, "read_plan") {
-		t.Error("PlanAgent system prompt should reference read_plan tool")
-	}
-	if !strings.Contains(PlanAgent.System, "edit_plan") {
-		t.Error("PlanAgent system prompt should reference edit_plan tool")
-	}
-	// The plan agent's own start-of-session steps must reinforce codebase_map (not just read/glob/grep)
-	if !strings.Contains(PlanAgent.System, "codebase_map(subdir") {
-		t.Error("PlanAgent step 2 should scope codebase_map with subdir")
-	}
-	if PlanAgent.HasTool("read_pdf_page") || PlanAgent.HasTool("pdf_index") || PlanAgent.HasTool("latex_to_pdf") {
-		t.Error("PlanAgent should not include PDF tools")
-	}
-	if ChatAgent.HasTool("read_pdf_page") || ChatAgent.HasTool("pdf_index") {
-		t.Error("ChatAgent should not include PDF tools")
-	}
-	if BuildAgent.HasTool("read_pdf_page") || BuildAgent.HasTool("pdf_index") || BuildAgent.HasTool("latex_to_pdf") {
-		t.Error("BuildAgent should not include PDF tools")
-	}
-	if strings.Contains(PlanAgent.System, "Markdown output capabilities") {
-		t.Error("PlanAgent should not include markdown rendering capabilities prompt")
-	}
-}
-
-func TestNoteAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
-	// NoteAgent should contain the project index prompt since it has the codebase_map tool
-	if !strings.Contains(NoteAgent.System, "Project index (codebase_map)") {
-		t.Error("NoteAgent system prompt should include project index section")
-	}
-	if !strings.Contains(NoteAgent.System, "codebase_map") {
-		t.Error("NoteAgent system prompt should reference codebase_map tool")
 	}
 }

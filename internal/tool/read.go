@@ -13,19 +13,19 @@ type ReadTool struct{}
 
 func (ReadTool) ID() string          { return "read" }
 func (ReadTool) Description() string {
-	return "Read file contents, or list a directory tree (default max_depth=3). For labeled project structure with topic tags, prefer codebase_map instead of read on directories."
+	return "读取文件内容，或列出目录树（默认 max_depth=3）。对于带主题标签的带标签项目结构，优先使用 codebase_map 而非 read 来读取目录。"
 }
 func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "File or directory path"},
+			"path": {"type": "string", "description": "文件或目录路径"},
 			"max_depth": {
 				"type": "integer",
-				"description": "When path is a directory, maximum depth to expand (default 3). Set to 0 for unlimited depth."
+				"description": "当路径是目录时，展开的最大深度（默认 3）。设为 0 表示无限制。"
 			},
-			"offset": {"type": "number", "description": "Line offset to start reading from"},
-			"limit": {"type": "number", "description": "Maximum number of lines to read (default 200 for files)"}
+			"offset": {"type": "number", "description": "开始读取的行偏移量"},
+			"limit": {"type": "number", "description": "要读取的最大行数（文件默认 200）"}
 		},
 		"required": ["path"]
 	}`)
