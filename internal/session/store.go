@@ -284,7 +284,7 @@ func (s *Store) GetUserPrompts(sessionID SessionID) ([]*UserPrompt, error) {
 	rows, err := s.db.Query(
 		`SELECT m.id, m.time_created, p.data
 		 FROM message m
-		 JOIN part p ON p.message_id = m.id AND p.type = 'text'
+		 JOIN part p ON p.message_id = m.id AND json_extract(p.data, '$.type') = 'text'
 		 WHERE m.session_id = ?
 		   AND json_extract(m.data, '$.role') = 'user'
 		 ORDER BY m.id ASC`, sessionID,
