@@ -1,4 +1,4 @@
-import { Index, Show, For, createEffect, on, onMount, onCleanup, createSignal, createMemo } from 'solid-js';
+import { Show, For, createEffect, on, onMount, onCleanup, createSignal } from 'solid-js';
 import { useSession } from '../context/session';
 import MessageItem from './message-item';
 import { saveScroll, getScroll } from '../lib/scroll-memory';
@@ -15,10 +15,6 @@ function isEmptyInProgress(msg: any): boolean {
   return (msg.parts || []).length === 0;
 }
 
-// ── Virtual list constants ──
-const ESTIMATED_ITEM_HEIGHT = 120;  // initial estimate per message
-const OVERSCAN = 8;                  // extra items rendered above/below viewport
-
 export default function MessageList() {
   const session = useSession();
   let scrollRef: HTMLDivElement | undefined;
@@ -27,21 +23,6 @@ export default function MessageList() {
   const [isScrolledUp, setIsScrolledUp] = createSignal(false);
   const [unreadCount, setUnreadCount] = createSignal(0);
   const [stickToBottom, setStickToBottom] = createSignal(true);
-
-  // ── Virtual list state ──
-  // Measured heights keyed by message index (index in visibleMessages).
-  const heightCache = new Map<number, number>();
-  // Total measured content height of all items (including unmeasured).
-  const [totalHeight, setTotalHeight] = createSignal(0);
-  // Range of rendered items [start, end).
-  const [renderRange, setRenderRange] = createSignal({ start: 0, end: 0 });
-  // Force re-render trigger for virtual list recalculation.
-  const [vlistTick, setVlistTick] = createSignal(0);
-
-  // ── Load-more guard ──
-  // Track whether we are currently prepending so we can preserve scroll.
-  let prepending = false;
-  let prependOldHeight = 0;
 
   const scrollKey = () => {
     const id = session.activeSession()?.id || '';
@@ -53,75 +34,6 @@ export default function MessageList() {
     return session.messages()
       .filter((msg: any) => msg?.info?.sessionId === activeId)
       .filter((msg: any) => !isToolResultMessage(msg) && !isEmptyInProgress(msg));
-  };
-
-  // ── Virtual list: compute range based on scroll position ──
-  const computeRange = () => {
-    if (!scrollRef) return { start: 0, end: 0 };
-    const count = visibleMessages().length;
-    if (count === 0) return { start: 0, end: 0 };
-
-    const scrollTop = scrollRef.scrollTop;
-    const viewportHeight = scrollRef.clientHeight;
-
-    // Find start index by accumulating heights
-    let start = 0;
-    let accumulated = 0;
-    for (let i = 0; i < count; i++) {
-      const h = heightCache.get(i) ?? ESTIMATED_ITEM_HEIGHT;
-      if (accumulated + h > scrollTop - ESTIMATED_ITEM_HEIGHT * OVERSCAN) {
-        start = i;
-        break;
-      }
-      accumulated += h;
-    }
-
-    // Find end index
-    let end = start;
-    let offset = accumulated;
-    for (let i = start; i < count; i++) {
-      const h = heightCache.get(i) ?? ESTIMATED_ITEM_HEIGHT;
-      offset += h;
-      end = i + 1;
-      if (offset > scrollTop + viewportHeight + ESTIMATED_ITEM_HEIGHT * OVERSCAN) {
-        break;
-      }
-    }
-
-    return { start, end: Math.min(end, count) };
-  };
-
-  // Recalculate range when messages change, scroll changes, or tick fires.
-  const recalcRange = () => {
-    const range = computeRange();
-    setRenderRange(range);
-
-    // Update total height
-    const count = visibleMessages().length;
-    let total = 0;
-    for (let i = 0; i < count; i++) {
-      total += heightCache.get(i) ?? ESTIMATED_ITEM_HEIGHT;
-    }
-    setTotalHeight(total);
-  };
-
-  // Get the top offset (cumulative height) of a given index.
-  const getTopOffset = (index: number): number => {
-    let offset = 0;
-    for (let i = 0; i < index; i++) {
-      offset += heightCache.get(i) ?? ESTIMATED_ITEM_HEIGHT;
-    }
-    return offset;
-  };
-
-  // Measure an item's actual height after render.
-  const measureItem = (index: number, el: HTMLElement | undefined) => {
-    if (!el) return;
-    const h = el.getBoundingClientRect().height;
-    if (h > 0 && heightCache.get(index) !== h) {
-      heightCache.set(index, h);
-      recalcRange();
-    }
   };
 
   // Detect whether the user is near the bottom (within 80px threshold).
@@ -144,8 +56,6 @@ export default function MessageList() {
       if (nearBottom) {
         setUnreadCount(0);
       }
-      // Recalculate virtual list range on scroll
-      recalcRange();
     };
     scrollRef.addEventListener('scroll', handler, { passive: true });
     onCleanup(() => scrollRef?.removeEventListener('scroll', handler));
@@ -166,7 +76,6 @@ export default function MessageList() {
           bottomAnchor?.scrollIntoView({ behavior: 'instant' });
         }
         restored = true;
-        recalcRange();
       });
     },
   ));
@@ -179,7 +88,6 @@ export default function MessageList() {
       setStickToBottom(true);
       setIsScrolledUp(false);
       setUnreadCount(0);
-      heightCache.clear();
     },
   ));
 
@@ -201,17 +109,6 @@ export default function MessageList() {
       if (!scrollRef) return;
       if (prev === undefined && !restored) return;
 
-      // When prepending older messages, restore scroll position
-      if (prepending) {
-        prepending = false;
-        // Keep visual position stable by adjusting scrollTop for the new content above
-        if (scrollRef) {
-          scrollRef.scrollTop = scrollRef.scrollTop + (scrollRef.scrollHeight - prependOldHeight);
-        }
-        recalcRange();
-        return;
-      }
-
       if (stickToBottom()) {
         requestAnimationFrame(() => {
           bottomAnchor?.scrollIntoView({ behavior: 'instant' });
@@ -220,14 +117,8 @@ export default function MessageList() {
         const count = visibleMessages().length;
         setUnreadCount(Math.max(0, count));
       }
-      recalcRange();
     },
   ));
-
-  // Recalculate range when vlistTick changes (e.g. after loadMore).
-  createEffect(on(vlistTick, () => {
-    requestAnimationFrame(() => recalcRange());
-  }));
 
   const scrollToBottom = () => {
     if (bottomAnchor) {
@@ -238,26 +129,10 @@ export default function MessageList() {
     setUnreadCount(0);
   };
 
-  // Load more messages (scroll up)
   const handleLoadMore = async () => {
     if (!scrollRef) return;
-    prepending = true;
-    prependOldHeight = scrollRef.scrollHeight;
     await session.loadMoreMessages();
-    setVlistTick((t) => t + 1);
   };
-
-  // Memo-ized virtual items list for rendering
-  const virtualItems = createMemo(() => {
-    // Depend on renderRange and vlistTick to recompute
-    const range = renderRange();
-    vlistTick(); // track dependency
-    const items: { index: number; top: number }[] = [];
-    for (let i = range.start; i < range.end; i++) {
-      items.push({ index: i, top: getTopOffset(i) });
-    }
-    return items;
-  });
 
   return (
     <div ref={scrollRef} class="flex-1 overflow-y-auto relative">
@@ -297,12 +172,10 @@ export default function MessageList() {
           </div>
         </Show>
 
-        {/* Virtual list container */}
-        <div class="max-w-3xl mx-auto px-4 md:px-6 py-6 relative"
-             style={{ height: visibleMessages().length > 0 ? `${totalHeight()}px` : 'auto' }}>
+        <div class="max-w-3xl mx-auto px-4 md:px-6 py-6 relative">
           {/* Empty state */}
           <Show when={visibleMessages().length === 0 && !session.loading()}>
-            <div style={{ height: 'auto', position: 'relative' }}>
+            <div>
               <div class="flex flex-col items-center justify-center py-24 text-center">
                 <div class="w-14 h-14 rounded-2xl bg-[color:var(--accent-soft)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">
                   <svg class="w-6 h-6 text-[color:var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
@@ -315,21 +188,16 @@ export default function MessageList() {
             </div>
           </Show>
 
-          {/* Virtual items */}
-          <For each={virtualItems()}>
-            {(item) => (
-              <div
-                style={{ position: 'absolute', top: `${item.top}px`, left: 0, right: 0, 'padding-left': '16px', 'padding-right': '16px' }}
-                ref={(el) => measureItem(item.index, el)}
-              >
-                <MessageItem msg={visibleMessages()[item.index]!} />
+          <For each={visibleMessages()}>
+            {(msg) => (
+              <div class="px-4">
+                <MessageItem msg={msg} />
               </div>
             )}
           </For>
 
-          {/* Thinking indicator — positioned at the bottom of the virtual container */}
           <Show when={session.loading() || session.hasRunningTools()}>
-            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, 'padding-left': '16px', 'padding-right': '16px' }}>
+            <div class="px-4">
               <div class="flex gap-3 animate-fade-in">
                 <div class="w-7 h-7 shrink-0 rounded-lg bg-[color:var(--accent)] flex items-center justify-center shadow-sm">
                   <svg class="w-3.5 h-3.5 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
