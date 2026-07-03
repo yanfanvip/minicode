@@ -47,8 +47,13 @@ export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> 
 }
 
 function decodeBase64(base64: string): string {
-  // atob works in both browser and modern Node environments
-  return atob(base64);
+  // Decode base64 to binary string, then interpret as UTF-8 to support non-ASCII characters (e.g. Chinese)
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
 }
 
 // Session API
