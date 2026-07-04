@@ -2,6 +2,8 @@ import { createEffect, For, Show, createMemo, createSignal, on } from 'solid-js'
 import { usePlan } from '../context/plan';
 import { useMobileNav } from '../context/mobile-nav';
 import MarkdownContent from './markdown-content';
+import ModelSelector from './model-selector';
+import ReasoningModeSelector from './reasoning-mode-selector';
 import type { Task } from '../api/client';
 import BreakdownRetryButton from './breakdown-retry-button';
 import TaskAgentPanel from './task-agent-panel';
@@ -311,12 +313,26 @@ export function PlanKanbanToolbar(props: { compact?: boolean } = {}) {
   const completedIds = () => new Set(plan.tasks().filter((t) => t.status === 'completed').map((t) => t.id));
   const eligibleCount = () => plan.tasks().filter((t) => t.status === 'pending' && t.dependencies.every((d) => completedIds().has(d))).length;
   const progress = () => counts().total > 0 ? Math.round((counts().done / counts().total) * 100) : 0;
+  const controlsDisabled = () => plan.activePlan()?.breakdownStatus === 'in_progress';
 
   return (
     <>
       <Show when={startError()}>
         <span class="text-[10px] text-red-400 max-w-[120px] truncate" title={startError()}>{startError()}</span>
       </Show>
+      <ModelSelector
+        selectedModel={plan.selectedModel}
+        models={plan.models}
+        onSelect={plan.selectModel}
+        placement="bottom"
+      />
+      <ReasoningModeSelector
+        ui={plan.reasoningUI}
+        value={plan.reasoningMode}
+        onChange={plan.setReasoningMode}
+        disabled={controlsDisabled}
+        placement="bottom"
+      />
       <Show when={counts().total > 0}>
         <div class={`items-center gap-2 px-2 py-1 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] shrink-0 ${props.compact ? 'flex' : 'hidden sm:flex'}`}>
           <div class={`h-1 rounded-full bg-zinc-800 overflow-hidden ${props.compact ? 'w-10' : 'w-14'}`}>

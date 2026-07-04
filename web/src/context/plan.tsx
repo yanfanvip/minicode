@@ -708,7 +708,7 @@ export const PlanProvider: ParentComponent = (props) => {
 
   async function startTaskById(id: string) {
     try {
-      const updated = await startTask(id);
+      const updated = await startTask(id, { reasoningMode: reasoningModeParam() });
       setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
     } catch (e) {
       console.error('start task failed:', e);
@@ -740,7 +740,7 @@ export const PlanProvider: ParentComponent = (props) => {
 
   async function retryTaskById(id: string) {
     try {
-      const updated = await retryTask(id);
+      const updated = await retryTask(id, { reasoningMode: reasoningModeParam() });
       setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
     } catch (e) {
       console.error('retry task failed:', e);
@@ -749,7 +749,7 @@ export const PlanProvider: ParentComponent = (props) => {
   }
 
   async function rerunTaskById(id: string) {
-    const updated = await rerunTask(id);
+    const updated = await rerunTask(id, { reasoningMode: reasoningModeParam() });
     setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   }
 
@@ -764,7 +764,7 @@ export const PlanProvider: ParentComponent = (props) => {
     const errors: string[] = [];
     for (const t of eligible) {
       try {
-        const updated = await startTask(t.id);
+        const updated = await startTask(t.id, { reasoningMode: reasoningModeParam() });
         setTasks((prev) => prev.map((x) => (x.id === t.id ? updated : x)));
       } catch (e: any) {
         const msg = e?.message || String(e);

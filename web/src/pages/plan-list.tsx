@@ -7,6 +7,7 @@ import PlanSidebar from '../components/plan-sidebar';
 import MobileHeader from '../components/mobile-header';
 import NotificationBell from '../components/notification-bell';
 import ModelSelector from '../components/model-selector';
+import ReasoningModeSelector from '../components/reasoning-mode-selector';
 
 const SUGGESTIONS: string[] = [
   '规划 REST API',
@@ -114,6 +115,12 @@ function PlanListContent() {
                     selectedModel={plan.selectedModel}
                     models={plan.models}
                     onSelect={plan.selectModel}
+                  />
+                  <ReasoningModeSelector
+                    ui={plan.reasoningUI}
+                    value={plan.reasoningMode}
+                    onChange={plan.setReasoningMode}
+                    disabled={() => submitting()}
                   />
                   <div class="flex-1" />
                   <button

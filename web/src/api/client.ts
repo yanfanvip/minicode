@@ -656,8 +656,13 @@ export function updateTask(id: string, updates: {
   });
 }
 
-export function startTask(id: string): Promise<Task> {
-  return fetchAPI(`/tasks/${id}/start`, { method: 'POST' });
+export function startTask(id: string, opts?: { reasoningMode?: string }): Promise<Task> {
+  const body: Record<string, unknown> = {};
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/tasks/${id}/start`, {
+    method: 'POST',
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
+  });
 }
 
 export function completeTask(id: string): Promise<Task> {
@@ -672,12 +677,22 @@ export function failTask(id: string): Promise<Task> {
   return fetchAPI(`/tasks/${id}/fail`, { method: 'POST' });
 }
 
-export function retryTask(id: string): Promise<Task> {
-  return fetchAPI(`/tasks/${id}/retry`, { method: 'POST' });
+export function retryTask(id: string, opts?: { reasoningMode?: string }): Promise<Task> {
+  const body: Record<string, unknown> = {};
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/tasks/${id}/retry`, {
+    method: 'POST',
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
+  });
 }
 
-export function rerunTask(id: string): Promise<Task> {
-  return fetchAPI(`/tasks/${id}/rerun`, { method: 'POST' });
+export function rerunTask(id: string, opts?: { reasoningMode?: string }): Promise<Task> {
+  const body: Record<string, unknown> = {};
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/tasks/${id}/rerun`, {
+    method: 'POST',
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
+  });
 }
 
 // Notes API

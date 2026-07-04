@@ -19,6 +19,19 @@ import (
 
 const taskExecutionTimeout = 30 * time.Minute
 
+func parseTaskReasoningMode(r *http.Request) string {
+	if r.Body == nil {
+		return ""
+	}
+	var input struct {
+		ReasoningMode string `json:"reasoningMode,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		return ""
+	}
+	return input.ReasoningMode
+}
+
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.requestWorkspace(w, r)
 	if !ok {
@@ -263,7 +276,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.executeTask(t, p); err != nil {
+	if err := s.executeTask(t, p, parseTaskReasoningMode(r)); err != nil {
 		s.failTaskOnStartError(ws, t, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -273,7 +286,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 
 // executeTask creates a worktree, session, and starts an agent loop for the task.
 // It uses an atomic DB claim to prevent double-starts under concurrent auto-start.
-func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
+func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) error {
 	ws, err := s.workspace(p.Directory)
 	if err != nil {
 		return fmt.Errorf("open workspace: %w", err)
@@ -431,7 +444,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan) error {
 			cancel()
 		}()
 
-		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "build", 0, 0, "")
+		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "build", 0, 0, reasoningMode)
 
 		switch ctx.Err() {
 		case context.Canceled:
@@ -564,7 +577,7 @@ func (s *Server) autoStartDependentTasks(planID, repoDir string) {
 	slog.Info("auto-starting dependent tasks", "plan", planID, "count", len(ready))
 	for _, t := range ready {
 		taskCopy := t
-		if err := s.executeTask(taskCopy, p); err != nil {
+		if err := s.executeTask(taskCopy, p, "medium"); err != nil {
 			s.failTaskOnStartError(ws, taskCopy, err)
 		}
 	}
@@ -1165,7 +1178,7 @@ func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("task is %s, not failed", t.Status), http.StatusBadRequest)
 		return
 	}
-	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetFailed)
+	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetFailed, parseTaskReasoningMode(r))
 }
 
 // handleRerunTask resets a completed task and runs the build agent again.
@@ -1188,7 +1201,7 @@ func (s *Server) handleRerunTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("task is %s, not completed", t.Status), http.StatusBadRequest)
 		return
 	}
-	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetCompleted)
+	s.finishTaskRerun(w, ws, t, ws.TaskStore.ResetCompleted, parseTaskReasoningMode(r))
 }
 
 type taskResetFunc func(id string) (bool, error)
@@ -1209,7 +1222,7 @@ func (s *Server) cleanupTaskGitState(t *task.Task, repoDir string) {
 	}
 }
 
-func (s *Server) finishTaskRerun(w http.ResponseWriter, ws *WorkspaceHandle, t *task.Task, reset taskResetFunc) {
+func (s *Server) finishTaskRerun(w http.ResponseWriter, ws *WorkspaceHandle, t *task.Task, reset taskResetFunc, reasoningMode string) {
 	repoDir := ws.Dir
 	p, _ := ws.PlanStore.Get(t.PlanID)
 	if p != nil {
@@ -1246,7 +1259,7 @@ func (s *Server) finishTaskRerun(w http.ResponseWriter, ws *WorkspaceHandle, t *
 			}
 		}
 		if depsOK {
-			if err := s.executeTask(t, p); err != nil {
+			if err := s.executeTask(t, p, reasoningMode); err != nil {
 				s.failTaskOnStartError(ws, t, err)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return

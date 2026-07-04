@@ -284,14 +284,9 @@ function PlanDetailContent() {
                   {exportBtn('w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition shrink-0')}
                 </Show>
                 <Show when={activeTab() === 'kanban'}>
-                  <TokenPill messages={plan.messages} compact />
-                  <Show when={kanbanCounts().total > 0}>
-                    <span class="text-[10px] text-zinc-400 tabular-nums font-medium px-1.5 py-0.5 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] shrink-0">
-                      {kanbanCounts().done}/{kanbanCounts().total}
-                    </span>
-                  </Show>
+                  <PlanKanbanToolbar compact />
+                  <PlanIntegrationMergeRetryButton compact />
                 </Show>
-                <PlanIntegrationMergeRetryButton compact />
               </Show>
               <Show when={!mobile.isMobile()}>
                 <Show when={activeTab() === 'chat' || activeTab() === 'kanban'}>
