@@ -192,7 +192,11 @@ export default function PlanMessageList() {
           <For each={visibleMessages()}>
             {(msg) => (
               <div class="px-3 sm:px-4">
-                <MessageItem msg={msg} />
+                <MessageItem
+                  msg={msg}
+                  onRetry={(id) => plan.retryMessage(id)}
+                  retryDisabled={() => plan.planning()}
+                />
                 <Show when={msg?.info?.role === 'assistant' && msg?.info?.error}>
                   <div class="flex gap-3">
                     <div class="w-7 h-7 shrink-0 rounded-lg bg-red-500/20 border border-red-500/30 flex items-center justify-center">

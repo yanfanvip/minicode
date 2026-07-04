@@ -16,9 +16,13 @@ func ValidateCredentials(ctx context.Context, providerID, providerType, apiKey, 
 		return fmt.Errorf("unknown provider %q; only custom/<name> providers are supported", providerID)
 	}
 	if providerType == "" {
-		providerType = "openai_compat"
+		providerType = WireOpenAICompat
 	}
-	p, err := NewCustomProvider(providerID, providerType, apiKey, baseURL)
+	_, resolvedURL, _ := ResolveProviderConfig(providerType, baseURL, "")
+	if resolvedURL == "" {
+		return fmt.Errorf("base URL is required for provider %q", providerID)
+	}
+	p, err := NewCustomProvider(providerID, providerType, apiKey, resolvedURL)
 	if err != nil {
 		return err
 	}

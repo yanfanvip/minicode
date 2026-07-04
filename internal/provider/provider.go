@@ -87,6 +87,9 @@ type StreamRequest struct {
 	// SessionID用于会话关联,支持KV Cache
 	SessionID string `json:"sessionId,omitempty"`
 
+	// ReasoningMode controls thinking/reasoning for this request only (not persisted).
+	ReasoningMode string `json:"reasoningMode,omitempty"` // off | low | medium | high
+
 	// CacheControl用于精确控制缓存策略
 	CacheControl *CacheControl `json:"cacheControl,omitempty"`
 }
@@ -250,21 +253,35 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 
 // NewCustomProvider creates a user-configured endpoint with an explicit API protocol.
 func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, error) {
-	switch providerType {
-	case "ollama":
+	wireType, resolvedURL, _ := ResolveProviderConfig(providerType, baseURL, "")
+	if resolvedURL == "" {
+		return nil, fmt.Errorf("base URL is required for provider %q", providerType)
+	}
+	switch wireType {
+	case WireOllama:
 		p := NewOllamaProvider()
 		p.id = id
+		p.presetType = providerType
+		if providerType == "" {
+			p.presetType = WireOllama
+		}
 		if apiKey != "" {
 			p.apiKey = apiKey
 		}
-		if baseURL != "" {
-			p.baseURL = baseURL
-		}
+		p.baseURL = resolvedURL
 		return p, nil
-	case "anthropic_compat":
-		return NewAnthropicCompatibleProvider(id, apiKey, baseURL), nil
+	case WireAnthropicCompat:
+		pt := providerType
+		if pt == "" {
+			pt = WireAnthropicCompat
+		}
+		return NewAnthropicCompatibleProvider(id, apiKey, resolvedURL, pt), nil
 	default:
-		return NewCompatibleProvider(id, apiKey, baseURL), nil
+		pt := providerType
+		if pt == "" {
+			pt = WireOpenAICompat
+		}
+		return NewCompatibleProvider(id, apiKey, resolvedURL, pt), nil
 	}
 }
 

@@ -1,3 +1,5 @@
+import { presetById } from './provider-presets';
+
 export interface ProviderDef {
   id: string;
   label: string;
@@ -27,14 +29,22 @@ export function providerDefFromConfig(cfg: {
 }): ProviderDef {
   const builtin = PROVIDER_DEFS.find((p) => p.id === cfg.providerId);
   if (builtin) return builtin;
-  const isOllama = cfg.providerType === 'ollama';
-  const isAnthropic = cfg.providerType === 'anthropic_compat';
+
+  const pt = cfg.providerType || '';
+  const preset = presetById(pt);
+  const isOllama = pt === 'ollama';
+  const isAnthropic = pt === 'anthropic' || pt === 'anthropic_compat';
+
+  let label = cfg.displayName || cfg.providerId.replace(/^custom\//, '');
+  if (preset) label = preset.label;
+  else if (pt === 'openai_compat') label = cfg.displayName || label;
+
   return {
     id: cfg.providerId,
-    label: cfg.displayName || cfg.providerId.replace(/^custom\//, ''),
-    dot: isOllama ? 'bg-sky-400' : isAnthropic ? 'bg-orange-400' : 'bg-amber-400',
-    bg: isOllama ? 'bg-sky-500/10' : isAnthropic ? 'bg-orange-500/10' : 'bg-amber-500/10',
-    ring: isOllama ? 'ring-sky-400/20' : isAnthropic ? 'ring-orange-400/20' : 'ring-amber-400/20',
+    label,
+    dot: isOllama ? 'bg-sky-400' : isAnthropic ? 'bg-orange-400' : preset ? 'bg-violet-400' : 'bg-amber-400',
+    bg: isOllama ? 'bg-sky-500/10' : isAnthropic ? 'bg-orange-500/10' : preset ? 'bg-violet-500/10' : 'bg-amber-500/10',
+    ring: isOllama ? 'ring-sky-400/20' : isAnthropic ? 'ring-orange-400/20' : preset ? 'ring-violet-400/20' : 'ring-amber-400/20',
     hasBaseURL: true,
     supportsEmbed: cfg.openaiCompat ?? cfg.isCustom ?? cfg.providerId.startsWith('custom/'),
     openaiCompat: !isAnthropic && !isOllama,
@@ -52,8 +62,6 @@ export function providerDefsFromConfigs(configs: Array<{
   return configs.map((c) => providerDefFromConfig(c));
 }
 
-// Inbuilt embedder — runs a sentence model inside the MiniCode binary. No API
-// key, base URL, or model selection required; always available.
 export const LOCAL_EMBED_PROVIDER = {
   id: 'local',
   label: '内置（无需配置）',
@@ -64,8 +72,6 @@ export const LOCAL_EMBED_PROVIDER = {
   supportsEmbed: true,
 };
 
-// Embed providers shown in the settings UI, with the built-in option first so
-// agentic memory works out of the box with zero configuration.
 export const EMBED_PROVIDERS = [LOCAL_EMBED_PROVIDER, ...PROVIDER_DEFS.filter((p) => p.supportsEmbed)];
 
 export const CHAT_PROVIDERS = [

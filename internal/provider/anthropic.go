@@ -17,10 +17,11 @@ import (
 
 // AnthropicProvider implements Provider for the Anthropic Messages API.
 type AnthropicProvider struct {
-	id      string
-	apiKey  string
-	model   string
-	baseURL string
+	id         string
+	apiKey     string
+	model      string
+	baseURL    string
+	presetType string
 
 	cachedModels []ModelInfo
 	modelsOnce   sync.Once
@@ -37,16 +38,20 @@ func NewAnthropicProvider() *AnthropicProvider {
 }
 
 // NewAnthropicCompatibleProvider creates an Anthropic Messages API client for a custom base URL.
-func NewAnthropicCompatibleProvider(id, apiKey, baseURL string) *AnthropicProvider {
+func NewAnthropicCompatibleProvider(id, apiKey, baseURL, presetType string) *AnthropicProvider {
 	model := os.Getenv("ANTHROPIC_MODEL")
 	if model == "" {
 		model = "claude-sonnet-4-6"
 	}
+	if presetType == "" {
+		presetType = WireAnthropicCompat
+	}
 	return &AnthropicProvider{
-		id:      id,
-		apiKey:  apiKey,
-		model:   model,
-		baseURL: baseURL,
+		id:         id,
+		apiKey:     apiKey,
+		model:      model,
+		baseURL:    baseURL,
+		presetType: presetType,
 	}
 }
 
@@ -362,13 +367,16 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 	}
 
 	body := anthropicRequest{
-		Model:      model,
-		MaxTokens:  max(req.MaxTokens, 4096),
-		System:     systemBlocks, // ✅ P1修改: 使用blocks或string
-		Messages:   messages,
-		Tools:      tools,
-		Stream:     true,
+		Model:       model,
+		MaxTokens:   max(req.MaxTokens, 4096),
+		System:      systemBlocks, // ✅ P1修改: 使用blocks或string
+		Messages:    messages,
+		Tools:       tools,
+		Stream:      true,
 		Temperature: req.Temperature,
+	}
+	if req.ReasoningMode != "" {
+		applyAnthropicReasoning(&body, p.presetType, req.ReasoningMode)
 	}
 
 	jsonBody, err := json.Marshal(body)
@@ -525,13 +533,14 @@ func (p *AnthropicProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEve
 // Anthropic API types
 
 type anthropicRequest struct {
-	Model      string            `json:"model"`
-	MaxTokens int               `json:"max_tokens"`
-	System     any               `json:"system,omitempty"` // ✅ P1修改: 支持string或[]anthropicSystemBlock
-	Messages   []anthropicMessage `json:"messages"`
-	Tools      []anthropicTool   `json:"tools,omitempty"`
-	Stream     bool              `json:"stream"`
-	Temperature float64         `json:"temperature,omitempty"`
+	Model       string             `json:"model"`
+	MaxTokens   int                `json:"max_tokens"`
+	System      any                `json:"system,omitempty"` // ✅ P1修改: 支持string或[]anthropicSystemBlock
+	Messages    []anthropicMessage `json:"messages"`
+	Tools       []anthropicTool    `json:"tools,omitempty"`
+	Stream      bool               `json:"stream"`
+	Temperature float64            `json:"temperature,omitempty"`
+	Thinking    any                `json:"thinking,omitempty"`
 }
 
 // anthropicSystemBlock P1新增: Anthropic system block with cache_control

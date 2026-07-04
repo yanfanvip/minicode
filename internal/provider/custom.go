@@ -14,14 +14,18 @@ type CustomConfig struct {
 func BuildCustomProviders(configs []CustomConfig) map[string]Provider {
 	providers := make(map[string]Provider)
 	for _, cfg := range configs {
-		if !IsCustomProviderID(cfg.ID) || strings.TrimSpace(cfg.BaseURL) == "" {
+		if !IsCustomProviderID(cfg.ID) {
 			continue
 		}
 		providerType := cfg.ProviderType
 		if providerType == "" {
-			providerType = "openai_compat"
+			providerType = WireOpenAICompat
 		}
-		p, err := NewCustomProvider(cfg.ID, providerType, cfg.APIKey, cfg.BaseURL)
+		_, resolvedURL, _ := ResolveProviderConfig(providerType, cfg.BaseURL, "")
+		if strings.TrimSpace(resolvedURL) == "" {
+			continue
+		}
+		p, err := NewCustomProvider(cfg.ID, providerType, cfg.APIKey, resolvedURL)
 		if err != nil {
 			continue
 		}

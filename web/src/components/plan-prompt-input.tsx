@@ -1,6 +1,7 @@
 import { createSignal, createEffect, Show, onCleanup, onMount } from 'solid-js';
 import { usePlan } from '../context/plan';
 import ModelSelector from './model-selector';
+import ReasoningModeSelector from './reasoning-mode-selector';
 
 interface PlanPromptInputProps {
   /** Called after a message is sent (e.g. switch to chat tab). */
@@ -95,6 +96,13 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
               selectedModel={plan.selectedModel}
               models={plan.models}
               onSelect={plan.selectModel}
+            />
+
+            <ReasoningModeSelector
+              ui={plan.reasoningUI}
+              value={plan.reasoningMode}
+              onChange={plan.setReasoningMode}
+              disabled={isDisabled}
             />
 
             <div class="flex-1" />

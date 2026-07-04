@@ -18,10 +18,11 @@ import (
 // OpenAIProvider implements Provider for the OpenAI Chat Completions API.
 // Also used for OpenRouter and Ollama (same API format, different base URL).
 type OpenAIProvider struct {
-	id      string
-	apiKey  string
-	model   string
-	baseURL string
+	id         string
+	apiKey     string
+	model      string
+	baseURL    string
+	presetType string // stored provider_type from DB (preset id or wire type)
 
 	// cachedModels caches models fetched from /v1/models for Ollama cloud.
 	// Nil means not yet fetched; empty slice means fetched but none found.
@@ -141,10 +142,10 @@ func NewEmbedProviderWithConfig(providerID, apiKey, model, baseURL string) (*Ope
 	case "ollama":
 		p = NewOllamaProvider()
 	case "openai_compat":
-		p = NewCompatibleProvider("openai_compat", apiKey, baseURL)
+		p = NewCompatibleProvider("openai_compat", apiKey, baseURL, WireOpenAICompat)
 	default:
 		if IsCustomProviderID(providerID) {
-			p = NewCompatibleProvider(providerID, apiKey, baseURL)
+			p = NewCompatibleProvider(providerID, apiKey, baseURL, WireOpenAICompat)
 		} else {
 			return nil, fmt.Errorf("unknown embed provider %q; must be openai, openrouter, ollama, openai_compat, custom/<name>, or local", providerID)
 		}
@@ -163,15 +164,19 @@ func NewEmbedProviderWithConfig(providerID, apiKey, model, baseURL string) (*Ope
 
 // NewCompatibleProvider creates an OpenAI-compatible provider for a custom base URL.
 // id must be "openai_compat" or "custom/<slug>".
-func NewCompatibleProvider(id, apiKey, baseURL string) *OpenAIProvider {
+func NewCompatibleProvider(id, apiKey, baseURL, presetType string) *OpenAIProvider {
 	if baseURL == "" {
 		baseURL = "http://localhost:11434/v1"
 	}
+	if presetType == "" {
+		presetType = WireOpenAICompat
+	}
 	return &OpenAIProvider{
-		id:      id,
-		apiKey:  apiKey,
-		model:   "",
-		baseURL: baseURL,
+		id:         id,
+		apiKey:     apiKey,
+		model:      "",
+		baseURL:    baseURL,
+		presetType: presetType,
 	}
 }
 
@@ -651,14 +656,16 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
 	}
-	// ✅ P1新增: 传递session_id到metadata (仅OpenAI/OpenRouter支持)
-	if req.SessionID != "" && p.id != "ollama" {
+	if req.ReasoningMode != "" {
+		applyOpenAIReasoning(&body, p.presetType, WireTypeFor(p.presetType), req.ReasoningMode)
+	}
+	if req.SessionID != "" && p.presetType != "ollama" && p.presetType != WireOllama && p.id != "ollama" {
 		body.Metadata = map[string]string{"session_id": req.SessionID}
 	}
 	// stream_options.include_usage is supported by OpenAI, OpenRouter, and Ollama (v0.5+).
 	// The final chunk will contain a usage object alongside an empty choices array.
 	// ✅ 修复: Ollama 旧版本不支持 stream_options,需要排除
-	if p.id != "ollama" {
+	if p.presetType != "ollama" && p.presetType != WireOllama && p.id != "ollama" {
 		body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
 	}
 
@@ -897,15 +904,18 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 // OpenAI API types
 
 type oaiRequest struct {
-	Model         string             `json:"model"`
-	Messages      []oaiMessage       `json:"messages"`
-	Tools         []oaiTool          `json:"tools,omitempty"`
-	Stream        bool               `json:"stream"`
-	StreamOptions *oaiStreamOptions  `json:"stream_options,omitempty"`
-	Temperature   float64            `json:"temperature,omitempty"`
-	MaxTokens     int                `json:"max_tokens,omitempty"`
-	// ✅ P1新增: Metadata用于传递session_id
-	Metadata      map[string]string  `json:"metadata,omitempty"`
+	Model           string            `json:"model"`
+	Messages        []oaiMessage      `json:"messages"`
+	Tools           []oaiTool         `json:"tools,omitempty"`
+	Stream          bool              `json:"stream"`
+	StreamOptions   *oaiStreamOptions `json:"stream_options,omitempty"`
+	Temperature     float64           `json:"temperature,omitempty"`
+	MaxTokens       int               `json:"max_tokens,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	Reasoning       *oaiReasoningEffort `json:"reasoning,omitempty"`
+	ReasoningEffort *string           `json:"reasoning_effort,omitempty"`
+	EnableThinking  *bool             `json:"enable_thinking,omitempty"`
+	Thinking        *oaiThinkingType  `json:"thinking,omitempty"`
 }
 
 type oaiStreamOptions struct {

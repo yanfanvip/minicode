@@ -1,0 +1,174 @@
+package provider
+
+import "strings"
+
+// ProviderPreset describes a built-in LLM endpoint preset.
+type ProviderPreset struct {
+	ID       string
+	Label    string
+	BaseURL  string
+	WireType string // ollama | openai_compat | anthropic_compat
+}
+
+var providerPresets = map[string]ProviderPreset{
+	// 云大厂
+	"bailian": {
+		ID: "bailian", Label: "阿里云百炼",
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", WireType: "openai_compat",
+	},
+	"tencent": {
+		ID: "tencent", Label: "腾讯云",
+		BaseURL: "https://api.hunyuan.cloud.tencent.com/v1", WireType: "openai_compat",
+	},
+	"huawei": {
+		ID: "huawei", Label: "华为云",
+		BaseURL: "https://api.modelarts-maas.com/openai/v1", WireType: "openai_compat",
+	},
+	"volcengine": {
+		ID: "volcengine", Label: "字节方舟",
+		BaseURL: "https://ark.cn-beijing.volces.com/api/v3", WireType: "openai_compat",
+	},
+	"qianfan": {
+		ID: "qianfan", Label: "百度千帆",
+		BaseURL: "https://qianfan.baidubce.com/v2", WireType: "openai_compat",
+	},
+	// 模型原厂
+	"minimax": {
+		ID: "minimax", Label: "MiniMax",
+		BaseURL: "https://api.minimax.io/v1", WireType: "openai_compat",
+	},
+	"zhipu": {
+		ID: "zhipu", Label: "智谱",
+		BaseURL: "https://open.bigmodel.cn/api/paas/v4/", WireType: "openai_compat",
+	},
+	"mimo": {
+		ID: "mimo", Label: "小米 MiMo",
+		BaseURL: "https://api.xiaomimimo.com/v1", WireType: "openai_compat",
+	},
+	"stepfun": {
+		ID: "stepfun", Label: "阶跃星辰",
+		BaseURL: "https://api.stepfun.com/v1", WireType: "openai_compat",
+	},
+	// 多模态原厂
+	"sensenova": {
+		ID: "sensenova", Label: "商汤 SenseNova",
+		BaseURL: "https://token.sensenova.cn/v1", WireType: "openai_compat",
+	},
+	"iflytek": {
+		ID: "iflytek", Label: "讯飞星辰",
+		BaseURL: "https://maas-api.cn-huabei-1.xf-yun.com/v2", WireType: "openai_compat",
+	},
+	// 运营商
+	"ctyun": {
+		ID: "ctyun", Label: "天翼云",
+		BaseURL: "https://wishub-x1.ctyun.cn/v1", WireType: "openai_compat",
+	},
+	"chinamobile": {
+		ID: "chinamobile", Label: "中国移动",
+		BaseURL: "https://jiutian.10086.cn/largemodel/moma/api/v3", WireType: "openai_compat",
+	},
+	"unicom": {
+		ID: "unicom", Label: "中国联通",
+		BaseURL: "https://maas.ai-yuanjing.com/openapi/compatible-mode/v1", WireType: "openai_compat",
+	},
+	// 基础软件
+	"datacanvas": {
+		ID: "datacanvas", Label: "九章云极",
+		BaseURL: "https://codingplan.alayanew.com/v1", WireType: "openai_compat",
+	},
+	// 旧版预设（兼容已保存配置）
+	"qwen": {
+		ID: "qwen", Label: "通义千问",
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", WireType: "openai_compat",
+	},
+	"deepseek": {
+		ID: "deepseek", Label: "DeepSeek",
+		BaseURL: "https://api.deepseek.com", WireType: "openai_compat",
+	},
+	"ollama": {
+		ID: "ollama", Label: "Ollama",
+		BaseURL: "http://localhost:11434/v1", WireType: "ollama",
+	},
+	"anthropic": {
+		ID: "anthropic", Label: "Anthropic",
+		BaseURL: "https://api.anthropic.com", WireType: "anthropic_compat",
+	},
+}
+
+// Wire protocol types (non-preset).
+const (
+	WireOllama          = "ollama"
+	WireOpenAICompat    = "openai_compat"
+	WireAnthropicCompat = "anthropic_compat"
+)
+
+// GetPreset returns a built-in preset by provider_type, or nil for manual wire types.
+func GetPreset(providerType string) *ProviderPreset {
+	if p, ok := providerPresets[providerType]; ok {
+		return &p
+	}
+	return nil
+}
+
+// IsPresetType reports whether providerType is a built-in preset id.
+func IsPresetType(providerType string) bool {
+	_, ok := providerPresets[providerType]
+	return ok
+}
+
+// ValidProviderTypes returns all allowed provider_type values for create/update.
+func ValidProviderTypes() []string {
+	out := make([]string, 0, len(providerPresets)+3)
+	for id := range providerPresets {
+		out = append(out, id)
+	}
+	out = append(out, WireOllama, WireOpenAICompat, WireAnthropicCompat)
+	return out
+}
+
+// IsValidProviderType reports whether t is a known preset or wire type.
+func IsValidProviderType(t string) bool {
+	if t == "" {
+		return false
+	}
+	if IsPresetType(t) {
+		return true
+	}
+	switch t {
+	case WireOllama, WireOpenAICompat, WireAnthropicCompat:
+		return true
+	default:
+		return false
+	}
+}
+
+// ResolveProviderConfig fills base URL, display name, and wire type from preset when needed.
+func ResolveProviderConfig(providerType, baseURL, displayName string) (wireType, resolvedURL, resolvedName string) {
+	if preset := GetPreset(providerType); preset != nil {
+		wireType = preset.WireType
+		resolvedURL = strings.TrimSpace(baseURL)
+		if resolvedURL == "" {
+			resolvedURL = preset.BaseURL
+		}
+		resolvedName = strings.TrimSpace(displayName)
+		if resolvedName == "" {
+			resolvedName = preset.Label
+		}
+		return wireType, resolvedURL, resolvedName
+	}
+	if providerType == "" {
+		providerType = WireOpenAICompat
+	}
+	return providerType, strings.TrimSpace(baseURL), strings.TrimSpace(displayName)
+}
+
+// WireTypeFor returns the HTTP wire protocol for a stored provider_type.
+func WireTypeFor(providerType string) string {
+	if preset := GetPreset(providerType); preset != nil {
+		return preset.WireType
+	}
+	if providerType == "" {
+		return WireOpenAICompat
+	}
+	return providerType
+}

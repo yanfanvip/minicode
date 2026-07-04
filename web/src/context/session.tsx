@@ -10,6 +10,7 @@ import {
   getMessagesAfter,
   getMessage,
   sendPrompt,
+  retryPrompt,
   getModels,
   updateSession,
   abortSession,
@@ -35,6 +36,7 @@ import {
   hasMoreFromLatestFetch,
   oldestMessageId,
 } from '../lib/message-pagination';
+import { reasoningUI, type ReasoningMode, DEFAULT_REASONING_MODE } from '../lib/reasoning-mode';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -72,9 +74,13 @@ interface SessionContextValue {
   selectModel: (modelId: string) => void;
   sessionMode: () => SessionMode;
   selectMode: (mode: SessionMode) => void;
+  reasoningMode: () => ReasoningMode;
+  setReasoningMode: (mode: ReasoningMode) => void;
+  reasoningUI: () => 'toggle' | 'effort' | null;
   selectSession: (id: string) => Promise<void>;
   newSession: (model?: string, sessionType?: string) => Promise<Session>;
   prompt: (content: string) => Promise<void>;
+  retryMessage: (messageId: string) => Promise<void>;
   abort: () => Promise<void>;
   refreshModels: () => Promise<void>;
   toggleModel: (model: ModelInfo, enabled: boolean) => Promise<void>;
@@ -314,6 +320,19 @@ export const SessionProvider: ParentComponent = (props) => {
     if (sess?.sessionType) return sessionTypeToMode(sess.sessionType);
     return pendingMode();
   };
+
+  const [reasoningMode, setReasoningMode] = createSignal<ReasoningMode>(DEFAULT_REASONING_MODE);
+
+  const reasoningUIForModel = (): 'toggle' | 'effort' | null => {
+    const id = selectedModel();
+    const model = models().find((m) => m.id === id);
+    return reasoningUI(model?.providerType);
+  };
+
+  function reasoningModeParam(): string | undefined {
+    if (!reasoningUIForModel()) return undefined;
+    return reasoningMode();
+  }
 
   async function selectMode(mode: SessionMode) {
     setPendingMode(mode);
@@ -746,6 +765,7 @@ export const SessionProvider: ParentComponent = (props) => {
         window.innerWidth,
         window.innerHeight,
         modeToAgent(sessionMode()),
+        reasoningModeParam(),
       );
       // Immediately fetch to get the real user message + start seeing assistant
       const msgs = await getMessages(session.id);
@@ -763,6 +783,29 @@ export const SessionProvider: ParentComponent = (props) => {
         const filtered = prev.filter((m) => !m.info.id.startsWith('temp-'));
         return filtered.length === prev.length ? prev : filtered;
       });
+    }
+  }
+
+  async function retryMessage(messageId: string) {
+    const session = activeSession();
+    if (!session) return;
+    setLoadingSessionId(session.id);
+    try {
+      await retryPrompt(session.id, messageId, {
+        model: selectedModel(),
+        agent: modeToAgent(sessionMode()),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        reasoningMode: reasoningModeParam(),
+      });
+      const msgs = await getMessages(session.id);
+      setMessages(msgs);
+      syncHasMoreFromLatestFetch(msgs);
+      startBgPoll(session.id);
+      startPolling(session.id);
+    } catch (e) {
+      console.error('retry prompt failed:', e);
+      setLoadingSessionId('');
     }
   }
 
@@ -926,9 +969,13 @@ export const SessionProvider: ParentComponent = (props) => {
     selectModel,
     sessionMode,
     selectMode,
+    reasoningMode,
+    setReasoningMode,
+    reasoningUI: reasoningUIForModel,
     selectSession,
     newSession,
     prompt,
+    retryMessage,
     abort,
     refreshModels,
     toggleModel,

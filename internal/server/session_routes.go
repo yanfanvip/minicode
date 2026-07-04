@@ -355,6 +355,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		Model          string `json:"model,omitempty"`
 		ViewportWidth  int    `json:"viewportWidth,omitempty"`
 		ViewportHeight int    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string `json:"reasoningMode,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -444,10 +445,84 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 
 	s.bus.Publish("message.updated", userMsg)
 
-	// Mark any unfinished assistant messages as aborted. These are orphans from a
-	// previous loop that crashed or was interrupted before setting a finish reason
-	// (e.g. server restart). Without this, the client sees an open-ended assistant
-	// message and polls forever thinking the loop is still active.
+	s.startSessionLoop(ws, sessionID, agentName, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, nil)
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
+	if !ok {
+		return
+	}
+
+	var input struct {
+		MessageID      string `json:"messageId"`
+		Agent          string `json:"agent,omitempty"`
+		Model          string `json:"model,omitempty"`
+		ViewportWidth  int    `json:"viewportWidth,omitempty"`
+		ViewportHeight int    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string `json:"reasoningMode,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	messageID := session.MessageID(strings.TrimSpace(input.MessageID))
+	if messageID == "" {
+		http.Error(w, "messageId is required", http.StatusBadRequest)
+		return
+	}
+
+	msg, err := ws.Store.GetMessage(messageID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if msg == nil || msg.Info.SessionID != sessionID {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return
+	}
+	if msg.Info.Role != session.RoleUser {
+		http.Error(w, "only user messages can be retried", http.StatusBadRequest)
+		return
+	}
+
+	if err := ws.Store.DeleteMessagesAfter(sessionID, messageID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	sess, err := ws.Store.Get(sessionID)
+	if err != nil || sess == nil {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+
+	agentName := strings.TrimSpace(input.Agent)
+	if agentName == "" {
+		agentName = strings.TrimSpace(sess.SessionType)
+	}
+	if agentName == "" {
+		agentName = "build"
+	}
+
+	if input.Model != "" && sess.Model != input.Model {
+		sess.Model = input.Model
+		sess.UpdatedAt = session.Now()
+		if err := ws.Store.Update(sess); err != nil {
+			slog.Error("update session model on retry", "err", err)
+		}
+	}
+
+	s.startSessionLoop(ws, sessionID, agentName, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, nil)
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.SessionID, agentName string, viewportWidth, viewportHeight int, reasoningMode string, onSuccess func()) {
+	// Mark any unfinished assistant messages as aborted.
 	if orphans, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
 		abortedReason := "aborted"
 		for _, m := range orphans {
@@ -460,9 +535,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Start agent loop in background with cancellable context
 	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel any already-running loop for this session before starting a new one.
 	s.mu.Lock()
 	if old, ok := s.running[sessionID]; ok {
 		old()
@@ -476,8 +549,6 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		defer func() {
-			// Only delete our own cancel func - a newer prompt may have
-			// replaced it while we were running. Check the token to verify.
 			s.mu.Lock()
 			if s.runningToken[sessionID] == token {
 				delete(s.running, sessionID)
@@ -485,12 +556,12 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 		}()
-		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode); err != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", err)
+		} else if onSuccess != nil {
+			onSuccess()
 		}
 	}()
-
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // generateTitle uses the LLM to generate a short title from the first message

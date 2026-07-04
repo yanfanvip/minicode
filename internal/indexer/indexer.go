@@ -341,7 +341,7 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 	}
 
 	ctx = idx.loopRunner.WithWorkspace(ctx, idx.dir)
-	if err := idx.loopRunner.RunLoop(ctx, sess.ID, "index", 0, 0); err != nil {
+	if err := idx.loopRunner.RunLoop(ctx, sess.ID, "index", 0, 0, ""); err != nil {
 		slog.Warn("index agent loop failed", "title", title, "err", err)
 		for range b.items {
 			idx.progress.Failed.Add(1)

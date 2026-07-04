@@ -6,6 +6,7 @@ import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
 import ModelSelector from '../components/model-selector';
 import ModeSelector from '../components/mode-selector';
+import ReasoningModeSelector from '../components/reasoning-mode-selector';
 
 const SUGGESTIONS: string[] = [
   '解释此代码库',
@@ -120,6 +121,12 @@ function HomeContent() {
                     disabled={() => submitting()}
                   />
                   <ModelSelector />
+                  <ReasoningModeSelector
+                    ui={session.reasoningUI}
+                    value={session.reasoningMode}
+                    onChange={session.setReasoningMode}
+                    disabled={() => submitting()}
+                  />
                   <div class="flex-1" />
                   <button
                     type="submit"

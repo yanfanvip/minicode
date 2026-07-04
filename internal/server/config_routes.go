@@ -55,10 +55,18 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		availableProviders[id] = true
 	}
 
+	providerTypes := make(map[string]string)
+	if cfgs, err := session.GetAllProviderConfigs(s.globalDB); err == nil {
+		for _, c := range cfgs {
+			providerTypes[c.ProviderID] = c.ProviderType
+		}
+	}
+
 	type ModelEntry struct {
 		ID                string  `json:"id"`
 		Name              string  `json:"name"`
 		ProviderID        string  `json:"providerId"`
+		ProviderType      string  `json:"providerType,omitempty"`
 		Default           bool    `json:"default"`
 		Enabled           bool    `json:"enabled"`
 		IsCustom          bool    `json:"isCustom"`
@@ -86,6 +94,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			ID:                m.ID,
 			Name:              m.Name,
 			ProviderID:        m.ProviderID,
+			ProviderType:      providerTypes[m.ProviderID],
 			Default:           m.Default,
 			Enabled:           defaultEnabled && availableProviders[m.ProviderID],
 			IsCustom:          isCustom,
@@ -112,6 +121,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			ID:                p.ID,
 			Name:              p.DisplayName,
 			ProviderID:        p.ProviderID,
+			ProviderType:      providerTypes[p.ProviderID],
 			Default:           false,
 			Enabled:           p.Enabled && availableProviders[p.ProviderID],
 			IsCustom:          true,

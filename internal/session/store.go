@@ -141,6 +141,19 @@ func (s *Store) Delete(id SessionID) error {
 	return err
 }
 
+// DeleteMessagesAfter removes all messages (and their parts via CASCADE) strictly after
+// afterMessageID in the same session. The anchor message is kept.
+func (s *Store) DeleteMessagesAfter(sessionID SessionID, afterMessageID MessageID) error {
+	_, err := s.db.Exec(
+		`DELETE FROM message WHERE session_id = ? AND id > ?`,
+		sessionID, afterMessageID,
+	)
+	if err != nil {
+		return fmt.Errorf("delete messages after %s: %w", afterMessageID, err)
+	}
+	return nil
+}
+
 // Message operations
 
 func (s *Store) CreateMessage(msg *MessageInfo) error {

@@ -9,6 +9,7 @@ import {
   refreshModels,
 } from '../../api/client';
 import { PROVIDER_DEFS, providerDefsFromConfigs, type ProviderDef } from '../../lib/providers';
+import { PROVIDER_PRESETS, isPresetType, presetById, presetUrlOptions, endpointIdForBaseUrl } from '../../lib/provider-presets';
 
 interface ProviderMeta {
   label: string;
@@ -26,24 +27,27 @@ const PROVIDER_META: Record<string, ProviderMeta> = {
   mistral: { label: 'Mistral', dot: 'bg-rose-400', text: 'text-rose-300', bg: 'bg-rose-500/10', ring: 'ring-rose-400/20' },
 };
 
-const PROVIDER_TYPE_OPTIONS = [
+const CUSTOM_WIRE_OPTIONS = [
   { value: 'openai_compat', label: '兼容 OpenAI' },
   { value: 'ollama', label: 'Ollama' },
   { value: 'anthropic_compat', label: '兼容 Anthropic' },
 ] as const;
 
-type ProviderType = typeof PROVIDER_TYPE_OPTIONS[number]['value'];
+type CustomWireType = typeof CUSTOM_WIRE_OPTIONS[number]['value'];
+
+function providerTypeLabel(t?: string): string {
+  if (!t) return '兼容 OpenAI';
+  const preset = presetById(t);
+  if (preset) return preset.label;
+  const opt = CUSTOM_WIRE_OPTIONS.find((o) => o.value === t);
+  return opt?.label || t;
+}
 
 function providerMeta(id: string, def?: ProviderDef): ProviderMeta {
   if (def) {
     return { label: def.label, dot: def.dot, text: 'text-zinc-300', bg: def.bg, ring: def.ring };
   }
   return PROVIDER_META[id] || { label: id, dot: 'bg-zinc-400', text: 'text-zinc-300', bg: 'bg-zinc-500/10', ring: 'ring-zinc-400/20' };
-}
-
-function providerTypeLabel(t?: string): string {
-  const opt = PROVIDER_TYPE_OPTIONS.find((o) => o.value === t);
-  return opt?.label || '兼容 OpenAI';
 }
 
 type Filter = 'all' | 'enabled' | 'custom';
@@ -67,12 +71,30 @@ export default function ModelsSettings() {
   const [providersLoading, setProvidersLoading] = createSignal(true);
 
   const [addProviderOpen, setAddProviderOpen] = createSignal(false);
+  const [addProviderType, setAddProviderType] = createSignal(PROVIDER_PRESETS[0]?.id || 'bailian');
+  const [presetEndpointId, setPresetEndpointId] = createSignal('');
+  const [presetBaseURL, setPresetBaseURL] = createSignal('');
   const [customName, setCustomName] = createSignal('');
   const [customBaseURL, setCustomBaseURL] = createSignal('');
   const [customAPIKey, setCustomAPIKey] = createSignal('');
-  const [customType, setCustomType] = createSignal<ProviderType>('openai_compat');
+  const [customType, setCustomType] = createSignal<CustomWireType>('openai_compat');
   const [customError, setCustomError] = createSignal('');
   const [customSaving, setCustomSaving] = createSignal(false);
+
+  const isCustomAdd = () => addProviderType() === 'custom';
+
+  const syncPresetEndpoint = (typeId: string, endpointId?: string) => {
+    const preset = presetById(typeId);
+    if (!preset) return;
+    const opts = presetUrlOptions(preset);
+    const opt = opts.find((o) => o.id === endpointId) || opts[0];
+    setPresetEndpointId(opt.id);
+    setPresetBaseURL(opt.baseUrl);
+  };
+
+  createEffect(() => {
+    if (!isCustomAdd()) syncPresetEndpoint(addProviderType());
+  });
 
   const reloadProviders = async () => {
     const list = await getProviderConfigs();
@@ -176,16 +198,32 @@ export default function ModelsSettings() {
     setCustomError('');
     setCustomSaving(true);
     try {
-      await createCustomProvider({
-        name: customName().trim(),
-        baseUrl: customBaseURL().trim(),
-        apiKey: customAPIKey().trim(),
-        providerType: customType(),
-      });
+      if (isCustomAdd()) {
+        await createCustomProvider({
+          name: customName().trim(),
+          baseUrl: customBaseURL().trim(),
+          apiKey: customAPIKey().trim(),
+          providerType: customType(),
+        });
+      } else {
+        const url = presetBaseURL().trim();
+        if (!url) {
+          setCustomError('Base URL 不能为空');
+          return;
+        }
+        await createCustomProvider({
+          providerType: addProviderType(),
+          apiKey: customAPIKey().trim(),
+          baseUrl: url,
+        });
+      }
       setCustomName('');
       setCustomBaseURL('');
+      setPresetBaseURL('');
+      setPresetEndpointId('');
       setCustomAPIKey('');
       setCustomType('openai_compat');
+      setAddProviderType(PROVIDER_PRESETS[0]?.id || 'bailian');
       setAddProviderOpen(false);
       await reloadProviders();
       await refreshModels();
@@ -221,7 +259,7 @@ export default function ModelsSettings() {
     setModelsExpanded({ ...modelsExpanded(), [pid]: !modelsExpanded()[pid] });
   };
 
-  const baseUrlPlaceholder = (t: ProviderType) => {
+  const baseUrlPlaceholder = (t: CustomWireType) => {
     if (t === 'ollama') return 'http://localhost:11434/v1';
     if (t === 'anthropic_compat') return 'https://api.anthropic.com';
     return 'https://api.example.com/v1';
@@ -274,7 +312,7 @@ export default function ModelsSettings() {
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
             </svg>
-            添加自定义提供商
+            添加提供商
           </button>
         </div>
       </div>
@@ -284,34 +322,35 @@ export default function ModelsSettings() {
         <div class="mb-5 rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] overflow-hidden">
           <div class="px-5 py-3.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
             <div>
-              <div class="text-[13px] font-semibold text-zinc-100">添加兼容 API</div>
-              <div class="text-[11px] text-zinc-500 mt-0.5">支持 Ollama、OpenAI 兼容与 Anthropic 兼容端点</div>
+              <div class="text-[13px] font-semibold text-zinc-100">添加提供商</div>
+              <div class="text-[11px] text-zinc-500 mt-0.5">选择内置服务商并配置端点（支持 Coding Plan / Token Plan），或添加自定义兼容端点</div>
             </div>
             <button type="button" onClick={() => setAddProviderOpen(false)} class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] flex items-center justify-center">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
           </div>
           <div class="px-5 py-4 space-y-3">
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <FormField label="显示名称" required>
-                <input type="text" value={customName()} onInput={(e) => setCustomName(e.currentTarget.value)} placeholder="DeepSeek" class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100" />
-              </FormField>
-              <FormField label="模型类型" required>
-                <select
-                  value={customType()}
-                  onChange={(e) => setCustomType(e.currentTarget.value as ProviderType)}
-                  class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100"
-                >
-                  <For each={PROVIDER_TYPE_OPTIONS}>{(o) => <option value={o.value}>{o.label}</option>}</For>
-                </select>
-              </FormField>
-              <FormField label="Base URL" required>
-                <input type="text" value={customBaseURL()} onInput={(e) => setCustomBaseURL(e.currentTarget.value)} placeholder={baseUrlPlaceholder(customType())} class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100 font-mono" />
-              </FormField>
-            </div>
-            <FormField label="API key" hint="本地端点可选">
-              <input type="password" value={customAPIKey()} onInput={(e) => setCustomAPIKey(e.currentTarget.value)} placeholder="sk-..." class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100 font-mono" />
-            </FormField>
+            <ProviderFormFields
+              mode="add"
+              providerType={addProviderType()}
+              onProviderTypeChange={setAddProviderType}
+              presetEndpointId={presetEndpointId()}
+              onPresetEndpointIdChange={(id) => {
+                setPresetEndpointId(id);
+                const preset = presetById(addProviderType());
+                const opt = preset && presetUrlOptions(preset).find((o) => o.id === id);
+                if (opt) setPresetBaseURL(opt.baseUrl);
+              }}
+              baseURL={isCustomAdd() ? customBaseURL() : presetBaseURL()}
+              onBaseURLChange={(v) => (isCustomAdd() ? setCustomBaseURL(v) : setPresetBaseURL(v))}
+              displayName={customName()}
+              onDisplayNameChange={setCustomName}
+              wireType={customType()}
+              onWireTypeChange={setCustomType}
+              apiKey={customAPIKey()}
+              onApiKeyChange={setCustomAPIKey}
+              baseUrlPlaceholder={baseUrlPlaceholder(customType())}
+            />
             <Show when={customError()}>
               <p class="text-[11px] text-red-400">{customError()}</p>
             </Show>
@@ -495,6 +534,154 @@ export default function ModelsSettings() {
   );
 }
 
+function ProviderFormFields(props: {
+  mode: 'add' | 'edit';
+  providerType: string;
+  onProviderTypeChange?: (v: string) => void;
+  presetEndpointId: string;
+  onPresetEndpointIdChange: (id: string) => void;
+  baseURL: string;
+  onBaseURLChange: (v: string) => void;
+  displayName?: string;
+  onDisplayNameChange?: (v: string) => void;
+  wireType?: CustomWireType;
+  onWireTypeChange?: (v: CustomWireType) => void;
+  apiKey: string;
+  onApiKeyChange: (v: string) => void;
+  apiKeyPlaceholder?: string;
+  baseUrlPlaceholder?: string;
+  envKeySet?: boolean;
+}) {
+  const isAddCustom = () => props.mode === 'add' && props.providerType === 'custom';
+  const isEditCustom = () => props.mode === 'edit' && !isPresetType(props.providerType);
+  const isCustomWire = () => isAddCustom() || isEditCustom();
+  const preset = () => (isCustomWire() ? undefined : presetById(props.providerType));
+  const fieldCls = 'w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100';
+  const readonlyCls = `${fieldCls} opacity-70 cursor-not-allowed text-zinc-400`;
+
+  const providerTypeReadonlyLabel = () => {
+    if (isPresetType(props.providerType)) return providerTypeLabel(props.providerType);
+    return '自定义';
+  };
+
+  return (
+    <>
+      <FormField label="提供商类型" required>
+        <Show
+          when={props.mode === 'add'}
+          fallback={
+            <input type="text" readonly disabled value={providerTypeReadonlyLabel()} class={readonlyCls} />
+          }
+        >
+          <select
+            value={props.providerType}
+            onChange={(e) => props.onProviderTypeChange?.(e.currentTarget.value)}
+            class={fieldCls}
+          >
+            <For each={PROVIDER_PRESETS}>{(p) => <option value={p.id}>{p.label}</option>}</For>
+            <option value="custom">自定义</option>
+          </select>
+        </Show>
+      </FormField>
+
+      <Show
+        when={isCustomWire()}
+        fallback={
+          <>
+            <FormField label="端点类型">
+              <select
+                value={props.presetEndpointId}
+                onChange={(e) => props.onPresetEndpointIdChange(e.currentTarget.value)}
+                class={fieldCls}
+              >
+                <For each={preset() ? presetUrlOptions(preset()!) : []}>
+                  {(o) => <option value={o.id}>{o.label}</option>}
+                </For>
+              </select>
+            </FormField>
+            <FormField label="Base URL" required hint="选择端点类型后自动填充，可按需修改">
+              <input
+                type="text"
+                value={props.baseURL}
+                onInput={(e) => props.onBaseURLChange(e.currentTarget.value)}
+                placeholder="https://..."
+                class={`${fieldCls} font-mono`}
+              />
+            </FormField>
+            <FormField label="API Key" hint="部分本地服务可选">
+              <input
+                type="password"
+                value={props.apiKey === '__SET__' ? '' : props.apiKey}
+                onInput={(e) => props.onApiKeyChange(e.currentTarget.value)}
+                placeholder={props.apiKeyPlaceholder ?? 'sk-...'}
+                class={`${fieldCls} font-mono`}
+              />
+            </FormField>
+          </>
+        }
+      >
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <FormField label="显示名称" required>
+            <input
+              type="text"
+              value={props.displayName ?? ''}
+              onInput={(e) => props.onDisplayNameChange?.(e.currentTarget.value)}
+              placeholder="My API"
+              class={fieldCls}
+            />
+          </FormField>
+          <FormField label="协议类型" required>
+            <Show
+              when={props.mode === 'add'}
+              fallback={
+                <input
+                  type="text"
+                  readonly
+                  disabled
+                  value={providerTypeLabel(props.wireType)}
+                  class={readonlyCls}
+                />
+              }
+            >
+              <select
+                value={props.wireType}
+                onChange={(e) => props.onWireTypeChange?.(e.currentTarget.value as CustomWireType)}
+                class={fieldCls}
+              >
+                <For each={CUSTOM_WIRE_OPTIONS}>{(o) => <option value={o.value}>{o.label}</option>}</For>
+              </select>
+            </Show>
+          </FormField>
+          <FormField label="Base URL" required>
+            <input
+              type="text"
+              value={props.baseURL}
+              onInput={(e) => props.onBaseURLChange(e.currentTarget.value)}
+              placeholder={props.baseUrlPlaceholder ?? 'https://api.example.com/v1'}
+              class={`${fieldCls} font-mono`}
+            />
+          </FormField>
+        </div>
+        <FormField label="API Key" hint="本地端点可选">
+          <input
+            type="password"
+            value={props.apiKey === '__SET__' ? '' : props.apiKey}
+            onInput={(e) => props.onApiKeyChange(e.currentTarget.value)}
+            placeholder={props.apiKeyPlaceholder ?? 'sk-...'}
+            class={`${fieldCls} font-mono`}
+          />
+        </FormField>
+      </Show>
+
+      <Show when={props.mode === 'edit' && props.envKeySet}>
+        <div class="text-[11px] text-sky-300 bg-sky-500/8 border border-sky-500/20 rounded-lg px-3 py-2">
+          Key 已通过环境变量生效，可在下方覆盖。
+        </div>
+      </Show>
+    </>
+  );
+}
+
 function ProviderCredForm(props: {
   def: ProviderDef;
   config: ProviderConfig | undefined;
@@ -503,25 +690,46 @@ function ProviderCredForm(props: {
 }) {
   const [apiKey, setApiKey] = createSignal('');
   const [baseURL, setBaseURL] = createSignal('');
+  const [displayName, setDisplayName] = createSignal('');
+  const [presetEndpointId, setPresetEndpointId] = createSignal('');
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal('');
   const [saved, setSaved] = createSignal(false);
 
+  const providerType = () => props.config?.providerType || 'openai_compat';
+  const isPreset = () => isPresetType(providerType());
+
   createEffect(() => {
-    setApiKey(props.config?.apiKey || '');
-    setBaseURL(props.config?.baseUrl || '');
+    const cfg = props.config;
+    setApiKey(cfg?.apiKey || '');
+    setBaseURL(cfg?.baseUrl || '');
+    setDisplayName(cfg?.displayName || '');
+    const pt = cfg?.providerType || '';
+    const preset = presetById(pt);
+    if (preset) {
+      setPresetEndpointId(endpointIdForBaseUrl(preset, cfg?.baseUrl || preset.baseUrl));
+    }
   });
 
   const handleSave = async () => {
     setError('');
     setSaved(false);
+    const url = baseURL().trim();
+    if (!url) {
+      setError('Base URL 不能为空');
+      return;
+    }
+    if (!isPreset() && !displayName().trim()) {
+      setError('显示名称不能为空');
+      return;
+    }
     setSaving(true);
     try {
       const savedCfg = await setProviderConfig(props.def.id, {
         apiKey: apiKey(),
-        baseUrl: baseURL(),
-        displayName: props.config?.displayName,
-        providerType: props.config?.providerType,
+        baseUrl: url,
+        displayName: isPreset() ? props.config?.displayName : displayName().trim(),
+        providerType: providerType(),
       });
       props.onSaved(savedCfg);
       setSaved(true);
@@ -536,54 +744,45 @@ function ProviderCredForm(props: {
   const dbKeySet = () => props.config?.apiKey === '__SET__';
   const envKeySet = () => !!props.config?.envKeySet;
   const isSet = () => dbKeySet() || envKeySet();
-  const inputCls = 'w-full h-8 px-2.5 rounded-md border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] text-[12px] text-zinc-200 font-mono focus:outline-none focus:border-[color:var(--accent)] transition';
-  const showBaseURL = () => props.def.hasBaseURL || props.def.openaiCompat || props.def.isCustom;
 
   return (
-    <div class="px-4 py-3 space-y-3 bg-[color:var(--bg-elevated)]/30">
+    <div class="px-4 py-4 space-y-3 bg-[color:var(--bg-elevated)]/30">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] text-zinc-500">API 配置</span>
+        <span class="text-[11px] text-zinc-500">提供商配置</span>
         <span class={`text-[11px] flex items-center gap-1.5 ${isSet() ? 'text-emerald-400' : 'text-zinc-600'}`}>
           <span class={`w-1.5 h-1.5 rounded-full ${isSet() ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
           {isSet() ? '已配置' : '未配置'}
         </span>
       </div>
 
-      <Show when={envKeySet()}>
-        <div class="text-[11px] text-sky-300 bg-sky-500/8 border border-sky-500/20 rounded-lg px-3 py-2">
-          Key 已通过环境变量生效，可在下方覆盖。
-        </div>
-      </Show>
-
-      <div>
-        <label class="block text-[11px] text-zinc-500 mb-1.5">API key</label>
-        <input
-          type="password"
-          value={apiKey() === '__SET__' ? '' : apiKey()}
-          onInput={(e) => setApiKey(e.currentTarget.value)}
-          placeholder={dbKeySet() ? '留空以保留现有 Key' : 'sk-…'}
-          class={inputCls}
-        />
-      </div>
-
-      <Show when={showBaseURL()}>
-        <div>
-          <label class="block text-[11px] text-zinc-500 mb-1.5">Base URL</label>
-          <input
-            type="text"
-            value={baseURL()}
-            onInput={(e) => setBaseURL(e.currentTarget.value)}
-            placeholder={
-              props.config?.providerType === 'ollama'
-                ? 'http://localhost:11434/v1'
-                : props.config?.providerType === 'anthropic_compat'
-                  ? 'https://api.anthropic.com'
-                  : 'https://api.example.com/v1'
-            }
-            class={inputCls}
-          />
-        </div>
-      </Show>
+      <ProviderFormFields
+        mode="edit"
+        providerType={providerType()}
+        presetEndpointId={presetEndpointId()}
+        onPresetEndpointIdChange={(id) => {
+          setPresetEndpointId(id);
+          const preset = presetById(providerType());
+          const opt = preset && presetUrlOptions(preset).find((o) => o.id === id);
+          if (opt) setBaseURL(opt.baseUrl);
+        }}
+        baseURL={baseURL()}
+        onBaseURLChange={setBaseURL}
+        displayName={displayName()}
+        onDisplayNameChange={setDisplayName}
+        wireType={(providerType() as CustomWireType) || 'openai_compat'}
+        apiKey={apiKey()}
+        onApiKeyChange={setApiKey}
+        apiKeyPlaceholder={dbKeySet() ? '留空以保留现有 Key' : 'sk-…'}
+        baseUrlPlaceholder={
+          presetById(providerType())?.baseUrl
+          ?? (providerType() === 'ollama'
+            ? 'http://localhost:11434/v1'
+            : providerType() === 'anthropic_compat'
+              ? 'https://api.anthropic.com'
+              : 'https://api.example.com/v1')
+        }
+        envKeySet={envKeySet()}
+      />
 
       <div class="flex items-center justify-between gap-3 pt-1">
         <Show when={error()}><p class="text-[11px] text-red-400">{error()}</p></Show>

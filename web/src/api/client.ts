@@ -187,13 +187,45 @@ export function getUserPrompts(sessionId: string): Promise<UserPrompt[]> {
   return fetchAPI(`/session/${sessionId}/message/user-prompts`);
 }
 
-export function sendPrompt(sessionId: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number, agent?: string): Promise<void> {
+export function sendPrompt(
+  sessionId: string,
+  content: string,
+  model?: string,
+  viewportWidth?: number,
+  viewportHeight?: number,
+  agent?: string,
+  reasoningMode?: string,
+): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;
   if (agent) body.agent = agent;
   if (viewportWidth) body.viewportWidth = viewportWidth;
   if (viewportHeight) body.viewportHeight = viewportHeight;
+  if (reasoningMode) body.reasoningMode = reasoningMode;
   return fetchAPI(`/session/${sessionId}/prompt`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function retryPrompt(
+  sessionId: string,
+  messageId: string,
+  opts?: {
+    model?: string;
+    agent?: string;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    reasoningMode?: string;
+  },
+): Promise<void> {
+  const body: Record<string, unknown> = { messageId };
+  if (opts?.model) body.model = opts.model;
+  if (opts?.agent) body.agent = opts.agent;
+  if (opts?.viewportWidth) body.viewportWidth = opts.viewportWidth;
+  if (opts?.viewportHeight) body.viewportHeight = opts.viewportHeight;
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/session/${sessionId}/retry`, {
     method: 'POST',
     body: JSON.stringify(body),
   });
@@ -288,10 +320,10 @@ export function setProviderConfig(id: string, cfg: {
 }
 
 export function createCustomProvider(cfg: {
-  name: string;
-  baseUrl: string;
+  name?: string;
+  baseUrl?: string;
   apiKey?: string;
-  providerType?: 'ollama' | 'openai_compat' | 'anthropic_compat';
+  providerType?: string;
 }): Promise<ProviderConfig> {
   return fetchAPI('/providers/config', {
     method: 'POST',
@@ -352,6 +384,7 @@ export interface ModelInfo {
   id: string;
   name: string;
   providerId: string;
+  providerType?: string;
   default: boolean;
   enabled: boolean;
   isCustom: boolean;
@@ -515,12 +548,41 @@ export function retryPlanIntegrationMerge(id: string): Promise<Plan> {
   return fetchAPI(`/plans/${id}/integration/retry`, { method: 'POST' });
 }
 
-export function sendPlanPrompt(id: string, content: string, model?: string, viewportWidth?: number, viewportHeight?: number): Promise<void> {
+export function sendPlanPrompt(
+  id: string,
+  content: string,
+  model?: string,
+  viewportWidth?: number,
+  viewportHeight?: number,
+  reasoningMode?: string,
+): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;
   if (viewportWidth) body.viewportWidth = viewportWidth;
   if (viewportHeight) body.viewportHeight = viewportHeight;
+  if (reasoningMode) body.reasoningMode = reasoningMode;
   return fetchAPI(`/plans/${id}/prompt`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function retryPlanPrompt(
+  planId: string,
+  messageId: string,
+  opts?: {
+    model?: string;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    reasoningMode?: string;
+  },
+): Promise<void> {
+  const body: Record<string, unknown> = { messageId };
+  if (opts?.model) body.model = opts.model;
+  if (opts?.viewportWidth) body.viewportWidth = opts.viewportWidth;
+  if (opts?.viewportHeight) body.viewportHeight = opts.viewportHeight;
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/plans/${planId}/retry`, {
     method: 'POST',
     body: JSON.stringify(body),
   });

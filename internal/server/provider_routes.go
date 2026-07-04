@@ -143,10 +143,16 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	}
 	incoming.ProviderID = id
 
-	if strings.TrimSpace(incoming.BaseURL) == "" {
-		http.Error(w, "baseUrl is required", http.StatusBadRequest)
-		return
+	providerType := incoming.ProviderType
+	if providerType == "" {
+		if existing, err := session.GetProviderConfig(s.globalDB, id); err == nil {
+			providerType = existing.ProviderType
+		}
 	}
+	if providerType == "" {
+		providerType = providerTypeForResponse(id, "")
+	}
+	_, resolvedURL, resolvedName := provider.ResolveProviderConfig(providerType, incoming.BaseURL, incoming.DisplayName)
 
 	// Preserve existing API key when the sentinel is sent.
 	existing, err := session.GetProviderConfig(s.globalDB, id)
@@ -157,15 +163,24 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	if incoming.APIKey == "__SET__" {
 		incoming.APIKey = existing.APIKey
 	}
-	if incoming.DisplayName == "" {
-		incoming.DisplayName = existing.DisplayName
+	if resolvedName == "" {
+		resolvedName = existing.DisplayName
 	}
-	if incoming.ProviderType == "" {
-		incoming.ProviderType = existing.ProviderType
+	if resolvedURL == "" {
+		resolvedURL = existing.BaseURL
 	}
-	if incoming.ProviderType == "" {
-		incoming.ProviderType = providerTypeForResponse(id, "")
+	if resolvedURL == "" && !provider.IsPresetType(providerType) {
+		http.Error(w, "baseUrl is required", http.StatusBadRequest)
+		return
 	}
+	if resolvedURL == "" {
+		http.Error(w, "baseUrl is required", http.StatusBadRequest)
+		return
+	}
+
+	incoming.DisplayName = resolvedName
+	incoming.BaseURL = resolvedURL
+	incoming.ProviderType = providerType
 
 	if err := session.SetProviderConfig(s.globalDB, &incoming); err != nil {
 		http.Error(w, "failed to save provider config", http.StatusInternalServerError)
@@ -224,14 +239,21 @@ func (s *Server) handleValidateProviderConfig(w http.ResponseWriter, r *http.Req
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
-	if err := provider.ValidateCredentials(ctx, id, providerType, apiKey, incoming.BaseURL); err != nil {
+	_, resolvedURL, _ := provider.ResolveProviderConfig(providerType, incoming.BaseURL, "")
+	if resolvedURL == "" {
+		if existing, err := session.GetProviderConfig(s.globalDB, id); err == nil {
+			resolvedURL = existing.BaseURL
+		}
+	}
+
+	if err := provider.ValidateCredentials(ctx, id, providerType, apiKey, resolvedURL); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// handleCreateCustomProvider registers a new OpenAI-compatible endpoint.
+// handleCreateCustomProvider registers a new provider (preset or custom endpoint).
 func (s *Server) handleCreateCustomProvider(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name         string `json:"name"`
@@ -243,43 +265,52 @@ func (s *Server) handleCreateCustomProvider(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	name := strings.TrimSpace(input.Name)
-	baseURL := strings.TrimSpace(input.BaseURL)
-	if name == "" {
-		http.Error(w, "name is required", http.StatusBadRequest)
-		return
-	}
-	if baseURL == "" {
-		http.Error(w, "baseUrl is required", http.StatusBadRequest)
-		return
-	}
 	providerType := strings.TrimSpace(input.ProviderType)
 	if providerType == "" {
-		providerType = "openai_compat"
+		providerType = provider.WireOpenAICompat
 	}
-	switch providerType {
-	case "ollama", "openai_compat", "anthropic_compat":
-	default:
-		http.Error(w, "providerType must be ollama, openai_compat, or anthropic_compat", http.StatusBadRequest)
+	if !provider.IsValidProviderType(providerType) {
+		http.Error(w, "invalid providerType", http.StatusBadRequest)
 		return
 	}
-	slug := strings.ToLower(name)
-	slug = strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			return r
-		case r == '-' || r == '_':
-			return r
-		default:
-			return '-'
+
+	var id, name, baseURL string
+	if preset := provider.GetPreset(providerType); preset != nil {
+		id = "custom/" + preset.ID
+		name = preset.Label
+		baseURL = preset.BaseURL
+		if strings.TrimSpace(input.BaseURL) != "" {
+			baseURL = strings.TrimSpace(input.BaseURL)
 		}
-	}, slug)
-	slug = strings.Trim(slug, "-")
-	if slug == "" {
-		http.Error(w, "name must contain at least one letter or digit", http.StatusBadRequest)
-		return
+	} else {
+		name = strings.TrimSpace(input.Name)
+		baseURL = strings.TrimSpace(input.BaseURL)
+		if name == "" {
+			http.Error(w, "name is required", http.StatusBadRequest)
+			return
+		}
+		if baseURL == "" {
+			http.Error(w, "baseUrl is required", http.StatusBadRequest)
+			return
+		}
+		slug := strings.ToLower(name)
+		slug = strings.Map(func(r rune) rune {
+			switch {
+			case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+				return r
+			case r == '-' || r == '_':
+				return r
+			default:
+				return '-'
+			}
+		}, slug)
+		slug = strings.Trim(slug, "-")
+		if slug == "" {
+			http.Error(w, "name must contain at least one letter or digit", http.StatusBadRequest)
+			return
+		}
+		id = "custom/" + slug
 	}
-	id := "custom/" + slug
 
 	cfg := &session.ProviderConfig{
 		ProviderID:   id,

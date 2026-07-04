@@ -48,7 +48,8 @@ type LoopRunner struct {
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
-func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, agentName string, viewportWidth int, viewportHeight int) error {
+// reasoningMode is ephemeral (off|low|medium|high); empty means provider default.
+func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, agentName string, viewportWidth int, viewportHeight int, reasoningMode string) error {
 	agent := GetAgent(agentName)
 	// Read MaxSteps into a local; never mutate the shared LoopRunner field.
 	maxSteps := lr.MaxSteps
@@ -418,6 +419,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			Abort:          ctx,
 			SessionID:      string(sessionID),
 			CacheControl:   &provider.CacheControl{Enabled: true},
+			ReasoningMode:  reasoningMode,
 		}
 
 		compactionCount := 0
@@ -2016,7 +2018,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	// session, so 8 steps gives ample room.
 	childRunner := *lr
 	childRunner.MaxSteps = 8
-	if err := childRunner.RunLoop(ctx, sess.ID, "search", 0, 0); err != nil {
+	if err := childRunner.RunLoop(ctx, sess.ID, "search", 0, 0, ""); err != nil {
 		return "", fmt.Errorf("search loop: %w", err)
 	}
 

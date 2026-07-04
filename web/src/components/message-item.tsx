@@ -291,12 +291,17 @@ function PartDisplay(props: { part: Part }) {
   );
 }
 
-function UserMessage(props: { msg: MessageWithParts }) {
+function UserMessage(props: {
+  msg: MessageWithParts;
+  onRetry?: (messageId: string) => void;
+  retryDisabled?: () => boolean;
+}) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
   const [expanded, setExpanded] = createSignal(false);
   const [overflow, setOverflow] = createSignal(false);
   const [sendingToNote, setSendingToNote] = createSignal(false);
   const [noteSaved, setNoteSaved] = createSignal(false);
+  const [retrying, setRetrying] = createSignal(false);
   const noteCtx = useNote();
   const sessionCtx = useSession();
   let contentRef: HTMLDivElement | undefined;
@@ -329,7 +334,23 @@ function UserMessage(props: { msg: MessageWithParts }) {
     }
   };
 
-  // Clamp height for ~4 lines of text (4 × 1.65 line-height × 15px ≈ 99px + padding)
+  const handleRetry = async (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!props.onRetry || retrying() || props.retryDisabled?.()) return;
+    setRetrying(true);
+    try {
+      await props.onRetry(props.msg.info.id);
+    } catch (err) {
+      console.error('retry failed:', err);
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const actionBtnClass = `p-1.5 rounded-md transition opacity-0 group-hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed
+    text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]`;
+
+  // Clamp height for ~4 lines of text
   const CLAMP_HEIGHT = 112;
 
   function checkOverflow() {
@@ -379,32 +400,37 @@ function UserMessage(props: { msg: MessageWithParts }) {
             {expanded() ? '收起' : '展开更多'}
           </button>
         </Show>
-        <div class="flex items-center justify-end gap-2 mt-1 mr-1">
+        <div class="flex items-center justify-end gap-1.5 mt-1 mr-1">
+          <Show when={userText() && props.onRetry}>
+            <button
+              type="button"
+              onClick={handleRetry}
+              disabled={retrying() || props.retryDisabled?.()}
+              title="重试"
+              class={actionBtnClass}
+            >
+              <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+              </svg>
+            </button>
+          </Show>
           <Show when={userText()}>
             <button
               type="button"
               onClick={handleSendToNotes}
               disabled={sendingToNote()}
-              title="保存到笔记"
-              class={`flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-md font-medium transition
-                opacity-0 group-hover:opacity-100
-                ${noteSaved()
-                  ? 'text-emerald-400 bg-emerald-500/10 opacity-100'
-                  : sendingToNote()
-                  ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)] opacity-60'
-                  : 'text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]'
-                }`}
+              title={noteSaved() ? '已保存' : sendingToNote() ? '保存中…' : '保存到笔记'}
+              class={`${actionBtnClass} ${noteSaved() ? 'text-emerald-400 bg-emerald-500/10 opacity-100' : ''} ${sendingToNote() ? 'opacity-60' : ''}`}
             >
               <Show when={noteSaved()} fallback={
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
                 </svg>
               }>
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </Show>
-              {noteSaved() ? '已保存！' : sendingToNote() ? '保存中…' : '保存到笔记'}
             </button>
           </Show>
           <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">{timestamp()}</span>
@@ -507,14 +533,18 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
   );
 }
 
-export default function MessageItem(props: { msg: MessageWithParts }) {
+export default function MessageItem(props: {
+  msg: MessageWithParts;
+  onRetry?: (messageId: string) => void;
+  retryDisabled?: () => boolean;
+}) {
   const isUser = () => props.msg?.info?.role === 'user';
 
   return (
     <Show when={props.msg?.info}>
       <div data-message-id={props.msg.info.id}>
         <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} />}>
-          <UserMessage msg={props.msg} />
+          <UserMessage msg={props.msg} onRetry={props.onRetry} retryDisabled={props.retryDisabled} />
         </Show>
       </div>
     </Show>

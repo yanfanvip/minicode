@@ -2,6 +2,7 @@ import { createSignal, createEffect, Show, onCleanup, onMount } from 'solid-js';
 import { useSession } from '../context/session';
 import ModelSelector from './model-selector';
 import ModeSelector from './mode-selector';
+import ReasoningModeSelector from './reasoning-mode-selector';
 
 export default function PromptInput() {
   const session = useSession();
@@ -95,6 +96,13 @@ export default function PromptInput() {
               disabled={isDisabled}
             />
             <ModelSelector />
+
+            <ReasoningModeSelector
+              ui={session.reasoningUI}
+              value={session.reasoningMode}
+              onChange={session.setReasoningMode}
+              disabled={isDisabled}
+            />
 
             <div class="flex-1" />
 

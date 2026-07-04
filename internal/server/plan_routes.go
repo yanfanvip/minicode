@@ -441,7 +441,7 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0); err != nil {
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0, ""); err != nil {
 		return err
 	}
 	if fresh, err := ws.PlanStore.Get(p.ID); err == nil && fresh != nil {
@@ -633,7 +633,7 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	defer cancel()
 
 	slog.Debug("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
-	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0); err != nil {
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0, ""); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Error("breakdown agent loop timed out", "plan", p.ID, "timeout", breakdownTimeout)
 			s.failBreakdown(p, fmt.Sprintf("breakdown timed out after %s — try locking the plan again", breakdownTimeout))
@@ -882,6 +882,7 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		Model          string `json:"model,omitempty"`
 		ViewportWidth  int    `json:"viewportWidth,omitempty"`
 		ViewportHeight int    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string `json:"reasoningMode,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -969,33 +970,88 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Start agent loop with PlanAgent
-	ctx, cancel := context.WithCancel(context.Background())
-	s.mu.Lock()
-	if old, ok := s.running[sessionID]; ok {
-		old()
-		slog.Debug("cancelled previous running loop", "session", sessionID)
-	}
-	s.nextToken++
-	token := s.nextToken
-	s.running[sessionID] = cancel
-	s.runningToken[sessionID] = token
-	s.mu.Unlock()
-
-	go func() {
-		defer func() {
-			s.mu.Lock()
-			if s.runningToken[sessionID] == token {
-				delete(s.running, sessionID)
-				delete(s.runningToken, sessionID)
-			}
-			s.mu.Unlock()
-		}()
-		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", input.ViewportWidth, input.ViewportHeight); err != nil {
-			slog.Error("plan agent loop error", "plan", planID, "err", err)
-		} else if fresh, err := ws.PlanStore.Get(planID); err == nil && fresh != nil {
+	s.startSessionLoop(ws, sessionID, "plan", input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, func() {
+		if fresh, err := ws.PlanStore.Get(planID); err == nil && fresh != nil {
 			s.syncPlanFile(fresh)
 		}
-	}()
+	})
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	planID := chi.URLParam(r, "planID")
+	p, err := ws.PlanStore.Get(planID)
+	if err != nil || p == nil {
+		http.Error(w, "plan not found", http.StatusNotFound)
+		return
+	}
+	if p.Status == plan.StatusLocked {
+		http.Error(w, "plan is locked", http.StatusBadRequest)
+		return
+	}
+
+	var input struct {
+		MessageID      string `json:"messageId"`
+		Model          string `json:"model,omitempty"`
+		ViewportWidth  int    `json:"viewportWidth,omitempty"`
+		ViewportHeight int    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string `json:"reasoningMode,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	messageID := session.MessageID(strings.TrimSpace(input.MessageID))
+	if messageID == "" {
+		http.Error(w, "messageId is required", http.StatusBadRequest)
+		return
+	}
+
+	sessionID := session.SessionID(p.SessionID)
+	msg, err := ws.Store.GetMessage(messageID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if msg == nil || msg.Info.SessionID != sessionID {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return
+	}
+	if msg.Info.Role != session.RoleUser {
+		http.Error(w, "only user messages can be retried", http.StatusBadRequest)
+		return
+	}
+
+	if err := ws.Store.DeleteMessagesAfter(sessionID, messageID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if input.Model != "" {
+		sess, err := ws.Store.Get(sessionID)
+		if err == nil && sess != nil && sess.Model != input.Model {
+			sess.Model = input.Model
+			sess.UpdatedAt = session.Now()
+			_ = ws.Store.Update(sess)
+		}
+		if p.Model != input.Model {
+			p.Model = input.Model
+			p.UpdatedAt = plan.Now()
+			_ = ws.PlanStore.Update(p)
+		}
+	}
+
+	pid := planID
+	s.startSessionLoop(ws, sessionID, "plan", input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, func() {
+		if fresh, err := ws.PlanStore.Get(pid); err == nil && fresh != nil {
+			s.syncPlanFile(fresh)
+		}
+	})
 
 	w.WriteHeader(http.StatusNoContent)
 }

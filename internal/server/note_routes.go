@@ -185,7 +185,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 		}()
 
-		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "note", input.ViewportWidth, input.ViewportHeight); err != nil {
+		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "note", input.ViewportWidth, input.ViewportHeight, ""); err != nil {
 			slog.Error("note agent loop error", "session", sess.ID, "err", err)
 		}
 	}(ws.Store)

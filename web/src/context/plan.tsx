@@ -14,6 +14,7 @@ import {
   retryBreakdown as retryBreakdownAPI,
   retryPlanIntegrationMerge as retryPlanIntegrationMergeAPI,
   sendPlanPrompt,
+  retryPlanPrompt,
   getPlanMessages,
   getPlanMessagesAfter,
   getPlanMessage,
@@ -42,6 +43,8 @@ import {
   hasMoreFromLatestFetch,
   oldestMessageId,
 } from '../lib/message-pagination';
+import { reasoningUI, type ReasoningMode, DEFAULT_REASONING_MODE } from '../lib/reasoning-mode';
+import type { ModelInfo } from '../api/client';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -82,9 +85,13 @@ interface PlanContextValue {
   archivePath: () => string;
   dismissArchiveNotification: () => void;
   selectModel: (modelId: string) => void;
+  reasoningMode: () => ReasoningMode;
+  setReasoningMode: (mode: ReasoningMode) => void;
+  reasoningUI: () => 'toggle' | 'effort' | null;
   selectPlan: (id: string) => Promise<void>;
   newPlan: (title?: string, model?: string) => Promise<Plan>;
   sendPrompt: (content: string) => Promise<void>;
+  retryMessage: (messageId: string) => Promise<void>;
   abort: () => Promise<void>;
   lockPlan: () => Promise<void>;
   retryBreakdown: () => Promise<void>;
@@ -253,6 +260,19 @@ export const PlanProvider: ParentComponent = (props) => {
       entityModel: activePlan()?.model,
       storedModel: readStoredModelId(),
     });
+
+  const [reasoningMode, setReasoningMode] = createSignal<ReasoningMode>(DEFAULT_REASONING_MODE);
+
+  const reasoningUIForModel = (): 'toggle' | 'effort' | null => {
+    const id = selectedModel();
+    const model = (models() as ModelInfo[]).find((m) => m.id === id);
+    return reasoningUI(model?.providerType);
+  };
+
+  function reasoningModeParam(): string | undefined {
+    if (!reasoningUIForModel()) return undefined;
+    return reasoningMode();
+  }
 
   async function selectModel(modelId: string) {
     setPendingModel(modelId);
@@ -1148,6 +1168,9 @@ export const PlanProvider: ParentComponent = (props) => {
     archivePath,
     dismissArchiveNotification,
     selectModel,
+    reasoningMode,
+    setReasoningMode,
+    reasoningUI: reasoningUIForModel,
     selectPlan,
     newPlan,
     sendPrompt: async (content: string) => {
@@ -1177,7 +1200,7 @@ export const PlanProvider: ParentComponent = (props) => {
       setMessages((prev) => [...prev, tempUserMsg]);
 
       try {
-        await sendPlanPrompt(plan.id, content, selectedModel(), window.innerWidth, window.innerHeight);
+        await sendPlanPrompt(plan.id, content, selectedModel(), window.innerWidth, window.innerHeight, reasoningModeParam());
         const msgs = await getPlanMessages(plan.id);
         setMessages(msgs);
         syncHasMoreFromLatestFetch(msgs);
@@ -1187,6 +1210,27 @@ export const PlanProvider: ParentComponent = (props) => {
         if (!plan.title) startTitlePoll(plan.id);
       } catch (e) {
         console.error('send plan prompt failed:', e);
+        setLoadingPlanId('');
+      }
+    },
+    retryMessage: async (messageId: string) => {
+      const plan = activePlan();
+      if (!plan) return;
+      setLoadingPlanId(plan.id);
+      try {
+        await retryPlanPrompt(plan.id, messageId, {
+          model: selectedModel(),
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          reasoningMode: reasoningModeParam(),
+        });
+        const msgs = await getPlanMessages(plan.id);
+        setMessages(msgs);
+        syncHasMoreFromLatestFetch(msgs);
+        startBgPoll(plan.id);
+        startPolling(plan.id);
+      } catch (e) {
+        console.error('retry plan prompt failed:', e);
         setLoadingPlanId('');
       }
     },

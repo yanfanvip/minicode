@@ -205,7 +205,11 @@ export default function MessageList() {
           <For each={visibleMessages()}>
             {(msg) => (
               <div class="px-4">
-                <MessageItem msg={msg} />
+                <MessageItem
+                  msg={msg}
+                  onRetry={(id) => session.retryMessage(id)}
+                  retryDisabled={() => session.loading() || session.hasRunningTools()}
+                />
               </div>
             )}
           </For>
