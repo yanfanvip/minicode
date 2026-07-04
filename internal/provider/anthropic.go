@@ -366,9 +366,13 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		})
 	}
 
+	maxOut := req.MaxTokens
+	if maxOut <= 0 {
+		maxOut = 4096
+	}
 	body := anthropicRequest{
 		Model:       model,
-		MaxTokens:   max(req.MaxTokens, 4096),
+		MaxTokens:   maxOut,
 		System:      systemBlocks, // ✅ P1修改: 使用blocks或string
 		Messages:    messages,
 		Tools:       tools,

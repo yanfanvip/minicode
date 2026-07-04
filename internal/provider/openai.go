@@ -654,7 +654,9 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		Tools:       tools,
 		Stream:      true,
 		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
+	}
+	if req.MaxTokens > 0 {
+		applyOpenAIOutputLimit(&body, p.presetType, WireTypeFor(p.presetType), req.MaxTokens)
 	}
 	if req.ReasoningMode != "" {
 		applyOpenAIReasoning(&body, p.presetType, WireTypeFor(p.presetType), req.ReasoningMode)
@@ -910,7 +912,8 @@ type oaiRequest struct {
 	Stream          bool              `json:"stream"`
 	StreamOptions   *oaiStreamOptions `json:"stream_options,omitempty"`
 	Temperature     float64           `json:"temperature,omitempty"`
-	MaxTokens       int               `json:"max_tokens,omitempty"`
+	MaxTokens           int `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
 	Reasoning       *oaiReasoningEffort `json:"reasoning,omitempty"`
 	ReasoningEffort *string           `json:"reasoning_effort,omitempty"`

@@ -420,6 +420,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			SessionID:      string(sessionID),
 			CacheControl:   &provider.CacheControl{Enabled: true},
 			ReasoningMode:  reasoningMode,
+			MaxTokens:      provider.ResolveMaxOutputTokens(reasoningMode),
 		}
 
 		compactionCount := 0

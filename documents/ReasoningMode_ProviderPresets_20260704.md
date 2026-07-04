@@ -40,7 +40,7 @@
 
 - 仅随 `POST /session/{id}/prompt`、`/retry`、`/plans/{id}/prompt`、`/retry` 传递
 - **不写入 DB、不 localStorage 缓存**
-- 前端 Context 内 signal，页面刷新重置为 `off`
+- 前端 Context 内 signal，页面刷新重置为 `medium`（思考默认开启、等级默认「中」）
 
 ### UI 形态
 
