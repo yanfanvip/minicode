@@ -434,16 +434,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		streamReq := provider.StreamRequest{
-			Model:          modelID,
-			BaseSystem:     system,
-			SessionSummary: planResult.SessionSummary,
-			Messages:       planResult.Messages,
-			Tools:          providerTools,
-			Abort:          ctx,
-			SessionID:      string(sessionID),
-			CacheControl:   &provider.CacheControl{Enabled: true},
-			ReasoningMode:  reasoningMode,
-			MaxTokens:      provider.ResolveMaxOutputTokens(reasoningMode),
+			Model:           modelID,
+			BaseSystem:      system,
+			SessionSummary:  planResult.SessionSummary,
+			Messages:        planResult.Messages,
+			Tools:           providerTools,
+			Abort:           ctx,
+			SessionID:       string(sessionID),
+			CacheControl:    &provider.CacheControl{Enabled: true},
+			ReasoningMode:   reasoningMode,
+			MaxTokens:       provider.ResolveMaxOutputTokens(reasoningMode),
+			FrequencyPenalty: 0.2,
+			PresencePenalty:  0.2,
 		}
 
 		compactionCount := 0

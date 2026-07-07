@@ -649,11 +649,13 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	body := oaiRequest{
-		Model:       model,
-		Messages:    messages,
-		Tools:       tools,
-		Stream:      true,
-		Temperature: req.Temperature,
+		Model:            model,
+		Messages:         messages,
+		Tools:            tools,
+		Stream:           true,
+		Temperature:      req.Temperature,
+		FrequencyPenalty: req.FrequencyPenalty,
+		PresencePenalty:  req.PresencePenalty,
 	}
 	if req.MaxTokens > 0 {
 		applyOpenAIOutputLimit(&body, p.presetType, WireTypeFor(p.presetType), req.MaxTokens)
@@ -919,6 +921,12 @@ type oaiRequest struct {
 	ReasoningEffort *string           `json:"reasoning_effort,omitempty"`
 	EnableThinking  *bool             `json:"enable_thinking,omitempty"`
 	Thinking        *oaiThinkingType  `json:"thinking,omitempty"`
+	// FrequencyPenalty penalizes tokens based on their frequency in the text so far.
+	// Range: -2.0 to 2.0. Higher values reduce repetition.
+	FrequencyPenalty float64 `json:"frequency_penalty,omitempty"`
+	// PresencePenalty penalizes tokens based on whether they appear in the text so far.
+	// Range: -2.0 to 2.0. Higher values encourage topic diversity.
+	PresencePenalty float64 `json:"presence_penalty,omitempty"`
 }
 
 type oaiStreamOptions struct {

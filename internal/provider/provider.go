@@ -92,6 +92,14 @@ type StreamRequest struct {
 
 	// CacheControl用于精确控制缓存策略
 	CacheControl *CacheControl `json:"cacheControl,omitempty"`
+
+	// FrequencyPenalty penalizes tokens based on their frequency in the text so far.
+	// Range: -2.0 to 2.0. Higher values reduce repetition. Only for OpenAI-compatible providers.
+	FrequencyPenalty float64 `json:"frequencyPenalty,omitempty"`
+
+	// PresencePenalty penalizes tokens based on whether they appear in the text so far.
+	// Range: -2.0 to 2.0. Higher values encourage topic diversity. Only for OpenAI-compatible providers.
+	PresencePenalty float64 `json:"presencePenalty,omitempty"`
 }
 
 // CacheControl P1新增: 缓存控制配置
