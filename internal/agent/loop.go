@@ -296,7 +296,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		profile := ResolveContextProfile(lr.Registry, modelID, p)
 
 		// Check if we should continue: last assistant finished means done
-		if shouldBreak(messages) {
+		breakResult := shouldBreak(messages)
+		if breakResult.shouldBreak {
 			last := messages[len(messages)-1]
 			finish := "stop"
 			if last.Info.Finish != nil {
@@ -320,6 +321,28 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lr.writeMemory(ctx, sessionID, p, modelID)
 			}
 			return nil
+		}
+		if breakResult.retryNeeded {
+			// Hit token limit with only thinking content — retry with reduced thinking budget
+			slog.Warn("retrying due to thinking overflow", "session", sessionID, "finish", breakResult.finish)
+			// The loop will continue, which will create a new assistant message and retry
+			// We need to remove the last assistant message (the one with only thinking) 
+			// so the loop can create a new one
+			// Find the message before the last one to use as anchor
+			var anchorID session.MessageID
+			if len(messages) > 1 {
+				anchorID = messages[len(messages)-2].Info.ID
+			} else {
+				// If there's only one message, we need to delete all messages
+				// This shouldn't happen in normal flow, but handle it gracefully
+				anchorID = ""
+			}
+			if anchorID != "" {
+				if err := lr.storeOf(ctx).DeleteMessagesAfter(sessionID, anchorID); err != nil {
+					slog.Error("failed to delete thinking-only message for retry", "err", err)
+				}
+			}
+			// Continue to next iteration to retry
 		}
 
 		// Create new assistant message
@@ -1488,22 +1511,66 @@ func formatSources(sources []sourceEntry) string {
 	return sb.String()
 }
 
-func shouldBreak(messages []*session.MessageWithParts) bool {
+// shouldBreakResult contains the result of shouldBreak with additional context.
+type shouldBreakResult struct {
+	shouldBreak bool
+	retryNeeded bool // true when hit token limit with only thinking content
+	finish      string
+}
+
+// shouldBreak reports whether the last assistant message signals the agent loop should stop.
+func shouldBreak(messages []*session.MessageWithParts) shouldBreakResult {
+	result := shouldBreakResult{shouldBreak: false, retryNeeded: false, finish: ""}
 	if len(messages) == 0 {
-		return false
+		return result
 	}
 	last := messages[len(messages)-1]
 	if last.Info.Role != session.RoleAssistant {
-		return false
+		return result
 	}
 	if last.Info.Finish != nil {
 		f := *last.Info.Finish
+		result.finish = f
 		// "stop" / "end_turn" — natural completion (Anthropic uses "end_turn")
-		// "length" / "max_tokens" — hit token limit, do not keep looping
 		// "error" / "aborted" — terminal states
-		return f == "stop" || f == "end_turn" ||
-			f == "length" || f == "max_tokens" ||
-			f == "error" || f == "aborted"
+		if f == "stop" || f == "end_turn" || f == "error" || f == "aborted" {
+			result.shouldBreak = true
+			return result
+		}
+		// "length" / "max_tokens" — hit token limit.
+		// If the assistant message has no text or tool output (only reasoning/thinking),
+		// the model exhausted its budget during thinking without producing any actionable
+		// output. Do NOT break — let the loop continue so the model can retry with more
+		// tokens. This prevents premature termination on complex tasks where the model
+		// spends all its output budget on reasoning.
+		if f == "length" || f == "max_tokens" {
+			if !hasAssistantOutput(last) {
+				slog.Warn("assistant hit token limit with no output content (only reasoning) — will retry",
+					"finish", f, "parts", len(last.Parts))
+				result.retryNeeded = true
+				return result
+			}
+			result.shouldBreak = true
+			return result
+		}
+	}
+	return result
+}
+
+// hasAssistantOutput reports whether the assistant message contains meaningful output:
+// at least one text part or one tool part. A response with only reasoning/thinking
+// content and no actionable output is considered "empty" for task-completion purposes.
+func hasAssistantOutput(msg *session.MessageWithParts) bool {
+	for _, p := range msg.Parts {
+		if p.Type == session.PartText {
+			var data session.TextPartData
+			if json.Unmarshal(p.Data, &data) == nil && strings.TrimSpace(data.Text) != "" {
+				return true
+			}
+		}
+		if p.Type == session.PartTool {
+			return true
+		}
 	}
 	return false
 }
