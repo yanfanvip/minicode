@@ -110,15 +110,12 @@ export default function PromptInput() {
               <button
                 type="button"
                 onClick={() => session.abort()}
-                class="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium
-                       text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30
-                       transition-colors duration-150"
+                class="h-8 w-8 rounded-lg flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30 transition-colors duration-150"
                 title="取消 Agent（Esc）"
               >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
-                取消
               </button>
             </Show>
 
