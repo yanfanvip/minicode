@@ -5,11 +5,11 @@ const (
 	DefaultMaxOutputTokens = 8192
 	// ReasoningMaxOutputTokens is used when thinking/reasoning mode is enabled.
 	// Total budget including both thinking and output tokens.
-	ReasoningMaxOutputTokens = 32768
+	ReasoningMaxOutputTokens = 16384
 	// ReasoningBudgetTokens is the maximum tokens allocated for thinking/reasoning content.
 	// This is used for providers that support separating thinking and output budgets (e.g., Anthropic).
 	// Set to half of ReasoningMaxOutputTokens so the model has room for output after thinking.
-	ReasoningBudgetTokens = 16384
+	ReasoningBudgetTokens = 8192
 )
 
 // ResolveMaxOutputTokens returns the completion token budget for a request.
