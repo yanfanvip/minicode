@@ -264,6 +264,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// thinkingRetries tracks consecutive retries when the model produces only
+	// thinking content that hits the token limit. The loop breaks after
+	// MaxThinkingRetries to prevent an infinite retry cycle.
+	thinkingRetries := 0
+
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
 			slog.Warn("agent loop reached MaxSteps limit", "session", sessionID, "maxSteps", maxSteps)
@@ -323,8 +328,17 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			return nil
 		}
 		if breakResult.retryNeeded {
+			thinkingRetries++
+			if thinkingRetries >= MaxThinkingRetries {
+				// Too many consecutive thinking-only retries — break to avoid infinite loop
+				slog.Warn("thinking overflow retry limit reached, breaking",
+					"session", sessionID, "retries", thinkingRetries, "finish", breakResult.finish)
+				exitReason = "thinking-overflow"
+				return nil
+			}
 			// Hit token limit with only thinking content — retry with reduced thinking budget
-			slog.Warn("retrying due to thinking overflow", "session", sessionID, "finish", breakResult.finish)
+			slog.Warn("retrying due to thinking overflow", "session", sessionID,
+				"finish", breakResult.finish, "attempt", thinkingRetries, "maxRetries", MaxThinkingRetries)
 			// The loop will continue, which will create a new assistant message and retry
 			// We need to remove the last assistant message (the one with only thinking) 
 			// so the loop can create a new one
@@ -859,6 +873,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 		lr.Bus.Publish("message.updated", assistantMsg)
 
+		// Reset thinking overflow counter when the model produces actual output
+		// (text or tool calls), so retries only count consecutive thinking-only failures.
+		if currentText.Len() > 0 || len(pendingToolCalls) > 0 {
+			thinkingRetries = 0
+		}
+
 		// Execute ready tool calls in parallel for improved throughput.
 		// Built-in tools (bash, read, write, etc.) are stateless and safe for
 		// concurrent use. MCP calls are serialized by the client's mutex, so
@@ -1171,6 +1191,11 @@ func buildTurnResponse(messages []*session.MessageWithParts, userMsgIdx int) str
 // probeImageTimeout bounds the one-time capability probe so a slow/unreachable
 // provider can't stall the first turn for long.
 const probeImageTimeout = 15 * time.Second
+
+// MaxThinkingRetries limits how many consecutive times the agent loop retries
+// when the model produces only thinking content that hits the token limit.
+// After this many retries, the loop breaks to avoid an infinite retry cycle.
+const MaxThinkingRetries = 2
 
 // resolveImageSupport determines whether modelID accepts image input, in order:
 //  1. a persisted capability record (probed once, permanent until manual refresh);

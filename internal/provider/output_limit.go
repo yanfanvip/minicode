@@ -4,10 +4,12 @@ const (
 	// DefaultMaxOutputTokens is the per-step completion budget for the main agent loop.
 	DefaultMaxOutputTokens = 8192
 	// ReasoningMaxOutputTokens is used when thinking/reasoning mode is enabled.
-	ReasoningMaxOutputTokens = 16384
+	// Total budget including both thinking and output tokens.
+	ReasoningMaxOutputTokens = 32768
 	// ReasoningBudgetTokens is the maximum tokens allocated for thinking/reasoning content.
 	// This is used for providers that support separating thinking and output budgets (e.g., Anthropic).
-	ReasoningBudgetTokens = 8192
+	// Set to half of ReasoningMaxOutputTokens so the model has room for output after thinking.
+	ReasoningBudgetTokens = 16384
 )
 
 // ResolveMaxOutputTokens returns the completion token budget for a request.
