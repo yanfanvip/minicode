@@ -131,7 +131,7 @@ func applyAnthropicReasoning(body *anthropicRequest, presetType, mode string) {
 	_ = presetType
 	body.Thinking = map[string]any{
 		"type":          "enabled",
-		"budget_tokens": 8192,
+		"budget_tokens": 16384,
 	}
 }
 
