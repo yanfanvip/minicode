@@ -28,7 +28,8 @@ type oaiReasoningEffort struct {
 }
 
 type oaiThinkingType struct {
-	Type string `json:"type"`
+	Type         string `json:"type"`
+	BudgetTokens *int   `json:"budget_tokens,omitempty"`
 }
 
 // openAIReasoningFn applies provider-specific thinking/reasoning fields to a chat request.
@@ -103,7 +104,8 @@ func applyMiMoThinking(body *oaiRequest, mode string) {
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
 		return
 	}
-	body.Thinking = &oaiThinkingType{Type: "enabled"}
+	budgetTokens := ReasoningBudgetTokens
+	body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budgetTokens}
 }
 
 // Ollama：reasoning_effort
@@ -131,7 +133,7 @@ func applyAnthropicReasoning(body *anthropicRequest, presetType, mode string) {
 	_ = presetType
 	body.Thinking = map[string]any{
 		"type":          "enabled",
-		"budget_tokens": 8192,
+		"budget_tokens": ReasoningBudgetTokens,
 	}
 }
 
