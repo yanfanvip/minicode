@@ -1499,42 +1499,11 @@ func shouldBreak(messages []*session.MessageWithParts) bool {
 	if last.Info.Finish != nil {
 		f := *last.Info.Finish
 		// "stop" / "end_turn" — natural completion (Anthropic uses "end_turn")
+		// "length" / "max_tokens" — hit token limit, do not keep looping
 		// "error" / "aborted" — terminal states
-		if f == "stop" || f == "end_turn" || f == "error" || f == "aborted" {
-			return true
-		}
-		// "length" / "max_tokens" — hit token limit.
-		// If the assistant message has no text or tool output (only reasoning/thinking),
-		// the model exhausted its budget during thinking without producing any actionable
-		// output. Do NOT break — let the loop continue so the model can retry with more
-		// tokens. This prevents premature termination on complex tasks where the model
-		// spends all its output budget on reasoning.
-		if f == "length" || f == "max_tokens" {
-			if !hasAssistantOutput(last) {
-				slog.Warn("assistant hit token limit with no output content (only reasoning) — continuing loop",
-					"finish", f, "parts", len(last.Parts))
-				return false
-			}
-			return true
-		}
-	}
-	return false
-}
-
-// hasAssistantOutput reports whether the assistant message contains meaningful output:
-// at least one text part or one tool part. A response with only reasoning/thinking
-// content and no actionable output is considered "empty" for task-completion purposes.
-func hasAssistantOutput(msg *session.MessageWithParts) bool {
-	for _, p := range msg.Parts {
-		if p.Type == session.PartText {
-			var data session.TextPartData
-			if json.Unmarshal(p.Data, &data) == nil && strings.TrimSpace(data.Text) != "" {
-				return true
-			}
-		}
-		if p.Type == session.PartTool {
-			return true
-		}
+		return f == "stop" || f == "end_turn" ||
+			f == "length" || f == "max_tokens" ||
+			f == "error" || f == "aborted"
 	}
 	return false
 }
