@@ -5,7 +5,6 @@ package mcp
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -118,14 +117,6 @@ func alreadyShellWrapped(cfg ServerConfig) bool {
 }
 
 func enrichSpawnEnv(env []string) []string {
-	seen := map[string]bool{}
-	var keys []string
-	for _, e := range env {
-		if k, _, ok := strings.Cut(e, "="); ok {
-			seen[k] = true
-			keys = append(keys, k)
-		}
-	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{
 		"/usr/local/bin",
@@ -161,7 +152,6 @@ func enrichSpawnEnv(env []string) []string {
 	if len(prepend) == 0 {
 		return env
 	}
-	pathKey := "PATH"
 	current := ""
 	for _, e := range env {
 		if strings.HasPrefix(e, "PATH=") {
@@ -194,7 +184,5 @@ func enrichSpawnEnv(env []string) []string {
 	if !replaced {
 		out = append(out, newPath)
 	}
-	_ = seen
-	_ = keys
 	return out
 }
