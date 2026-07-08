@@ -25,6 +25,7 @@ type Plan struct {
 	Title             string `json:"title"`
 	Status            string `json:"status"`            // "open" | "locked"
 	Model             string `json:"model,omitempty"`
+	ReasoningMode     string `json:"reasoningMode,omitempty"`
 	DraftContent      string `json:"-"`
 	HasDraft          bool   `json:"hasDraft,omitempty"`
 	CompactionSummary string `json:"compactionSummary,omitempty"`

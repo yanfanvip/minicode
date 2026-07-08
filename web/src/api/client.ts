@@ -467,6 +467,7 @@ export interface Plan {
   title: string;
   status: 'open' | 'locked';
   model?: string;
+  reasoningMode?: string;
   compactionSummary?: string;
   breakdownStatus?: '' | 'in_progress' | 'completed' | 'failed';
   breakdownWarnings?: string;

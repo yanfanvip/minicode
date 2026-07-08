@@ -1,0 +1,1 @@
+ALTER TABLE plan ADD COLUMN reasoning_mode TEXT NOT NULL DEFAULT '';

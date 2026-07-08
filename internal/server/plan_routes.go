@@ -391,10 +391,10 @@ func chainMergeFailedOnPlan(tasks []*task.Task) bool {
 	return false
 }
 
-const finalPlanPrompt = "The planning phase is now complete. " +
-	"Call **submit_plan** with the full final plan document (markdown body only — no conversational wrapper). " +
-	"Include goals, requirements, technical approach, key decisions, constraints, and implementation details. " +
-	"This document is the single reference for implementation — make it thorough and self-contained."
+const finalPlanPrompt = "规划阶段现已完成。" +
+	"请调用 **submit_plan**，提交完整的最终计划文档（仅 markdown 正文，不要对话式包装）。" +
+	"需包含目标、需求、技术方案、关键决策、约束与实现细节。" +
+	"该文档是后续实现的唯一依据——请写得详尽且自洽。"
 
 // generateFinalPlanSummary injects a finalization prompt into the plan session and
 // runs the agent loop synchronously (3-minute timeout) so the LLM's response is
@@ -441,7 +441,7 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0, ""); err != nil {
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0, p.ReasoningMode); err != nil {
 		return err
 	}
 	if fresh, err := ws.PlanStore.Get(p.ID); err == nil && fresh != nil {
@@ -633,10 +633,10 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	defer cancel()
 
 	slog.Debug("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
-	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0, ""); err != nil {
+	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0, p.ReasoningMode); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Error("breakdown agent loop timed out", "plan", p.ID, "timeout", breakdownTimeout)
-			s.failBreakdown(p, fmt.Sprintf("breakdown timed out after %s — try locking the plan again", breakdownTimeout))
+			s.failBreakdown(p, fmt.Sprintf("任务分解超时（%s）——请在 Kanban 中重试 Breakdown", breakdownTimeout))
 		} else {
 			slog.Error("breakdown agent loop error", "plan", p.ID, "err", err)
 			s.failBreakdown(p, "breakdown agent loop failed")
@@ -709,10 +709,9 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 
 	slog.Debug("parsed breakdown tasks", "plan", p.ID, "count", len(taskDefs))
 
-	// Detect circular dependencies before creating any task records.
-	if breakdownHasCycle(taskDefs) {
-		slog.Error("circular dependency detected in breakdown", "plan", p.ID)
-		s.failBreakdown(p, "circular dependency detected in task breakdown — the AI-generated task graph contains a cycle and cannot be executed")
+	if err := validateTaskDefs(taskDefs); err != nil {
+		slog.Error("breakdown validation failed", "plan", p.ID, "err", err)
+		s.failBreakdown(p, err.Error())
 		return
 	}
 
@@ -895,6 +894,8 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cancelPlanLoop(p)
+
 	// Update session and plan model if provided and different
 	if input.Model != "" {
 		slog.Debug("updating plan model", "plan", p.ID, "newModel", input.Model)
@@ -915,6 +916,14 @@ func (s *Server) handlePlanPrompt(w http.ResponseWriter, r *http.Request) {
 			if err := ws.PlanStore.Update(p); err != nil {
 				slog.Error("update plan model", "err", err)
 			}
+		}
+	}
+
+	if input.ReasoningMode != "" && p.ReasoningMode != input.ReasoningMode {
+		p.ReasoningMode = input.ReasoningMode
+		p.UpdatedAt = plan.Now()
+		if err := ws.PlanStore.Update(p); err != nil {
+			slog.Error("update plan reasoning mode", "err", err)
 		}
 	}
 
@@ -1032,6 +1041,8 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cancelPlanLoop(p)
+
 	if input.Model != "" {
 		sess, err := ws.Store.Get(sessionID)
 		if err == nil && sess != nil && sess.Model != input.Model {
@@ -1044,6 +1055,11 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 			p.UpdatedAt = plan.Now()
 			_ = ws.PlanStore.Update(p)
 		}
+	}
+	if input.ReasoningMode != "" && p.ReasoningMode != input.ReasoningMode {
+		p.ReasoningMode = input.ReasoningMode
+		p.UpdatedAt = plan.Now()
+		_ = ws.PlanStore.Update(p)
 	}
 
 	pid := planID

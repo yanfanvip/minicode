@@ -1,30 +1,17 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/joho/godotenv"
-	"github.com/prasenjeet-symon/minicode/internal/agent"
-	"github.com/prasenjeet-symon/minicode/internal/bus"
-	"github.com/prasenjeet-symon/minicode/internal/db"
-	"github.com/prasenjeet-symon/minicode/internal/docindex"
-	"github.com/prasenjeet-symon/minicode/internal/indexer"
-	"github.com/prasenjeet-symon/minicode/internal/git"
-	"github.com/prasenjeet-symon/minicode/internal/paths"
-	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/server"
-	"github.com/prasenjeet-symon/minicode/internal/session"
-	"github.com/prasenjeet-symon/minicode/internal/tool"
 	"github.com/spf13/cobra"
 )
 
 var port int
-var indexModel string
 var dataDir string
 var listenType string
 var webRoot string
@@ -33,6 +20,7 @@ var socketPath string
 var rootCmd = &cobra.Command{
 	Use:   "minicode",
 	Short: "MiniCode — agentic coding assistant with web UI",
+	Long:  "Start the MiniCode web server. All agent, plan, task, and indexing workflows run through the Web UI.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return serve(cmd, args)
 	},
@@ -42,22 +30,6 @@ var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the MiniCode server",
 	RunE:  serve,
-}
-
-var planCmd = &cobra.Command{
-	Use:        "plan",
-	Short:      "Start MiniCode (plan mode is now selected in the chat UI)",
-	Deprecated: "use `minicode serve` and switch to Plan mode in the chat input",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		slog.Warn("minicode plan is deprecated; use the Plan mode switch in the MiniCode chat box instead")
-		return serveWithMode(cmd, args, server.ModeBuild)
-	},
-}
-
-var indexCmd = &cobra.Command{
-	Use:   "index",
-	Short: "Scan workspace for text/code files and index them with semantic labels",
-	RunE:  runIndex,
 }
 
 func init() {
@@ -73,115 +45,7 @@ func init() {
 	serveCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	serveCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
 	serveCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
-	planCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
-	planCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
-	planCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
-	planCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
-	planCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
-	indexCmd.Flags().StringVar(&indexModel, "model", "", "Model to use for the IndexAgent (default: provider default)")
-	indexCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	rootCmd.AddCommand(serveCmd)
-	rootCmd.AddCommand(planCmd)
-	rootCmd.AddCommand(indexCmd)
-}
-
-func runIndex(cmd *cobra.Command, args []string) error {
-	if err := initDataDir(); err != nil {
-		return err
-	}
-
-	dir, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("get working directory: %w", err)
-	}
-
-	dbPath := paths.WorkspaceDB(dir)
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return fmt.Errorf("create data dir: %w", err)
-	}
-	if err := paths.EnsureStateDirs(dir); err != nil {
-		return fmt.Errorf("create state dirs: %w", err)
-	}
-	if err := git.ProtectMinicodeState(dir); err != nil {
-		return fmt.Errorf("protect minicode git state: %w", err)
-	}
-
-	database, err := db.Open(dbPath)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	defer database.Close()
-
-	b := bus.New(256)
-	sessionStore := session.NewStore(database)
-	docindexStore := docindex.NewStore(database)
-
-	globalDBPath := paths.GlobalConfigDB()
-	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
-		return fmt.Errorf("create global config dir: %w", err)
-	}
-	globalDatabase, err := db.Open(globalDBPath)
-	if err != nil {
-		return fmt.Errorf("open global config database: %w", err)
-	}
-	defer globalDatabase.Close()
-
-	registry := provider.NewRegistry()
-	dbProviderCfgs, _ := session.GetAllProviderConfigs(globalDatabase)
-	customCfgs := make([]provider.CustomConfig, 0, len(dbProviderCfgs))
-	for _, c := range dbProviderCfgs {
-		if !provider.IsCustomProviderID(c.ProviderID) {
-			continue
-		}
-		customCfgs = append(customCfgs, provider.CustomConfig{
-			ID:           c.ProviderID,
-			ProviderType: c.ProviderType,
-			APIKey:       c.APIKey,
-			BaseURL:      c.BaseURL,
-		})
-	}
-	for _, p := range provider.BuildCustomProviders(customCfgs) {
-		registry.Register(p)
-	}
-
-	var defaultProvider provider.Provider
-	for _, pid := range registry.List() {
-		if p := registry.Get(pid); p != nil {
-			defaultProvider = p
-			break
-		}
-	}
-	if defaultProvider == nil {
-		return fmt.Errorf("no LLM provider configured; add a custom provider in settings")
-	}
-
-	toolRegistry := tool.NewRegistry()
-	toolRegistry.Register(tool.ReadTool{})
-	toolRegistry.Register(tool.GlobTool{})
-	toolRegistry.Register(tool.GrepTool{})
-	toolRegistry.Register(tool.NewSubmitDocIndexTool(docindexStore))
-
-	lr := &agent.LoopRunner{
-		Store:           sessionStore,
-		Bus:             b,
-		Registry:        registry,
-		DefaultProvider: defaultProvider,
-		Tools:           toolRegistry,
-		Dir:             dir,
-		MaxSteps:        50,
-	}
-
-	idx := indexer.New(dir, docindexStore, lr)
-	if indexModel != "" {
-		idx = idx.WithModel(indexModel)
-	}
-	ctx := context.Background()
-	if err := idx.Run(ctx); err != nil {
-		return fmt.Errorf("indexing failed: %w", err)
-	}
-
-	fmt.Println("Indexing complete")
-	return nil
 }
 
 func setupLogging() {

@@ -268,6 +268,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// thinking content that hits the token limit. The loop breaks after
 	// MaxThinkingRetries to prevent an infinite retry cycle.
 	thinkingRetries := 0
+	effectiveReasoningMode := reasoningMode
 
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
@@ -336,9 +337,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				exitReason = "thinking-overflow"
 				return nil
 			}
-			// Hit token limit with only thinking content — retry with reduced thinking budget
+			// Hit token limit with only thinking content — retry with reduced reasoning budget
 			slog.Warn("retrying due to thinking overflow", "session", sessionID,
 				"finish", breakResult.finish, "attempt", thinkingRetries, "maxRetries", MaxThinkingRetries)
+			effectiveReasoningMode = downgradeReasoningMode(effectiveReasoningMode)
 			// The loop will continue, which will create a new assistant message and retry
 			// We need to remove the last assistant message (the one with only thinking) 
 			// so the loop can create a new one
@@ -456,8 +458,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			Abort:           ctx,
 			SessionID:       string(sessionID),
 			CacheControl:    &provider.CacheControl{Enabled: true},
-			ReasoningMode:   reasoningMode,
-			MaxTokens:       provider.ResolveMaxOutputTokens(reasoningMode),
+			ReasoningMode:   effectiveReasoningMode,
+			MaxTokens:       provider.ResolveMaxOutputTokens(effectiveReasoningMode),
 			FrequencyPenalty: 0.2,
 			PresencePenalty:  0.2,
 		}
@@ -879,12 +881,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			thinkingRetries = 0
 		}
 
-		// Execute ready tool calls in parallel for improved throughput.
-		// Built-in tools (bash, read, write, etc.) are stateless and safe for
-		// concurrent use. MCP calls are serialized by the client's mutex, so
-		// they won't truly run in parallel with each other but will run in
-		// parallel with built-in tools. DB part updates are sequential before
-		// and after the parallel execution phase to keep state consistent.
+		// Execute ready tool calls: side-effect tools (bash/write/edit) run serially;
+		// read-only tools may run in parallel. DB updates stay sequential.
 		var readyCalls []pendingToolCall
 		for _, tc := range pendingToolCalls {
 			if tc.Ready {
@@ -894,10 +892,20 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		toolCallsExecuted := len(readyCalls) > 0
 
 		if toolCallsExecuted {
-			if len(readyCalls) > 1 {
-				slog.Debug("executing tool calls in parallel", "session", sessionID, "count", len(readyCalls), "tools", toolNames(readyCalls))
+			var serialCalls, parallelCalls []pendingToolCall
+			for _, tc := range readyCalls {
+				if toolNeedsSerialExecution(tc.Name) {
+					serialCalls = append(serialCalls, tc)
+				} else {
+					parallelCalls = append(parallelCalls, tc)
+				}
 			}
-			// Check for context cancellation before starting any execution
+			if len(parallelCalls) > 1 {
+				slog.Debug("executing tool calls in parallel", "session", sessionID, "count", len(parallelCalls), "tools", toolNames(parallelCalls))
+			}
+			if len(serialCalls) > 0 {
+				slog.Debug("executing side-effect tools serially", "session", sessionID, "count", len(serialCalls), "tools", toolNames(serialCalls))
+			}
 			if ctx.Err() != nil {
 				slog.Debug("agent loop cancelled before tool execution", "session", sessionID)
 				exitReason = "aborted"
@@ -910,49 +918,65 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				err    error
 			}
 
-			// Mark all ready tool parts as "running" first (sequential — fast DB ops)
 			execInfos := make([]toolExecInfo, len(readyCalls))
+			callIndex := make(map[string]int, len(readyCalls))
 			for i, tc := range readyCalls {
-				part, _ := lr.storeOf(ctx).GetPart(tc.PartID)
-				if part != nil {
-					var toolData session.ToolPartData
-					json.Unmarshal(part.Data, &toolData)
-					toolData.State = session.ToolState{
-						Status: session.ToolRunning,
-						Input:  toolData.State.Input,
-						Title:  &tc.Name,
-						Time: session.ToolTime{
-							Start: session.Now(),
-						},
-					}
-					updatedData, _ := json.Marshal(toolData)
-					part.Data = updatedData
-					part.UpdatedAt = session.Now()
-					lr.storeOf(ctx).UpdatePart(part)
-					lr.Bus.Publish("message.part.updated", map[string]string{
-						"messageId": string(assistantID),
-						"sessionId": string(sessionID),
-						"partId":    string(part.ID),
-					})
-				}
 				execInfos[i].tc = tc
+				callIndex[tc.CallID] = i
 			}
 
-			// Execute all ready tool calls concurrently
-			var wg sync.WaitGroup
-			for i := range readyCalls {
-				wg.Add(1)
-				go func(idx int) {
-					defer wg.Done()
-					tc := readyCalls[idx]
-					result, err := lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
-					execInfos[idx].result = result
-					execInfos[idx].err = err
-				}(i)
+			markToolRunning := func(tc pendingToolCall) {
+				part, _ := lr.storeOf(ctx).GetPart(tc.PartID)
+				if part == nil {
+					return
+				}
+				var toolData session.ToolPartData
+				json.Unmarshal(part.Data, &toolData)
+				toolData.State = session.ToolState{
+					Status: session.ToolRunning,
+					Input:  toolData.State.Input,
+					Title:  &tc.Name,
+					Time: session.ToolTime{
+						Start: session.Now(),
+					},
+				}
+				updatedData, _ := json.Marshal(toolData)
+				part.Data = updatedData
+				part.UpdatedAt = session.Now()
+				lr.storeOf(ctx).UpdatePart(part)
+				lr.Bus.Publish("message.part.updated", map[string]string{
+					"messageId": string(assistantID),
+					"sessionId": string(sessionID),
+					"partId":    string(part.ID),
+				})
 			}
-			wg.Wait()
 
-			// Update all tool parts with results (sequential — DB writes)
+			runOne := func(tc pendingToolCall) (tool.Result, error) {
+				return lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
+			}
+
+			for _, tc := range serialCalls {
+				markToolRunning(tc)
+				idx := callIndex[tc.CallID]
+				execInfos[idx].result, execInfos[idx].err = runOne(tc)
+			}
+
+			if len(parallelCalls) > 0 {
+				for _, tc := range parallelCalls {
+					markToolRunning(tc)
+				}
+				var wg sync.WaitGroup
+				for _, tc := range parallelCalls {
+					wg.Add(1)
+					go func(tc pendingToolCall) {
+						defer wg.Done()
+						idx := callIndex[tc.CallID]
+						execInfos[idx].result, execInfos[idx].err = runOne(tc)
+					}(tc)
+				}
+				wg.Wait()
+			}
+
 			for _, info := range execInfos {
 				tc := info.tc
 				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
@@ -1957,9 +1981,9 @@ Workspace-scoped state for this repository is stored under:
 	if memoryEnabled {
 		prompt += `
 
-You have access to agentic memory. Prior conversation context is provided in <prior_context> blocks, which includes a knowledge graph summary of past sessions and the most recent assistant response for continuity.
+你拥有 agentic memory 能力。过往对话上下文通过 <prior_context> 块提供，其中包含历史会话的知识图谱摘要以及最近一条 assistant 回复，用于保持连续性。
 
-To retrieve specific past facts, decisions, or details, use the memory_recall tool with a precise question. Use it proactively whenever the current query references past context, prior decisions, or earlier work — do not guess or hallucinate past details.`
+如需检索特定历史事实、决策或细节，请使用 memory_recall 工具并提出精确问题。当当前问题涉及过往上下文、先前决策或早期工作时，应主动调用该工具——不要猜测或编造历史细节。`
 	}
 
 
@@ -2143,4 +2167,28 @@ func truncateText(s string, max int) string {
 		return s
 	}
 	return s[:max] + "…"
+}
+
+func toolNeedsSerialExecution(toolName string) bool {
+	switch tool.CanonicalName(toolName) {
+	case "bash", "write", "edit":
+		return true
+	default:
+		return false
+	}
+}
+
+// downgradeReasoningMode steps down reasoning effort on thinking-overflow retries
+// without mutating BaseSystem or message history (KV-cache friendly).
+func downgradeReasoningMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "high":
+		return "medium"
+	case "medium":
+		return "low"
+	case "low":
+		return "off"
+	default:
+		return "off"
+	}
 }

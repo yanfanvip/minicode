@@ -23,11 +23,11 @@ func BreakdownPrompt(draftContent string, messages []*session.MessageWithParts, 
 	var b strings.Builder
 
 	if len(archivePaths) > 0 {
-		b.WriteString("Previously completed plans for this project are archived at:\n\n")
+		b.WriteString("本项目已完成的计划归档于：\n\n")
 		for _, path := range archivePaths {
 			b.WriteString(fmt.Sprintf("- %s\n", path))
 		}
-		b.WriteString("\nRead them if you need context about past decisions or what has already been implemented.\n\n")
+		b.WriteString("\n如需了解过往决策或已实现内容，可阅读上述归档。\n\n")
 	}
 
 	finalSummary := strings.TrimSpace(draftContent)
@@ -36,36 +36,36 @@ func BreakdownPrompt(draftContent string, messages []*session.MessageWithParts, 
 	}
 
 	if finalSummary != "" {
-		b.WriteString("=== FINAL AGREED PLAN ===\n")
-		b.WriteString("This is the canonical plan the user approved. Use it as the sole source for the task breakdown.\n\n")
+		b.WriteString("=== 最终确认计划 ===\n")
+		b.WriteString("这是用户批准的标准计划，请作为任务分解的唯一依据。\n\n")
 		b.WriteString(finalSummary)
-		b.WriteString("\n=== END FINAL PLAN ===\n\n")
+		b.WriteString("\n=== 计划结束 ===\n\n")
 	}
 
-	b.WriteString("## Rules for the task breakdown\n\n")
+	b.WriteString("## 任务分解规则\n\n")
 
-	b.WriteString("GRANULARITY: Aim for tasks a developer can complete in one sitting (a few hours). " +
-		"Do not over-split — 3 to 10 tasks is typical. Merge trivially small steps into their natural parent task.\n\n")
+	b.WriteString("粒度：每个任务应能在一次专注工作中完成（约数小时）。" +
+		"不要过度拆分——通常 3 到 10 个任务即可。将琐碎步骤合并到自然的父任务中。\n\n")
 
-	b.WriteString("DESCRIPTION QUALITY: Each task description must be implementation-ready. Include:\n" +
-		"- Exact file paths to create or modify\n" +
-		"- Function/type/interface names to add or change\n" +
-		"- Patterns and conventions to follow (reference existing code where relevant)\n" +
-		"- Edge cases and error handling to consider\n" +
-		"A developer should be able to implement the task from the description alone without re-reading the plan.\n\n")
+	b.WriteString("描述质量：每个任务描述必须可直接实现。需包含：\n" +
+		"- 要创建或修改的确切文件路径\n" +
+		"- 要添加或更改的函数/类型/接口名称\n" +
+		"- 需遵循的模式与约定（引用相关现有代码）\n" +
+		"- 需考虑的错误处理与边界情况\n" +
+		"开发者应能仅凭描述实现任务，无需重读计划。\n\n")
 
-	b.WriteString("DEPENDENCY RULE: Each task may depend on AT MOST ONE other task. " +
-		"Design strictly linear chains (A→B→C). " +
-		"Fan-in graphs (A,B→C) are not allowed. " +
-		"If a task logically requires work from multiple predecessors, consolidate those predecessors into a single task first.\n\n")
+	b.WriteString("依赖规则：每个任务最多依赖 1 个其他任务。" +
+		"设计严格线性链（A→B→C）。" +
+		"不允许扇入（A,B→C）。" +
+		"若任务逻辑上依赖多个前置任务，请先将前置任务合并为一个任务。\n\n")
 
-	b.WriteString("FILE OWNERSHIP RULE: Parallel tasks (tasks with no dependency between them) " +
-		"MUST NOT edit the same files. Each file should be owned by exactly one parallel workstream. " +
-		"If two tasks need to touch the same file, add a dependency between them so they run sequentially. " +
-		"For each task, mentally list the files it will modify — if any file appears in two parallel tasks, " +
-		"make one depend on the other. This prevents merge conflicts when the branches are combined.\n\n")
+	b.WriteString("文件归属规则：并行任务（彼此无依赖）不得编辑相同文件。" +
+		"每个文件应仅由一个并行工作流拥有。" +
+		"若两个任务需修改同一文件，请添加依赖使其顺序执行。" +
+		"为每个任务列出将修改的文件——若同一文件出现在两个并行任务中，" +
+		"请让一个任务依赖另一个，以避免分支合并时冲突。\n\n")
 
-	b.WriteString("Now call the submit_task_breakdown tool with the complete task breakdown array. Do NOT output raw JSON — use the tool.")
+	b.WriteString("请调用 submit_task_breakdown 工具提交完整任务数组。不要输出原始 JSON——请使用工具。")
 
 	return b.String()
 }

@@ -344,44 +344,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 		return fmt.Errorf("create session: %w", err)
 	}
 
-	// Atomic DB claim — only one goroutine wins when auto-start races with itself.
-	claimed, err := ws.TaskStore.Claim(t.ID, string(sess.ID), wt.BranchName, wt.Path)
-	if err != nil {
-		s.gitMu.Lock()
-		_ = git.RemoveTaskWorktreeKeepBranch(repoDir, wt.BranchName)
-		s.gitMu.Unlock()
-		_ = ws.Store.Delete(sess.ID)
-		return fmt.Errorf("claim task: %w", err)
-	}
-	if !claimed {
-		s.gitMu.Lock()
-		_ = git.RemoveTaskWorktreeKeepBranch(repoDir, wt.BranchName)
-		s.gitMu.Unlock()
-		_ = ws.Store.Delete(sess.ID)
-		slog.Info("task already claimed by another goroutine, skipping", "task", t.ID)
-		return fmt.Errorf("task already started")
-	}
-
-	// Update in-memory struct to reflect DB state
-	sessionIDStr := string(sess.ID)
-	t.SessionID = &sessionIDStr
-	t.BranchName = wt.BranchName
-	t.WorktreePath = wt.Path
-	t.Status = task.StatusInProgress
-	t.UpdatedAt = task.Now()
-
-	promptContent := fmt.Sprintf(
-		"**任务**：%s\n\n"+
-			"**分支**：`%s`\n\n"+
-			"---\n\n%s\n\n---\\n\n"+
-			"你已经在任务工作树的分支 `%s` 上检出。"+
-			"实现任务，然后在完成前提交所有更改：\n"+
-			"```\n"+
-			"git add -A && git commit -m 'feat: 用简体中文简要描述本次改动'\n"+
-			"```\n\n"+
-			"提交信息必须使用简体中文。\n\n"+
-			"仅关注此任务所需的内容。",
-		t.Title, wt.BranchName, t.Description, wt.BranchName)
+	promptContent := buildTaskPrompt(t.Title, wt.BranchName, t.Description)
 
 	userMsg := &session.MessageInfo{
 		ID:        session.NewMessageID(),
@@ -390,6 +353,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 		CreatedAt: session.Now(),
 	}
 	if err := ws.Store.CreateMessage(userMsg); err != nil {
+		s.rollbackTaskStart(ws, repoDir, wt.BranchName, sess.ID)
 		return fmt.Errorf("create message: %w", err)
 	}
 
@@ -404,13 +368,32 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 		UpdatedAt: session.Now(),
 	}
 	if err := ws.Store.CreatePart(userPart); err != nil {
+		s.rollbackTaskStart(ws, repoDir, wt.BranchName, sess.ID)
 		return fmt.Errorf("create part: %w", err)
 	}
 
 	s.bus.Publish("message.updated", userMsg)
 
-	// 30-minute timeout per task; user abort uses context.Canceled,
-	// timeout uses context.DeadlineExceeded — handled separately below.
+	// Atomic DB claim — only one goroutine wins when auto-start races with itself.
+	claimed, err := ws.TaskStore.Claim(t.ID, string(sess.ID), wt.BranchName, wt.Path)
+	if err != nil {
+		s.rollbackTaskStart(ws, repoDir, wt.BranchName, sess.ID)
+		return fmt.Errorf("claim task: %w", err)
+	}
+	if !claimed {
+		s.rollbackTaskStart(ws, repoDir, wt.BranchName, sess.ID)
+		slog.Info("task already claimed by another goroutine, skipping", "task", t.ID)
+		return fmt.Errorf("task already started")
+	}
+
+	// Update in-memory struct to reflect DB state
+	sessionIDStr := string(sess.ID)
+	t.SessionID = &sessionIDStr
+	t.BranchName = wt.BranchName
+	t.WorktreePath = wt.Path
+	t.Status = task.StatusInProgress
+	t.UpdatedAt = task.Now()
+
 	ctx, cancel := context.WithTimeout(context.Background(), taskExecutionTimeout)
 
 	s.mu.Lock()
@@ -466,6 +449,16 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 
 	s.bus.Publish("task.started", t)
 	return nil
+}
+
+// rollbackTaskStart cleans up a failed task start before the agent loop runs.
+func (s *Server) rollbackTaskStart(ws *WorkspaceHandle, repoDir, branchName string, sessID session.SessionID) {
+	s.gitMu.Lock()
+	_ = git.RemoveTaskWorktreeKeepBranch(repoDir, branchName)
+	s.gitMu.Unlock()
+	if sessID != "" {
+		_ = ws.Store.Delete(sessID)
+	}
 }
 
 // completeTaskWithPR handles the post-completion steps shared by autoCompleteTask
@@ -575,9 +568,10 @@ func (s *Server) autoStartDependentTasks(planID, repoDir string) {
 	}
 
 	slog.Info("auto-starting dependent tasks", "plan", planID, "count", len(ready))
+	reasoningMode := strings.TrimSpace(p.ReasoningMode)
 	for _, t := range ready {
 		taskCopy := t
-		if err := s.executeTask(taskCopy, p, "medium"); err != nil {
+		if err := s.executeTask(taskCopy, p, reasoningMode); err != nil {
 			s.failTaskOnStartError(ws, taskCopy, err)
 		}
 	}

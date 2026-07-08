@@ -92,8 +92,8 @@ minicode [命令] [选项]
 | 命令      | 说明                                 |
 | ------- | ---------------------------------- |
 | `serve` | 启动 MiniCode 服务（默认命令）               |
-| `index` | 扫描工作区源码/文本并建立语义索引               |
-| `run`   | 非交互式一次性执行 Agent prompt（输出到 stdout） |
+
+Agent 对话、Plan 规划、任务执行、文档索引等能力均在 **Web UI** 中操作；CLI 仅用于启动服务。
 
 
 
@@ -141,64 +141,7 @@ minicode serve --type sockets
 minicode serve --webroot /app/minicode
 ```
 
-
-
-### `minicode run`
-
-非交互式执行单次 Agent prompt，结果输出到 stdout，适用于脚本和 CI 管道。
-
-```bash
-minicode run [选项] [prompt]
-```
-
-
-| 选项                | 短写   | 默认值     | 说明                              |
-| ----------------- | ---- | ------- | ------------------------------- |
-| `--agent`         | `-a` | `build` | Agent 类型：`build` 或 `plan`       |
-| `--output-format` | `-o` | `text`  | 输出格式：`text` 或 `json`            |
-| `--max-turns`     |      | `100`   | Agent 循环最大迭代次数                  |
-| `--model`         |      | 空       | 模型 ID 覆盖（如 `claude-sonnet-4-5`） |
-| `--data-dir`      | `-D` | 空       | 统一数据目录                          |
-
-
-```bash
-# 基本用法
-minicode run "解释这个仓库的目录结构"
-
-# 指定模型和输出格式
-minicode run --model claude-sonnet-4-5 --output-format json "列出所有 API 路由"
-
-# 通过管道输入
-echo "审查最近的改动" | minicode run
-git diff | minicode run --agent plan "审查这些变更"
-```
-
-
-
-### `minicode index`
-
-扫描工作区源码与文本文件，使用 LLM 建立语义索引。
-
-```bash
-minicode index [选项]
-```
-
-
-| 选项           | 说明                     |
-| ------------ | ---------------------- |
-| `--model`    | 指定索引使用的模型（默认使用提供商默认模型） |
-| `--data-dir` | 统一数据目录                 |
-
-
-```bash
-# 使用默认模型索引
-minicode index
-
-# 指定模型
-minicode index --model gpt-4o-mini
-```
-
-索引结果可在 Web UI 的**文档索引**页面查看；Agent 可通过 `codebase_map` 按主题浏览项目结构。
+文档索引请在 Web UI 的**文档索引**页面触发；Agent 可通过 `codebase_map` 按主题浏览项目结构。
 
 ### 环境变量
 
@@ -378,10 +321,6 @@ minicode serve --data-dir /var/lib/minicode/global
 
 export MINICODE_DATA_DIR=/var/lib/minicode/global
 minicode serve
-
-# 其他子命令同样支持
-minicode run "explain this repo"
-minicode index
 ```
 
 ### 目录结构

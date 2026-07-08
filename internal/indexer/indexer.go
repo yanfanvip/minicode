@@ -275,14 +275,14 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 			}
 			fmt.Fprintf(&sb, "%d: %s\n", c.PageNum, strings.Join(kw, ","))
 		}
-		userText = fmt.Sprintf("Index this document: %s\n\nPages (page_num: keywords):\n%s",
+		userText = fmt.Sprintf("请为以下文档建立索引：%s\n\n页面（page_num: keywords）：\n%s",
 			item.path, sb.String())
-		title = fmt.Sprintf("Index: %s", filepath.Base(item.path))
+		title = fmt.Sprintf("索引：%s", filepath.Base(item.path))
 	} else {
 		var sb strings.Builder
-		sb.WriteString("Index the following documents. Call submit_doc_index once per document.\n\n")
+		sb.WriteString("请为以下文档建立索引。每个文档分别调用一次 submit_doc_index。\n\n")
 		for _, item := range b.items {
-			sb.WriteString(fmt.Sprintf("Document: %s\n", item.path))
+			sb.WriteString(fmt.Sprintf("文档：%s\n", item.path))
 			for _, c := range item.corpora {
 				kw := c.Keywords
 				if len(kw) == 0 {
@@ -293,7 +293,7 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 			sb.WriteString("\n")
 		}
 		userText = sb.String()
-		title = fmt.Sprintf("Index batch: %d files", len(b.items))
+		title = fmt.Sprintf("批量索引：%d 个文件", len(b.items))
 	}
 
 	slog.Info("processing batch", "title", title, "files", len(b.items))

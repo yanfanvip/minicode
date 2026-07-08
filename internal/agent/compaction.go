@@ -321,7 +321,7 @@ func (lr *LoopRunner) SummarizeTurn(
 	if strategy.UseLLMSummary {
 		summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldPart, strategy, "")
 		if err == nil && strings.TrimSpace(summaryText) != "" {
-			section := "### Turn summary\n" + summaryText
+			section := "### 本轮摘要\n" + summaryText
 			return mergeCompactionSummary(existingSummary, section), true
 		}
 		slog.Warn("turn summary failed", "err", err)

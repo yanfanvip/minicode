@@ -17,11 +17,11 @@ func NewStore(database *db.DB) *Store {
 	return &Store{db: database}
 }
 
-const planSelectCols = `id, session_id, project_id, directory, title, status, model, draft_content, compaction_summary, breakdown_status, breakdown_warnings, integration_merge_error, archived_at, time_created, time_updated`
+const planSelectCols = `id, session_id, project_id, directory, title, status, model, reasoning_mode, draft_content, compaction_summary, breakdown_status, breakdown_warnings, integration_merge_error, archived_at, time_created, time_updated`
 
 func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 	var p Plan
-	err := row.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.DraftContent, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.IntegrationMergeError, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.SessionID, &p.ProjectID, &p.Directory, &p.Title, &p.Status, &p.Model, &p.ReasoningMode, &p.DraftContent, &p.CompactionSummary, &p.BreakdownStatus, &p.BreakdownWarnings, &p.IntegrationMergeError, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -32,9 +32,9 @@ func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 // Create inserts a new plan into the database.
 func (s *Store) Create(plan *Plan) error {
 	_, err := s.db.Exec(
-		`INSERT INTO plan (id, session_id, project_id, directory, title, status, model, draft_content, compaction_summary, breakdown_status, breakdown_warnings, integration_merge_error, archived_at, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		plan.ID, plan.SessionID, plan.ProjectID, plan.Directory, plan.Title, plan.Status, plan.Model, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.IntegrationMergeError, plan.ArchivedAt, plan.CreatedAt, plan.UpdatedAt,
+		`INSERT INTO plan (id, session_id, project_id, directory, title, status, model, reasoning_mode, draft_content, compaction_summary, breakdown_status, breakdown_warnings, integration_merge_error, archived_at, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		plan.ID, plan.SessionID, plan.ProjectID, plan.Directory, plan.Title, plan.Status, plan.Model, plan.ReasoningMode, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.IntegrationMergeError, plan.ArchivedAt, plan.CreatedAt, plan.UpdatedAt,
 	)
 	return err
 }
@@ -89,8 +89,8 @@ func (s *Store) List(directory string) ([]*Plan, error) {
 // Update modifies a plan's mutable fields.
 func (s *Store) Update(plan *Plan) error {
 	_, err := s.db.Exec(
-		`UPDATE plan SET title = ?, model = ?, status = ?, draft_content = ?, compaction_summary = ?, breakdown_status = ?, breakdown_warnings = ?, integration_merge_error = ?, archived_at = ?, time_updated = ? WHERE id = ?`,
-		plan.Title, plan.Model, plan.Status, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.IntegrationMergeError, plan.ArchivedAt, plan.UpdatedAt, plan.ID,
+		`UPDATE plan SET title = ?, model = ?, reasoning_mode = ?, status = ?, draft_content = ?, compaction_summary = ?, breakdown_status = ?, breakdown_warnings = ?, integration_merge_error = ?, archived_at = ?, time_updated = ? WHERE id = ?`,
+		plan.Title, plan.Model, plan.ReasoningMode, plan.Status, plan.DraftContent, plan.CompactionSummary, plan.BreakdownStatus, plan.BreakdownWarnings, plan.IntegrationMergeError, plan.ArchivedAt, plan.UpdatedAt, plan.ID,
 	)
 	return err
 }
