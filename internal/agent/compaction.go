@@ -39,12 +39,12 @@ type PlanContextResult struct {
 func mergeCompactionSummary(existing, delta string) string {
 	delta = strings.TrimSpace(delta)
 	if delta == "" {
-		return existing
+		return capCompactionSummaryText(existing)
 	}
 	if strings.TrimSpace(existing) == "" {
-		return formatSummaryAddendum(delta)
+		return capCompactionSummaryText(formatSummaryAddendum(delta))
 	}
-	return existing + "\n\n---\n\n" + delta
+	return capCompactionSummaryText(existing + "\n\n---\n\n" + delta)
 }
 
 func formatSummaryAddendum(summary string) string {
@@ -306,6 +306,9 @@ func (lr *LoopRunner) SummarizeTurn(
 	turnMessages []provider.ModelMessage,
 	existingSummary string,
 ) (string, bool) {
+	if shouldSkipTurnSummary(turnMessages) {
+		return existingSummary, false
+	}
 	if len(turnMessages) <= 2 || profile == nil {
 		return existingSummary, false
 	}

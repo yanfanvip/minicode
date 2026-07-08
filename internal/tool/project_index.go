@@ -95,7 +95,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个文件）", title, len(entries)),
-		Output: out,
+		Output: LimitToolOutputForTool("codebase_map", out),
 	}, nil
 }
 

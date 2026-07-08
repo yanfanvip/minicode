@@ -846,11 +846,17 @@ export function setSearchConfig(cfg: Omit<SearchConfig, 'updatedAt'>): Promise<S
   });
 }
 
+export type MCPTransportKind = 'stdio' | 'sse' | 'http' | 'auto';
+
 export interface MCPServerStatus {
   id: string;
-  command: string;
+  transport?: MCPTransportKind;
+  type?: string;
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
   disabled?: boolean;
   connected?: boolean;
   error?: string;

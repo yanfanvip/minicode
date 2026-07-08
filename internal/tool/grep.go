@@ -88,8 +88,8 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 			lineNum++
 			if re.MatchString(scanner.Text()) {
 				results = append(results, fmt.Sprintf("%s:%d: %s", rel, lineNum, scanner.Text()))
-				if len(results) > 50 {
-					results = append(results, "... (truncated)")
+				if len(results) >= GrepMaxMatches {
+					results = append(results, "... (已截断，匹配过多)")
 					return fmt.Errorf("max results")
 				}
 			}
@@ -106,6 +106,6 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个匹配）", input.Pattern, len(results)),
-		Output: LimitToolOutput(strings.Join(results, "\n")),
+		Output: LimitToolOutputForTool("grep", strings.Join(results, "\n")),
 	}, nil
 }

@@ -81,6 +81,18 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		profile.UseLLMSummary = false
 		profile.RecentBudgetTokens = inputBudget / 3
 	}
+	if profile.ProviderID == "ollama" {
+		profile.SoftLimitTokens = int(float64(inputBudget) * 0.60)
+		profile.HardLimitTokens = int(float64(inputBudget) * 0.78)
+		profile.RecentBudgetTokens = int(float64(inputBudget) * 0.25)
+		if profile.RecentBudgetTokens < 1536 {
+			profile.RecentBudgetTokens = 1536
+		}
+		profile.MaxSummaryChars = 15000
+		if profile.ContextWindowTokens <= 32000 {
+			profile.UseLLMSummary = false
+		}
+	}
 
 	return profile
 }

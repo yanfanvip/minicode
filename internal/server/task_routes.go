@@ -287,6 +287,10 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 // executeTask creates a worktree, session, and starts an agent loop for the task.
 // It uses an atomic DB claim to prevent double-starts under concurrent auto-start.
 func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) error {
+	reasoningMode = strings.TrimSpace(reasoningMode)
+	if reasoningMode == "" {
+		reasoningMode = "off"
+	}
 	ws, err := s.workspace(p.Directory)
 	if err != nil {
 		return fmt.Errorf("open workspace: %w", err)

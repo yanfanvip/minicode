@@ -249,14 +249,18 @@ func serverStatusList(merged *mcp.FileConfig, hub *mcp.Hub, probeErrors map[stri
 	var out []map[string]any
 	for _, id := range ids {
 		entry := merged.MCPServers[id]
-		if strings.TrimSpace(id) == "" || strings.TrimSpace(entry.Command) == "" {
+		if strings.TrimSpace(id) == "" {
 			continue
 		}
 		item := map[string]any{
 			"id":        id,
+			"transport": entry.TransportKind(),
 			"command":   entry.Command,
 			"args":      entry.Args,
 			"env":       entry.Env,
+			"url":       entry.URL,
+			"headers":   entry.Headers,
+			"type":      entry.Type,
 			"disabled":  entry.Disabled,
 			"connected": !entry.Disabled && connectedSet[id],
 		}

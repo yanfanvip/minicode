@@ -205,4 +205,4 @@ export function reasoningUI(providerType?: string): ReasoningUI | null {
 
 export type ReasoningMode = 'off' | 'low' | 'medium' | 'high';
 
-export const DEFAULT_REASONING_MODE: ReasoningMode = 'medium';
+export const DEFAULT_REASONING_MODE: ReasoningMode = 'off';

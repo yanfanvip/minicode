@@ -20,6 +20,18 @@ func marshalOutputLimitBody(t *testing.T, presetType string, tokens int) map[str
 	return out
 }
 
+func TestResolveMaxOutputTokensForAgent(t *testing.T) {
+	if got := ResolveMaxOutputTokensForAgent("plan", ""); got != 4096 {
+		t.Fatalf("plan off = %d, want 4096", got)
+	}
+	if got := ResolveMaxOutputTokensForAgent("build", "high"); got != ReasoningMaxOutputTokens {
+		t.Fatalf("build high = %d, want %d", got, ReasoningMaxOutputTokens)
+	}
+	if got := ResolveMaxOutputTokensForAgent("plan", "high"); got != 12288 {
+		t.Fatalf("plan high = %d, want 12288", got)
+	}
+}
+
 func TestResolveMaxOutputTokens(t *testing.T) {
 	if got := ResolveMaxOutputTokens(""); got != DefaultMaxOutputTokens {
 		t.Fatalf("empty = %d, want %d", got, DefaultMaxOutputTokens)

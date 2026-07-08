@@ -74,7 +74,7 @@ func (GlobTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个文件）", input.Pattern, len(matches)),
-		Output: strings.Join(matches, "\n"),
+		Output: LimitToolOutputForTool("glob", strings.Join(matches, "\n")),
 	}, nil
 }
 

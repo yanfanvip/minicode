@@ -65,6 +65,6 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	return Result{
 		Title:  input.Command,
-		Output: LimitToolOutput(output),
+		Output: LimitToolOutputForTool("bash", output),
 	}, nil
 }

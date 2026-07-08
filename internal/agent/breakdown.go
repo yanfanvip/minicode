@@ -36,34 +36,12 @@ func BreakdownPrompt(draftContent string, messages []*session.MessageWithParts, 
 	}
 
 	if finalSummary != "" {
+		finalSummary = excerptPlanDraft(finalSummary)
 		b.WriteString("=== 最终确认计划 ===\n")
 		b.WriteString("这是用户批准的标准计划，请作为任务分解的唯一依据。\n\n")
 		b.WriteString(finalSummary)
 		b.WriteString("\n=== 计划结束 ===\n\n")
 	}
-
-	b.WriteString("## 任务分解规则\n\n")
-
-	b.WriteString("粒度：每个任务应能在一次专注工作中完成（约数小时）。" +
-		"不要过度拆分——通常 3 到 10 个任务即可。将琐碎步骤合并到自然的父任务中。\n\n")
-
-	b.WriteString("描述质量：每个任务描述必须可直接实现。需包含：\n" +
-		"- 要创建或修改的确切文件路径\n" +
-		"- 要添加或更改的函数/类型/接口名称\n" +
-		"- 需遵循的模式与约定（引用相关现有代码）\n" +
-		"- 需考虑的错误处理与边界情况\n" +
-		"开发者应能仅凭描述实现任务，无需重读计划。\n\n")
-
-	b.WriteString("依赖规则：每个任务最多依赖 1 个其他任务。" +
-		"设计严格线性链（A→B→C）。" +
-		"不允许扇入（A,B→C）。" +
-		"若任务逻辑上依赖多个前置任务，请先将前置任务合并为一个任务。\n\n")
-
-	b.WriteString("文件归属规则：并行任务（彼此无依赖）不得编辑相同文件。" +
-		"每个文件应仅由一个并行工作流拥有。" +
-		"若两个任务需修改同一文件，请添加依赖使其顺序执行。" +
-		"为每个任务列出将修改的文件——若同一文件出现在两个并行任务中，" +
-		"请让一个任务依赖另一个，以避免分支合并时冲突。\n\n")
 
 	b.WriteString("请调用 submit_task_breakdown 工具提交完整任务数组。不要输出原始 JSON——请使用工具。")
 

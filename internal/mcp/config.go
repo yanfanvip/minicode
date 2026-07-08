@@ -5,18 +5,27 @@ import (
 	"strings"
 )
 
-// ServerConfig defines how to connect to an MCP server.
+// ServerConfig defines how to connect to an MCP server at runtime.
 type ServerConfig struct {
-	Command string   // e.g., "ogden"
-	Args    []string // e.g., ["mcp"]
-	Env     []string // additional env vars
+	Transport string
+	Command   string
+	Args      []string
+	Env       []string
+	URL       string
+	Headers   map[string]string
+}
+
+// IsRemote reports whether this config uses HTTP/SSE transport.
+func (c ServerConfig) IsRemote() bool {
+	return c.Transport != "" && c.Transport != TransportStdio
 }
 
 // ConfigFromEnv builds ServerConfig from MINICODE_MCP_* environment variables.
 func ConfigFromEnv() ServerConfig {
 	cfg := ServerConfig{
-		Command: "ogden",
-		Args:    []string{"mcp"},
+		Transport: TransportStdio,
+		Command:   "ogden",
+		Args:      []string{"mcp"},
 	}
 
 	if v := os.Getenv("MINICODE_MCP_COMMAND"); v != "" {

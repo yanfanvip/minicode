@@ -269,6 +269,20 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// MaxThinkingRetries to prevent an infinite retry cycle.
 	thinkingRetries := 0
 	effectiveReasoningMode := reasoningMode
+	initialViewportW, initialViewportH := viewportWidth, viewportHeight
+	memoryTurnsSinceWrite := 0
+
+	flushMemory := func(force bool) {
+		if !memoryEnabled {
+			return
+		}
+		if force || memoryTurnsSinceWrite >= MemoryWriteBatchSize {
+			lr.writeMemory(ctx, sessionID, p, modelID)
+			memoryTurnsSinceWrite = 0
+		} else {
+			memoryTurnsSinceWrite++
+		}
+	}
 
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
@@ -312,7 +326,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if !memoryEnabled && finish == "stop" {
 				turnStartIdx := findLastTextUserMessageIndex(messages)
 				if turnStartIdx >= 0 {
-					turnMsgs := toProviderMessages(messages[turnStartIdx:], "")
+					opts := convertOptsForTurn(messages, turnStartIdx)
+					turnMsgs := toProviderMessages(messages[turnStartIdx:], "", messages, turnStartIdx, opts)
 					if merged, ok := lr.SummarizeTurn(ctx, p, modelID, profile, turnMsgs, compactionSummary); ok {
 						compactionSummary = merged
 						if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
@@ -323,9 +338,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 			slog.Debug("agent loop breaking", "session", sessionID, "reason", "last assistant finished", "finish", finish, "totalMessages", len(messages))
 			exitReason = finish
-			if memoryEnabled {
-				lr.writeMemory(ctx, sessionID, p, modelID)
-			}
+			flushMemory(true)
 			return nil
 		}
 		if breakResult.retryNeeded {
@@ -402,24 +415,28 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 		slog.Debug("resolved tools", "count", len(providerTools))
 
+		providerTools = filterProviderTools(agent.ID, providerTools)
+
 		// Build system prompt
 		var mcpTools map[string]mcp.ToolDef
 		if activeMCP != nil {
 			mcpTools = activeMCP.Tools()
 		}
-		system := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, viewportWidth, viewportHeight)
+		vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
+		system := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, vpW, vpH)
 
+		turnStartIdx := findLastTextUserMessageIndex(messages)
+		opts := convertOptsForTurn(messages, turnStartIdx)
 		var modelMessages []provider.ModelMessage
 		if memoryEnabled {
 			// Agentic memory: last user turn + prior_context in user message.
-			modelMessages = toProviderMessages(messages, memoryText)
+			modelMessages = toProviderMessages(messages, memoryText, messages, turnStartIdx, opts)
 		} else {
 			// Compaction path: current user turn messages; earlier turns live in SessionSummary (L1).
-			turnStartIdx := findLastTextUserMessageIndex(messages)
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
-				modelMessages = toProviderMessages(messages[turnStartIdx:], "")
+				modelMessages = toProviderMessages(messages[turnStartIdx:], "", messages, turnStartIdx, opts)
 			} else {
-				modelMessages = toProviderMessages(messages, "")
+				modelMessages = toProviderMessages(messages, "", messages, 0, opts)
 			}
 		}
 
@@ -459,7 +476,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			SessionID:       string(sessionID),
 			CacheControl:    &provider.CacheControl{Enabled: true},
 			ReasoningMode:   effectiveReasoningMode,
-			MaxTokens:       provider.ResolveMaxOutputTokens(effectiveReasoningMode),
+			MaxTokens:       provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
 			FrequencyPenalty: 0.2,
 			PresencePenalty:  0.2,
 		}
@@ -1054,9 +1071,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if !toolCallsExecuted {
 			slog.Debug("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
 			exitReason = finishReason
-			if memoryEnabled {
-				lr.writeMemory(ctx, sessionID, p, modelID)
-			}
+			flushMemory(true)
 			return nil
 		}
 
@@ -1108,9 +1123,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 	// Reached MaxSteps with tool calls still pending — treat as stop.
 	exitReason = "stop"
-	if memoryEnabled {
-		lr.writeMemory(ctx, sessionID, p, modelID)
-	}
+	flushMemory(true)
 	return nil
 }
 
@@ -1656,7 +1669,7 @@ func findLastTextUserMessageIndex(messages []*session.MessageWithParts) int {
 	return -1
 }
 
-func toProviderMessages(messages []*session.MessageWithParts, memoryText string) []provider.ModelMessage {
+func toProviderMessages(messages []*session.MessageWithParts, memoryText string, all []*session.MessageWithParts, sliceStart int, opts messageConvertOpts) []provider.ModelMessage {
 	// When memory is active, filter to only the last user message and everything after.
 	// This replaces full history with the compressed <prior_context> block.
 	if memoryText != "" {
@@ -1682,9 +1695,13 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryText string)
 			// Include everything from the last text-user message onwards
 			// plus any preceding tool-result messages (for ongoing tool chains)
 			filtered := messages[lastUserIdx:]
+			absStart := sliceStart
+			if absStart < 0 {
+				absStart = lastUserIdx
+			}
 
 			// Prepend <prior_context> to the first user message
-			result := convertMessages(filtered)
+			result := convertMessages(filtered, convertOptsForTurn(all, absStart))
 
 			// Find the first user message and prepend context
 			for i, msg := range result {
@@ -1699,19 +1716,19 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryText string)
 				}
 			}
 
-			return result
+			return compressStaleToolResults(result, opts.toolWindowKeep)
 		}
 	}
 
 	// No memory: send the full conversation history and let the model's context
 	// window be the limit. Memory mode is the right solution for long sessions.
-	return convertMessages(messages)
+	return convertMessages(messages, opts)
 }
 
-func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessage {
+func convertMessages(messages []*session.MessageWithParts, opts messageConvertOpts) []provider.ModelMessage {
 	var result []provider.ModelMessage
-	firstUserMessageFound := false // ✅ P0修复: 标记是否已处理第一个user message
-	
+	dateInjected := false
+
 	for _, m := range messages {
 		// Collect text and tool parts
 		var textParts []string
@@ -1778,7 +1795,7 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 			for _, tr := range toolResultParts {
 				output := ""
 				if tr.State.Output != nil {
-					output = tool.LimitToolOutput(*tr.State.Output)
+					output = tool.LimitToolOutputForTool(tr.Tool, *tr.State.Output)
 				} else if tr.State.Error != nil {
 					output = "Error: " + *tr.State.Error
 				}
@@ -1801,14 +1818,13 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 			// Plain text message
 			if len(textParts) > 0 {
 				content := strings.Join(textParts, "")
-				
-				// ✅ P0修复: 在第一个user message中注入当前日期
-				if !firstUserMessageFound && m.Info.Role == session.RoleUser {
+
+				if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
 					currentDate := time.Now().Format("2006-01-02")
 					content = fmt.Sprintf("[Current date: %s]\n\n%s", currentDate, content)
-					firstUserMessageFound = true
+					dateInjected = true
 				}
-				
+
 				contentJSON, _ := json.Marshal(content)
 				result = append(result, provider.ModelMessage{
 					Role:    string(m.Info.Role),
@@ -1817,7 +1833,7 @@ func convertMessages(messages []*session.MessageWithParts) []provider.ModelMessa
 			}
 		}
 	}
-	return result
+	return compressStaleToolResults(result, opts.toolWindowKeep)
 }
 
 func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {

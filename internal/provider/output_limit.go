@@ -20,6 +20,29 @@ func ResolveMaxOutputTokens(reasoningMode string) int {
 	return DefaultMaxOutputTokens
 }
 
+// ResolveMaxOutputTokensForAgent applies per-agent output budgets.
+func ResolveMaxOutputTokensForAgent(agentName, reasoningMode string) int {
+	if reasoningMode == "" || reasoningMode == "off" {
+		switch agentName {
+		case "plan", "breakdown", "chat", "note", "index":
+			return 4096
+		}
+		return DefaultMaxOutputTokens
+	}
+	base := ResolveMaxOutputTokens(reasoningMode)
+	switch agentName {
+	case "plan", "breakdown":
+		if base > 12288 {
+			return 12288
+		}
+	case "chat", "note":
+		if base > 8192 {
+			return 8192
+		}
+	}
+	return base
+}
+
 type openAIOutputLimitFn func(body *oaiRequest, tokens int)
 
 // openAIOutputLimitTemplates maps provider_type to its output-token JSON field.

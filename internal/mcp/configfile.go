@@ -13,14 +13,6 @@ type FileConfig struct {
 	MCPServers map[string]ServerEntry `json:"mcpServers"`
 }
 
-// ServerEntry describes one stdio MCP server.
-type ServerEntry struct {
-	Command  string            `json:"command"`
-	Args     []string          `json:"args,omitempty"`
-	Env      map[string]string `json:"env,omitempty"`
-	Disabled bool              `json:"disabled,omitempty"`
-}
-
 // ResolvedServer is a named, enabled server ready to connect.
 type ResolvedServer struct {
 	ID     string
@@ -68,15 +60,14 @@ func LoadFile(path string) (*FileConfig, error) {
 	return &cfg, nil
 }
 
-// StripInvalidServers removes entries with an empty id or missing command.
-// Returns true if anything was removed.
+// StripInvalidServers removes entries with an empty id or invalid transport config.
 func (c *FileConfig) StripInvalidServers() bool {
 	if c == nil || len(c.MCPServers) == 0 {
 		return false
 	}
 	changed := false
 	for id, entry := range c.MCPServers {
-		if strings.TrimSpace(id) == "" || strings.TrimSpace(entry.Command) == "" {
+		if strings.TrimSpace(id) == "" || !entry.Valid() {
 			delete(c.MCPServers, id)
 			changed = true
 		}
@@ -145,7 +136,7 @@ func (c *FileConfig) EnabledServers() []ResolvedServer {
 	var out []ResolvedServer
 	for _, id := range ids {
 		entry := c.MCPServers[id]
-		if entry.Disabled || strings.TrimSpace(entry.Command) == "" {
+		if entry.Disabled || !entry.Valid() {
 			continue
 		}
 		out = append(out, ResolvedServer{
@@ -161,10 +152,17 @@ func entryToServerConfig(e ServerEntry) ServerConfig {
 	for k, v := range e.Env {
 		env = append(env, k+"="+v)
 	}
+	headers := make(map[string]string, len(e.Headers))
+	for k, v := range e.Headers {
+		headers[k] = v
+	}
 	return ServerConfig{
-		Command: strings.TrimSpace(e.Command),
-		Args:    append([]string(nil), e.Args...),
-		Env:     env,
+		Transport: e.TransportKind(),
+		Command:   strings.TrimSpace(e.Command),
+		Args:      append([]string(nil), e.Args...),
+		Env:       env,
+		URL:       strings.TrimSpace(e.URL),
+		Headers:   headers,
 	}
 }
 
@@ -205,7 +203,10 @@ func SanitizeAutoDisable(cfg *FileConfig) bool {
 	}
 	changed := false
 	for id, entry := range cfg.MCPServers {
-		if entry.Disabled || strings.TrimSpace(entry.Command) == "" {
+		if entry.Disabled || !entry.Valid() {
+			continue
+		}
+		if entry.TransportKind() != TransportStdio {
 			continue
 		}
 		if _, err := ResolveCommand(entry.Command); err != nil {

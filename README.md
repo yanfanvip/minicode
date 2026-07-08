@@ -218,14 +218,33 @@ Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_se
 {
   "mcpServers": {
     "bing-search": {
-      "command": "npx",
-      "args": ["-y", "bing-cn-mcp"]
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "bing-cn-mcp"]
+    },
+    "remote-api": {
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
 ```
 
-Windows 上若命令不在 PATH 中，请使用完整路径（如 `C:\\tools\\ogden.exe`），或通过 `npx -y @package/name` 运行 npm 包。MCP 在首次使用时按需连接，不会在启动时阻塞服务。
+也可在 **设置 → MCP** 中使用可视化编辑器配置本地（stdio）与远程（SSE/HTTP）服务器，无需手写 JSON。
+
+Windows 上若命令不在 PATH 中，请使用完整路径（如 `C:\\tools\\ogden.exe`），或通过 `npx -y @package/name` 运行 npm 包。**推荐**使用 `cmd /c` 包装 npx（与 Cursor 一致）：
+
+```json
+{
+  "mcpServers": {
+    "bing-search": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "bing-cn-mcp"]
+    }
+  }
+}
+```
+
+首次连接 `npx` 包时可能需要下载依赖（最多等待 90s）。若报 `transport closed`，请在终端先执行一次 `npx -y bing-cn-mcp` 完成缓存，并确认 Node.js 在启动 `minicode serve` 时的 PATH 中可用。MCP 在首次使用时按需连接，不会在启动时阻塞服务。
 
 以下为**旧版环境变量**兜底（无已启用的 `mcp.json` 服务器时生效）：
 

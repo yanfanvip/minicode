@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
+	mcptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -22,32 +23,123 @@ type ToolDef struct {
 	InputSchema json.RawMessage
 }
 
-// Client wraps an MCP stdio client for communicating with MCP servers like ogden.
+// Client wraps an MCP client for communicating with MCP servers.
 type Client struct {
 	client *mcpclient.Client
 	tools  map[string]ToolDef
 	cfg    ServerConfig
-	mu     sync.Mutex // serializes CallTool to prevent interleaved JSON-RPC on stdio
+	mu     sync.Mutex
 }
 
-// NewClient spawns an MCP server as a child process and initializes the connection.
+// NewClient connects to an MCP server (stdio or remote HTTP/SSE).
 func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 	c := &Client{cfg: cfg}
+	if cfg.IsRemote() {
+		return c.connectRemote(ctx)
+	}
+	return c.connectStdio(ctx)
+}
 
-	// Build env: inherit current env + extra vars
-	env := os.Environ()
-	env = append(env, cfg.Env...)
+func (c *Client) connectStdio(ctx context.Context) (*Client, error) {
+	env := enrichSpawnEnv(os.Environ())
+	env = append(env, c.cfg.Env...)
 
-	client, err := mcpclient.NewStdioMCPClient(cfg.Command, env, cfg.Args...)
+	client, err := mcpclient.NewStdioMCPClientWithOptions(
+		c.cfg.Command,
+		env,
+		c.cfg.Args,
+		mcptransport.WithCommandLogger(quietStdioLogger{}),
+	)
 	if err != nil {
-		return nil, fmt.Errorf("spawn mcp server %q: %w", cfg.Command, err)
+		return nil, fmt.Errorf("spawn mcp server %q: %w", c.cfg.Command, err)
 	}
 	c.client = client
 
-	initTimeout := initTimeoutFor(cfg)
-	listToolsTimeout := listToolsTimeoutFor(cfg)
+	if err := c.initialize(ctx); err != nil {
+		if tail := readStderrTail(client); tail != "" {
+			err = fmt.Errorf("%w; stderr: %s", err, tail)
+		}
+		client.Close()
+		return nil, wrapInitializeError(c.cfg, err)
+	}
+	if err := c.discoverTools(ctx); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return c, nil
+}
 
-	// Initialize handshake
+func (c *Client) connectRemote(ctx context.Context) (*Client, error) {
+	modes := remoteConnectModes(c.cfg.Transport)
+	var lastErr error
+	for _, mode := range modes {
+		client, err := c.dialRemote(ctx, mode)
+		if err == nil {
+			return client, nil
+		}
+		lastErr = err
+		slog.Debug("mcp remote connect failed", "url", c.cfg.URL, "mode", mode, "err", err)
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no remote transport modes to try")
+	}
+	return nil, fmt.Errorf("mcp remote connect %q: %w", c.cfg.URL, lastErr)
+}
+
+func remoteConnectModes(transport string) []string {
+	switch transport {
+	case TransportSSE:
+		return []string{TransportSSE}
+	case TransportHTTP:
+		return []string{TransportHTTP}
+	default:
+		return []string{TransportHTTP, TransportSSE}
+	}
+}
+
+func (c *Client) dialRemote(ctx context.Context, mode string) (*Client, error) {
+	headers := c.cfg.Headers
+	if headers == nil {
+		headers = map[string]string{}
+	}
+
+	var (
+		client *mcpclient.Client
+		err    error
+	)
+	switch mode {
+	case TransportSSE:
+		client, err = mcpclient.NewSSEMCPClient(c.cfg.URL, mcpclient.WithHeaders(headers))
+	case TransportHTTP:
+		client, err = mcpclient.NewStreamableHttpClient(c.cfg.URL, mcptransport.WithHTTPHeaders(headers))
+	default:
+		return nil, fmt.Errorf("unsupported remote mode %q", mode)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	startCtx, cancel := context.WithTimeout(ctx, remoteStartTimeout(c.cfg))
+	defer cancel()
+	if err := client.Start(startCtx); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("start %s transport: %w", mode, err)
+	}
+
+	out := &Client{client: client, cfg: c.cfg}
+	if err := out.initialize(ctx); err != nil {
+		_ = client.Close()
+		return nil, wrapInitializeError(c.cfg, err)
+	}
+	if err := out.discoverTools(ctx); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	slog.Debug("mcp remote client connected", "url", c.cfg.URL, "mode", mode, "tools", len(out.tools))
+	return out, nil
+}
+
+func (c *Client) initialize(ctx context.Context) error {
 	initReq := mcp.InitializeRequest{
 		Params: mcp.InitializeParams{
 			ProtocolVersion: "2024-11-05",
@@ -57,22 +149,22 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 			},
 		},
 	}
-	initCtx, cancel := context.WithTimeout(ctx, initTimeout)
+	initCtx, cancel := context.WithTimeout(ctx, initTimeoutFor(c.cfg))
 	defer cancel()
 
-	if _, err := client.Initialize(initCtx, initReq); err != nil {
-		client.Close()
-		return nil, wrapInitializeError(cfg, err)
+	if _, err := c.client.Initialize(initCtx, initReq); err != nil {
+		return err
 	}
+	return nil
+}
 
-	// Discover tools
-	toolsCtx, toolsCancel := context.WithTimeout(ctx, listToolsTimeout)
-	defer toolsCancel()
+func (c *Client) discoverTools(ctx context.Context) error {
+	toolsCtx, cancel := context.WithTimeout(ctx, listToolsTimeoutFor(c.cfg))
+	defer cancel()
 
-	result, err := client.ListTools(toolsCtx, mcp.ListToolsRequest{})
+	result, err := c.client.ListTools(toolsCtx, mcp.ListToolsRequest{})
 	if err != nil {
-		client.Close()
-		return nil, fmt.Errorf("mcp list tools: %w", err)
+		return fmt.Errorf("mcp list tools: %w", err)
 	}
 
 	c.tools = make(map[string]ToolDef, len(result.Tools))
@@ -85,12 +177,13 @@ func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
 		}
 	}
 
-	slog.Debug("mcp client connected", "server", cfg.Command, "tools", len(c.tools))
-	for name := range c.tools {
-		slog.Debug("mcp tool discovered", "name", name)
+	if !c.cfg.IsRemote() {
+		slog.Debug("mcp client connected", "server", c.cfg.Command, "tools", len(c.tools))
+		for name := range c.tools {
+			slog.Debug("mcp tool discovered", "name", name)
+		}
 	}
-
-	return c, nil
+	return nil
 }
 
 // Close shuts down the MCP client and its child process.
@@ -117,8 +210,6 @@ func (c *Client) Tools() map[string]ToolDef {
 }
 
 // CallTool invokes a tool on the MCP server.
-// Uses the provided context for timeout control — callers should set appropriate deadlines.
-// Returns the text content of the response, duration of the call, or empty string on error.
 func (c *Client) CallTool(ctx context.Context, name string, arguments map[string]any) (string, time.Duration, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -144,15 +235,13 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 	return extractText(result), duration, nil
 }
 
-// extractText pulls text content from a CallToolResult, following the same
-// extraction logic as opencode: try content[0].text, then text, then output.
 func extractText(result *mcp.CallToolResult) string {
 	if result == nil {
 		return ""
 	}
 
-	for _, c := range result.Content {
-		if tc, ok := c.(mcp.TextContent); ok && tc.Text != "" {
+	for _, content := range result.Content {
+		if tc, ok := content.(mcp.TextContent); ok && tc.Text != "" {
 			return tc.Text
 		}
 	}
@@ -162,6 +251,9 @@ func extractText(result *mcp.CallToolResult) string {
 }
 
 func initTimeoutFor(cfg ServerConfig) time.Duration {
+	if cfg.IsRemote() {
+		return 30 * time.Second
+	}
 	if usesNPX(cfg) {
 		return 90 * time.Second
 	}
@@ -169,34 +261,58 @@ func initTimeoutFor(cfg ServerConfig) time.Duration {
 }
 
 func listToolsTimeoutFor(cfg ServerConfig) time.Duration {
+	if cfg.IsRemote() {
+		return 20 * time.Second
+	}
 	if usesNPX(cfg) {
 		return 30 * time.Second
 	}
 	return 15 * time.Second
 }
 
+func remoteStartTimeout(cfg ServerConfig) time.Duration {
+	_ = cfg
+	return 30 * time.Second
+}
+
 func usesNPX(cfg ServerConfig) bool {
-	cmd := strings.ToLower(filepath.Base(cfg.Command))
-	if cmd == "npx" || cmd == "npx.cmd" || cmd == "npx.exe" {
+	if isNpxCommand(cfg.Command) {
 		return true
 	}
 	for _, arg := range cfg.Args {
-		if strings.EqualFold(strings.TrimSpace(arg), "npx") {
+		a := strings.TrimSpace(arg)
+		if strings.EqualFold(a, "npx") {
 			return true
 		}
 	}
-	return false
+	line := strings.Join(append([]string{cfg.Command}, cfg.Args...), " ")
+	return strings.Contains(line, "npx")
 }
 
 func wrapInitializeError(cfg ServerConfig, err error) error {
 	msg := err.Error()
 	if strings.Contains(msg, "transport closed") || strings.Contains(msg, "EOF") {
 		hint := "MCP 子进程在握手完成前退出"
-		if usesNPX(cfg) {
+		if cfg.IsRemote() {
+			hint = "无法与远程 MCP 服务器完成握手，请检查 URL、headers 及传输类型（SSE / Streamable HTTP）"
+		} else if usesNPX(cfg) {
 			hint += "；npx 首次下载包可能较慢（最多等待 90s），请稍后重试或先在终端手动运行一次相同命令"
+			if runtime.GOOS != "windows" {
+				hint += "；Linux 下若使用 nvm，请确保配置为 command=npx（勿用 Windows 的 cmd /c），或填写 npx 的完整路径"
+			}
 		}
 		hint += "；请确认 MCP 服务器不向 stdout 输出非 JSON 日志（日志应写入 stderr）"
 		return fmt.Errorf("mcp initialize: %w (%s)", err, hint)
 	}
 	return fmt.Errorf("mcp initialize: %w", err)
+}
+
+func readStderrTail(client *mcpclient.Client) string {
+	r, ok := mcpclient.GetStderr(client)
+	if !ok || r == nil {
+		return ""
+	}
+	buf := make([]byte, 2048)
+	n, _ := r.Read(buf)
+	return strings.TrimSpace(string(buf[:n]))
 }

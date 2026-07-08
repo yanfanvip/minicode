@@ -60,7 +60,7 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		}
 		return Result{
 			Title:  filepath.Base(path) + "/",
-			Output: LimitToolOutput(out),
+			Output: LimitToolOutputForTool("read", out),
 		}, nil
 	}
 
@@ -95,6 +95,6 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	return Result{
 		Title:  filepath.Base(path),
-		Output: LimitToolOutput(out),
+		Output: LimitToolOutputForTool("read", out),
 	}, nil
 }
