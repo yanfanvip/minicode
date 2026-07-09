@@ -62,11 +62,11 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[]; 
         >
           <div class="p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl">
             <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-2">会话用量</div>
-            <Row label="输入" value={totals().input} dot="bg-[color:var(--accent)]" />
-            <Row label="输出" value={totals().output} dot="bg-emerald-400" />
+            <Row label="总输入" value={totals().input} dot="bg-[color:var(--accent)]" />
+            <Row label="总输出" value={totals().output} dot="bg-emerald-400" />
+            <Row label="缓存输入" value={totals().cacheRead} dot="bg-amber-400" dim={totals().cacheRead === 0} />
+            <Row label="未缓存输入" value={Math.max(0, totals().input - totals().cacheRead)} dot="bg-sky-400" />
             <Row label="推理" value={totals().reasoning} dot="bg-violet-400" dim={totals().reasoning === 0} />
-            <Row label="缓存读取" value={totals().cacheRead} dot="bg-amber-400" dim={totals().cacheRead === 0} />
-            <Row label="缓存写入" value={totals().cacheWrite} dot="bg-orange-400" dim={totals().cacheWrite === 0} />
             <div class="mt-2 pt-2 border-t border-[color:var(--border-subtle)] flex items-center justify-between">
               <span class="text-[11px] font-semibold text-zinc-200">合计</span>
               <span class="text-[12px] font-mono tabular-nums text-zinc-100">
