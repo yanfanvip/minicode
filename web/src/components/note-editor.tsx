@@ -1,7 +1,7 @@
 import { createSignal, Show, For, onCleanup, createEffect } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import DOMPurify from 'dompurify';
 import { marked } from 'marked';
+import { sanitizeMarkdownHtml } from '../lib/sanitize-markdown-html';
 import { transformText as apiTransformText } from '../api/client';
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -77,7 +77,9 @@ function parse(md: string): Block[] {
 }
 
 function serialize(blocks: Block[]): string { return blocks.map(b => b.raw).join('\n'); }
-function safeInline(text: string): string { return DOMPurify.sanitize(marked.parseInline(text) as string); }
+function safeInline(text: string): string {
+  return sanitizeMarkdownHtml(marked.parseInline(text) as string);
+}
 
 function stripPrefix(raw: string, type: BlockType): string {
   switch (type) {
@@ -535,7 +537,7 @@ export default function NoteEditor(props: NoteEditorProps) {
   return (
     <div
       ref={editorRef}
-      class={`flex-1 flex flex-col min-h-0 cursor-text select-text relative transition-colors ${fileDragOver() ? 'ring-2 ring-[color:var(--accent)] ring-inset rounded-md' : ''}`}
+      class={`note-editor flex-1 flex flex-col min-h-0 cursor-text select-text relative transition-colors ${fileDragOver() ? 'ring-2 ring-[color:var(--accent)] ring-inset rounded-md' : ''}`}
       onPaste={onPaste}
       onDragOver={onFileDragOver}
       onDragLeave={onFileDragLeave}

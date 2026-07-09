@@ -75,6 +75,11 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if deleted, err := ws.NoteStore.DeleteIndexNotes(dir); err != nil {
+			slog.Warn("delete index notes on rebuild failed", "dir", dir, "err", err)
+		} else if deleted > 0 {
+			slog.Info("deleted index notes on rebuild", "dir", dir, "count", deleted)
+		}
 	}
 
 	docStore := ws.DocindexStore

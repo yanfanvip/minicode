@@ -1209,5 +1209,10 @@ export function getSessionCacheSummary(sessionId: string): Promise<SessionCacheS
 }
 
 export function getOverallCacheStats(range: string = 'week'): Promise<OverallCacheStats> {
-  return fetchAPI(`/cache-stats/overall?range=${range}`);
+  return fetchAPI<OverallCacheStats>(`/cache-stats/overall?range=${range}`).then((data) => ({
+    ...data,
+    topModels: data?.topModels ?? [],
+    sessions: data?.sessions ?? [],
+    compactionSessions: data?.compactionSessions ?? [],
+  }));
 }

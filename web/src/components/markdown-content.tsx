@@ -1,9 +1,12 @@
-import { createMemo, createEffect, createSignal, onMount } from 'solid-js';
+import { createMemo, createEffect, createSignal, onMount, onCleanup } from 'solid-js';
 import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import { loadScript, vendorUrl } from '../lib/vendor';
 import { ensureMarkdownReady } from '../lib/markdown-setup';
 import { rewriteMarkdownAppLinks } from '../lib/webroot';
+import {
+  sanitizeMarkdownHtml,
+  scrubLeakedBodyLayout,
+} from '../lib/sanitize-markdown-html';
 
 // Loaded from public/vendor/ at runtime (not bundled by Vite).
 let mermaidApi: NonNullable<typeof window.mermaid> | null = null;
@@ -64,7 +67,16 @@ export default function MarkdownContent(props: { text: string; class?: string })
   const [ready, setReady] = createSignal(false);
 
   onMount(() => {
-    void ensureMarkdownReady().then(() => setReady(true));
+    void ensureMarkdownReady()
+      .then(() => setReady(true))
+      .catch((err: unknown) => {
+        console.error('Markdown vendor load failed:', err);
+        setReady(true);
+      });
+  });
+
+  onCleanup(() => {
+    scrubLeakedBodyLayout();
   });
 
   // Holds encoded HTML blocks from the latest memo run. The memo always
@@ -119,10 +131,12 @@ export default function MarkdownContent(props: { text: string; class?: string })
         '<div class="rough-diagram" style="min-height:200px">$1</div>'
       );
 
-    return rewriteMarkdownAppLinks(DOMPurify.sanitize(wrapped, {
-      USE_PROFILES: { html: true, svg: true },
-      ADD_ATTR: ['style', 'aria-hidden', 'data-srcdoc-idx'],
-    }));
+    return rewriteMarkdownAppLinks(sanitizeMarkdownHtml(wrapped));
+  });
+
+  createEffect(() => {
+    html();
+    scrubLeakedBodyLayout();
   });
 
   createEffect(() => {

@@ -8,7 +8,8 @@ export function vendorUrl(path: string): string {
   const normalized = path.replace(/^\/+/, '');
   const root = getWebRoot();
   if (root) return `${root}/vendor/${normalized}`;
-  return `./vendor/${normalized}`;
+  // Always root-absolute so nested routes like /notes/:id still resolve vendor assets.
+  return `/vendor/${normalized}`;
 }
 
 /** Load a script once; resolves immediately if already loaded. */

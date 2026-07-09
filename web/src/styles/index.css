@@ -403,6 +403,28 @@ textarea.auto-resize {
   font-weight: 600;
 }
 
+/* KaTeX — keep math layout inside markdown containers */
+.prose-chat .math-block,
+.prose-chat .katex-display,
+.note-editor .math-block,
+.note-editor .katex-display {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.prose-chat .katex,
+.note-editor .katex {
+  max-width: 100%;
+  text-align: initial;
+}
+
+.prose-chat.prose-chat-preview .katex-display,
+.prose-chat.prose-chat-preview .math-block {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 100%;
+}
+
 /* ============================================================
    prose-chat — compact/preview variant
    Collapses all block children to inline so -webkit-line-clamp

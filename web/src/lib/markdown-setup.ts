@@ -4,6 +4,39 @@ import { loadScript, loadStylesheet, vendorUrl } from './vendor';
 
 let markdownReady: Promise<void> | null = null;
 
+type KatexGlobal = NonNullable<typeof window.katex> & { default?: NonNullable<typeof window.katex> };
+
+function resolveKatex(): NonNullable<typeof window.katex> {
+  const w = window as Window & {
+    katex?: KatexGlobal;
+    module?: { exports?: KatexGlobal | KatexGlobal['default'] };
+  };
+
+  const candidates: Array<NonNullable<typeof window.katex> | undefined> = [
+    w.katex?.renderToString ? w.katex : w.katex?.default,
+    w.module?.exports && typeof w.module.exports === 'object'
+      ? ('renderToString' in w.module.exports
+        ? (w.module.exports as NonNullable<typeof window.katex>)
+        : (w.module.exports as KatexGlobal).default)
+      : undefined,
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate?.renderToString) {
+      w.katex = candidate;
+      return candidate;
+    }
+  }
+
+  throw new Error('katex vendor script did not expose window.katex');
+}
+
+function resolveHljs(): NonNullable<typeof window.hljs> {
+  const hljs = window.hljs;
+  if (!hljs?.highlight) throw new Error('highlight.js vendor script did not expose window.hljs');
+  return hljs;
+}
+
 function configureMarked(
   hljs: NonNullable<typeof window.hljs>,
   katex: NonNullable<typeof window.katex>,
@@ -66,19 +99,19 @@ function configureMarked(
 export function ensureMarkdownReady(): Promise<void> {
   if (!markdownReady) {
     markdownReady = (async () => {
-      await Promise.all([
-        loadScript(vendorUrl('highlight.min.js')),
-        loadScript(vendorUrl('katex/katex.min.js')),
-        loadStylesheet(vendorUrl('katex/katex.min.css')),
-        loadStylesheet(vendorUrl('highlight-github-dark-dimmed.css')),
-      ]);
+      try {
+        await Promise.all([
+          loadScript(vendorUrl('highlight.min.js')),
+          loadScript(vendorUrl('katex/katex.min.js')),
+          loadStylesheet(vendorUrl('katex/katex-scoped.min.css')),
+          loadStylesheet(vendorUrl('highlight-github-dark-dimmed.css')),
+        ]);
 
-      const hljs = window.hljs;
-      const katex = window.katex;
-      if (!hljs) throw new Error('highlight.js vendor script did not expose window.hljs');
-      if (!katex) throw new Error('katex vendor script did not expose window.katex');
-
-      configureMarked(hljs, katex);
+        configureMarked(resolveHljs(), resolveKatex());
+      } catch (err) {
+        markdownReady = null;
+        throw err;
+      }
     })();
   }
   return markdownReady;

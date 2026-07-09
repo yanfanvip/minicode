@@ -7,6 +7,7 @@ import NoteEditor from '../components/note-editor';
 import ModelSelector from '../components/model-selector';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
+import { restoreBodyPresentation, snapshotBodyPresentation } from '../lib/sanitize-markdown-html';
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString('zh-CN', {
@@ -46,23 +47,28 @@ export default function NoteDetailPage() {
   const [aiModels, setAiModels] = createSignal<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = createSignal('');
 
-  onMount(async () => {
-    const n = await noteCtx.refreshNote(params.id);
-    if (!n) {
-      setNotFound(true);
-    } else {
-      setNote(n);
-      if (n.source === 'manual' && !n.content) {
-        setEditTitle(n.title === 'Untitled' ? '' : n.title);
-        setEditContent('');
-        setIsEditing(true);
+  onMount(() => {
+    const bodySnapshot = snapshotBodyPresentation();
+    onCleanup(() => restoreBodyPresentation(bodySnapshot));
+
+    void (async () => {
+      const n = await noteCtx.refreshNote(params.id);
+      if (!n) {
+        setNotFound(true);
+      } else {
+        setNote(n);
+        if (n.source === 'manual' && !n.content) {
+          setEditTitle(n.title === 'Untitled' ? '' : n.title);
+          setEditContent('');
+          setIsEditing(true);
+        }
       }
-    }
-    getModels().then(ms => {
-      const enabled = (ms || []).filter(m => m.enabled);
-      setAiModels(enabled);
-      if (enabled.length > 0) setSelectedModel(enabled[0].id);
-    }).catch(() => {});
+      getModels().then(ms => {
+        const enabled = (ms || []).filter(m => m.enabled);
+        setAiModels(enabled);
+        if (enabled.length > 0) setSelectedModel(enabled[0].id);
+      }).catch(() => {});
+    })();
   });
 
   async function loadVersions() {

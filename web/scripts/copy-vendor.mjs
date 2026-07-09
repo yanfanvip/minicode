@@ -2,7 +2,7 @@
  * Copy pre-built vendor bundles from node_modules into public/vendor/.
  * These files are served as static assets (not processed by Vite/Rollup).
  */
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -27,10 +27,6 @@ const copies = [
   {
     from: join(nm, 'd3', 'dist', 'd3.min.js'),
     to: join(vendorDir, 'd3.min.js'),
-  },
-  {
-    from: join(nm, 'katex', 'dist', 'katex.min.js'),
-    to: join(vendorDir, 'katex', 'katex.min.js'),
   },
   {
     from: join(nm, 'katex', 'dist', 'katex.min.css'),
@@ -63,4 +59,23 @@ await esbuild.build({
   platform: 'browser',
 });
 
+await esbuild.build({
+  entryPoints: [join(root, 'scripts', 'katex-vendor-entry.mjs')],
+  bundle: true,
+  format: 'iife',
+  globalName: 'katex',
+  outfile: join(vendorDir, 'katex', 'katex.min.js'),
+  minify: true,
+  platform: 'browser',
+});
+
 console.log('Vendor assets copied to public/vendor/');
+
+const katexCssPath = join(vendorDir, 'katex', 'katex.min.css');
+const katexCss = await readFile(katexCssPath, 'utf8');
+const katexScoped = katexCss.replace(
+  /body\{counter-reset:katexEqnNo mmlEqnNo\}/g,
+  '.prose-chat,.note-editor,.math-block{counter-reset:katexEqnNo mmlEqnNo}',
+);
+await writeFile(join(vendorDir, 'katex', 'katex-scoped.min.css'), katexScoped);
+console.log('KaTeX CSS scoped for markdown containers');

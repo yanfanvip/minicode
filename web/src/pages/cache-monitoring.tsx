@@ -90,7 +90,8 @@ function CacheMonitoringContent() {
   };
 
   createEffect(() => {
-    loadStats();
+    timeRange();
+    void loadStats();
   });
 
   return (
@@ -253,7 +254,7 @@ function CacheMonitoringContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {stats()!.topModels.map((model) => (
+                    {(stats()!.topModels ?? []).map((model) => (
                       <tr class="border-b border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-secondary)]">
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-[color:var(--fg-default)]">
                           {model.model.split('/').pop()}

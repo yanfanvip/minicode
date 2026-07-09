@@ -256,7 +256,10 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 	}
 
 	overall := OverallCacheStats{
-		TimeRange: timeRange,
+		TimeRange:          timeRange,
+		TopModels:          []ModelUsage{},
+		Sessions:           []SessionUsage{},
+		CompactionSessions: []SessionCompactionUsage{},
 	}
 
 	modelStats := make(map[string]*ModelUsage)
@@ -370,10 +373,10 @@ const maxRecentCompactionEventsPerSession = 5
 func (s *Server) buildCompactionStats(ws *WorkspaceHandle, sessions []*session.Session, cutoffTime int64) (int, []SessionCompactionUsage) {
 	events, err := ws.Store.ListCompactionEvents(ws.Dir, cutoffTime)
 	if err != nil {
-		return 0, nil
+		return 0, []SessionCompactionUsage{}
 	}
 	if len(events) == 0 {
-		return 0, nil
+		return 0, []SessionCompactionUsage{}
 	}
 
 	sessionMeta := make(map[string]*session.Session, len(sessions))

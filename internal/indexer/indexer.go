@@ -159,7 +159,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 
 	slog.Info("found indexable document files", "count", len(allFiles))
 
-	// Filter out already-indexed documents.
+	// Filter out already-indexed documents unless markdown section structure changed.
 	var toIndex []string
 	for _, filePath := range allFiles {
 		if ctx.Err() != nil {
@@ -171,7 +171,16 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			continue
 		}
 		if indexed {
-			slog.Info("skipping already-indexed document", "path", filePath)
+			if idx.markdownNeedsResync(filePath) {
+				slog.Info("markdown section structure changed, re-indexing", "path", filePath)
+				if err := idx.docStore.DeleteByDoc(filePath); err != nil {
+					slog.Warn("delete stale doc index failed", "path", filePath, "err", err)
+					continue
+				}
+				toIndex = append(toIndex, filePath)
+			} else {
+				slog.Info("skipping already-indexed document", "path", filePath)
+			}
 			continue
 		}
 		toIndex = append(toIndex, filePath)
@@ -468,6 +477,22 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 
 	idx.publishProgress(ctx, "indexing")
 	return nil
+}
+
+func (idx *Indexer) markdownNeedsResync(filePath string) bool {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	if ext != ".md" && ext != ".mdc" {
+		return false
+	}
+	pages, err := ExtractTextFile(filePath)
+	if err != nil || len(pages) == 0 {
+		return false
+	}
+	entries, err := idx.docStore.GetByDoc(filePath)
+	if err != nil {
+		return false
+	}
+	return len(entries) != len(pages)
 }
 
 // publishProgress emits a progress event on the bus if available.

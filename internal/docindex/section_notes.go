@@ -74,7 +74,46 @@ func SyncSectionNotes(noteStore *note.Store, workspaceDir, docPath string, entri
 		synced++
 	}
 	slog.Info("section notes synced", "path", relPath, "sections", len(entries), "notes", synced)
+	if err := pruneSectionNotes(noteStore, workspaceDir, relPath, noteIDs); err != nil {
+		slog.Warn("prune section notes failed", "path", relPath, "err", err)
+	}
 	return synced, nil
+}
+
+func pruneSectionNotes(noteStore *note.Store, workspaceDir, relPath string, active map[int]string) error {
+	notes, err := noteStore.List(workspaceDir)
+	if err != nil {
+		return err
+	}
+	secPrefix := sectionNoteQueryPrefix + filepath.ToSlash(relPath) + "#p"
+	kpPrefix := "doc-index:kp:" + filepath.ToSlash(relPath) + "#"
+	for _, n := range notes {
+		switch {
+		case strings.HasPrefix(n.Query, secPrefix):
+			pageNum := parseSectionNotePage(n.Query, secPrefix)
+			if pageNum <= 0 || active[pageNum] == "" {
+				if err := noteStore.Delete(n.ID); err != nil {
+					return err
+				}
+			}
+		case strings.HasPrefix(n.Query, kpPrefix):
+			if err := noteStore.Delete(n.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func parseSectionNotePage(query, prefix string) int {
+	if !strings.HasPrefix(query, prefix) {
+		return 0
+	}
+	var pageNum int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(query, prefix), "%d", &pageNum); err != nil {
+		return 0
+	}
+	return pageNum
 }
 
 func buildSectionTree(entries []*PageEntry, texts map[int]string) *sectionNode {
