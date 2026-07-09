@@ -36,12 +36,12 @@ function TextPartDisplay(props: { data: TextPartData }) {
 }
 
 function ToolPartDisplay(props: { data: ToolPartData }) {
-  const [expanded, setExpanded] = createSignal(props.data.state.status === 'running');
-  const status = () => props.data.state.status;
-  const title = () => props.data.state.title || props.data.tool;
-  const summary = () => summarizeInput(props.data.tool, props.data.state.input);
-  const hasOutput = () => !!props.data.state.output;
-  const outputLineCount = () => (props.data.state.output || '').split('\n').length;
+  const [expanded, setExpanded] = createSignal(props.data.state?.status === 'running');
+  const status = () => props.data.state?.status ?? 'pending';
+  const title = () => props.data.state?.title || props.data.tool;
+  const summary = () => summarizeInput(props.data.tool, props.data.state?.input);
+  const hasOutput = () => !!props.data.state?.output;
+  const outputLineCount = () => (props.data.state?.output || '').split('\n').length;
 
   // Auto-collapse when tool finishes (running/completed -> completed/error)
   createEffect(() => {
@@ -62,8 +62,8 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
 
   // Detect if this tool was cancelled (error message contains cancellation text)
   const isCancelled = () => {
-    return props.data.state.status === 'error' &&
-      props.data.state.error &&
+    return props.data.state?.status === 'error' &&
+      props.data.state?.error &&
       props.data.state.error.toLowerCase().includes('cancel');
   };
 
@@ -101,7 +101,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
           </Show>
         </div>
         <span class="text-zinc-300 font-medium shrink-0">{title()}</span>
-        <Show when={props.data.tool && props.data.state.title && props.data.tool !== props.data.state.title}>
+        <Show when={props.data.tool && title() && props.data.tool !== title()}>
           <span class="text-[10px] text-zinc-600 font-mono shrink-0">{props.data.tool}</span>
         </Show>
         <Show when={isCancelled()}>
@@ -130,14 +130,14 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
 
       <Show when={expanded()}>
         <div class="mt-1.5 ml-2 space-y-1.5 min-w-0 overflow-hidden">
-          <Show when={props.data.state.input && Object.keys(props.data.state.input).length > 0}>
-            <CodeBlock label="输入" maxHeight={160} text={safeStringify(props.data.state.input)} />
+          <Show when={props.data.state?.input && Object.keys(props.data.state.input).length > 0}>
+            <CodeBlock label="输入" maxHeight={160} text={safeStringify(props.data.state!.input)} />
           </Show>
-          <Show when={props.data.state.output}>
-            <CodeBlock label="输出" maxHeight={280} text={props.data.state.output || ''} />
+          <Show when={props.data.state?.output}>
+            <CodeBlock label="输出" maxHeight={280} text={props.data.state!.output || ''} />
           </Show>
-          <Show when={props.data.state.error}>
-            <CodeBlock label="错误" maxHeight={160} text={props.data.state.error || ''} />
+          <Show when={props.data.state?.error}>
+            <CodeBlock label="错误" maxHeight={160} text={props.data.state!.error || ''} />
           </Show>
         </div>
       </Show>
