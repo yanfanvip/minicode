@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, onMount } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useNote } from '../context/note';
 import SessionSidebar from '../components/session-sidebar';
@@ -104,6 +104,10 @@ export default function NotesPage() {
   const [search, setSearch] = createSignal('');
   const [creatingManual, setCreatingManual] = createSignal(false);
 
+  onMount(() => {
+    void noteCtx.refresh();
+  });
+
   const filtered = () => {
     const q = search().trim().toLowerCase();
     if (!q) return noteCtx.notes();
@@ -135,7 +139,7 @@ export default function NotesPage() {
     <div class="app-page">
       <SessionSidebar />
 
-      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)] flex flex-col min-h-0 min-w-0">
         <MobileHeader
           title="项目笔记"
           trailing={
@@ -211,7 +215,7 @@ export default function NotesPage() {
           </div>
         </div>
 
-        <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5">
+        <div class="flex-1 overflow-y-auto overflow-x-hidden px-4 md:px-6 py-5 min-w-0 w-full">
           <Show when={filtered().length === 0}>
             <div class="flex flex-col items-center justify-center h-64 text-center gap-3">
               <svg class="w-10 h-10 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.2">
@@ -230,7 +234,7 @@ export default function NotesPage() {
             </div>
           </Show>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full max-w-6xl mx-auto">
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full min-w-0">
             <For each={filtered()}>
               {(n) => (
                 <NoteCard

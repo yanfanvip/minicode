@@ -67,7 +67,7 @@ export default function DocKnowledgeSidebar(props: DocKnowledgeSidebarProps) {
   );
 
   return (
-    <div class="flex flex-col h-full min-h-0">
+    <div class="flex flex-col h-full min-h-0 min-w-0 overflow-x-hidden">
       <div class="shrink-0 px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-start gap-2 safe-top">
         <div class="flex-1 min-w-0">
           <h2 class="text-[14px] font-semibold text-zinc-100 truncate" title={props.doc.docPath}>
@@ -199,7 +199,7 @@ export default function DocKnowledgeSidebar(props: DocKnowledgeSidebarProps) {
                       when={source.page.summary?.trim()}
                       fallback={<p class="text-[11px] text-zinc-600 italic">暂无内容摘要</p>}
                     >
-                      <div class="text-[12px] text-zinc-400 leading-relaxed prose-chat-preview line-clamp-6">
+                      <div class="text-[12px] text-zinc-400 leading-relaxed prose-chat prose-chat-preview line-clamp-6 min-w-0 overflow-x-auto max-w-full break-words">
                         <MarkdownContent text={source.page.summary || ''} />
                       </div>
                     </Show>

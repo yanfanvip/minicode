@@ -26,6 +26,28 @@ export function stripWebRoot(path: string): string {
   return p;
 }
 
+/** Join web root with an app path (e.g. `/notes/id`). */
+export function joinWebRoot(path: string): string {
+  if (!path) return getWebRoot() || '/';
+  let p = path.startsWith('/') ? path : `/${path}`;
+  const root = getWebRoot();
+  if (root && p !== root && !p.startsWith(`${root}/`)) {
+    return `${root}${p}`;
+  }
+  return p;
+}
+
+/** Rewrite in-app markdown links so they work under a non-root web prefix. */
+export function rewriteMarkdownAppLinks(html: string): string {
+  let out = html.replace(/href="\/notes\/([^"#?\s]+)"/g, (_m, id: string) => {
+    return `href="${joinWebRoot(`/notes/${id}`)}"`;
+  });
+  out = out.replace(/href="(?:\.\/)?\.minicode\/notes\/([^"#?\s]+)\.md"/g, (_m, id: string) => {
+    return `href="${joinWebRoot(`/notes/${id}`)}"`;
+  });
+  return out;
+}
+
 /** Base URL for API and SSE requests (no trailing slash). */
 export function getAPIBaseURL(): string {
   const env = import.meta.env.VITE_API_URL?.trim();

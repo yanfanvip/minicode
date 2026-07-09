@@ -98,6 +98,11 @@ export const NoteProvider: ParentComponent = (props) => {
       return;
     }
 
+    if (last.type === 'notes.synced' || last.type === 'docindex.built') {
+      refresh();
+      return;
+    }
+
     if (last.type === 'note.updated') {
       const sessionId = (last.properties as any)?.sessionId;
       if (!sessionId) return;

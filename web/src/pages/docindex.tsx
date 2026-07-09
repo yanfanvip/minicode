@@ -159,7 +159,7 @@ export default function DocIndexPage() {
     <div class="app-page">
       <SessionSidebar />
 
-      <div class="app-main overflow-hidden bg-[color:var(--bg-base)] flex flex-col min-h-0">
+      <div class="app-main overflow-hidden bg-[color:var(--bg-base)] flex flex-col min-h-0 min-w-0">
         <MobileHeader title="文档索引" />
         {/* Header */}
         <div class="hidden md:flex app-header border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 items-center gap-3">
@@ -280,7 +280,7 @@ export default function DocIndexPage() {
           {/* Document list */}
           <Show when={docIndex.docs().length > 0}>
             <div class="flex-1 min-h-0 overflow-y-auto">
-              <div class="max-w-3xl mx-auto px-4 sm:px-6 py-5">
+              <div class="w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 min-w-0">
 
                 {/* Stats + search row */}
                 <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">

@@ -49,6 +49,71 @@ func TestSplitMarkdownNoHeadings(t *testing.T) {
 	}
 }
 
+func TestSplitMarkdownIgnoresHeadingsInCodeFence(t *testing.T) {
+	input := `# Real Section
+
+Body text.
+
+` + "```go\n# Not A Heading\nfunc main() {}\n```" + `
+
+## Next Section
+
+More content here.
+`
+	pages := SplitMarkdownByHeadings(input)
+	if len(pages) < 2 {
+		t.Fatalf("expected at least 2 sections, got %d", len(pages))
+	}
+	for _, p := range pages {
+		if strings.Contains(p.SectionTitle, "Not A Heading") {
+			t.Fatalf("code fence heading leaked into section title: %q", p.SectionTitle)
+		}
+	}
+}
+
+func TestSplitMarkdownSetextHeading(t *testing.T) {
+	input := `Intro paragraph before setext heading.
+
+Setext Title
+============
+
+Body under setext heading.
+
+## ATX Section
+
+More body.
+`
+	pages := SplitMarkdownByHeadings(input)
+	foundSetext := false
+	foundATX := false
+	for _, p := range pages {
+		if p.SectionTitle == "Setext Title" {
+			foundSetext = true
+		}
+		if p.SectionTitle == "ATX Section" {
+			foundATX = true
+		}
+	}
+	if !foundSetext || !foundATX {
+		t.Fatalf("missing setext/atx sections: %+v", pages)
+	}
+}
+
+func TestSplitMarkdownManyHeadings(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 120; i++ {
+		b.WriteString("## Section ")
+		b.WriteString(strings.Repeat("X", 3))
+		b.WriteString("\n\nContent for section ")
+		b.WriteString(strings.Repeat("Y", 4))
+		b.WriteString("\n\n")
+	}
+	pages := SplitMarkdownByHeadings(b.String())
+	if len(pages) != 120 {
+		t.Fatalf("expected 120 sections, got %d", len(pages))
+	}
+}
+
 func TestSplitMarkdownPreamble(t *testing.T) {
 	input := `Intro paragraph before any heading with sufficient length to remain meaningful on its own in the index.
 

@@ -31,7 +31,7 @@ export default function FileSlidePanel(props: FileSlidePanelProps) {
       <aside
         role="dialog"
         aria-label={props.title}
-        class={`fixed inset-0 md:inset-y-0 md:left-auto md:right-0 flex flex-col min-h-0
+        class={`fixed inset-0 md:inset-y-0 md:left-auto md:right-0 flex flex-col min-h-0 min-w-0 max-w-full overflow-x-hidden
                w-full md:w-[30vw] border-l border-[color:var(--border-subtle)]
                bg-[color:var(--bg-surface)] shadow-2xl animate-slide-in-right ${props.panelClass ?? ''}`}
         style={{ 'z-index': z() }}

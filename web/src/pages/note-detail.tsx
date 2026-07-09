@@ -167,7 +167,7 @@ export default function NoteDetailPage() {
     <div class="app-page">
       <SessionSidebar />
 
-      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)]">
+      <div class="app-main overflow-hidden relative bg-[color:var(--bg-base)] flex flex-col min-h-0 min-w-0">
         <MobileHeader title={currentNote()?.title || '笔记'} showMenu={true} />
         <Show when={notFound()}>
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-[14px]">
@@ -357,10 +357,10 @@ export default function NoteDetailPage() {
           </div>
 
           {/* Body: content + optional history panel */}
-          <div class="flex-1 flex overflow-hidden">
+          <div class="flex-1 flex overflow-hidden min-w-0">
             {/* Main content */}
-            <div class="flex-1 overflow-y-auto px-6 py-6">
-              <div class="max-w-3xl mx-auto flex flex-col min-h-full">
+            <div class="flex-1 overflow-y-auto overflow-x-hidden px-6 py-6 min-w-0">
+              <div class="w-full max-w-4xl mx-auto flex flex-col min-h-full min-w-0">
                 <Show when={!currentNote()}>
                   <div class="flex items-center justify-center h-32">
                     <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
@@ -402,7 +402,9 @@ export default function NoteDetailPage() {
                   </Show>
 
                   <Show when={displayContent()}>
-                    <MarkdownContent text={displayContent()} />
+                    <div class="min-w-0 max-w-full overflow-x-hidden">
+                      <MarkdownContent text={displayContent()} class="max-w-full" />
+                    </div>
                   </Show>
 
                   <Show when={currentNote()?.status === 'done' && !currentNote()?.content && currentNote()?.source === 'manual'}>

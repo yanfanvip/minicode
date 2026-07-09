@@ -2,6 +2,7 @@ package docindex
 
 import (
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -32,9 +33,10 @@ type sectionNode struct {
 
 // SyncSectionNotes writes one note per section, leaf sections first with full body text.
 // Parent sections reference child notes via links instead of duplicating child content.
-func SyncSectionNotes(noteStore *note.Store, workspaceDir, docPath string, entries []*PageEntry, sectionTextFor func(pageNum int) string) error {
+// It returns the number of notes successfully synced.
+func SyncSectionNotes(noteStore *note.Store, workspaceDir, docPath string, entries []*PageEntry, sectionTextFor func(pageNum int) string) (int, error) {
 	if noteStore == nil || len(entries) == 0 {
-		return nil
+		return 0, nil
 	}
 	relPath, err := filepath.Rel(workspaceDir, docPath)
 	if err != nil {
@@ -54,21 +56,25 @@ func SyncSectionNotes(noteStore *note.Store, workspaceDir, docPath string, entri
 
 	root := buildSectionTree(entries, texts)
 	if root == nil {
-		return nil
+		return 0, nil
 	}
 
 	noteIDs := make(map[int]string)
+	synced := 0
 	for _, node := range postOrderSections(root) {
 		if node.entry == nil {
 			continue
 		}
 		noteID, err := syncSectionNote(noteStore, workspaceDir, relPath, node, noteIDs)
 		if err != nil {
-			return err
+			slog.Warn("section note sync skipped", "path", relPath, "page", node.pageNum, "title", node.title, "err", err)
+			continue
 		}
 		noteIDs[node.pageNum] = noteID
+		synced++
 	}
-	return nil
+	slog.Info("section notes synced", "path", relPath, "sections", len(entries), "notes", synced)
+	return synced, nil
 }
 
 func buildSectionTree(entries []*PageEntry, texts map[int]string) *sectionNode {
@@ -138,7 +144,7 @@ func syncSectionNote(noteStore *note.Store, workspaceDir, relPath string, node *
 		content = buildParentSectionNoteContent(relPath, node.entry, node.text, node.children, childNoteIDs)
 	}
 	if strings.TrimSpace(content) == "" {
-		return "", fmt.Errorf("empty section note content for page %d", node.pageNum)
+		content = "# " + title + "\n"
 	}
 
 	existing, err := noteStore.GetByQuery(workspaceDir, query)
@@ -220,7 +226,7 @@ func buildParentSectionNoteContent(relPath string, entry *PageEntry, sectionText
 				b.WriteString("\n\n")
 			}
 			if noteID := childNoteIDs[child.pageNum]; noteID != "" {
-				fmt.Fprintf(&b, "链接内容：[查看完整笔记](/notes/%s)\n\n", noteID)
+				fmt.Fprintf(&b, "链接内容：[查看完整笔记](%s)\n\n", sectionNoteRelativeLink(noteID))
 			}
 		}
 	}
@@ -260,6 +266,11 @@ func sectionTitle(entry *PageEntry) string {
 		return fmt.Sprintf("第 %d 节", entry.PageNum)
 	}
 	return "文档概述"
+}
+
+// sectionNoteRelativeLink returns a workspace-relative path to the note markdown file.
+func sectionNoteRelativeLink(noteID string) string {
+	return ".minicode/notes/" + noteID + ".md"
 }
 
 func excerptPlain(text string, maxRunes int) string {

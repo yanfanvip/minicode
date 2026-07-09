@@ -112,6 +112,27 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 				}
 				return "", fmt.Errorf("page %d not found", pageNum)
 			},
+			ListSections: func(docPath string) ([]docindex.SectionSource, error) {
+				pages, err := indexer.ExtractTextFile(docPath)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]docindex.SectionSource, len(pages))
+				for i, p := range pages {
+					out[i] = docindex.SectionSource{
+						PageNum:      p.PageNum,
+						SectionTitle: p.SectionTitle,
+						HeadingLevel: p.HeadingLevel,
+						Text:         p.Text,
+					}
+				}
+				return out, nil
+			},
+			OnNotesSynced: func(_ string, count int) {
+				if count > 0 {
+					s.bus.Publish("notes.synced", map[string]any{"directory": dir, "count": count})
+				}
+			},
 		})
 
 		// Store progress tracker so the status endpoint can report progress.

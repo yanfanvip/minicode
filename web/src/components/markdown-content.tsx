@@ -3,6 +3,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { loadScript, vendorUrl } from '../lib/vendor';
 import { ensureMarkdownReady } from '../lib/markdown-setup';
+import { rewriteMarkdownAppLinks } from '../lib/webroot';
 
 // Loaded from public/vendor/ at runtime (not bundled by Vite).
 let mermaidApi: NonNullable<typeof window.mermaid> | null = null;
@@ -118,10 +119,10 @@ export default function MarkdownContent(props: { text: string; class?: string })
         '<div class="rough-diagram" style="min-height:200px">$1</div>'
       );
 
-    return DOMPurify.sanitize(wrapped, {
+    return rewriteMarkdownAppLinks(DOMPurify.sanitize(wrapped, {
       USE_PROFILES: { html: true, svg: true },
       ADD_ATTR: ['style', 'aria-hidden', 'data-srcdoc-idx'],
-    });
+    }));
   });
 
   createEffect(() => {

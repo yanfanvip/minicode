@@ -284,7 +284,11 @@ func (idx *Indexer) processAutoIndex(ctx context.Context, item docItem) error {
 		corpus := corpusForPage(item.corpora, page.PageNum)
 		labels := AutoSectionLabels(page, corpus, baseName)
 		if len(labels) == 0 {
-			return fmt.Errorf("no labels generated for page %d", page.PageNum)
+			slog.Warn("no labels for section, skipping labels", "path", item.path, "page", page.PageNum)
+			labels = []string{page.SectionTitle}
+			if labels[0] == "" {
+				labels = []string{baseName}
+			}
 		}
 		pageTexts[page.PageNum] = page.Text
 		if err := idx.docStore.Upsert(&docindex.PageEntry{

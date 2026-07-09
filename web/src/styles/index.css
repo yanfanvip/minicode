@@ -282,6 +282,8 @@ textarea.auto-resize {
   color: var(--text-primary);
   overflow-wrap: anywhere;
   word-break: break-word;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .prose-chat > :first-child { margin-top: 0; }
 .prose-chat > :last-child  { margin-bottom: 0; }
