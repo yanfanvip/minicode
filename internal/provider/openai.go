@@ -544,7 +544,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
-	messages = appendOpenAISystemMessages(messages, req, p.id)
+	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -893,10 +893,18 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	}
 }
 
-func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string) []oaiMessage {
-	// ✅ 修复: 只有明确支持 cache_control 的 provider 才启用
-	// Ollama 和大多数 OpenAI 兼容 API (包括 Mimo) 不支持此字段
-	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && providerID == "openai"
+func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string, presetType string) []oaiMessage {
+	// ✅ 所有 OpenAI 兼容接口都强制启用 cache_control，仅排除明确不支持的 provider
+	// 排除: ollama (不支持 cache_control，返回 400)、anthropic_compat (使用不同缓存机制)
+	cacheEnabled := false
+	if req.CacheControl != nil && req.CacheControl.Enabled {
+		// ✅ 所有 OpenAI 兼容接口都启用 cache_control，仅排除不支持的 provider
+		// 排除列表: Ollama (不支持 cache_control 字段，会返回 400)
+		if presetType != WireOllama && presetType != WireAnthropicCompat {
+			cacheEnabled = true
+		}
+	}
+	
 	if req.BaseSystem != "" {
 		msg := oaiMessage{Role: "system", Content: req.BaseSystem}
 		if cacheEnabled {
@@ -911,7 +919,11 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 		messages = append(messages, msg)
 	}
 	if req.SessionSummary != "" {
-		messages = append(messages, oaiMessage{Role: "system", Content: req.SessionSummary})
+		msg := oaiMessage{Role: "system", Content: req.SessionSummary}
+		if cacheEnabled {
+			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		}
+		messages = append(messages, msg)
 	}
 	return messages
 }

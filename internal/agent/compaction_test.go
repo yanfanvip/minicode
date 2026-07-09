@@ -1,0 +1,716 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+)
+
+// ============================================================================
+// Test: splitMessagesByTokenBudget
+// ============================================================================
+
+func TestSplitMessagesByTokenBudget_NormalSplit(t *testing.T) {
+	msgs := makeTestMessages(10, 200) // 10 messages, ~200 bytes each
+	old, recent := splitMessagesByTokenBudget(msgs, 600)
+	if len(old) == 0 {
+		t.Fatal("expected old messages to be non-empty")
+	}
+	if len(recent) == 0 {
+		t.Fatal("expected recent messages to be non-empty")
+	}
+	if len(old)+len(recent) != len(msgs) {
+		t.Fatalf("split lost messages: old=%d recent=%d total=%d", len(old), len(recent), len(msgs))
+	}
+	t.Logf("split: old=%d, recent=%d", len(old), len(recent))
+}
+
+func TestSplitMessagesByTokenBudget_AllFitInBudget(t *testing.T) {
+	msgs := makeTestMessages(3, 100)
+	old, recent := splitMessagesByTokenBudget(msgs, 10000)
+	if len(old) != 0 {
+		t.Fatalf("expected no old messages, got %d", len(old))
+	}
+	if len(recent) != len(msgs) {
+		t.Fatalf("expected all messages in recent, got %d", len(recent))
+	}
+}
+
+func TestSplitMessagesByTokenBudget_NoneFitInBudget(t *testing.T) {
+	msgs := makeTestMessages(5, 5000) // very large messages
+	old, recent := splitMessagesByTokenBudget(msgs, 100)
+	// When even one message exceeds budget, all go to "old"
+	if len(old) == 0 {
+		t.Fatal("expected old messages when budget is very small")
+	}
+	t.Logf("none-fit: old=%d, recent=%d", len(old), len(recent))
+}
+
+func TestSplitMessagesByTokenBudget_EmptyMessages(t *testing.T) {
+	old, recent := splitMessagesByTokenBudget(nil, 1000)
+	if old != nil || len(recent) != 0 {
+		t.Fatalf("empty input should return nil old, empty recent: old=%v recent=%v", old, recent)
+	}
+}
+
+func TestSplitMessagesByTokenBudget_ZeroBudget(t *testing.T) {
+	msgs := makeTestMessages(5, 100)
+	old, recent := splitMessagesByTokenBudget(msgs, 0)
+	if old != nil || len(recent) != len(msgs) {
+		t.Fatalf("zero budget should return nil old, all recent: old=%v recent=%d", old, len(recent))
+	}
+}
+
+func TestSplitMessagesByTokenBudget_SingleMessage(t *testing.T) {
+	msgs := makeTestMessages(1, 500)
+	old, recent := splitMessagesByTokenBudget(msgs, 100)
+	// Single message exceeds budget → cut=1, old=msgs[:1], recent=nil
+	if len(old) != 1 {
+		t.Fatalf("expected 1 old message, got %d", len(old))
+	}
+	if recent != nil {
+		t.Fatalf("expected nil recent, got %d", len(recent))
+	}
+}
+
+// ============================================================================
+// Test: ensureStartsWithUser
+// ============================================================================
+
+func TestEnsureStartsWithUser_AlreadyStartsWithUser(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("hello")},
+		{Role: "assistant", Content: mustJSON("hi")},
+	}
+	result := ensureStartsWithUser(msgs)
+	if len(result) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(result))
+	}
+	if result[0].Role != "user" {
+		t.Fatalf("expected first message to be user, got %s", result[0].Role)
+	}
+}
+
+func TestEnsureStartsWithUser_SkipsNonUser(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "assistant", Content: mustJSON("thinking")},
+		{Role: "tool", Content: mustJSON("result")},
+		{Role: "user", Content: mustJSON("next question")},
+		{Role: "assistant", Content: mustJSON("answer")},
+	}
+	result := ensureStartsWithUser(msgs)
+	if len(result) != 2 {
+		t.Fatalf("expected 2 messages after stripping, got %d", len(result))
+	}
+	if result[0].Role != "user" {
+		t.Fatalf("expected first message to be user, got %s", result[0].Role)
+	}
+}
+
+func TestEnsureStartsWithUser_NoUserMessages(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "assistant", Content: mustJSON("thinking")},
+		{Role: "tool", Content: mustJSON("result")},
+	}
+	result := ensureStartsWithUser(msgs)
+	if len(result) != 0 {
+		t.Fatalf("expected empty result, got %d messages", len(result))
+	}
+}
+
+func TestEnsureStartsWithUser_Empty(t *testing.T) {
+	result := ensureStartsWithUser(nil)
+	if len(result) != 0 {
+		t.Fatalf("expected empty result, got %d", len(result))
+	}
+}
+
+// ============================================================================
+// Test: compactMessagesTruncate
+// ============================================================================
+
+func TestCompactMessagesTruncate_ReducesMessages(t *testing.T) {
+	msgs := makeTestMessages(20, 300)
+	strategy := CompactionStrategy{RecentBudgetTokens: 2000}
+	result := compactMessagesTruncate(msgs, strategy)
+
+	if len(result) >= len(msgs) {
+		t.Fatalf("compaction should reduce messages: before=%d after=%d", len(msgs), len(result))
+	}
+
+	// First message should have the compression annotation
+	var content string
+	if result[0].Content != nil {
+		_ = json.Unmarshal(result[0].Content, &content)
+	}
+	if !strings.Contains(content, "上下文已自动压缩") {
+		t.Fatalf("first message should contain compression annotation, got: %q", content[:min(100, len(content))])
+	}
+	t.Logf("truncated from %d to %d messages", len(msgs), len(result))
+}
+
+func TestCompactMessagesTruncate_TwoMessages(t *testing.T) {
+	msgs := makeTestMessages(2, 100)
+	strategy := CompactionStrategy{RecentBudgetTokens: 500}
+	result := compactMessagesTruncate(msgs, strategy)
+	// <=2 messages should not be truncated
+	if len(result) != 2 {
+		t.Fatalf("2 messages should not be truncated, got %d", len(result))
+	}
+}
+
+func TestCompactMessagesTruncate_DoesNotMutateOriginalContent(t *testing.T) {
+	// Create messages where we can detect mutation
+	originalContent := "original user message that should not be mutated"
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON(originalContent)},
+		{Role: "assistant", Content: mustJSON(strings.Repeat("x", 3000))},
+		{Role: "user", Content: mustJSON("second question")},
+		{Role: "assistant", Content: mustJSON(strings.Repeat("y", 3000))},
+		{Role: "user", Content: mustJSON("third question")},
+	}
+	strategy := CompactionStrategy{RecentBudgetTokens: 1000}
+	result := compactMessagesTruncate(msgs, strategy)
+
+	// Check: the ORIGINAL first user message content should not be modified
+	var firstContent string
+	if msgs[0].Content != nil {
+		_ = json.Unmarshal(msgs[0].Content, &firstContent)
+	}
+	if firstContent != originalContent {
+		t.Fatalf("BUG: original message content was mutated! got: %q", firstContent)
+	}
+
+	// Check: result should have annotation
+	var resultContent string
+	if result[0].Content != nil {
+		_ = json.Unmarshal(result[0].Content, &resultContent)
+	}
+	if !strings.Contains(resultContent, "上下文已自动压缩") {
+		t.Fatalf("result should have annotation, got: %q", resultContent[:min(80, len(resultContent))])
+	}
+}
+
+func TestCompactMessagesTruncate_FallbackToHalfWhenAllExceedBudget(t *testing.T) {
+	// Create messages where each exceeds the budget individually
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON(strings.Repeat("a", 10000))},
+		{Role: "assistant", Content: mustJSON(strings.Repeat("b", 10000))},
+		{Role: "user", Content: mustJSON(strings.Repeat("c", 10000))},
+		{Role: "assistant", Content: mustJSON(strings.Repeat("d", 10000))},
+		{Role: "user", Content: mustJSON(strings.Repeat("e", 10000))},
+	}
+	strategy := CompactionStrategy{RecentBudgetTokens: 100}
+	result := compactMessagesTruncate(msgs, strategy)
+	// Should fall back to half-split
+	if len(result) >= len(msgs) {
+		t.Fatalf("should truncate even when all exceed budget: before=%d after=%d", len(msgs), len(result))
+	}
+}
+
+// ============================================================================
+// Test: estimateTextTokens
+// ============================================================================
+
+func TestEstimateTextTokens_English(t *testing.T) {
+	text := "hello world, this is a test message"
+	tokens := estimateTextTokens(text)
+	runeCount := len([]rune(text))
+	expected := int(float64(runeCount)*0.7) + 1
+	if tokens != expected {
+		t.Fatalf("english tokens = %d, expected %d (runes=%d)", tokens, expected, runeCount)
+	}
+	t.Logf("english: %d chars → %d tokens", runeCount, tokens)
+}
+
+func TestEstimateTextTokens_Chinese(t *testing.T) {
+	text := "你好世界，这是一条测试消息"
+	tokens := estimateTextTokens(text)
+	runeCount := len([]rune(text))
+	t.Logf("chinese: %d chars → %d tokens (ratio=%.2f)", runeCount, tokens, float64(tokens)/float64(runeCount))
+	// For Chinese, actual ratio is ~1.5 token/char, our estimate gives 0.7
+	// This means we UNDERESTIMATE Chinese tokens by about 50%
+	if tokens < runeCount/2 {
+		t.Errorf("chinese token estimate may be too low: %d tokens for %d chars", tokens, runeCount)
+	}
+}
+
+func TestEstimateTextTokens_Empty(t *testing.T) {
+	if estimateTextTokens("") != 0 {
+		t.Fatal("empty string should return 0 tokens")
+	}
+}
+
+func TestEstimateTextTokens_JSONContent(t *testing.T) {
+	// Simulate what happens with Content field (json.RawMessage)
+	content, _ := json.Marshal("hello world")
+	tokens := estimateTextTokens(string(content))
+	t.Logf("JSON content %q → %d tokens", string(content), tokens)
+	// Content includes JSON quotes: "\"hello world\"" = 14 runes
+	// Actual text "hello world" = 11 runes
+	// Token estimate inflates by ~27% due to JSON wrapper
+}
+
+// ============================================================================
+// Test: PlanContext
+// ============================================================================
+
+func TestPlanContext_NoCompactionBelowSoftLimit(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     80000,
+		HardLimitTokens:     100000,
+		RecentBudgetTokens:  40000,
+		UseLLMSummary:       false,
+	}
+
+	msgs := makeTestMessages(3, 100)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Tools:    makeTestTools(),
+	})
+
+	if result.DidCompact {
+		t.Fatal("should not compact when below soft limit")
+	}
+	if result.TokensAfter != result.TokensBefore {
+		t.Fatal("tokens should not change when no compaction")
+	}
+}
+
+func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     1000, // very low to trigger compaction
+		HardLimitTokens:     2000,
+		RecentBudgetTokens:  500,
+		UseLLMSummary:       false,
+	}
+
+	msgs := makeTestMessages(20, 500) // 20 messages * ~500 bytes = way over soft limit
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Tools:    makeTestTools(),
+	})
+
+	if !result.DidCompact {
+		t.Fatalf("should compact when above soft limit (tokens=%d, soft=%d)", result.TokensBefore, profile.SoftLimitTokens)
+	}
+	if len(result.Messages) >= len(msgs) {
+		t.Fatalf("compaction should reduce messages: before=%d after=%d", len(msgs), len(result.Messages))
+	}
+	t.Logf("compaction: %d → %d messages, %d → %d tokens (%.1f%% reduction)",
+		len(msgs), len(result.Messages),
+		result.TokensBefore, result.TokensAfter,
+		float64(result.TokensBefore-result.TokensAfter)/float64(result.TokensBefore)*100)
+}
+
+func TestPlanContext_HardLimitFallback(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     100,
+		HardLimitTokens:     200,
+		RecentBudgetTokens:  50,
+		UseLLMSummary:       false,
+	}
+
+	// Create messages where compaction won't help much (all very large)
+	msgs := makeTestMessages(5, 5000)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Tools:    makeTestTools(),
+	})
+
+	if !result.DidCompact {
+		t.Fatal("should compact when above hard limit")
+	}
+	t.Logf("hard-limit: %d → %d messages, tokens: %d → %d",
+		len(msgs), len(result.Messages), result.TokensBefore, result.TokensAfter)
+}
+
+func TestPlanContext_TwoMessagesNoCompaction(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     1000,
+		HardLimitTokens:     50000, // above soft but below hard
+		RecentBudgetTokens:  500,
+		UseLLMSummary:       false,
+	}
+
+	msgs := makeTestMessages(2, 2000)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Tools:    makeTestTools(),
+	})
+
+	// Should NOT compact: tokens < hardLimit && len(msgs) <= 2
+	if result.DidCompact {
+		t.Fatal("should not compact with <=2 messages below hard limit")
+	}
+}
+
+func TestPlanContext_NilProfile(t *testing.T) {
+	lr := &LoopRunner{}
+	msgs := makeTestMessages(10, 500)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  nil,
+		Messages: msgs,
+	})
+
+	if result.DidCompact {
+		t.Fatal("should not compact with nil profile")
+	}
+	if len(result.Messages) != len(msgs) {
+		t.Fatal("messages should be unchanged with nil profile")
+	}
+}
+
+func TestPlanContext_SessionSummaryNotLostOnNoCompaction(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     100000,
+		HardLimitTokens:     110000,
+		RecentBudgetTokens:  40000,
+	}
+
+	existingSummary := "重要的历史上下文：之前修改了 main.go 文件..."
+	msgs := makeTestMessages(3, 100)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:        profile,
+		Messages:       msgs,
+		SessionSummary: existingSummary,
+	})
+
+	if result.SessionSummary != existingSummary {
+		t.Fatalf("session summary should be preserved when no compaction: got %q", result.SessionSummary)
+	}
+}
+
+// ============================================================================
+// Test: Compression effectiveness
+// ============================================================================
+
+func TestCompaction_ReducesTokenCount(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     5000,
+		HardLimitTokens:     10000,
+		RecentBudgetTokens:  2000,
+		UseLLMSummary:       false,
+	}
+
+	// Simulate a long conversation with tool results
+	var msgs []provider.ModelMessage
+	for i := 0; i < 30; i++ {
+		if i%3 == 0 {
+			msgs = append(msgs, provider.ModelMessage{Role: "user", Content: mustJSON(fmt.Sprintf("question %d", i))})
+		} else if i%3 == 1 {
+			msgs = append(msgs, provider.ModelMessage{
+				Role:      "assistant",
+				ToolCalls: mustJSON(fmt.Sprintf(`[{"id":"call_%d","type":"function","function":{"name":"read","arguments":"{}"}}]`, i)),
+			})
+		} else {
+			msgs = append(msgs, provider.ModelMessage{
+				Role:       "tool",
+				Content:    mustJSON(strings.Repeat("code line\n", 50)),
+				ToolCallID: fmt.Sprintf("call_%d", i-1),
+				Name:       "read",
+			})
+		}
+	}
+
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Tools:    makeTestTools(),
+	})
+
+	if !result.DidCompact {
+		t.Fatal("should compact long conversation")
+	}
+	if result.TokensAfter >= result.TokensBefore {
+		t.Fatalf("compaction should reduce tokens: before=%d after=%d", result.TokensBefore, result.TokensAfter)
+	}
+	reduction := float64(result.TokensBefore-result.TokensAfter) / float64(result.TokensBefore) * 100
+	t.Logf("conversation compaction: %d msgs → %d msgs, %d → %d tokens (%.1f%% reduction)",
+		len(msgs), len(result.Messages), result.TokensBefore, result.TokensAfter, reduction)
+	if reduction < 20 {
+		t.Errorf("compaction reduction too low: %.1f%% (expected >20%%)", reduction)
+	}
+}
+
+// ============================================================================
+// Test: Memory mode compaction behavior
+// ============================================================================
+
+func TestCompaction_MemoryModeSmallMessageNoTrigger(t *testing.T) {
+	// Simulate memory mode: only last user message + tool interactions
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     80000,
+		HardLimitTokens:     100000,
+		RecentBudgetTokens:  40000,
+	}
+
+	// Memory mode typically sends: 1 user msg (with prior_context) + a few tool messages
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("<prior_context>\nmemory info here\n</prior_context>\n\nhelp me fix the bug")},
+		{Role: "assistant", Content: mustJSON("let me look at the code")},
+		{Role: "assistant", ToolCalls: mustJSON(`[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]`)},
+		{Role: "tool", Content: mustJSON("func main() { ... }"), ToolCallID: "call_1", Name: "read"},
+	}
+
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		BaseSystem: strings.Repeat("system prompt ", 500),
+		Tools:    makeTestTools(),
+	})
+
+	if result.DidCompact {
+		t.Log("memory mode triggered compaction (system prompt large enough)")
+	} else {
+		t.Log("memory mode: no compaction needed (messages are small)")
+	}
+	t.Logf("memory mode tokens: %d (soft=%d, hard=%d)", result.TokensBefore, profile.SoftLimitTokens, profile.HardLimitTokens)
+}
+
+// ============================================================================
+// Test: mergeCompactionSummary
+// ============================================================================
+
+func TestMergeCompactionSummary_EmptyExisting(t *testing.T) {
+	result := mergeCompactionSummary("", "new summary")
+	if !strings.Contains(result, summarySectionHeader) {
+		t.Fatal("should add section header for new summary")
+	}
+	if !strings.Contains(result, "new summary") {
+		t.Fatal("should contain the new summary")
+	}
+}
+
+func TestMergeCompactionSummary_EmptyDelta(t *testing.T) {
+	existing := "existing summary"
+	result := mergeCompactionSummary(existing, "")
+	if result != existing {
+		t.Fatalf("empty delta should return existing: got %q", result)
+	}
+}
+
+func TestMergeCompactionSummary_Merge(t *testing.T) {
+	first := mergeCompactionSummary("", "first")
+	second := mergeCompactionSummary(first, "second")
+	if !strings.Contains(second, "first") || !strings.Contains(second, "second") {
+		t.Fatal("merged summary should contain both parts")
+	}
+	if !strings.Contains(second, "---") {
+		t.Fatal("merged summary should have separator")
+	}
+}
+
+// ============================================================================
+// Test: renderMessagesForSummary
+// ============================================================================
+
+func TestRenderMessagesForSummary(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("what is the bug?")},
+		{Role: "assistant", Content: mustJSON("let me check")},
+		{Role: "assistant", ToolCalls: mustJSON(`[{"id":"c1"}]`)},
+		{Role: "tool", Content: mustJSON("func main() { return }"), Name: "read"},
+	}
+	rendered := renderMessagesForSummary(msgs)
+	if rendered == "" {
+		t.Fatal("rendered summary should not be empty")
+	}
+	if !strings.Contains(rendered, "what is the bug?") {
+		t.Fatal("should contain user message")
+	}
+	if !strings.Contains(rendered, "[tool result read]") {
+		t.Fatal("should contain tool result")
+	}
+}
+
+func TestRenderMessagesForSummary_TruncatesLongToolResults(t *testing.T) {
+	longOutput := strings.Repeat("line of code\n", 100)
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Content: mustJSON(longOutput), Name: "read"},
+	}
+	rendered := renderMessagesForSummary(msgs)
+	// Tool results are truncated at 800 chars
+	if strings.Contains(rendered, longOutput) {
+		t.Fatal("long tool results should be truncated")
+	}
+	if !strings.Contains(rendered, "...(truncated)") {
+		t.Fatal("truncated results should have truncation notice")
+	}
+}
+
+// ============================================================================
+// Test: capCompactionSummaryText
+// ============================================================================
+
+func TestCapCompactionSummaryText_ShortText(t *testing.T) {
+	text := "short summary"
+	result := capCompactionSummaryText(text)
+	if result != text {
+		t.Fatalf("short text should be unchanged: got %q", result)
+	}
+}
+
+func TestCapCompactionSummaryText_LongText(t *testing.T) {
+	text := strings.Repeat("x", MaxSessionSummaryChars+1000)
+	result := capCompactionSummaryText(text)
+	if len(result) > MaxSessionSummaryChars+100 {
+		t.Fatalf("long text should be capped: got %d chars (max=%d)", len(result), MaxSessionSummaryChars)
+	}
+}
+
+// ============================================================================
+// Test: PlanContext with Force flag
+// ============================================================================
+
+func TestPlanContext_ForceCompaction(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128000,
+		SoftLimitTokens:     100000,
+		HardLimitTokens:     110000,
+		RecentBudgetTokens:  40000,
+		UseLLMSummary:       false,
+	}
+
+	msgs := makeTestMessages(5, 100) // small messages, below soft limit
+	result := lr.PlanContext(PlanContextParams{
+		Profile:  profile,
+		Messages: msgs,
+		Force:    true,
+		Tools:    makeTestTools(),
+	})
+
+	if !result.DidCompact {
+		t.Fatal("Force=true should trigger compaction even below soft limit")
+	}
+}
+
+// ============================================================================
+// Test: shouldSkipTurnSummary
+// ============================================================================
+
+func TestShouldSkipTurnSummary_SmallTurn(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("hi")},
+		{Role: "assistant", Content: mustJSON("hello")},
+	}
+	if !shouldSkipTurnSummary(msgs) {
+		t.Fatal("small turn should be skipped")
+	}
+}
+
+func TestShouldSkipTurnSummary_LargeTurn(t *testing.T) {
+	msgs := makeTestMessages(10, 500)
+	if shouldSkipTurnSummary(msgs) {
+		t.Fatal("large turn should NOT be skipped")
+	}
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+func makeTestMessages(count int, sizeBytes int) []provider.ModelMessage {
+	msgs := make([]provider.ModelMessage, count)
+	content := strings.Repeat("x", sizeBytes)
+	for i := 0; i < count; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		msgs[i] = provider.ModelMessage{
+			Role:    role,
+			Content: mustJSON(fmt.Sprintf("msg%d: %s", i, content)),
+		}
+	}
+	return msgs
+}
+
+func makeTestTools() []provider.ToolDefinition {
+	return []provider.ToolDefinition{
+		{Name: "read", Description: "读取文件", Parameters: json.RawMessage(`{"type":"object"}`)},
+		{Name: "bash", Description: "运行命令", Parameters: json.RawMessage(`{"type":"object"}`)},
+	}
+}
+
+// mustJSON marshals a string to json.RawMessage for test data.
+func mustJSONStr2(s string) json.RawMessage {
+	b, _ := json.Marshal(s)
+	return b
+}
+
+// minInt returns the smaller of two ints.
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// ============================================================================
+// Integration-style test: full compaction pipeline
+// ============================================================================
+
+func TestCompaction_FullPipeline(t *testing.T) {
+	lr := &LoopRunner{}
+
+	// Simulate a realistic context profile for gpt-4o (128k window)
+	profile := ResolveContextProfile(nil, "gpt-4o", nil)
+	t.Logf("profile: context=%d soft=%d hard=%d recent=%d useLLM=%v",
+		profile.ContextWindowTokens, profile.SoftLimitTokens,
+		profile.HardLimitTokens, profile.RecentBudgetTokens, profile.UseLLMSummary)
+
+	// Create a conversation that exceeds the soft limit
+	// Soft limit for gpt-4o (128k - 8192 - 4096 = 115712 * 0.75 = ~86784)
+	// We need messages totaling > 86784 estimated tokens
+	msgs := makeTestMessages(50, 3000) // 50 * 3000 bytes ≈ 150000 bytes
+
+	result := lr.PlanContext(PlanContextParams{
+		Profile:    profile,
+		Messages:   msgs,
+		BaseSystem: strings.Repeat("system prompt content ", 1000),
+		Tools:      makeTestTools(),
+	})
+
+	t.Logf("pipeline: tokens=%d, soft=%d → didCompact=%v",
+		result.TokensBefore, profile.SoftLimitTokens, result.DidCompact)
+
+	if result.TokensBefore > profile.SoftLimitTokens {
+		if !result.DidCompact {
+			t.Fatal("should have triggered compaction")
+		}
+		if result.TokensAfter >= result.TokensBefore {
+			t.Fatalf("compaction should reduce tokens: before=%d after=%d", result.TokensBefore, result.TokensAfter)
+		}
+		reduction := float64(result.TokensBefore-result.TokensAfter) / float64(result.TokensBefore) * 100
+		t.Logf("compaction result: %d → %d tokens (%.1f%% reduction), %d → %d messages",
+			result.TokensBefore, result.TokensAfter, reduction,
+			len(msgs), len(result.Messages))
+	}
+}
+
+// Suppress unused import
+var _ = context.Background

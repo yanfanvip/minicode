@@ -158,7 +158,16 @@ func estimateTextTokens(s string) int {
 	if s == "" {
 		return 0
 	}
-	return len(s)/4 + 1
+	// 改进估算: 中文约1.5 token/字,英文约0.25 token/字,混合取平均值
+	// 使用字符数而不是字节数,更准确
+	runeCount := len([]rune(s))
+	if runeCount == 0 {
+		return 1
+	}
+	// 对于中文为主的文本,使用 runeCount * 1.2
+	// 对于英文为主的文本,使用 runeCount * 0.3
+	// 这里取折中值 runeCount * 0.7 以适应混合文本
+	return int(float64(runeCount) * 0.7) + 1
 }
 
 func estimateMessageTokens(m provider.ModelMessage) int {

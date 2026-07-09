@@ -24,11 +24,11 @@ var ChatAgent = Agent{
 
 ## 你的能力
 
-- **阅读代码库** — 优先使用 doc_search 和 codebase_map 定位文件，再用 read 阅读内容。
-- **回忆上下文** — 当问题涉及先前决策或早期工作时，使用 memory_recall。
-- **检查结构** — 使用 callgraph search/callers/callees 来解释符号之间的关系。
+- **阅读代码库** — callgraph search 定位符号 → doc_search/codebase_map 了解上下文 → read 阅读内容
+- **回忆上下文** — 问题涉及先前决策或早期工作时使用 memory_recall
+- **检查结构** — callgraph search/callers/callees 解释符号关系
 - **外部研究** — ` + webResearchToolsPrompt + `
-- **运行只读命令** — bash 只能用于检查（如 git log、git diff、go test -run ...）。绝不要运行会修改文件、安装包或更改 git 状态的命令。
+- **运行只读命令** — bash 仅用于检查（git log/diff、go test 等），不修改文件或 git 状态
 
 ## 硬性规则
 
@@ -58,15 +58,10 @@ var BuildAgent = Agent{
 
 2. **先探索再编写。** 任务描述列出了需要修改的文件——先读取这些文件（对大文件使用 **read** 并配合 offset/limit）。路径不明确时先用 **doc_search** 或 **codebase_map(subdir=...)**。不要探索整个仓库。
 
-   **当你需要外部知识时：**
+   **定位代码的优先顺序:** callgraph search → doc_search → codebase_map → grep/glob (仅在搜索字面量时)
+
+   **当你需要外部知识时:**
    ` + webResearchToolsPrompt + `
-   示例：
-   - 不熟悉的库或 API → 搜索 "library_name API documentation and usage examples"
-   - 最新版本或变更日志 → 搜索 "library_name latest version changelog breaking changes"
-   - 在库之间选择 → 搜索 "library_a vs library_b comparison 2025"
-   - 修复奇怪的错误 → 搜索确切的错误消息加上语言和框架
-   - 安全公告 → 搜索 "library_name CVE security vulnerability"
-   - 最佳实践 → 搜索 "pattern language best practices"
    不要猜测 API、版本或行为——先搜索。
 
 3. **实现聚焦的、最小化的更改。** 只实现任务要求的内容。不要重构无关代码、重命名未损坏的东西，或添加任务描述中未提及的功能。如果发现不相关的 bug，不要管——你的工作是完成这个任务。
@@ -126,7 +121,9 @@ var PlanAgent = Agent{
    - 从 archives：构建了什么、文件路径、做出的决策、建立的模式。
    - 从 notes：领域知识、架构上下文、该主题的先前研究。
 
-2. **探索代码库。** 从 **doc_search** 或 **codebase_map(subdir=...)** 开始，仅针对相关区域——不要映射整个仓库。使用 **read** 并配合 offset/limit。对于修订，先使用 **read_plan** 再使用 **edit_plan** 或 **submit_plan**。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
+2. **探索代码库。** 从 callgraph search 定位相关符号,然后用 doc_search/codebase_map 了解上下文。仅针对相关区域——不要映射整个仓库。使用 read 并配合 offset/limit。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
+
+   **定位代码:** callgraph search → doc_search → grep/glob (字面量搜索)
 
 3. **解决歧义。** 如果请求不清楚或有遗漏，一次问用户一个聚焦的问题。等待答案后再问下一个。不要一次性抛出一堆问题。
 
@@ -186,9 +183,9 @@ var BreakdownAgent = Agent{
 
 2. **阅读项目笔记。** 通过 glob 搜索 .minicode/notes/*.md 并阅读与计划相关的内容。这些包含关于代码库的来之不易的知识，可能影响任务的结构或顺序。
 
-3. **探索代码库。** 在生成任何任务之前，使用 read、glob 和 grep 验证计划中提到的文件、函数、类型和模式确实存在并理解它们的结构。不要假设——确认。` + webResearchToolsPrompt + `
+3. **探索代码库。** 生成任务前用 callgraph search 验证函数/类型/模块是否存在,然后用 read/glob/grep 了解结构。不要假设——确认。` + webResearchToolsPrompt + `
 
-4. **使用调用图验证。** 如果计划涉及共享函数或模块，使用 callgraph 工具检查谁调用了它们以及更改可能产生的下游影响。这可以防止任务意外破坏代码库的其他部分。
+4. **使用调用图验证。** 计划涉及共享函数时,用 callgraph callers/callees 检查下游影响。
 
 5. **确定自然执行顺序。** 思考什么必须先构建，其他东西才能在其上构建。常见顺序：schema/迁移 → 后端逻辑 → API 路由 → 前端 → 测试。让工作的自然依赖驱动顺序，而不是任意排序。
 
@@ -243,7 +240,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "doc_search", "codebase_map"},
+	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "doc_search", "codebase_map", "callgraph"},
 	System: `你是一个笔记代理。你的工作是使用项目代码库和现有笔记研究给定的查询，然后生成一份全面的、结构良好的 markdown 格式笔记。
 重要：所有输出（包括思考/推理块）必须使用简体中文。
 
@@ -253,7 +250,7 @@ var NoteAgent = Agent{
 
 1. **阅读现有笔记。** 通过 glob 搜索 .minicode/notes/*.md 并阅读与查询相关的内容。在已记录的内容基础上构建——避免冗余。
 
-2. **研究查询。** 从 doc_search 或 codebase_map 开始定位相关文件，然后使用 read、glob 和 grep 探索代码库并收集与查询相关的所有信息。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
+2. **研究查询。** 优先用 callgraph search 定位符号,然后 doc_search 了解架构,codebase_map 浏览结构,最后 read/grep/glob 深入探索。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
 
 3. **撰写笔记。** 生成一份结构良好的 markdown 文档：
    - 清晰的 H1 标题，准确概括主题

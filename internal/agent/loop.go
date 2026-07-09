@@ -2022,9 +2022,14 @@ Workspace-scoped state for this repository is stored under:
 	if memoryEnabled {
 		prompt += `
 
-你拥有 agentic memory 能力。过往对话上下文通过 <prior_context> 块提供，其中包含历史会话的知识图谱摘要以及最近一条 assistant 回复，用于保持连续性。
+你拥有 agentic memory 能力。过往对话上下文通过 <prior_context> 块提供。
 
-如需检索特定历史事实、决策或细节，请使用 memory_recall 工具并提出精确问题。当当前问题涉及过往上下文、先前决策或早期工作时，应主动调用该工具——不要猜测或编造历史细节。`
+**重要:避免重复询问相同问题**
+- 用户再次提出类似问题时,先检查 <prior_context> 中是否已有答案
+- 如需更详细的历史信息,主动使用 memory_recall 工具检索
+- 不要猜测或编造历史细节——先查记忆
+
+当问题涉及过往上下文、先前决策或早期工作时,应主动调用 memory_recall。`
 	}
 
 
