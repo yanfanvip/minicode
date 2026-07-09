@@ -9,6 +9,8 @@ interface FileSlidePanelProps {
   hideHeader?: boolean;
   /** When false, no dimmed backdrop */
   backdrop?: () => boolean;
+  /** Optional extra classes for the panel (e.g. width overrides) */
+  panelClass?: string;
   children: JSX.Element;
 }
 
@@ -29,9 +31,9 @@ export default function FileSlidePanel(props: FileSlidePanelProps) {
       <aside
         role="dialog"
         aria-label={props.title}
-        class="fixed inset-0 md:inset-y-0 md:left-auto md:right-0 flex flex-col min-h-0
+        class={`fixed inset-0 md:inset-y-0 md:left-auto md:right-0 flex flex-col min-h-0
                w-full md:w-[30vw] border-l border-[color:var(--border-subtle)]
-               bg-[color:var(--bg-surface)] shadow-2xl animate-slide-in-right"
+               bg-[color:var(--bg-surface)] shadow-2xl animate-slide-in-right ${props.panelClass ?? ''}`}
         style={{ 'z-index': z() }}
       >
         <Show when={!props.hideHeader}>

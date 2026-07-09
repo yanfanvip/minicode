@@ -16,7 +16,7 @@ const (
 	maxFilesPerDir             = 20
 )
 
-// ProjectIndexTool returns a labeled directory tree of indexed text/code files
+// ProjectIndexTool returns a labeled directory tree of indexed document files
 // in the session directory, so the agent can navigate the project by topic
 // without knowing file paths upfront.
 type ProjectIndexTool struct {
@@ -30,7 +30,7 @@ func NewProjectIndexTool(store *docindex.Store) ProjectIndexTool {
 func (ProjectIndexTool) ID() string { return "codebase_map" }
 
 func (ProjectIndexTool) Description() string {
-	return "返回已索引的文本和代码文件的 ASCII 目录树（默认 max_depth=3，每个文件夹最多 20 个文件）。每行文件可能包含 [方括号] 中的主题标签。使用 subdir 限定结果范围（例如 \"internal/auth\"）。对折叠的目录再次调用时传入 subdir，或设 max_depth=0 获取完整树。"
+	return "返回已索引文档文件的 ASCII 目录树（默认 max_depth=3，每个文件夹最多 20 个文件）。每行文件可能包含 [方括号] 中的主题标签。使用 subdir 限定结果范围（例如 \"documents\"）。对折叠的目录再次调用时传入 subdir，或设 max_depth=0 获取完整树。"
 }
 
 func (ProjectIndexTool) Parameters() json.RawMessage {
@@ -78,7 +78,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 		rootLabel = filepath.ToSlash(params.Subdir)
 	}
 
-	entries, err := t.Store.ListTextFiles(prefix)
+	entries, err := t.Store.ListDocFiles(prefix)
 	if err != nil {
 		return Result{}, fmt.Errorf("list text files: %w", err)
 	}

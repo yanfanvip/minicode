@@ -204,12 +204,12 @@ func (s *Store) DeleteByDoc(docPath string) error {
 	return err
 }
 
-// ListTextFiles returns indexed entries whose doc_path starts with dirPrefix.
-func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
+// ListDocFiles returns indexed document entries whose doc_path starts with dirPrefix.
+func (s *Store) ListDocFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
 		`SELECT `+pageSelectCols+`
 		 FROM doc_page_index
-		 WHERE doc_path LIKE ? AND LOWER(doc_path) NOT LIKE '%.pdf'
+		 WHERE doc_path LIKE ?
 		 ORDER BY doc_path ASC, page_num ASC`,
 		dirPrefix+"%",
 	)

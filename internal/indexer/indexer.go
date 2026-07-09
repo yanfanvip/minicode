@@ -22,7 +22,7 @@ var skipDirs = map[string]struct{}{
 	"env": {}, "coverage": {}, ".next": {}, ".nuxt": {}, ".cache": {}, ".minicode": {},
 }
 
-// Indexer scans a workspace directory for text/code files and runs the
+// Indexer scans a workspace directory for whitelisted document files and runs the
 // IndexAgent on batches of documents to produce semantic labels per page.
 type Indexer struct {
 	dir              string
@@ -117,7 +117,7 @@ type docItem struct {
 	keywordCount int // total keywords across all pages
 }
 
-// Run scans dir recursively for text/code files and indexes each one.
+// Run scans dir recursively for whitelisted document files and indexes each one.
 // It groups small text files into batches (Solution 1), runs batches in parallel
 // (Solution 2), and publishes progress events (Solution 5).
 func (idx *Indexer) Run(ctx context.Context) error {
@@ -142,7 +142,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if IsTextFile(ext) {
+		if IsDocFile(ext) {
 			allFiles = append(allFiles, path)
 		}
 		return nil
@@ -152,11 +152,11 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	}
 
 	if len(allFiles) == 0 {
-		slog.Info("no indexable files found", "dir", idx.dir)
+		slog.Info("no indexable document files found", "dir", idx.dir)
 		return nil
 	}
 
-	slog.Info("found indexable files", "count", len(allFiles))
+	slog.Info("found indexable document files", "count", len(allFiles))
 
 	// Filter out already-indexed documents.
 	var toIndex []string
@@ -404,7 +404,7 @@ func (idx *Indexer) publishProgress(ctx context.Context, phase string) {
 	})
 }
 
-// IndexDocument extracts text from a text/code file, builds keyword corpora,
+// IndexDocument extracts text from a document file, builds keyword corpora,
 // then runs the IndexAgent in batches to produce labels.
 func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 	slog.Info("indexing document", "path", filePath)

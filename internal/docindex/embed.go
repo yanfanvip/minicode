@@ -8,9 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
 )
 
-const maxEmbedContentRunes = 4000
+// maxEmbedContentRunes limits section body text included in an embedding input.
+// Path/title/labels are added separately and the final string is capped again
+// by embedmodel.MaxInputRunes inside the local embedder.
+const maxEmbedContentRunes = 320
 
 // Embedder computes vector embeddings for semantic search.
 type Embedder interface {
@@ -149,7 +154,7 @@ func ComputePageEmbedding(ctx context.Context, embedder Embedder, entry *PageEnt
 	if len(runes) > maxEmbedContentRunes {
 		preview = string(runes[:maxEmbedContentRunes])
 	}
-	text := BuildEmbedText(entry.DocPath, entry.SectionTitle, entry.Labels, preview)
+	text := embedmodel.TruncateInput(BuildEmbedText(entry.DocPath, entry.SectionTitle, entry.Labels, preview))
 	vecs, err := embedder.Embed(ctx, []string{text})
 	if err != nil {
 		return nil, "", err

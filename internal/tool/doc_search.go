@@ -26,9 +26,9 @@ func NewDocSearchTool(store *docindex.Store, embedder DocEmbedder) DocSearchTool
 func (DocSearchTool) ID() string { return "doc_search" }
 
 func (DocSearchTool) Description() string {
-	return `对已索引的工程文档/代码文件进行语义向量搜索，返回最相关的文件路径、主题标签和摘要。
+	return `对已索引的工程文档进行语义向量搜索，返回最相关的文件路径、主题标签和摘要。
 
-在回答关于项目架构、设计决策、配置或开发文档的问题时，应优先调用此工具（可配合 subdir 限定 documents/ 或 internal/）。找到相关文件后，再用 read 读取完整内容。
+在回答关于项目架构、设计决策、配置或开发文档的问题时，应优先调用此工具（可配合 subdir 限定 documents/）。找到相关文件后，再用 read 读取完整内容。
 
 参数：
 - query: 自然语言查询（必填）

@@ -251,7 +251,12 @@ func (e *LocalEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	result, err := e.pipeline.RunPipeline(ctx, inputs)
+	truncated := make([]string, len(inputs))
+	for i, input := range inputs {
+		truncated[i] = embedmodel.TruncateInput(input)
+	}
+
+	result, err := e.pipeline.RunPipeline(ctx, truncated)
 	if err != nil {
 		return nil, fmt.Errorf("local embedder: inference: %w", err)
 	}

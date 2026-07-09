@@ -34,9 +34,27 @@ func IsTextFile(ext string) bool {
 	return ok
 }
 
-// ExtractTextFile reads a text or code file and returns page texts for indexing.
-// Markdown files are split by heading structure; other files remain a single page.
+// ExtractTextFile reads a whitelisted document and returns page texts for indexing.
+// Markdown files are split by heading structure; PDF/PPTX use one page per slide/page.
 func ExtractTextFile(filePath string) ([]PageText, error) {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	switch ext {
+	case ".pdf":
+		return extractPDF(filePath)
+	case ".docx":
+		return extractDOCX(filePath)
+	case ".pptx":
+		return extractPPTX(filePath)
+	case ".xlsx":
+		return extractXLSX(filePath)
+	case ".doc", ".ppt", ".xls":
+		return nil, unsupportedLegacyOffice(ext)
+	default:
+		return extractPlainTextFile(filePath)
+	}
+}
+
+func extractPlainTextFile(filePath string) ([]PageText, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("read file %s: %w", filePath, err)
@@ -44,7 +62,7 @@ func ExtractTextFile(filePath string) ([]PageText, error) {
 	text := string(data)
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
-	case ".html", ".htm", ".xml", ".vue", ".svelte":
+	case ".html", ".htm", ".xml":
 		text = htmlTagRe.ReplaceAllString(text, " ")
 	case ".md", ".mdc":
 		return SplitMarkdownByHeadings(text), nil

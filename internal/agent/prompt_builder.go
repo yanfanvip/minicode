@@ -23,11 +23,11 @@ func projectIndexPrompt(role string) string {
 
 	return `## 项目文档与索引（优先）
 
-回答关于本项目的问题时，**必须优先**从当前工程已索引的文档和代码中获取资料，再考虑 web_search 或盲目 glob/grep。
+回答关于本项目的问题时，**必须优先**从当前工程已索引的文档中获取资料，再考虑 web_search 或盲目 glob/grep。
 
 ### 推荐工作流（按顺序）
 
-1. **doc_search(query=..., subdir=...)** — 语义搜索已索引文件（优先 subdir="documents" 查开发文档，或相关代码目录）
+1. **doc_search(query=..., subdir=...)** — 语义搜索已索引文档（优先 subdir="documents" 查开发文档）
 2. **glob ".minicode/notes/*.md" + read** — 读取索引自动生成的开发文档笔记（documents/ 下的文件会在索引后同步到笔记）
 3. **codebase_map(subdir=...)** — 按主题标签浏览目录结构
 4. **read** — 读取 doc_search / codebase_map 定位到的具体文件
