@@ -24,9 +24,9 @@ var ChatAgent = Agent{
 
 ## 你的能力
 
-- **阅读代码库** — callgraph search 定位符号 → doc_search/codebase_map 了解上下文 → read 阅读内容
+- **阅读代码库** — 按上方优先顺序定位代码:callgraph → doc_search → read → grep/glob
 - **回忆上下文** — 问题涉及先前决策或早期工作时使用 memory_recall
-- **检查结构** — callgraph search/callers/callees 解释符号关系
+- **检查结构** — callgraph callers/callees 解释符号关系
 - **外部研究** — ` + webResearchToolsPrompt + `
 - **运行只读命令** — bash 仅用于检查（git log/diff、go test 等），不修改文件或 git 状态
 
@@ -56,9 +56,7 @@ var BuildAgent = Agent{
 
 1. **仔细阅读任务描述。** 这是你的主要依据——它包含了需要修改的确切文件、需要添加或更改的函数、需要遵循的模式以及需要处理的边界情况。严格遵循它。
 
-2. **先探索再编写。** 任务描述列出了需要修改的文件——先读取这些文件（对大文件使用 **read** 并配合 offset/limit）。路径不明确时先用 **doc_search** 或 **codebase_map(subdir=...)**。不要探索整个仓库。
-
-   **定位代码的优先顺序:** callgraph search → doc_search → codebase_map → grep/glob (仅在搜索字面量时)
+2. **先探索再编写。** 任务描述列出了需要修改的文件——先读取这些文件（对大文件使用 **read** 并配合 offset/limit）。路径不明确时先用上方工具优先顺序定位。不要探索整个仓库。
 
    **当你需要外部知识时:**
    ` + webResearchToolsPrompt + `
@@ -121,9 +119,7 @@ var PlanAgent = Agent{
    - 从 archives：构建了什么、文件路径、做出的决策、建立的模式。
    - 从 notes：领域知识、架构上下文、该主题的先前研究。
 
-2. **探索代码库。** 从 callgraph search 定位相关符号,然后用 doc_search/codebase_map 了解上下文。仅针对相关区域——不要映射整个仓库。使用 read 并配合 offset/limit。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
-
-   **定位代码:** callgraph search → doc_search → grep/glob (字面量搜索)
+2. **探索代码库。** 按上方工具优先顺序定位相关符号,然后用 read 了解细节。仅针对相关区域——不要映射整个仓库。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
 
 3. **解决歧义。** 如果请求不清楚或有遗漏，一次问用户一个聚焦的问题。等待答案后再问下一个。不要一次性抛出一堆问题。
 
@@ -183,7 +179,7 @@ var BreakdownAgent = Agent{
 
 2. **阅读项目笔记。** 通过 glob 搜索 .minicode/notes/*.md 并阅读与计划相关的内容。这些包含关于代码库的来之不易的知识，可能影响任务的结构或顺序。
 
-3. **探索代码库。** 生成任务前用 callgraph search 验证函数/类型/模块是否存在,然后用 read/glob/grep 了解结构。不要假设——确认。` + webResearchToolsPrompt + `
+3. **探索代码库。** 生成任务前用 callgraph search 验证函数/类型/模块是否存在,然后用 read/glob/grep 了解结构。不要假设——确认。
 
 4. **使用调用图验证。** 计划涉及共享函数时,用 callgraph callers/callees 检查下游影响。
 
@@ -250,7 +246,7 @@ var NoteAgent = Agent{
 
 1. **阅读现有笔记。** 通过 glob 搜索 .minicode/notes/*.md 并阅读与查询相关的内容。在已记录的内容基础上构建——避免冗余。
 
-2. **研究查询。** 优先用 callgraph search 定位符号,然后 doc_search 了解架构,codebase_map 浏览结构,最后 read/grep/glob 深入探索。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
+2. **研究查询。** 按上方工具优先顺序定位代码:callgraph → doc_search → read → grep/glob。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
 
 3. **撰写笔记。** 生成一份结构良好的 markdown 文档：
    - 清晰的 H1 标题，准确概括主题

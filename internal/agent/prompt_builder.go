@@ -9,14 +9,14 @@ import (
 // agent can make changes (build) or is read-only (plan, note). Agents that have
 // the codebase_map tool must use it before any file exploration.
 func projectIndexPrompt(role string) string {
-	return `## 项目文档
+	return `## 定位代码的工具优先顺序
 
-回答项目问题时优先使用已索引文档:
-1. doc_search — 语义搜索文档
-2. codebase_map — 浏览目录结构
-3. read — 读取具体文件
+1. callgraph search — 定位函数/类/类型符号(名称、路径、行号、签名)
+2. doc_search — 语义搜索项目文档和架构说明
+3. read — 读取具体文件内容(大文件用 offset/limit)
+4. grep/glob — 仅在搜索字符串字面量、注释或文件路径时使用
 
-仅在需要精确匹配时使用 grep/glob,需要外部信息时使用 web_search。`
+需要外部信息时使用 web_search。`
 }
 
 // callGraphPrompt returns compact call graph instructions scoped to the agent role.
@@ -30,16 +30,11 @@ func callGraphPrompt(role string) string {
 func callGraphPromptBuild() string {
 	return `## 调用图
 
-定位代码时优先使用 callgraph search 而非 grep:
-- 直接返回函数/类定义(符号名、文件路径、行号、签名)
-- 提供调用关系帮助理解代码上下文
-- 避免 grep 返回大量无关匹配,减少 token 消耗
+callgraph 直接返回函数/类定义(符号名、文件路径、行号、签名)和调用关系,比 grep 更高效。
 
 典型场景:
 - 找函数: callgraph search "函数名或关键词"
 - 分析调用: callgraph callers/callees (需 node_id)
-
-仅在搜索字符串字面量、配置字段或 callgraph 未找到结果时使用 grep/glob。
 
 edit/write/bash 会自动同步源文件,无需手动 sync_file。`
 }
@@ -47,15 +42,11 @@ edit/write/bash 会自动同步源文件,无需手动 sync_file。`
 func callGraphPromptReadOnly() string {
 	return `## 调用图
 
-定位代码时优先使用 callgraph search 而非 grep:
-- 直接返回函数/类定义,避免手动筛选
-- 提供调用关系,帮助理解代码上下文
+callgraph 直接返回函数/类定义和调用关系,比 grep 更高效。
 
 典型场景:
 - 找函数: callgraph search "函数名或关键词"
 - 分析调用: callgraph callers/callees (需 node_id)
-
-仅在搜索字符串字面量、注释或 callgraph 未找到结果时使用 grep/glob。
 
 从 "stats" 开始了解图谱规模,然后使用 "search"、"callers" 或 "callees"。`
 }
@@ -167,7 +158,8 @@ func viewportPrompt(width, height int) string {
 func parallelToolCallsPrompt() string {
 	return `## 并行工具调用
 
-多个独立工具调用时并行执行而非顺序调用,减少 LLM 调用次数。`
+多个独立工具调用时并行执行而非顺序调用。
+初始探索时建议并行: callgraph search + doc_search + glob 可同时发出,减少 LLM 调用轮次。`
 }
 
 // projectNotesPrompt returns the project notes section, adapted for the agent's

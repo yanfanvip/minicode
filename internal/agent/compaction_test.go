@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -305,7 +304,7 @@ func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
 		t.Fatalf("should compact when above soft limit (tokens=%d, soft=%d)", result.TokensBefore, profile.SoftLimitTokens)
 	}
 	if len(result.Messages) >= len(msgs) {
-		t.Fatalf("compaction should reduce messages: before=%d after=%d", len(msgs), len(result.Messages))
+		t.Fatalf("compaction should reduce messages: before=%d after=%d (reason=%s)", len(msgs), len(result.Messages), result.Reason)
 	}
 	t.Logf("compaction: %d → %d messages, %d → %d tokens (%.1f%% reduction)",
 		len(msgs), len(result.Messages),
@@ -407,9 +406,9 @@ func TestCompaction_ReducesTokenCount(t *testing.T) {
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens: 128000,
-		SoftLimitTokens:     5000,
-		HardLimitTokens:     10000,
-		RecentBudgetTokens:  2000,
+		SoftLimitTokens:     3000, // lower to trigger compaction
+		HardLimitTokens:     5000,
+		RecentBudgetTokens:  1500,
 		UseLLMSummary:       false,
 	}
 
@@ -417,7 +416,7 @@ func TestCompaction_ReducesTokenCount(t *testing.T) {
 	var msgs []provider.ModelMessage
 	for i := 0; i < 30; i++ {
 		if i%3 == 0 {
-			msgs = append(msgs, provider.ModelMessage{Role: "user", Content: mustJSON(fmt.Sprintf("question %d", i))})
+			msgs = append(msgs, provider.ModelMessage{Role: "user", Content: mustJSON(fmt.Sprintf("question %d: %s", i, strings.Repeat("text ", 50)))})
 		} else if i%3 == 1 {
 			msgs = append(msgs, provider.ModelMessage{
 				Role:      "assistant",
@@ -426,7 +425,7 @@ func TestCompaction_ReducesTokenCount(t *testing.T) {
 		} else {
 			msgs = append(msgs, provider.ModelMessage{
 				Role:       "tool",
-				Content:    mustJSON(strings.Repeat("code line\n", 50)),
+				Content:    mustJSON(strings.Repeat("code line content here\n", 80)),
 				ToolCallID: fmt.Sprintf("call_%d", i-1),
 				Name:       "read",
 			})
@@ -591,11 +590,11 @@ func TestPlanContext_ForceCompaction(t *testing.T) {
 		ContextWindowTokens: 128000,
 		SoftLimitTokens:     100000,
 		HardLimitTokens:     110000,
-		RecentBudgetTokens:  40000,
+		RecentBudgetTokens:  500, // small budget so split actually separates messages
 		UseLLMSummary:       false,
 	}
 
-	msgs := makeTestMessages(5, 100) // small messages, below soft limit
+	msgs := makeTestMessages(20, 200) // 20 messages, enough to exceed 500 token budget
 	result := lr.PlanContext(PlanContextParams{
 		Profile:  profile,
 		Messages: msgs,
@@ -606,6 +605,10 @@ func TestPlanContext_ForceCompaction(t *testing.T) {
 	if !result.DidCompact {
 		t.Fatal("Force=true should trigger compaction even below soft limit")
 	}
+	if len(result.Messages) >= len(msgs) {
+		t.Fatalf("Force compaction should reduce messages: before=%d after=%d", len(msgs), len(result.Messages))
+	}
+	t.Logf("force compaction: %d → %d messages", len(msgs), len(result.Messages))
 }
 
 // ============================================================================
@@ -656,20 +659,6 @@ func makeTestTools() []provider.ToolDefinition {
 	}
 }
 
-// mustJSON marshals a string to json.RawMessage for test data.
-func mustJSONStr2(s string) json.RawMessage {
-	b, _ := json.Marshal(s)
-	return b
-}
-
-// minInt returns the smaller of two ints.
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // ============================================================================
 // Integration-style test: full compaction pipeline
 // ============================================================================
@@ -711,6 +700,3 @@ func TestCompaction_FullPipeline(t *testing.T) {
 			len(msgs), len(result.Messages))
 	}
 }
-
-// Suppress unused import
-var _ = context.Background

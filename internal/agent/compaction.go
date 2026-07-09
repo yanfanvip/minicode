@@ -119,7 +119,17 @@ func compactMessagesTruncate(messages []provider.ModelMessage, strategy Compacti
 	}
 	recent = ensureStartsWithUser(recent)
 	if len(recent) == 0 {
-		return messages
+		// BUG FIX: half-split 后没有 user 消息时，向前搜索包含 user 消息的位置
+		for i := len(messages)/2 - 1; i >= 0; i-- {
+			if messages[i].Role == "user" {
+				recent = messages[i:]
+				break
+			}
+		}
+		if len(recent) == 0 {
+			// 整个会话没有 user 消息，强制截断前一半
+			recent = messages[len(messages)/2:]
+		}
 	}
 
 	note := "[上下文已自动压缩：早期对话已省略。] "
@@ -216,19 +226,24 @@ func (lr *LoopRunner) compactMessages(
 	oldMessages, recent := splitMessagesByTokenBudget(messages, strategy.RecentBudgetTokens)
 	recent = ensureStartsWithUser(recent)
 	if len(recent) == 0 {
-		return existingSummary, compactMessagesTruncate(messages, strategy), len(oldMessages) > 0
+		trunc := compactMessagesTruncate(messages, strategy)
+		return existingSummary, trunc, len(oldMessages) > 0
 	}
 	if len(oldMessages) == 0 {
 		return existingSummary, messages, false
 	}
 
 	if strategy.UseLLMSummary {
-		summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary)
-		if err == nil && strings.TrimSpace(summaryText) != "" {
-			merged := mergeCompactionSummary(existingSummary, summaryText)
-			return merged, recent, true
+		if p == nil {
+			slog.Warn("llm compact: provider is nil, falling back to truncation")
+		} else {
+			summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary)
+			if err == nil && strings.TrimSpace(summaryText) != "" {
+				merged := mergeCompactionSummary(existingSummary, summaryText)
+				return merged, recent, true
+			}
+			slog.Warn("llm compact: summary failed, falling back to truncation", "err", err)
 		}
-		slog.Warn("llm compact: summary failed, falling back to truncation", "err", err)
 	}
 
 	return existingSummary, compactMessagesTruncate(messages, strategy), true
