@@ -1,4 +1,4 @@
-import { useNavigate, useLocation } from '@solidjs/router';
+import { useNavigate, useLocation, type NavigateOptions } from '@solidjs/router';
 import { useSession } from '../context/session';
 import { useServer } from '../context/server';
 import { createSignal, createMemo, For, Show } from 'solid-js';
@@ -44,7 +44,7 @@ export default function SessionSidebar() {
     if (mobile.isMobile()) mobile.closeSidebar();
   };
 
-  const navTo = (path: string, options?: Parameters<typeof navigate>[1]) => {
+  const navTo = (path: string, options?: Partial<NavigateOptions>) => {
     navigate(path, options);
     closeIfMobile();
   };

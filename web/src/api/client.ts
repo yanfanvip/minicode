@@ -491,6 +491,7 @@ export interface Task {
   status: 'pending' | 'in_progress' | 'completed' | 'failed';
   dependencies: string[];
   branchName: string;
+  chainBranch?: string;
   worktreePath?: string;
   prUrl?: string;
   prNumber?: number;

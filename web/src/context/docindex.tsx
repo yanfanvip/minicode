@@ -82,6 +82,14 @@ export const DocIndexProvider: ParentComponent = (props) => {
             failed: status.failed ?? 0,
             percent: status.percent ?? 0,
           });
+        } else if (building()) {
+          // Build finished (or crashed) — polling is the reliable fallback
+          // when SSE events (docindex.built / docindex.progress phase=done)
+          // are missed due to bus drops or reconnection gaps.
+          setBuilding(false);
+          setProgress(null);
+          stopProgressPolling();
+          refresh();
         }
       } catch {
         // ignore polling errors

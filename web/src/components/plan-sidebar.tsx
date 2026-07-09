@@ -1,4 +1,4 @@
-import { useNavigate, useLocation } from '@solidjs/router';
+import { useNavigate, useLocation, type NavigateOptions } from '@solidjs/router';
 import { usePlan } from '../context/plan';
 import { useServer } from '../context/server';
 import type { Plan } from '../api/client';
@@ -45,7 +45,7 @@ export default function PlanSidebar() {
     if (mobile.isMobile()) mobile.closeSidebar();
   };
 
-  const navTo = (path: string, options?: Parameters<typeof navigate>[1]) => {
+  const navTo = (path: string, options?: Partial<NavigateOptions>) => {
     navigate(path, options);
     closeIfMobile();
   };
