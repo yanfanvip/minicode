@@ -34,17 +34,20 @@ func IsTextFile(ext string) bool {
 	return ok
 }
 
-// ExtractTextFile reads a text or code file and returns it as a single PageText.
-// HTML/XML/template files have tags stripped before keyword extraction.
+// ExtractTextFile reads a text or code file and returns page texts for indexing.
+// Markdown files are split by heading structure; other files remain a single page.
 func ExtractTextFile(filePath string) ([]PageText, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("read file %s: %w", filePath, err)
 	}
 	text := string(data)
-	switch strings.ToLower(filepath.Ext(filePath)) {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	switch ext {
 	case ".html", ".htm", ".xml", ".vue", ".svelte":
 		text = htmlTagRe.ReplaceAllString(text, " ")
+	case ".md", ".mdc":
+		return SplitMarkdownByHeadings(text), nil
 	}
 	return []PageText{{PageNum: 1, Text: text}}, nil
 }

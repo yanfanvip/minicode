@@ -1,10 +1,11 @@
 import { createSignal, Show, For, onMount, createMemo } from 'solid-js';
 import { useDocIndex } from '../context/docindex';
-import { getIndexedDocDetail, type DocSummary } from '../api/client';
+import { getIndexedDocDetail, type DocSummary, type DocPageEntry } from '../api/client';
 import { useServer } from '../context/server';
 import MarkdownContent from '../components/markdown-content';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
+import IndexProgressBar from '../components/index-progress-bar';
 
 function docBasename(docPath: string): string {
   return docPath.split('/').pop() || docPath;
@@ -130,6 +131,68 @@ function LabelCloud(props: { labels: string[]; max?: number; size?: 'sm' | 'md' 
   );
 }
 
+function HeadingBadge(props: { level?: number }) {
+  if (!props.level || props.level <= 0) return null;
+  const colors: Record<number, string> = {
+    1: 'text-rose-300 bg-rose-400/10 border-rose-400/25',
+    2: 'text-amber-300 bg-amber-400/10 border-amber-400/25',
+    3: 'text-sky-300 bg-sky-400/10 border-sky-400/25',
+  };
+  const cls = colors[props.level] || 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20';
+  return (
+    <span class={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${cls}`}>
+      H{props.level}
+    </span>
+  );
+}
+
+function SectionCard(props: {
+  page: DocPageEntry;
+  index: number;
+  active?: boolean;
+  onClick?: () => void;
+}) {
+  const title = () => props.page.sectionTitle || `章节 ${props.page.pageNum}`;
+  return (
+    <button
+      type="button"
+      onClick={() => props.onClick?.()}
+      class={`w-full text-left rounded-xl border px-3 py-3 transition-all ${
+        props.active
+          ? 'border-[color:var(--accent)]/40 bg-[color:var(--accent)]/5 ring-1 ring-inset ring-[color:var(--accent)]/20'
+          : 'border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] hover:border-[color:var(--border-default)] hover:bg-[color:var(--bg-elevated)]'
+      }`}
+    >
+      <div class="flex items-start gap-2 mb-2">
+        <span class="text-[10px] font-mono text-zinc-600 tabular-nums shrink-0 pt-0.5">
+          {String(props.index + 1).padStart(2, '0')}
+        </span>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[12px] font-medium text-zinc-200 leading-snug">{title()}</span>
+            <HeadingBadge level={props.page.headingLevel} />
+            <Show when={props.page.hasEmbedding}>
+              <span class="text-[9px] text-emerald-400/90">已向量化</span>
+            </Show>
+          </div>
+        </div>
+      </div>
+      <Show when={(props.page.labels?.length || 0) > 0} fallback={
+        <p class="text-[11px] text-zinc-600 pl-6">暂无知识点</p>
+      }>
+        <div class="pl-6">
+          <LabelCloud labels={props.page.labels || []} size="sm" />
+        </div>
+      </Show>
+      <Show when={props.page.summary}>
+        <div class="mt-2 pl-6 text-[11px] text-zinc-500 line-clamp-2 prose-chat-preview">
+          <MarkdownContent text={props.page.summary || ''} />
+        </div>
+      </Show>
+    </button>
+  );
+}
+
 export default function DocIndexPage() {
   const docIndex = useDocIndex();
   const server = useServer();
@@ -140,6 +203,7 @@ export default function DocIndexPage() {
   const [search, setSearch] = createSignal('');
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
   const [selectedDoc, setSelectedDoc] = createSignal<DocSummary | null>(null);
+  const [selectedSection, setSelectedSection] = createSignal(0);
   const [detailLoading, setDetailLoading] = createSignal(false);
 
   onMount(() => docIndex.loadExcludes());
@@ -172,6 +236,7 @@ export default function DocIndexPage() {
 
   const openDocDetail = async (doc: DocSummary) => {
     setSelectedDoc(doc);
+    setSelectedSection(0);
     setDetailLoading(true);
     try {
       const detail = await getIndexedDocDetail(doc.docPath, server.directory() || undefined);
@@ -186,6 +251,8 @@ export default function DocIndexPage() {
   const folderGroups = createMemo(() => buildFolderGroups(filteredDocs()));
 
   const totalPages = () => docIndex.docs().reduce((s, d) => s + d.pageCount, 0);
+  const totalSections = () => docIndex.docs().reduce((s, d) => s + (d.sectionCount || d.pageCount || 0), 0);
+  const totalKnowledgePoints = () => docIndex.docs().reduce((s, d) => s + (d.labelCount || d.labels?.length || 0), 0);
   const lastIndexed = () => {
     const dates = docIndex.docs().map(d => d.indexedAt).filter(Boolean);
     if (!dates.length) return null;
@@ -291,23 +358,7 @@ export default function DocIndexPage() {
 
         {/* Progress bar during indexing */}
         <Show when={docIndex.building() && docIndex.progress() && docIndex.progress()!.total > 0}>
-          {(() => {
-            const p = docIndex.progress()!;
-            const pct = p.percent;
-            return (
-              <div class="shrink-0 h-1 bg-[color:var(--bg-elevated)] relative">
-                <div
-                  class="h-full bg-[color:var(--accent)] transition-all duration-500 ease-out"
-                  style={{ width: `${pct}%` }}
-                />
-                <div class="absolute inset-0 flex items-center justify-center">
-                  <span class="text-[9px] font-mono text-zinc-500 tabular-nums">
-                    {pct}% · {p.completed} 已完成{p.failed > 0 ? ` · ${p.failed} 失败` : ''}
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
+          <IndexProgressBar progress={docIndex.progress()!} />
         </Show>
 
         {/* Content */}
@@ -347,22 +398,7 @@ export default function DocIndexPage() {
                   <Show when={docIndex.progress() && docIndex.progress()!.total > 0} fallback={
                     <p class="text-[12px] text-zinc-400">索引进行中…</p>
                   }>
-                    {(() => {
-                      const p = docIndex.progress()!;
-                      return (
-                        <div class="flex flex-col items-center gap-2">
-                          <div class="w-48 h-1.5 bg-[color:var(--bg-elevated)] rounded-full overflow-hidden">
-                            <div
-                              class="h-full bg-[color:var(--accent)] rounded-full transition-all duration-500 ease-out"
-                              style={{ width: `${p.percent}%` }}
-                            />
-                          </div>
-                          <p class="text-[12px] text-zinc-400">
-                            {p.completed + p.failed} / {p.total} 个文件 · {p.percent}%
-                          </p>
-                        </div>
-                      );
-                    })()}
+                    <IndexProgressBar progress={docIndex.progress()!} variant="stacked" />
                   </Show>
                 </div>
               </Show>
@@ -381,6 +417,10 @@ export default function DocIndexPage() {
                   <span class="text-zinc-300 font-medium">{docIndex.docs().length}</span> 个文件
                   <span class="text-zinc-700">·</span>
                   <span class="text-zinc-300 font-medium">{totalPages()}</span> 页
+                  <span class="text-zinc-700">·</span>
+                  <span class="text-zinc-300 font-medium">{totalSections()}</span> 章节
+                  <span class="text-zinc-700">·</span>
+                  <span class="text-zinc-300 font-medium">{totalKnowledgePoints()}</span> 知识点
                   <Show when={lastIndexed()}>
                     <span class="text-zinc-700">·</span>
                     <span>上次索引 {formatDate(lastIndexed()!)}</span>
@@ -457,6 +497,11 @@ export default function DocIndexPage() {
                                       <span class="flex-1 text-[12px] text-zinc-300 truncate font-mono" title={doc.docPath}>
                                         {name}
                                       </span>
+                                      <Show when={(doc.sectionCount || doc.pageCount) > 1}>
+                                        <span class="text-[10px] text-violet-400/90 shrink-0 tabular-nums">
+                                          {doc.sectionCount || doc.pageCount} 章节
+                                        </span>
+                                      </Show>
                                       <Show when={(doc.labelCount || 0) > 0}>
                                         <span class="text-[10px] text-zinc-500 shrink-0 tabular-nums">
                                           {doc.labelCount} 知识点
@@ -493,7 +538,7 @@ export default function DocIndexPage() {
 
             {/* Detail panel */}
             <Show when={selectedDoc()}>
-              <aside class="hidden md:flex w-[380px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] flex-col overflow-hidden">
+              <aside class="hidden md:flex w-[420px] lg:w-[460px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] flex-col overflow-hidden">
                 <div class="px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-start gap-2">
                   <div class="flex-1 min-w-0">
                     <h2 class="text-[13px] font-semibold text-zinc-100 truncate" title={selectedDoc()!.docPath}>
@@ -524,12 +569,30 @@ export default function DocIndexPage() {
                   <Show when={!detailLoading() && selectedDoc()}>
                     {(() => {
                       const doc = selectedDoc()!;
+                      const pages = doc.pages || [];
+                      const activePage = () => pages[selectedSection()] || pages[0];
                       return (
                         <>
+                          <section class="grid grid-cols-3 gap-2">
+                            <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2 text-center">
+                              <div class="text-[16px] font-semibold text-zinc-100 tabular-nums">{doc.sectionCount || doc.pageCount}</div>
+                              <div class="text-[10px] text-zinc-500">章节</div>
+                            </div>
+                            <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2 text-center">
+                              <div class="text-[16px] font-semibold text-violet-300 tabular-nums">{doc.labelCount || doc.labels?.length || 0}</div>
+                              <div class="text-[10px] text-zinc-500">知识点</div>
+                            </div>
+                            <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2 text-center">
+                              <div class={`text-[16px] font-semibold tabular-nums ${doc.hasEmbedding ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                                {doc.hasEmbedding ? '✓' : '—'}
+                              </div>
+                              <div class="text-[10px] text-zinc-500">向量化</div>
+                            </div>
+                          </section>
+
                           <section>
                             <div class="flex items-center justify-between mb-2">
-                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">知识点</h3>
-                              <span class="text-[10px] text-zinc-600">{doc.labelCount || doc.labels?.length || 0} 个</span>
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">全部知识点</h3>
                             </div>
                             <Show when={(doc.labels?.length || 0) > 0} fallback={
                               <p class="text-[12px] text-zinc-600">暂无知识点标签——请重建索引。</p>
@@ -538,36 +601,39 @@ export default function DocIndexPage() {
                             </Show>
                           </section>
 
-                          <section class="flex gap-3 text-[11px]">
-                            <div class={`px-2 py-1 rounded-md border ${doc.hasEmbedding ? 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20' : 'text-zinc-500 bg-zinc-500/10 border-zinc-500/20'}`}>
-                              {doc.hasEmbedding ? '已向量化' : '未向量化'}
+                          <section>
+                            <div class="flex items-center justify-between mb-3">
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">章节结构</h3>
+                              <span class="text-[10px] text-zinc-600">{pages.length} 段</span>
                             </div>
-                            <div class="px-2 py-1 rounded-md border text-zinc-500 bg-zinc-500/10 border-zinc-500/20">
-                              {doc.pageCount} 页
-                            </div>
-                          </section>
-
-                          <Show when={doc.summary}>
-                            <section>
-                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">摘要</h3>
-                              <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2.5 text-[12px] prose-chat-preview">
-                                <MarkdownContent text={doc.summary || ''} />
-                              </div>
-                            </section>
-                          </Show>
-
-                          <Show when={(doc.pages?.length || 0) > 1}>
-                            <section>
-                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">分页知识点</h3>
-                              <div class="space-y-3">
-                                <For each={doc.pages || []}>
-                                  {(page) => (
-                                    <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2.5">
-                                      <p class="text-[10px] text-zinc-500 mb-1.5">第 {page.pageNum} 页</p>
-                                      <LabelCloud labels={page.labels || []} size="sm" />
-                                    </div>
+                            <Show when={pages.length > 0} fallback={
+                              <p class="text-[12px] text-zinc-600">无章节数据</p>
+                            }>
+                              <div class="space-y-2">
+                                <For each={pages}>
+                                  {(page, i) => (
+                                    <SectionCard
+                                      page={page}
+                                      index={i()}
+                                      active={selectedSection() === i()}
+                                      onClick={() => setSelectedSection(i())}
+                                    />
                                   )}
                                 </For>
+                              </div>
+                            </Show>
+                          </section>
+
+                          <Show when={activePage()?.summary}>
+                            <section>
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">
+                                章节摘要
+                                <Show when={activePage()?.sectionTitle}>
+                                  <span class="normal-case text-zinc-400 font-normal"> · {activePage()!.sectionTitle}</span>
+                                </Show>
+                              </h3>
+                              <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2.5 text-[12px] prose-chat-preview max-h-64 overflow-y-auto">
+                                <MarkdownContent text={activePage()?.summary || ''} />
                               </div>
                             </section>
                           </Show>
@@ -596,15 +662,15 @@ export default function DocIndexPage() {
               </div>
               <button type="button" onClick={() => setSelectedDoc(null)} class="text-zinc-500 px-2 py-1">关闭</button>
             </div>
-            <div class="flex-1 overflow-y-auto px-4 py-4">
+            <div class="flex-1 overflow-y-auto px-4 py-4 space-y-3">
               <Show when={(selectedDoc()?.labels?.length || 0) > 0}>
                 <LabelCloud labels={selectedDoc()!.labels || []} size="md" />
               </Show>
-              <Show when={selectedDoc()?.summary}>
-                <div class="mt-4 text-[12px] prose-chat-preview">
-                  <MarkdownContent text={selectedDoc()!.summary || ''} />
-                </div>
-              </Show>
+              <For each={selectedDoc()?.pages || []}>
+                {(page) => (
+                  <SectionCard page={page} index={page.pageNum - 1} />
+                )}
+              </For>
             </div>
           </div>
         </div>

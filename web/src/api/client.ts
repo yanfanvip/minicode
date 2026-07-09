@@ -973,6 +973,8 @@ export function buildCallGraph(directory?: string, rebuild = false): Promise<{ r
 
 export interface DocPageEntry {
   pageNum: number;
+  sectionTitle?: string;
+  headingLevel?: number;
   labels: string[];
   summary?: string;
   hasEmbedding?: boolean;
@@ -982,6 +984,7 @@ export interface DocPageEntry {
 export interface DocSummary {
   docPath: string;
   pageCount: number;
+  sectionCount?: number;
   pages?: DocPageEntry[];
   labels?: string[];
   labelCount?: number;

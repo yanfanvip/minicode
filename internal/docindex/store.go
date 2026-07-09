@@ -12,6 +12,8 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/id"
 )
 
+const pageSelectCols = `id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, indexed_at`
+
 // Store provides persistence for doc_page_index entries.
 type Store struct {
 	db *db.DB
@@ -25,7 +27,7 @@ func NewStore(database *db.DB) *Store {
 // Upsert inserts or replaces a PageEntry in the database.
 func (s *Store) Upsert(entry *PageEntry) error {
 	if entry.ID == "" {
-		entry.ID = id.NewNoteID() // reuse the ULID generator for a unique ID
+		entry.ID = id.NewNoteID()
 	}
 	if entry.IndexedAt == 0 {
 		entry.IndexedAt = time.Now().UnixMilli()
@@ -45,16 +47,32 @@ func (s *Store) Upsert(entry *PageEntry) error {
 		return fmt.Errorf("marshal labels: %w", err)
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO doc_page_index (id, doc_path, page_num, keywords, labels, summary, embedding, indexed_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, embedding, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
+		   section_title = CASE WHEN excluded.section_title != '' THEN excluded.section_title ELSE doc_page_index.section_title END,
+		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END,
 		   keywords = excluded.keywords,
 		   labels = excluded.labels,
 		   summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE doc_page_index.summary END,
 		   embedding = CASE WHEN excluded.embedding IS NOT NULL AND length(excluded.embedding) > 0 THEN excluded.embedding ELSE doc_page_index.embedding END,
 		   indexed_at = excluded.indexed_at`,
-		entry.ID, entry.DocPath, entry.PageNum,
+		entry.ID, entry.DocPath, entry.PageNum, entry.SectionTitle, entry.HeadingLevel,
 		string(keywordsJSON), string(labelsJSON), entry.Summary, entry.Embedding, entry.IndexedAt,
+	)
+	return err
+}
+
+// EnsureSectionMeta registers section metadata before labels are generated.
+func (s *Store) EnsureSectionMeta(docPath string, pageNum int, sectionTitle string, headingLevel int) error {
+	now := time.Now().UnixMilli()
+	_, err := s.db.Exec(
+		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, '[]', '[]', '', ?)
+		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
+		   section_title = CASE WHEN excluded.section_title != '' THEN excluded.section_title ELSE doc_page_index.section_title END,
+		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END`,
+		id.NewNoteID(), docPath, pageNum, sectionTitle, headingLevel, now,
 	)
 	return err
 }
@@ -86,10 +104,10 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 	qvec := vecs[0]
 
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, summary, embedding, indexed_at
+		`SELECT id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, embedding, indexed_at
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? AND embedding IS NOT NULL AND length(embedding) > 0
-		 ORDER BY doc_path ASC`,
+		 ORDER BY doc_path ASC, page_num ASC`,
 		dirPrefix+"%",
 	)
 	if err != nil {
@@ -112,12 +130,13 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 			score = 0
 		}
 		hits = append(hits, SearchResult{
-			DocPath:   entry.DocPath,
-			PageNum:   entry.PageNum,
-			Labels:    entry.Labels,
-			Summary:   entry.Summary,
-			Score:     score,
-			IndexedAt: entry.IndexedAt,
+			DocPath:      entry.DocPath,
+			PageNum:      entry.PageNum,
+			SectionTitle: entry.SectionTitle,
+			Labels:       entry.Labels,
+			Summary:      entry.Summary,
+			Score:        score,
+			IndexedAt:    entry.IndexedAt,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -134,12 +153,12 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 // ListPendingEmbeddings returns pages that have labels but no embedding vector.
 func (s *Store) ListPendingEmbeddings(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
+		`SELECT `+pageSelectCols+`
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ?
 		   AND (embedding IS NULL OR length(embedding) = 0)
 		   AND labels != '[]'
-		 ORDER BY doc_path ASC`,
+		 ORDER BY doc_path ASC, page_num ASC`,
 		dirPrefix+"%",
 	)
 	if err != nil {
@@ -161,8 +180,7 @@ func (s *Store) ListPendingEmbeddings(dirPrefix string) ([]*PageEntry, error) {
 // GetByDoc returns all PageEntry rows for a given document path.
 func (s *Store) GetByDoc(docPath string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
-		 FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC`, docPath,
+		`SELECT `+pageSelectCols+` FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC`, docPath,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get by doc: %w", err)
@@ -186,56 +204,13 @@ func (s *Store) DeleteByDoc(docPath string) error {
 	return err
 }
 
-// UpdateLabels updates only the labels field for a specific page.
-func (s *Store) UpdateLabels(docPath string, pageNum int, labels []string) error {
-	if labels == nil {
-		labels = []string{}
-	}
-	labelsJSON, err := json.Marshal(labels)
-	if err != nil {
-		return fmt.Errorf("marshal labels: %w", err)
-	}
-	_, err = s.db.Exec(
-		`UPDATE doc_page_index SET labels = ? WHERE doc_path = ? AND page_num = ?`,
-		string(labelsJSON), docPath, pageNum,
-	)
-	return err
-}
-
-// ListDocsSummary returns one DocSummary per unique doc_path whose path starts
-// with dirPrefix. It aggregates in a single query and does not load per-page
-// label data — callers that need full pages should use GetByDoc.
-func (s *Store) ListDocsSummary(dirPrefix string) ([]*DocSummary, error) {
-	rows, err := s.db.Query(
-		`SELECT doc_path, COUNT(*) AS page_count, MAX(indexed_at) AS indexed_at
-		 FROM doc_page_index WHERE doc_path LIKE ?
-		 GROUP BY doc_path ORDER BY doc_path`,
-		dirPrefix+"%",
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list docs summary: %w", err)
-	}
-	defer rows.Close()
-
-	var summaries []*DocSummary
-	for rows.Next() {
-		var sum DocSummary
-		if err := rows.Scan(&sum.DocPath, &sum.PageCount, &sum.IndexedAt); err != nil {
-			return nil, fmt.Errorf("scan doc summary: %w", err)
-		}
-		summaries = append(summaries, &sum)
-	}
-	return summaries, rows.Err()
-}
-
-// ListTextFiles returns indexed text/code entries whose doc_path starts with dirPrefix,
-// ordered by path. Each text/code file has exactly one entry (page 1).
+// ListTextFiles returns indexed entries whose doc_path starts with dirPrefix.
 func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
+		`SELECT `+pageSelectCols+`
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? AND LOWER(doc_path) NOT LIKE '%.pdf'
-		 ORDER BY doc_path ASC`,
+		 ORDER BY doc_path ASC, page_num ASC`,
 		dirPrefix+"%",
 	)
 	if err != nil {
@@ -275,7 +250,7 @@ func (s *Store) DeleteAllByPrefix(dirPrefix string) error {
 func scanEntryBasic(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
 	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.Summary, &e.IndexedAt); err != nil {
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.IndexedAt); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
 	}
 	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {
@@ -290,7 +265,7 @@ func scanEntryBasic(rows *sql.Rows) (*PageEntry, error) {
 func scanEntryWithEmbedding(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
 	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.Summary, &e.Embedding, &e.IndexedAt); err != nil {
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.Embedding, &e.IndexedAt); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
 	}
 	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {

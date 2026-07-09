@@ -114,7 +114,13 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		if relPath, err := filepath.Rel(tctx.SessionDir, hit.DocPath); err == nil {
 			rel = filepath.ToSlash(relPath)
 		}
-		sb.WriteString(fmt.Sprintf("%d. %s  (score=%.3f)\n", i+1, rel, hit.Score))
+		sb.WriteString(fmt.Sprintf("%d. %s", i+1, rel))
+		if hit.SectionTitle != "" {
+			sb.WriteString(fmt.Sprintf(" § %s", hit.SectionTitle))
+		} else if hit.PageNum > 1 {
+			sb.WriteString(fmt.Sprintf(" (p%d)", hit.PageNum))
+		}
+		sb.WriteString(fmt.Sprintf("  (score=%.3f)\n", hit.Score))
 		if len(hit.Labels) > 0 {
 			sb.WriteString("   标签: ")
 			sb.WriteString(strings.Join(hit.Labels, ", "))

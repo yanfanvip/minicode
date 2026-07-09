@@ -3,6 +3,7 @@ package docindex
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 
 	"github.com/prasenjeet-symon/minicode/internal/note"
 )
@@ -12,9 +13,10 @@ type FinalizeOptions struct {
 	WorkspaceDir string
 	NoteStore    *note.Store
 	Embedder     Embedder
+	SectionText  func(docPath string, pageNum int) (string, error)
 }
 
-// FinalizeDocument computes embedding vectors and optionally syncs dev-doc notes.
+// FinalizeDocument computes per-section embedding vectors and optionally syncs dev-doc notes.
 func FinalizeDocument(ctx context.Context, store *Store, opts FinalizeOptions, docPath string) error {
 	if store == nil {
 		return nil
@@ -28,19 +30,45 @@ func FinalizeDocument(ctx context.Context, store *Store, opts FinalizeOptions, d
 			continue
 		}
 		if opts.Embedder != nil {
-			vec, summary, err := ComputeEmbedding(ctx, opts.Embedder, docPath, entry.Labels)
+			sectionText, _ := loadSectionText(opts, docPath, entry.PageNum)
+			vec, summary, err := ComputePageEmbedding(ctx, opts.Embedder, entry, sectionText)
 			if err != nil {
-				slog.Warn("doc embedding failed", "path", docPath, "err", err)
-			} else if err := store.UpdateEmbedding(docPath, entry.PageNum, floatsToBytes(vec), summary); err != nil {
-				slog.Warn("doc embedding store failed", "path", docPath, "err", err)
-			} else if opts.NoteStore != nil && summary != "" {
-				if err := SyncDevDocumentNote(opts.NoteStore, opts.WorkspaceDir, docPath, summary); err != nil {
-					slog.Warn("doc note sync failed", "path", docPath, "err", err)
-				}
+				slog.Warn("doc embedding failed", "path", docPath, "page", entry.PageNum, "err", err)
+				continue
+			}
+			if err := store.UpdateEmbedding(docPath, entry.PageNum, floatsToBytes(vec), summary); err != nil {
+				slog.Warn("doc embedding store failed", "path", docPath, "page", entry.PageNum, "err", err)
+				continue
+			}
+			entry.Summary = summary
+		}
+	}
+
+	if opts.NoteStore != nil && IsDevDocument(relPathForNote(opts.WorkspaceDir, docPath)) {
+		entries, _ = store.GetByDoc(docPath)
+		if content := BuildDocumentNoteContent(relPathForNote(opts.WorkspaceDir, docPath), entries); content != "" {
+			if err := SyncDevDocumentNote(opts.NoteStore, opts.WorkspaceDir, docPath, content); err != nil {
+				slog.Warn("doc note sync failed", "path", docPath, "err", err)
 			}
 		}
 	}
 	return nil
+}
+
+func relPathForNote(workspaceDir, docPath string) string {
+	rel, err := filepath.Rel(workspaceDir, docPath)
+	if err != nil {
+		return docPath
+	}
+	return filepath.ToSlash(rel)
+}
+
+func loadSectionText(opts FinalizeOptions, docPath string, pageNum int) (string, error) {
+	if opts.SectionText != nil {
+		return opts.SectionText(docPath, pageNum)
+	}
+	preview, err := ReadContentPreview(docPath)
+	return preview, err
 }
 
 // FinalizePendingEmbeddings backfills vectors for labeled pages missing embeddings.
@@ -52,7 +80,12 @@ func FinalizePendingEmbeddings(ctx context.Context, store *Store, opts FinalizeO
 	if err != nil {
 		return err
 	}
+	seen := make(map[string]struct{})
 	for _, entry := range pending {
+		if _, ok := seen[entry.DocPath]; ok {
+			continue
+		}
+		seen[entry.DocPath] = struct{}{}
 		if err := FinalizeDocument(ctx, store, opts, entry.DocPath); err != nil {
 			slog.Warn("finalize pending doc failed", "path", entry.DocPath, "err", err)
 		}

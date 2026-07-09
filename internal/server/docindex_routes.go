@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -110,6 +111,16 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			WorkspaceDir: dir,
 			NoteStore:    ws.NoteStore,
 			Embedder:     embedder,
+			SectionText: func(docPath string, pageNum int) (string, error) {
+				pages, err := indexer.ExtractTextFile(docPath)
+				if err != nil {
+					return "", err
+				}
+				if pt, ok := indexer.PageTextByNumber(pages, pageNum); ok {
+					return pt.Text, nil
+				}
+				return "", fmt.Errorf("page %d not found", pageNum)
+			},
 		})
 
 		// Store progress tracker so the status endpoint can report progress.

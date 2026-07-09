@@ -146,7 +146,13 @@ func buildProjectTree(baseDir string, entries []*docindex.PageEntry) map[string]
 		if labels == nil {
 			labels = []string{}
 		}
-		node[parts[len(parts)-1]] = labels
+		leafName := parts[len(parts)-1]
+		if e.SectionTitle != "" {
+			leafName = leafName + " § " + e.SectionTitle
+		} else if e.PageNum > 1 {
+			leafName = fmt.Sprintf("%s § p%d", leafName, e.PageNum)
+		}
+		node[leafName] = labels
 	}
 	return root
 }

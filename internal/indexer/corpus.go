@@ -6,10 +6,12 @@ import (
 	"unicode"
 )
 
-// PageText holds the raw extracted text for a single indexed page.
+// PageText holds the raw extracted text for a single indexed page/section.
 type PageText struct {
-	PageNum int
-	Text    string
+	PageNum      int
+	Text         string
+	SectionTitle string
+	HeadingLevel int
 }
 
 // PageCorpus holds the deduplicated keyword corpus for a single page.

@@ -8,6 +8,8 @@ import (
 
 type pageRow struct {
 	pageNum      int
+	sectionTitle string
+	headingLevel int
 	labels       []string
 	summary      string
 	hasEmbedding bool
@@ -21,6 +23,8 @@ func pageDetailFromRow(r pageRow) *PageDetail {
 	}
 	return &PageDetail{
 		PageNum:      r.pageNum,
+		SectionTitle: r.sectionTitle,
+		HeadingLevel: r.headingLevel,
 		Labels:       labels,
 		Summary:      r.summary,
 		HasEmbedding: r.hasEmbedding,
@@ -56,8 +60,12 @@ func buildDocSummary(docPath string, pages []pageRow) *DocSummary {
 	hasEmbedding := true
 	var indexedAt int64
 	var summary string
+	sectionCount := 0
 	for i, p := range pages {
 		details[i] = pageDetailFromRow(p)
+		if p.sectionTitle != "" || p.pageNum > 1 {
+			sectionCount++
+		}
 		if !p.hasEmbedding {
 			hasEmbedding = false
 		}
@@ -68,9 +76,13 @@ func buildDocSummary(docPath string, pages []pageRow) *DocSummary {
 			summary = p.summary
 		}
 	}
+	if sectionCount == 0 {
+		sectionCount = len(pages)
+	}
 	return &DocSummary{
 		DocPath:      docPath,
 		PageCount:    len(pages),
+		SectionCount: sectionCount,
 		Pages:        details,
 		Labels:       labels,
 		LabelCount:   len(labels),
@@ -83,7 +95,7 @@ func buildDocSummary(docPath string, pages []pageRow) *DocSummary {
 // ListDocsEnriched returns document summaries with aggregated knowledge-point labels.
 func (s *Store) ListDocsEnriched(dirPrefix string) ([]*DocSummary, error) {
 	rows, err := s.db.Query(
-		`SELECT doc_path, page_num, labels, summary, indexed_at,
+		`SELECT doc_path, page_num, section_title, heading_level, labels, summary, indexed_at,
 		        CASE WHEN embedding IS NOT NULL AND length(embedding) > 0 THEN 1 ELSE 0 END AS has_embedding
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ?
@@ -98,10 +110,10 @@ func (s *Store) ListDocsEnriched(dirPrefix string) ([]*DocSummary, error) {
 	byDoc := make(map[string][]pageRow)
 	var order []string
 	for rows.Next() {
-		var docPath, labelsJSON, summary string
-		var pageNum, hasEmb int
+		var docPath, sectionTitle, labelsJSON, summary string
+		var pageNum, headingLevel, hasEmb int
 		var indexedAt int64
-		if err := rows.Scan(&docPath, &pageNum, &labelsJSON, &summary, &indexedAt, &hasEmb); err != nil {
+		if err := rows.Scan(&docPath, &pageNum, &sectionTitle, &headingLevel, &labelsJSON, &summary, &indexedAt, &hasEmb); err != nil {
 			return nil, fmt.Errorf("scan enriched doc: %w", err)
 		}
 		var labels []string
@@ -111,6 +123,8 @@ func (s *Store) ListDocsEnriched(dirPrefix string) ([]*DocSummary, error) {
 		}
 		byDoc[docPath] = append(byDoc[docPath], pageRow{
 			pageNum:      pageNum,
+			sectionTitle: sectionTitle,
+			headingLevel: headingLevel,
 			labels:       labels,
 			summary:      summary,
 			hasEmbedding: hasEmb == 1,
@@ -133,7 +147,7 @@ func (s *Store) ListDocsEnriched(dirPrefix string) ([]*DocSummary, error) {
 // GetDocDetail returns one document with all page knowledge points.
 func (s *Store) GetDocDetail(docPath string) (*DocSummary, error) {
 	rows, err := s.db.Query(
-		`SELECT page_num, labels, summary, indexed_at,
+		`SELECT page_num, section_title, heading_level, labels, summary, indexed_at,
 		        CASE WHEN embedding IS NOT NULL AND length(embedding) > 0 THEN 1 ELSE 0 END AS has_embedding
 		 FROM doc_page_index
 		 WHERE doc_path = ?
@@ -147,16 +161,18 @@ func (s *Store) GetDocDetail(docPath string) (*DocSummary, error) {
 
 	var pages []pageRow
 	for rows.Next() {
-		var labelsJSON, summary string
-		var pageNum, hasEmb int
+		var sectionTitle, labelsJSON, summary string
+		var pageNum, headingLevel, hasEmb int
 		var indexedAt int64
-		if err := rows.Scan(&pageNum, &labelsJSON, &summary, &indexedAt, &hasEmb); err != nil {
+		if err := rows.Scan(&pageNum, &sectionTitle, &headingLevel, &labelsJSON, &summary, &indexedAt, &hasEmb); err != nil {
 			return nil, fmt.Errorf("scan doc detail: %w", err)
 		}
 		var labels []string
 		_ = json.Unmarshal([]byte(labelsJSON), &labels)
 		pages = append(pages, pageRow{
 			pageNum:      pageNum,
+			sectionTitle: sectionTitle,
+			headingLevel: headingLevel,
 			labels:       labels,
 			summary:      summary,
 			hasEmbedding: hasEmb == 1,

@@ -112,6 +112,7 @@ func (idx *Indexer) isExcluded(name string) bool {
 // docItem holds a file path and its extracted page corpora, ready for batching.
 type docItem struct {
 	path         string
+	pages        []PageText
 	corpora      []PageCorpus
 	keywordCount int // total keywords across all pages
 }
@@ -195,6 +196,11 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			slog.Info("no pages found, skipping", "path", filePath)
 			continue
 		}
+		for _, p := range pages {
+			if err := idx.docStore.EnsureSectionMeta(filePath, p.PageNum, p.SectionTitle, p.HeadingLevel); err != nil {
+				slog.Warn("ensure section meta failed", "path", filePath, "page", p.PageNum, "err", err)
+			}
+		}
 		corpora := BuildCorpora(pages)
 		kwCount := 0
 		for _, c := range corpora {
@@ -202,6 +208,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		}
 		items = append(items, docItem{
 			path:         filePath,
+			pages:        pages,
 			corpora:      corpora,
 			keywordCount: kwCount,
 		})
@@ -269,6 +276,18 @@ func (idx *Indexer) assembleBatches(items []docItem) []*batch {
 	return batches
 }
 
+func (item docItem) pageLabel(pageNum int) string {
+	for _, p := range item.pages {
+		if p.PageNum == pageNum {
+			if p.SectionTitle != "" {
+				return fmt.Sprintf("%d (%s)", pageNum, p.SectionTitle)
+			}
+			break
+		}
+	}
+	return fmt.Sprintf("%d", pageNum)
+}
+
 // processBatch handles a single batch. It builds the prompt, creates a session,
 // and runs the IndexAgent loop.
 func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
@@ -283,9 +302,9 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 			if len(kw) == 0 {
 				kw = []string{"(empty)"}
 			}
-			fmt.Fprintf(&sb, "%d: %s\n", c.PageNum, strings.Join(kw, ","))
+			fmt.Fprintf(&sb, "%s: %s\n", item.pageLabel(c.PageNum), strings.Join(kw, ","))
 		}
-		userText = fmt.Sprintf("请为以下文档建立索引：%s\n\n页面（page_num: keywords）：\n%s",
+		userText = fmt.Sprintf("请为以下文档建立索引：%s\n\n页面（page_num/章节: keywords）：\n%s",
 			item.path, sb.String())
 		title = fmt.Sprintf("索引：%s", filepath.Base(item.path))
 	} else {
@@ -298,7 +317,7 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 				if len(kw) == 0 {
 					kw = []string{"(empty)"}
 				}
-				fmt.Fprintf(&sb, "%d: %s\n", c.PageNum, strings.Join(kw, ","))
+				fmt.Fprintf(&sb, "%s: %s\n", item.pageLabel(c.PageNum), strings.Join(kw, ","))
 			}
 			sb.WriteString("\n")
 		}
@@ -398,6 +417,11 @@ func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 		slog.Info("no pages found", "path", filePath)
 		return nil
 	}
+	for _, p := range pages {
+		if err := idx.docStore.EnsureSectionMeta(filePath, p.PageNum, p.SectionTitle, p.HeadingLevel); err != nil {
+			slog.Warn("ensure section meta failed", "path", filePath, "page", p.PageNum, "err", err)
+		}
+	}
 
 	corpora := BuildCorpora(pages)
 	kwCount := 0
@@ -407,6 +431,7 @@ func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 
 	item := docItem{
 		path:         filePath,
+		pages:        pages,
 		corpora:      corpora,
 		keywordCount: kwCount,
 	}
