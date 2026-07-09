@@ -474,18 +474,14 @@ func mapLeadingTrimmedToNorm(norm, trimmed string, pos int) int {
 		if pos <= lineContentEnd {
 			// Position is within line content (not the '\n')
 			col := pos - trimmedOffset
-			// Count non-whitespace characters in normLine to find the col-th one
-			nonWS := 0
-			for j := 0; j < len(normLine); j++ {
-				if normLine[j] != ' ' && normLine[j] != '\t' && normLine[j] != '\r' {
-					if nonWS == col {
-						return normOffset + j
-					}
-					nonWS++
-				}
+			// Leading whitespace was removed: trimmed position = norm position - leading count
+			// So norm position = leading count + col
+			leading := len(normLine) - len(strings.TrimLeft(normLine, " \t\r"))
+			mapped := leading + col
+			if mapped > len(normLine) {
+				mapped = len(normLine)
 			}
-			// col is past the end of line content — map to end of norm line
-			return normOffset + len(normLine)
+			return normOffset + mapped
 		}
 
 		if pos == lineContentEnd+1 {

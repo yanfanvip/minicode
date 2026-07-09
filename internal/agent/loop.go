@@ -403,9 +403,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			})
 		}
 
-		// Add MCP tools if available
+		// Add MCP tools if available (sorted for KV Cache stability)
 		if activeMCP != nil {
-			for name, td := range activeMCP.Tools() {
+			mcpToolMap := activeMCP.Tools()
+			mcpNames := make([]string, 0, len(mcpToolMap))
+			for name := range mcpToolMap {
+				mcpNames = append(mcpNames, name)
+			}
+			sort.Strings(mcpNames)
+			for _, name := range mcpNames {
+				td := mcpToolMap[name]
 				providerTools = append(providerTools, provider.ToolDefinition{
 					Name:        name,
 					Description: td.Description,

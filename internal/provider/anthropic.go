@@ -347,10 +347,11 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 			blocks = append(blocks, block)
 		}
 		if req.SessionSummary != "" {
-			blocks = append(blocks, anthropicSystemBlock{
-				Type: "text",
-				Text: req.SessionSummary,
-			})
+			block := anthropicSystemBlock{Type: "text", Text: req.SessionSummary}
+			if cacheEnabled {
+				block.CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+			}
+			blocks = append(blocks, block)
 		}
 		systemBlocks = blocks
 	} else {
