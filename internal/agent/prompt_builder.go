@@ -16,6 +16,7 @@ func projectIndexPrompt(role string) string {
 3. read — 读取具体文件内容(大文件用 offset/limit)
 4. grep/glob — 仅在搜索字符串字面量、注释或文件路径时使用
 
+初始探索时建议并行: 1+2+4 可同时发出,减少 LLM 调用轮次。
 需要外部信息时使用 web_search。`
 }
 
@@ -158,8 +159,7 @@ func viewportPrompt(width, height int) string {
 func parallelToolCallsPrompt() string {
 	return `## 并行工具调用
 
-多个独立工具调用时并行执行而非顺序调用。
-初始探索时建议并行: callgraph search + doc_search + glob 可同时发出,减少 LLM 调用轮次。`
+多个独立工具调用时并行执行而非顺序调用,减少 LLM 调用轮次。`
 }
 
 // projectNotesPrompt returns the project notes section, adapted for the agent's
