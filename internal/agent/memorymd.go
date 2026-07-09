@@ -6,11 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const (
 	memoryMDFilename = "MEMORY.md"
 	maxMemoryMDSize   = 64 * 1024 // 64KB max total across all files
+)
+
+// memoryMD cache to avoid repeated file reads
+var (
+	memoryMDCache sync.Map // map[dir]string
 )
 
 // LoadMemoryMD discovers and loads MEMORY.md files by walking from dir up to
@@ -20,9 +26,17 @@ const (
 //
 // Missing files are silently skipped. Permission or read errors are logged
 // as warnings and the file is skipped.
+//
+// ✅ 优化: 使用缓存避免重复读取文件
 func LoadMemoryMD(dir string) string {
+	// Check cache first
+	if cached, ok := memoryMDCache.Load(dir); ok {
+		return cached.(string)
+	}
+
 	paths := discoverMemoryMDPaths(dir)
 	if len(paths) == 0 {
+		memoryMDCache.Store(dir, "")
 		return ""
 	}
 
@@ -63,7 +77,10 @@ func LoadMemoryMD(dir string) string {
 		totalSize += len(trimmed)
 	}
 
-	return b.String()
+	result := b.String()
+	// Store in cache
+	memoryMDCache.Store(dir, result)
+	return result
 }
 
 // discoverMemoryMDPaths walks from dir up to the filesystem root,

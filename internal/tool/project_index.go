@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	defaultProjectTreeMaxDepth = 3
-	maxFilesPerDir             = 20
+	defaultProjectTreeMaxDepth = 2 // 降低默认深度以减少输出大小
+	maxFilesPerDir             = 15 // 减少每个目录显示的文件数
 )
 
 // ProjectIndexTool returns a labeled directory tree of indexed document files

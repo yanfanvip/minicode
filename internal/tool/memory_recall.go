@@ -69,5 +69,7 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 		return Result{Title: "记忆回溯", Output: "在记忆中未找到相关的历史上下文。"}, nil
 	}
 
-	return Result{Title: "记忆回溯", Output: recall}, nil
+	// 应用输出限制，避免返回过大的结果
+	output := LimitToolOutput(recall)
+	return Result{Title: "记忆回溯", Output: output}, nil
 }

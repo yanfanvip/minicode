@@ -69,7 +69,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 					},
 					"limit": {
 						"type": "integer",
-						"description": "search 操作的最大结果数（默认 50）"
+						"description": "search 操作的最大结果数（默认 20，最大 100）"
 					},
 					"max_depth": {
 						"type": "integer",
@@ -374,6 +374,13 @@ func (t CallGraphTool) search(dir, query string, limit int) (Result, error) {
 	if query == "" {
 		return Result{Title: "CallGraph", Output: "search 操作需要 query 参数。"}, nil
 	}
+	// 降低默认 limit 以减少 token 占用
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
 	nodes, err := t.Store.SearchNodes(dir, query, limit)
 	if err != nil {
 		return Result{}, err
@@ -388,12 +395,20 @@ func (t CallGraphTool) search(dir, query string, limit int) (Result, error) {
 			sig = " " + sig
 		}
 		line := fmt.Sprintf("[%d] %s.%s (%s:%d) %s%s", n.ID, n.Package, n.Symbol, n.FilePath, n.Line, n.Kind, sig)
+		// 限制 doc 长度，最多显示前 100 字符
 		if n.Doc != "" {
-			line += formatDoc(n.Doc)
+			docPreview := n.Doc
+			if len(docPreview) > 100 {
+				docPreview = docPreview[:100] + "..."
+			}
+			line += formatDoc(docPreview)
 		}
 		lines = append(lines, line)
 	}
-	return Result{Title: fmt.Sprintf("CallGraph 搜索：%q（%d 个结果）", query, len(nodes)), Output: strings.Join(lines, "\n")}, nil
+	output := strings.Join(lines, "\n")
+	// 应用工具输出限制
+	output = LimitToolOutputForTool("callgraph", output)
+	return Result{Title: fmt.Sprintf("CallGraph 搜索：%q（%d 个结果）", query, len(nodes)), Output: output}, nil
 }
 
 func (t CallGraphTool) upsertNode(dir string, node *struct {

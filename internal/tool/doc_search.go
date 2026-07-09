@@ -33,7 +33,7 @@ func (DocSearchTool) Description() string {
 参数：
 - query: 自然语言查询（必填）
 - subdir: 可选子目录（如 "documents"、"internal/agent"）
-- top_k: 返回结果数量（默认 8，最大 20）`
+- top_k: 返回结果数量（默认 5，最大 20）`
 }
 
 func (DocSearchTool) Parameters() json.RawMessage {
@@ -82,7 +82,7 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	}
 	topK := params.TopK
 	if topK <= 0 {
-		topK = 8
+		topK = 5 // 降低默认值以减少 token 占用
 	}
 	if topK > 20 {
 		topK = 20
@@ -127,11 +127,16 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 			sb.WriteByte('\n')
 		}
 		if hit.Summary != "" {
+			// 限制摘要长度，只取第一行且最多 150 字符
 			lines := strings.Split(strings.TrimSpace(hit.Summary), "\n")
 			for _, line := range lines {
 				line = strings.TrimSpace(line)
 				if line == "" || strings.HasPrefix(line, "#") {
 					continue
+				}
+				// 截断过长的摘要
+				if len(line) > 150 {
+					line = line[:150] + "..."
 				}
 				sb.WriteString("   ")
 				sb.WriteString(line)

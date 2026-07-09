@@ -484,11 +484,36 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		compactionCount := 0
 		if planResult.DidCompact {
 			compactionCount = 1
+			slog.Info("✅ 上下文压缩已执行", 
+				"session", sessionID, 
+				"reason", planResult.Reason,
+				"messages_before", len(planResult.Messages),
+				"tokens_before", planResult.TokensBefore,
+				"tokens_after", planResult.TokensAfter,
+				"reduction", fmt.Sprintf("%.1f%%", float64(planResult.TokensBefore-planResult.TokensAfter)/float64(planResult.TokensBefore)*100),
+			)
+		} else {
+			slog.Debug("❌ 未执行上下文压缩",
+				"session", sessionID,
+				"tokens", planResult.TokensBefore,
+				"softLimit", profile.SoftLimitTokens,
+				"hardLimit", profile.HardLimitTokens,
+			)
 		}
 
 		slog.Debug("calling LLM", "session", sessionID, "step", step, "model", modelID,
 			"messages", len(streamReq.Messages), "tokensEst", planResult.TokensAfter,
 			"contextWindow", profile.ContextWindowTokens, "softLimit", profile.SoftLimitTokens)
+
+		// 🔍 调试: 输出实际发送的消息详情
+		if planResult.DidCompact {
+			slog.Info("📤 即将发送压缩后的请求",
+				"session", sessionID,
+				"actual_messages_count", len(streamReq.Messages),
+				"session_summary_len", len(streamReq.SessionSummary),
+				"base_system_len", len(streamReq.BaseSystem),
+			)
+		}
 
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error

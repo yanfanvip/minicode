@@ -679,7 +679,16 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	url := strings.TrimRight(p.baseURL, "/") + "/chat/completions"
-	slog.Debug("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody))
+	// 调试: 输出 KV Cache 状态
+	cacheStatus := "disabled"
+	if req.CacheControl != nil && req.CacheControl.Enabled {
+		if p.id == "openai" {
+			cacheStatus = "enabled (OpenAI only)"
+		} else {
+			cacheStatus = fmt.Sprintf("requested but not supported by %s", p.id)
+		}
+	}
+	slog.Debug("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody), "kv_cache", cacheStatus)
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -885,7 +894,9 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 }
 
 func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string) []oaiMessage {
-	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && providerID != "ollama"
+	// ✅ 修复: 只有明确支持 cache_control 的 provider 才启用
+	// Ollama 和大多数 OpenAI 兼容 API (包括 Mimo) 不支持此字段
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && providerID == "openai"
 	if req.BaseSystem != "" {
 		msg := oaiMessage{Role: "system", Content: req.BaseSystem}
 		if cacheEnabled {

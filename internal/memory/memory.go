@@ -76,7 +76,9 @@ func (m *Memory) ReadMemory(ctx context.Context, sessionID string) string {
 	}
 	_ = m.Store.EnsureSession(sessionID)
 
-	tree, facts, err := m.Graph.BuildLightweightTree(ctx, sessionID, NodeFilter{}, nil, 0)
+	// ✅ 优化: 设置默认 limit 以避免加载过多历史记忆
+	const defaultLimit = 50 // 限制最多返回 50 个 facts
+	tree, facts, err := m.Graph.BuildLightweightTree(ctx, sessionID, NodeFilter{}, nil, defaultLimit)
 	if err != nil {
 		slog.Warn("BuildLightweightTree failed", "err", err)
 		return ""
@@ -89,7 +91,7 @@ func (m *Memory) ReadMemory(ctx context.Context, sessionID string) string {
 	if strings.TrimSpace(result) == "" {
 		return ""
 	}
-	slog.Debug("memory graph returned context", "session", sessionID, "len", len(result))
+	slog.Debug("memory graph returned context", "session", sessionID, "len", len(result), "facts", len(facts))
 	return result
 }
 
@@ -109,8 +111,8 @@ func (m *Memory) RecallMemory(ctx context.Context, sessionID, question string, c
 	result, err := m.Graph.Recall(ctx, RecallOptions{
 		SessionID: sessionID,
 		Question:  question,
-		Limit:     50,
-		MaxRounds: 3,
+		Limit:     30, // 降低默认值以减少 token 占用
+		MaxRounds: 2,  // 减少递归轮次
 		Threshold: 0.7,
 		Chat:      chat,
 	})
