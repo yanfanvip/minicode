@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onCleanup } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useNote } from '../context/note';
 import SessionSidebar from '../components/session-sidebar';
@@ -19,142 +19,80 @@ function formatTime(ts: number): string {
   return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function toFilename(title: string): string {
-  if (!title) return 'untitled.md';
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .slice(0, 48) + '.md';
-}
-
-function previewLines(content: string, max = 8): string[] {
-  return content
+function plainPreview(content: string, maxLines = 2): string {
+  const lines = content
     .split('\n')
-    .slice(0, 30)
-    .filter((l) => l.trim())
-    .slice(0, max);
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('```') && !l.startsWith('**文档:**') && !l.startsWith('**路径:**'))
+    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^\*\*[^*]+\*\*:\s*/, ''))
+    .slice(0, maxLines);
+  return lines.join(' · ');
 }
 
 function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClick: () => void }) {
   const n = () => props.note;
-  const lines = () => previewLines(n().content);
+  const preview = () => plainPreview(n().content, 2);
 
   return (
     <div
       onClick={props.onClick}
-      class="group border border-[color:var(--border-subtle)] rounded-md overflow-hidden cursor-pointer
-             hover:border-[color:var(--border-default)] transition-colors bg-[color:var(--bg-surface)]"
+      class="group flex flex-row items-stretch border border-[color:var(--border-subtle)] rounded-md overflow-hidden cursor-pointer
+             hover:border-[color:var(--border-default)] transition-colors bg-[color:var(--bg-surface)] min-h-[88px]"
     >
-      {/* Gist-style file header */}
-      <div class="flex items-center gap-2 px-4 py-2.5 bg-[color:var(--bg-elevated)] border-b border-[color:var(--border-subtle)]">
-        {/* File icon */}
-        <svg class="w-4 h-4 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-        </svg>
-
-        {/* Filename */}
-        <span class="text-[13px] font-semibold text-[color:var(--accent)] hover:underline font-mono flex-1 min-w-0 truncate">
-          {toFilename(n().title || n().query)}
-        </span>
-
-        {/* Status / version / date */}
-        <div class="flex items-center gap-2 shrink-0">
+      <div class="flex-1 min-w-0 flex flex-col justify-center px-4 py-3 gap-1">
+        <div class="flex items-center gap-2 min-w-0">
+          <h3 class="text-[13px] font-semibold text-zinc-100 truncate flex-1 min-w-0">
+            {n().title || '未命名笔记'}
+          </h3>
           <Show when={n().status === 'generating'}>
-            <span class="flex items-center gap-1 text-[11px] text-amber-400">
+            <span class="shrink-0 flex items-center gap-1 text-[10px] text-amber-400">
               <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
               生成中
             </span>
           </Show>
           <Show when={n().status === 'error'}>
-            <span class="text-[11px] text-red-400">错误</span>
+            <span class="shrink-0 text-[10px] text-red-400">错误</span>
           </Show>
-          <Show when={(n().version ?? 0) > 0}>
-            <span class="text-[11px] text-zinc-500 font-mono bg-[color:var(--bg-base)] px-1.5 py-0.5 rounded border border-[color:var(--border-subtle)]">
-              v{n().version}
-            </span>
-          </Show>
-          <span class="text-[11px] text-zinc-500">{formatTime(n().updatedAt)}</span>
-
-          {/* Delete — visible on hover */}
-          <button
-            onClick={(e) => { e.stopPropagation(); props.onDelete(e); }}
-            class="w-6 h-6 rounded flex items-center justify-center
-                   opacity-0 group-hover:opacity-100
-                   text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition"
-            title="删除笔记"
-          >
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M10 7V4a1 1 0 011-1h2a1 1 0 011 1v3" />
-            </svg>
-          </button>
         </div>
-      </div>
 
-      {/* Content preview — raw markdown lines like a gist */}
-      <div class="px-4 py-3 min-h-[80px]">
         <Show when={n().status === 'generating' && !n().content}>
-          <div class="flex items-center gap-2 text-[12px] text-amber-400/80 italic py-2">
-            <div class="w-3 h-3 border border-amber-400 border-t-transparent rounded-full animate-spin" />
-            正在生成笔记…
-          </div>
+          <p class="text-[11px] text-amber-400/80 italic">正在生成笔记…</p>
         </Show>
 
         <Show when={n().content}>
-          <div class="font-mono text-[12px] leading-relaxed space-y-0.5 select-none">
-            <For each={lines()}>
-              {(line, i) => {
-                const isHeading1 = line.startsWith('# ');
-                const isHeading2 = line.startsWith('## ');
-                const isHeading3 = line.startsWith('### ');
-                const isCodeFence = line.startsWith('```');
-                const isList = line.match(/^[-*+]\s/) || line.match(/^\d+\.\s/);
-                const isBlockquote = line.startsWith('>');
-
-                return (
-                  <div
-                    class={`truncate ${
-                      isHeading1 ? 'text-zinc-100 font-bold text-[13px]' :
-                      isHeading2 ? 'text-zinc-200 font-semibold' :
-                      isHeading3 ? 'text-zinc-300 font-medium' :
-                      isCodeFence ? 'text-zinc-600' :
-                      isList ? 'text-zinc-400 pl-2' :
-                      isBlockquote ? 'text-zinc-500 border-l-2 border-zinc-600 pl-2 italic' :
-                      'text-zinc-400'
-                    }`}
-                  >
-                    {line}
-                  </div>
-                );
-              }}
-            </For>
-            <Show when={previewLines(n().content, 100).length > 8}>
-              <div class="text-zinc-700 text-[11px] pt-1">…</div>
-            </Show>
-          </div>
+          <p class="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">{preview() || '暂无预览'}</p>
         </Show>
 
         <Show when={n().status === 'error' && !n().content}>
-          <p class="text-[12px] text-red-400/70 italic py-2">生成失败</p>
+          <p class="text-[11px] text-red-400/70 italic">生成失败</p>
         </Show>
       </div>
 
-      {/* Footer: query description or manual badge */}
-      <div class="px-4 py-2 border-t border-[color:var(--border-subtle)] flex items-center gap-1.5 bg-[color:var(--bg-base)]/30">
-        <Show when={n().source === 'manual'} fallback={
-          <>
-            <svg class="w-3 h-3 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-            </svg>
-            <span class="text-[11px] text-zinc-600 italic truncate">{n().query}</span>
-          </>
-        }>
-          <svg class="w-3 h-3 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+      <div class="shrink-0 flex flex-col items-end justify-between px-3 py-3 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-base)]/30 min-w-[88px]">
+        <div class="flex items-center gap-1.5">
+          <Show when={n().source === 'index'}>
+            <span class="text-[10px] text-sky-400/90 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
+              索引
+            </span>
+          </Show>
+          <Show when={(n().version ?? 0) > 0}>
+            <span class="text-[10px] text-zinc-500 font-mono">v{n().version}</span>
+          </Show>
+        </div>
+
+        <span class="text-[10px] text-zinc-600 mt-auto">{formatTime(n().updatedAt)}</span>
+
+        <button
+          onClick={(e) => { e.stopPropagation(); props.onDelete(e); }}
+          class="w-6 h-6 rounded flex items-center justify-center mt-1
+                 opacity-0 group-hover:opacity-100
+                 text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition"
+          title="删除笔记"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M10 7V4a1 1 0 011-1h2a1 1 0 011 1v3" />
           </svg>
-          <span class="text-[11px] text-zinc-600">手动笔记</span>
-        </Show>
+        </button>
       </div>
     </div>
   );
@@ -229,7 +167,6 @@ export default function NotesPage() {
           </div>
         </div>
 
-        {/* Header */}
         <div class="hidden md:flex shrink-0 border-b border-[color:var(--border-subtle)] px-6 py-4 items-center justify-between">
           <div>
             <h1 class="text-[15px] font-semibold text-zinc-100">项目笔记</h1>
@@ -241,7 +178,6 @@ export default function NotesPage() {
           </div>
 
           <div class="flex items-center gap-2">
-            {/* New Note button */}
             <button
               onClick={handleNewNote}
               disabled={creatingManual()}
@@ -258,7 +194,6 @@ export default function NotesPage() {
               新建笔记
             </button>
 
-            {/* Search */}
             <div class="relative">
               <svg class="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -276,8 +211,7 @@ export default function NotesPage() {
           </div>
         </div>
 
-        {/* Notes list */}
-        <div class="flex-1 overflow-y-auto px-6 py-5 flex flex-col">
+        <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5">
           <Show when={filtered().length === 0}>
             <div class="flex flex-col items-center justify-center h-64 text-center gap-3">
               <svg class="w-10 h-10 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.2">
@@ -296,7 +230,7 @@ export default function NotesPage() {
             </div>
           </Show>
 
-          <div class="max-w-3xl mx-auto space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full max-w-6xl mx-auto">
             <For each={filtered()}>
               {(n) => (
                 <NoteCard

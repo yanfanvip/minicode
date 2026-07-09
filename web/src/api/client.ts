@@ -705,7 +705,7 @@ export interface Note {
   content: string;
   sessionId?: string;
   status: 'generating' | 'done' | 'error';
-  source: 'ai' | 'manual';
+  source: 'ai' | 'manual' | 'index';
   version: number;
   createdAt: number;
   updatedAt: number;

@@ -47,7 +47,7 @@ func FinalizeDocument(ctx context.Context, store *Store, opts FinalizeOptions, d
 	if opts.NoteStore != nil {
 		entries, _ = store.GetByDoc(docPath)
 		sectionBodies := make(map[int]string)
-		if err := SyncKnowledgePointNotes(opts.NoteStore, opts.WorkspaceDir, docPath, entries, func(pageNum int) string {
+		if err := SyncSectionNotes(opts.NoteStore, opts.WorkspaceDir, docPath, entries, func(pageNum int) string {
 			if text, ok := sectionBodies[pageNum]; ok {
 				return text
 			}
@@ -58,7 +58,7 @@ func FinalizeDocument(ctx context.Context, store *Store, opts FinalizeOptions, d
 			sectionBodies[pageNum] = text
 			return text
 		}); err != nil {
-			slog.Warn("knowledge point note sync failed", "path", docPath, "err", err)
+			slog.Warn("section note sync failed", "path", docPath, "err", err)
 		}
 	}
 	return nil

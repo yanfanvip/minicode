@@ -166,7 +166,7 @@ func ComputePageEmbedding(ctx context.Context, embedder Embedder, entry *PageEnt
 	if rel == "." {
 		rel = filepath.Base(entry.DocPath)
 	}
-	return vecs[0], BuildSectionSummary(rel, entry.SectionTitle, entry.Labels, preview), nil
+	return vecs[0], BuildSectionSummary(rel, entry.SectionTitle, entry.Labels, sectionText), nil
 }
 
 // ReadContentPreview reads up to maxEmbedContentRunes runes from a file (whole file fallback).
