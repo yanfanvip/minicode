@@ -130,7 +130,7 @@ func (s *Server) handleListIndexedDocs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	docs, err := ws.DocindexStore.ListDocsSummary(ws.Dir)
+	docs, err := ws.DocindexStore.ListDocsEnriched(ws.Dir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -139,6 +139,36 @@ func (s *Server) handleListIndexedDocs(w http.ResponseWriter, r *http.Request) {
 		docs = []*docindex.DocSummary{}
 	}
 	writeJSON(w, http.StatusOK, docs)
+}
+
+func (s *Server) handleGetIndexedDoc(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	docPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if docPath == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if !filepath.IsAbs(docPath) {
+		docPath = filepath.Join(ws.Dir, filepath.FromSlash(docPath))
+	}
+	docPath = filepath.Clean(docPath)
+	if !strings.HasPrefix(docPath, filepath.Clean(ws.Dir)+string(filepath.Separator)) && docPath != filepath.Clean(ws.Dir) {
+		http.Error(w, "path outside workspace", http.StatusBadRequest)
+		return
+	}
+	detail, err := ws.DocindexStore.GetDocDetail(docPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if detail == nil {
+		http.Error(w, "document not indexed", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) handleDocIndexSearch(w http.ResponseWriter, r *http.Request) {

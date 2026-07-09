@@ -972,18 +972,21 @@ export function buildCallGraph(directory?: string, rebuild = false): Promise<{ r
 // ─── Doc Index API ───
 
 export interface DocPageEntry {
-  id: string;
-  docPath: string;
   pageNum: number;
-  keywords: string[];
   labels: string[];
+  summary?: string;
+  hasEmbedding?: boolean;
   indexedAt: number;
 }
 
 export interface DocSummary {
   docPath: string;
   pageCount: number;
-  pages?: DocPageEntry[]; // omitted from the docs listing; present only when full pages are attached
+  pages?: DocPageEntry[];
+  labels?: string[];
+  labelCount?: number;
+  hasEmbedding?: boolean;
+  summary?: string;
   indexedAt: number;
 }
 
@@ -1009,6 +1012,12 @@ export function buildDocIndex(directory?: string, rebuild = false, model?: strin
 export function getIndexedDocs(directory?: string): Promise<DocSummary[]> {
   const params = directory ? `?directory=${encodeURIComponent(directory)}` : '';
   return fetchAPI(`/docindex/docs${params}`);
+}
+
+export function getIndexedDocDetail(path: string, directory?: string): Promise<DocSummary> {
+  const q = new URLSearchParams({ path });
+  if (directory) q.set('directory', directory);
+  return fetchAPI(`/docindex/doc?${q.toString()}`);
 }
 
 export interface ExcludeEntry {

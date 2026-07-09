@@ -22,12 +22,23 @@ type SearchResult struct {
 	IndexedAt int64    `json:"indexedAt"`
 }
 
+// PageDetail is the API view of an indexed page (embedding blob omitted).
+type PageDetail struct {
+	PageNum      int      `json:"pageNum"`
+	Labels       []string `json:"labels"`
+	Summary      string   `json:"summary,omitempty"`
+	HasEmbedding bool     `json:"hasEmbedding"`
+	IndexedAt    int64    `json:"indexedAt"`
+}
+
 // DocSummary holds a document's metadata for the UI listing.
-// Pages is only populated by callers that explicitly attach full page data;
-// the docs listing leaves it empty to keep the payload small.
 type DocSummary struct {
-	DocPath   string       `json:"docPath"`
-	PageCount int          `json:"pageCount"`
-	Pages     []*PageEntry `json:"pages,omitempty"`
-	IndexedAt int64        `json:"indexedAt"`
+	DocPath      string        `json:"docPath"`
+	PageCount    int           `json:"pageCount"`
+	Pages        []*PageDetail `json:"pages,omitempty"`
+	Labels       []string      `json:"labels,omitempty"`
+	LabelCount   int           `json:"labelCount,omitempty"`
+	HasEmbedding bool          `json:"hasEmbedding,omitempty"`
+	Summary      string        `json:"summary,omitempty"`
+	IndexedAt    int64         `json:"indexedAt"`
 }

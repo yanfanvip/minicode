@@ -1,6 +1,8 @@
 import { createSignal, Show, For, onMount, createMemo } from 'solid-js';
 import { useDocIndex } from '../context/docindex';
-import { type DocSummary } from '../api/client';
+import { getIndexedDocDetail, type DocSummary } from '../api/client';
+import { useServer } from '../context/server';
+import MarkdownContent from '../components/markdown-content';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
 
@@ -82,14 +84,63 @@ function FileIcon() {
   );
 }
 
+const labelColors = [
+  'text-violet-300 bg-violet-400/10 border-violet-400/25',
+  'text-sky-300 bg-sky-400/10 border-sky-400/25',
+  'text-emerald-300 bg-emerald-400/10 border-emerald-400/25',
+  'text-amber-300 bg-amber-400/10 border-amber-400/25',
+  'text-rose-300 bg-rose-400/10 border-rose-400/25',
+  'text-cyan-300 bg-cyan-400/10 border-cyan-400/25',
+];
+
+function labelColor(label: string): string {
+  let h = 0;
+  for (let i = 0; i < label.length; i++) h = (h * 31 + label.charCodeAt(i)) >>> 0;
+  return labelColors[h % labelColors.length];
+}
+
+function LabelChip(props: { label: string; size?: 'sm' | 'md' }) {
+  const size = () => props.size || 'sm';
+  const cls = () => size() === 'md'
+    ? `text-[11px] px-2.5 py-1 rounded-full border ${labelColor(props.label)}`
+    : `text-[10px] px-2 py-0.5 rounded-full border ${labelColor(props.label)}`;
+  return (
+    <span class={`inline-flex items-center font-medium whitespace-nowrap ${cls()}`}>
+      {props.label}
+    </span>
+  );
+}
+
+function LabelCloud(props: { labels: string[]; max?: number; size?: 'sm' | 'md' }) {
+  const visible = () => {
+    const labels = props.labels || [];
+    const max = props.max ?? labels.length;
+    return labels.slice(0, max);
+  };
+  const hidden = () => Math.max(0, (props.labels?.length || 0) - visible().length);
+  return (
+    <div class="flex flex-wrap gap-1.5">
+      <For each={visible()}>
+        {(label) => <LabelChip label={label} size={props.size} />}
+      </For>
+      <Show when={hidden() > 0}>
+        <span class="text-[10px] text-zinc-500 self-center">+{hidden()} 更多</span>
+      </Show>
+    </div>
+  );
+}
+
 export default function DocIndexPage() {
   const docIndex = useDocIndex();
+  const server = useServer();
   const [showBuildModal, setShowBuildModal] = createSignal(false);
   const [isRebuild, setIsRebuild] = createSignal(false);
   const [showExcludesModal, setShowExcludesModal] = createSignal(false);
   const [newPattern, setNewPattern] = createSignal('');
   const [search, setSearch] = createSignal('');
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
+  const [selectedDoc, setSelectedDoc] = createSignal<DocSummary | null>(null);
+  const [detailLoading, setDetailLoading] = createSignal(false);
 
   onMount(() => docIndex.loadExcludes());
 
@@ -113,8 +164,24 @@ export default function DocIndexPage() {
   const filteredDocs = createMemo(() => {
     const q = search().toLowerCase().trim();
     if (!q) return docIndex.docs();
-    return docIndex.docs().filter(d => d.docPath.toLowerCase().includes(q));
+    return docIndex.docs().filter(d => {
+      if (d.docPath.toLowerCase().includes(q)) return true;
+      return (d.labels || []).some(l => l.toLowerCase().includes(q));
+    });
   });
+
+  const openDocDetail = async (doc: DocSummary) => {
+    setSelectedDoc(doc);
+    setDetailLoading(true);
+    try {
+      const detail = await getIndexedDocDetail(doc.docPath, server.directory() || undefined);
+      setSelectedDoc(detail);
+    } catch (e) {
+      console.error('load doc detail failed:', e);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const folderGroups = createMemo(() => buildFolderGroups(filteredDocs()));
 
@@ -302,8 +369,10 @@ export default function DocIndexPage() {
             </div>
           </Show>
 
-          {/* Folder tree */}
+          {/* Folder tree + detail panel */}
           <Show when={docIndex.docs().length > 0}>
+            <div class="flex flex-1 min-h-0 overflow-hidden">
+            <div class="flex-1 overflow-y-auto">
             <div class="max-w-3xl mx-auto px-6 py-5">
 
               {/* Stats + search row */}
@@ -324,7 +393,7 @@ export default function DocIndexPage() {
                   </svg>
                   <input
                     type="text"
-                    placeholder="筛选文件…"
+                    placeholder="筛选文件或知识点…"
                     value={search()}
                     onInput={e => setSearch(e.currentTarget.value)}
                     class="h-7 pl-7 pr-3 w-44 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-[color:var(--accent)] transition"
@@ -374,24 +443,41 @@ export default function DocIndexPage() {
                                 const ext = docExt(doc.docPath);
                                 const name = docBasename(doc.docPath);
                                 const isLast = () => i() === group.files.length - 1;
+                                const isSelected = () => selectedDoc()?.docPath === doc.docPath;
                                 return (
-                                  <div class={`flex items-center gap-3 px-4 py-2 hover:bg-[color:var(--bg-surface)] transition-colors ${!isLast() ? 'border-b border-[color:var(--border-subtle)]/40' : ''}`}>
-                                    <div class="w-4 shrink-0 flex justify-center">
-                                      <FileIcon />
-                                    </div>
-                                    <span class="flex-1 text-[12px] text-zinc-300 truncate font-mono" title={doc.docPath}>
-                                      {name}
-                                    </span>
-                                    <ExtBadge ext={ext} />
-                                    <Show when={doc.pageCount > 1}>
-                                      <span class="text-[11px] text-zinc-600 font-mono tabular-nums shrink-0">
-                                        {doc.pageCount}p
+                                  <button
+                                    type="button"
+                                    onClick={() => openDocDetail(doc)}
+                                    class={`w-full flex flex-col gap-1.5 px-4 py-2.5 text-left hover:bg-[color:var(--bg-surface)] transition-colors ${!isLast() ? 'border-b border-[color:var(--border-subtle)]/40' : ''} ${isSelected() ? 'bg-[color:var(--bg-surface)] ring-1 ring-inset ring-[color:var(--accent)]/30' : ''}`}
+                                  >
+                                    <div class="flex items-center gap-3 min-w-0">
+                                      <div class="w-4 shrink-0 flex justify-center">
+                                        <FileIcon />
+                                      </div>
+                                      <span class="flex-1 text-[12px] text-zinc-300 truncate font-mono" title={doc.docPath}>
+                                        {name}
                                       </span>
+                                      <Show when={(doc.labelCount || 0) > 0}>
+                                        <span class="text-[10px] text-zinc-500 shrink-0 tabular-nums">
+                                          {doc.labelCount} 知识点
+                                        </span>
+                                      </Show>
+                                      <ExtBadge ext={ext} />
+                                      <Show when={doc.pageCount > 1}>
+                                        <span class="text-[11px] text-zinc-600 font-mono tabular-nums shrink-0">
+                                          {doc.pageCount}p
+                                        </span>
+                                      </Show>
+                                      <span class="text-[11px] text-zinc-600 w-14 text-right shrink-0">
+                                        {formatDate(doc.indexedAt)}
+                                      </span>
+                                    </div>
+                                    <Show when={(doc.labels?.length || 0) > 0}>
+                                      <div class="pl-7">
+                                        <LabelCloud labels={doc.labels || []} max={5} />
+                                      </div>
                                     </Show>
-                                    <span class="text-[11px] text-zinc-600 w-14 text-right shrink-0">
-                                      {formatDate(doc.indexedAt)}
-                                    </span>
-                                  </div>
+                                  </button>
                                 );
                               }}
                             </For>
@@ -403,9 +489,126 @@ export default function DocIndexPage() {
                 </For>
               </div>
             </div>
+            </div>
+
+            {/* Detail panel */}
+            <Show when={selectedDoc()}>
+              <aside class="hidden md:flex w-[380px] shrink-0 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] flex-col overflow-hidden">
+                <div class="px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-start gap-2">
+                  <div class="flex-1 min-w-0">
+                    <h2 class="text-[13px] font-semibold text-zinc-100 truncate" title={selectedDoc()!.docPath}>
+                      {docBasename(selectedDoc()!.docPath)}
+                    </h2>
+                    <p class="text-[10px] text-zinc-500 font-mono truncate mt-0.5" title={selectedDoc()!.docPath}>
+                      {selectedDoc()!.docPath}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDoc(null)}
+                    class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-elevated)] transition shrink-0"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+                  <Show when={detailLoading()}>
+                    <div class="flex justify-center py-8">
+                      <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                    </div>
+                  </Show>
+
+                  <Show when={!detailLoading() && selectedDoc()}>
+                    {(() => {
+                      const doc = selectedDoc()!;
+                      return (
+                        <>
+                          <section>
+                            <div class="flex items-center justify-between mb-2">
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">知识点</h3>
+                              <span class="text-[10px] text-zinc-600">{doc.labelCount || doc.labels?.length || 0} 个</span>
+                            </div>
+                            <Show when={(doc.labels?.length || 0) > 0} fallback={
+                              <p class="text-[12px] text-zinc-600">暂无知识点标签——请重建索引。</p>
+                            }>
+                              <LabelCloud labels={doc.labels || []} size="md" />
+                            </Show>
+                          </section>
+
+                          <section class="flex gap-3 text-[11px]">
+                            <div class={`px-2 py-1 rounded-md border ${doc.hasEmbedding ? 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20' : 'text-zinc-500 bg-zinc-500/10 border-zinc-500/20'}`}>
+                              {doc.hasEmbedding ? '已向量化' : '未向量化'}
+                            </div>
+                            <div class="px-2 py-1 rounded-md border text-zinc-500 bg-zinc-500/10 border-zinc-500/20">
+                              {doc.pageCount} 页
+                            </div>
+                          </section>
+
+                          <Show when={doc.summary}>
+                            <section>
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">摘要</h3>
+                              <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2.5 text-[12px] prose-chat-preview">
+                                <MarkdownContent text={doc.summary || ''} />
+                              </div>
+                            </section>
+                          </Show>
+
+                          <Show when={(doc.pages?.length || 0) > 1}>
+                            <section>
+                              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">分页知识点</h3>
+                              <div class="space-y-3">
+                                <For each={doc.pages || []}>
+                                  {(page) => (
+                                    <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-2.5">
+                                      <p class="text-[10px] text-zinc-500 mb-1.5">第 {page.pageNum} 页</p>
+                                      <LabelCloud labels={page.labels || []} size="sm" />
+                                    </div>
+                                  )}
+                                </For>
+                              </div>
+                            </section>
+                          </Show>
+                        </>
+                      );
+                    })()}
+                  </Show>
+                </div>
+              </aside>
+            </Show>
+            </div>
           </Show>
         </div>
       </div>
+
+      {/* Mobile detail modal */}
+      <Show when={selectedDoc()}>
+        <div class="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] flex items-end"
+          onClick={(e) => { if (e.target === e.currentTarget) setSelectedDoc(null); }}
+        >
+          <div class="w-full max-h-[85vh] bg-[color:var(--bg-surface)] border-t border-[color:var(--border-default)] rounded-t-2xl flex flex-col overflow-hidden">
+            <div class="px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-start gap-2">
+              <div class="flex-1 min-w-0">
+                <h2 class="text-[14px] font-semibold text-zinc-100 truncate">{docBasename(selectedDoc()!.docPath)}</h2>
+                <p class="text-[10px] text-zinc-500 font-mono truncate">{selectedDoc()!.docPath}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedDoc(null)} class="text-zinc-500 px-2 py-1">关闭</button>
+            </div>
+            <div class="flex-1 overflow-y-auto px-4 py-4">
+              <Show when={(selectedDoc()?.labels?.length || 0) > 0}>
+                <LabelCloud labels={selectedDoc()!.labels || []} size="md" />
+              </Show>
+              <Show when={selectedDoc()?.summary}>
+                <div class="mt-4 text-[12px] prose-chat-preview">
+                  <MarkdownContent text={selectedDoc()!.summary || ''} />
+                </div>
+              </Show>
+            </div>
+          </div>
+        </div>
+      </Show>
 
       {/* Excludes modal */}
       <Show when={showExcludesModal()}>
