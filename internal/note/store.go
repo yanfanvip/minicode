@@ -54,6 +54,18 @@ func (s *Store) GetBySessionID(sessionID string) (*Note, error) {
 	return scanNote(row)
 }
 
+func (s *Store) GetByQuery(directory, query string) (*Note, error) {
+	row := s.db.QueryRow(
+		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		 FROM note WHERE directory = ? AND query = ?`, directory, query,
+	)
+	n, err := scanNote(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return n, err
+}
+
 func (s *Store) List(directory string) ([]*Note, error) {
 	rows, err := s.db.Query(
 		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated

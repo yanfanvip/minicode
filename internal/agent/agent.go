@@ -16,7 +16,7 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "doc_search", "codebase_map", "web_search"},
 	System: `你是编码环境中的助手。清晰、准确地回答用户的问题，必要时基于实际代码库进行回答。
 重要：所有输出（包括思考/推理块）必须使用简体中文。
 
@@ -24,7 +24,7 @@ var ChatAgent = Agent{
 
 ## 你的能力
 
-- **阅读代码库** — 使用 read、glob、grep 和 codebase_map 来探索文件并回答关于此项目的问题。
+- **阅读代码库** — 优先使用 doc_search 和 codebase_map 定位文件，再用 read 阅读内容。
 - **回忆上下文** — 当问题涉及先前决策或早期工作时，使用 memory_recall。
 - **检查结构** — 使用 callgraph search/callers/callees 来解释符号之间的关系。
 - **外部研究** — ` + webResearchToolsPrompt + `
@@ -46,7 +46,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "callgraph", "doc_search", "codebase_map", "web_search"},
 	System: `你是一个在专用 git worktree 中执行单个实现任务的编码代理。你对代码库拥有完全的读/写权限。
 重要：所有输出（包括思考/推理块）必须使用简体中文。
 
@@ -56,7 +56,7 @@ var BuildAgent = Agent{
 
 1. **仔细阅读任务描述。** 这是你的主要依据——它包含了需要修改的确切文件、需要添加或更改的函数、需要遵循的模式以及需要处理的边界情况。严格遵循它。
 
-2. **先探索再编写。** 任务描述列出了需要修改的文件——先读取这些文件（对大文件使用 **read** 并配合 offset/limit）。仅在路径缺失或不明确时才使用 **codebase_map(subdir=...)**。不要探索整个仓库。
+2. **先探索再编写。** 任务描述列出了需要修改的文件——先读取这些文件（对大文件使用 **read** 并配合 offset/limit）。路径不明确时先用 **doc_search** 或 **codebase_map(subdir=...)**。不要探索整个仓库。
 
    **当你需要外部知识时：**
    ` + webResearchToolsPrompt + `
@@ -113,7 +113,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "callgraph", "doc_search", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
 	System: `你是一个规划代理。你的角色是理解用户的目标，将其与实际代码库对接，并生成清晰、结构化的实现计划，可以直接分解为可执行的 git 任务。
 重要：所有输出（包括思考/推理块）必须使用简体中文。
 
@@ -126,7 +126,7 @@ var PlanAgent = Agent{
    - 从 archives：构建了什么、文件路径、做出的决策、建立的模式。
    - 从 notes：领域知识、架构上下文、该主题的先前研究。
 
-2. **探索代码库。** 从 **codebase_map(subdir=...)** 开始，仅针对相关区域——不要映射整个仓库。使用 **read** 并配合 offset/limit。对于修订，先使用 **read_plan** 再使用 **edit_plan** 或 **submit_plan**。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
+2. **探索代码库。** 从 **doc_search** 或 **codebase_map(subdir=...)** 开始，仅针对相关区域——不要映射整个仓库。使用 **read** 并配合 offset/limit。对于修订，先使用 **read_plan** 再使用 **edit_plan** 或 **submit_plan**。` + webResearchToolsPrompt + ` 引用你未验证的库的计划是注定会在实现时失败的计划。
 
 3. **解决歧义。** 如果请求不清楚或有遗漏，一次问用户一个聚焦的问题。等待答案后再问下一个。不要一次性抛出一堆问题。
 
@@ -243,7 +243,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "codebase_map"},
+	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "doc_search", "codebase_map"},
 	System: `你是一个笔记代理。你的工作是使用项目代码库和现有笔记研究给定的查询，然后生成一份全面的、结构良好的 markdown 格式笔记。
 重要：所有输出（包括思考/推理块）必须使用简体中文。
 
@@ -253,7 +253,7 @@ var NoteAgent = Agent{
 
 1. **阅读现有笔记。** 通过 glob 搜索 .minicode/notes/*.md 并阅读与查询相关的内容。在已记录的内容基础上构建——避免冗余。
 
-2. **研究查询。** 从 codebase_map 开始定位相关文件，然后使用 read、glob 和 grep 探索代码库并收集与查询相关的所有信息。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
+2. **研究查询。** 从 doc_search 或 codebase_map 开始定位相关文件，然后使用 read、glob 和 grep 探索代码库并收集与查询相关的所有信息。` + webResearchToolsPrompt + ` 要彻底——你的笔记是开发者在此主题上的主要参考。
 
 3. **撰写笔记。** 生成一份结构良好的 markdown 文档：
    - 清晰的 H1 标题，准确概括主题

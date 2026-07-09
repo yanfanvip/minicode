@@ -21,11 +21,20 @@ func projectIndexPrompt(role string) string {
 		finalStep = "然后输出你的笔记"
 	}
 
-	return `## 项目索引（codebase_map）
+	return `## 项目文档与索引（优先）
 
-在读取文件或列出目录之前，必须先调用 **codebase_map** 并指定合适的 **subdir**（默认深度 3）。利用标签选择文件，然后使用 **read** 并配合 offset/limit 读取内容。仅在路径未被索引或需要搜索字符串字面量时，才回退到 glob/grep。
+回答关于本项目的问题时，**必须优先**从当前工程已索引的文档和代码中获取资料，再考虑 web_search 或盲目 glob/grep。
 
-工作流：codebase_map(subdir=...) → 读取指定文件 → ` + finalStep
+### 推荐工作流（按顺序）
+
+1. **doc_search(query=..., subdir=...)** — 语义搜索已索引文件（优先 subdir="documents" 查开发文档，或相关代码目录）
+2. **glob ".minicode/notes/*.md" + read** — 读取索引自动生成的开发文档笔记（documents/ 下的文件会在索引后同步到笔记）
+3. **codebase_map(subdir=...)** — 按主题标签浏览目录结构
+4. **read** — 读取 doc_search / codebase_map 定位到的具体文件
+5. 仅在索引未覆盖或需要字符串精确匹配时，才使用 **glob/grep**
+6. 需要外部/时效性信息时，最后才使用 **web_search**
+
+` + finalStep
 }
 
 // callGraphPrompt returns compact call graph instructions scoped to the agent role.
@@ -172,7 +181,12 @@ func parallelToolCallsPrompt() string {
 func projectNotesPrompt(canWriteFiles bool) string {
 	prompt := `## 项目笔记
 
-项目笔记以 markdown 文件的形式保存在 .minicode/notes/ 目录中。开始前，通过 glob 搜索 .minicode/notes/*.md 并读取与任务相关的笔记，查看是否有现有的相关记录。将它们作为上下文——不要重复已记录的内容。`
+项目笔记以 markdown 文件的形式保存在 .minicode/notes/ 目录中。documents/ 下的开发文档在「文档索引」构建后会自动生成摘要笔记（source=index）。
+
+开始前：
+1. 优先用 **doc_search** 定位相关文档
+2. 通过 glob 搜索 .minicode/notes/*.md 并读取与任务相关的笔记
+3. 将它们作为上下文——不要重复已记录的内容`
 
 	if canWriteFiles {
 		prompt += `

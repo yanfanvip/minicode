@@ -174,6 +174,7 @@ func (s *Server) routesHandler() http.Handler {
 			r.Get("/build", s.handleDocIndexBuildStatus)
 			r.Post("/build", s.handleBuildDocIndex)
 			r.Get("/docs", s.handleListIndexedDocs)
+			r.Post("/search", s.handleDocIndexSearch)
 			r.Get("/excludes", s.handleListExcludes)
 			r.Post("/excludes", s.handleAddExclude)
 			r.Delete("/excludes/{id}", s.handleDeleteExclude)

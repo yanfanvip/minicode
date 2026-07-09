@@ -42,18 +42,23 @@ type WorkspaceHandle struct {
 // MemoryOpener opens agentic memory for a workspace when enabled.
 type MemoryOpener func(workspace string) (*memory.Memory, error)
 
+// DocEmbedderOpener resolves the embedding provider used for doc semantic search.
+type DocEmbedderOpener func() (docindex.Embedder, error)
+
 // WorkspacePool lazily opens workspace resources keyed by directory path.
 type WorkspacePool struct {
-	mu      sync.Mutex
-	handles map[string]*WorkspaceHandle
-	loading map[string]chan struct{} // signals when an in-progress open completes
-	openMem MemoryOpener
+	mu          sync.Mutex
+	handles     map[string]*WorkspaceHandle
+	loading     map[string]chan struct{} // signals when an in-progress open completes
+	openMem     MemoryOpener
+	docEmbedder DocEmbedderOpener
 }
 
-func NewWorkspacePool(openMem MemoryOpener) *WorkspacePool {
+func NewWorkspacePool(openMem MemoryOpener, docEmbedder DocEmbedderOpener) *WorkspacePool {
 	return &WorkspacePool{
-		handles: make(map[string]*WorkspaceHandle),
-		openMem: openMem,
+		handles:     make(map[string]*WorkspaceHandle),
+		openMem:     openMem,
+		docEmbedder: docEmbedder,
 	}
 }
 
@@ -104,7 +109,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		CallgraphStore: callgraph.NewStore(database),
 		DocindexStore:  docindex.NewStore(database),
 	}
-	h.Tools = buildWorkspaceTools(h)
+	h.Tools = buildWorkspaceTools(h, p.docEmbedderTool())
 
 	if stuck, err := h.NoteStore.RecoverStuckNotes(); err != nil {
 		slog.Warn("recover stuck notes", "workspace", dir, "err", err)
@@ -178,7 +183,7 @@ func (p *WorkspacePool) CloseAll() {
 	}
 }
 
-func buildWorkspaceTools(h *WorkspaceHandle) *tool.Registry {
+func buildWorkspaceTools(h *WorkspaceHandle, docEmbedder tool.DocEmbedder) *tool.Registry {
 	reg := tool.NewRegistry()
 	reg.Register(tool.BashTool{})
 	reg.Register(tool.ReadTool{})
@@ -193,7 +198,20 @@ func buildWorkspaceTools(h *WorkspaceHandle) *tool.Registry {
 	reg.Register(tool.NewCallGraphTool(h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
 	reg.Register(tool.NewProjectIndexTool(h.DocindexStore))
+	if docEmbedder != nil {
+		reg.Register(tool.NewDocSearchTool(h.DocindexStore, docEmbedder))
+	}
 	return reg
+}
+
+func (p *WorkspacePool) docEmbedderTool() tool.DocEmbedder {
+	if p == nil || p.docEmbedder == nil {
+		return nil
+	}
+	opener := p.docEmbedder
+	return func() (docindex.Embedder, error) {
+		return opener()
+	}
 }
 
 func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
@@ -100,6 +102,15 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		if input.Model != "" {
 			idx = idx.WithModel(input.Model)
 		}
+		embedder, embedErr := s.docEmbedder()
+		if embedErr != nil {
+			slog.Warn("doc embedding unavailable during index build", "err", embedErr)
+		}
+		idx = idx.WithFinalize(docindex.FinalizeOptions{
+			WorkspaceDir: dir,
+			NoteStore:    ws.NoteStore,
+			Embedder:     embedder,
+		})
 
 		// Store progress tracker so the status endpoint can report progress.
 		s.docindexMu.Lock()
@@ -128,6 +139,44 @@ func (s *Server) handleListIndexedDocs(w http.ResponseWriter, r *http.Request) {
 		docs = []*docindex.DocSummary{}
 	}
 	writeJSON(w, http.StatusOK, docs)
+}
+
+func (s *Server) handleDocIndexSearch(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Query  string `json:"query"`
+		Subdir string `json:"subdir"`
+		TopK   int    `json:"topK"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(input.Query) == "" {
+		http.Error(w, "query is required", http.StatusBadRequest)
+		return
+	}
+	embedder, err := s.docEmbedder()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	prefix := ws.Dir
+	if input.Subdir != "" {
+		prefix = filepath.Join(ws.Dir, filepath.FromSlash(input.Subdir))
+	}
+	hits, err := ws.DocindexStore.SemanticSearch(r.Context(), embedder, prefix, input.Query, input.TopK)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if hits == nil {
+		hits = []docindex.SearchResult{}
+	}
+	writeJSON(w, http.StatusOK, hits)
 }
 
 func (s *Server) handleListExcludes(w http.ResponseWriter, r *http.Request) {

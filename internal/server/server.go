@@ -19,6 +19,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
@@ -116,7 +117,7 @@ func (s *Server) Start() error {
 	s.globalDB = globalDatabase
 	logLifecycle("已打开全局配置库", "path", globalDBPath)
 
-	s.pool = NewWorkspacePool(s.openWorkspaceMemory)
+	s.pool = NewWorkspacePool(s.openWorkspaceMemory, s.docEmbedder)
 	if _, err := s.pool.Open(s.dir); err != nil {
 		return fmt.Errorf("open default workspace: %w", err)
 	}
@@ -460,6 +461,20 @@ func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
 		}
 	}
 	return mem, nil
+}
+
+// docEmbedder returns the embedding provider for document semantic search.
+// Falls back to the built-in local model when memory settings are unavailable.
+func (s *Server) docEmbedder() (docindex.Embedder, error) {
+	cfg, err := session.GetMemoryConfig(s.globalDB)
+	if err == nil && cfg != nil {
+		if p, err := provider.BuildEmbedder(cfg, s.providerConfigMap()); err == nil {
+			if e, ok := p.(provider.Embedder); ok {
+				return e, nil
+			}
+		}
+	}
+	return provider.NewLocalEmbedder(""), nil
 }
 
 func (s *Server) storeForDir(dir string) *session.Store {

@@ -1,9 +1,11 @@
 package docindex
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -43,18 +45,123 @@ func (s *Store) Upsert(entry *PageEntry) error {
 		return fmt.Errorf("marshal labels: %w", err)
 	}
 	_, err = s.db.Exec(
-		`INSERT OR REPLACE INTO doc_page_index (id, doc_path, page_num, keywords, labels, indexed_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO doc_page_index (id, doc_path, page_num, keywords, labels, summary, embedding, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
+		   keywords = excluded.keywords,
+		   labels = excluded.labels,
+		   summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE doc_page_index.summary END,
+		   embedding = CASE WHEN excluded.embedding IS NOT NULL AND length(excluded.embedding) > 0 THEN excluded.embedding ELSE doc_page_index.embedding END,
+		   indexed_at = excluded.indexed_at`,
 		entry.ID, entry.DocPath, entry.PageNum,
-		string(keywordsJSON), string(labelsJSON), entry.IndexedAt,
+		string(keywordsJSON), string(labelsJSON), entry.Summary, entry.Embedding, entry.IndexedAt,
 	)
 	return err
+}
+
+// UpdateEmbedding stores the vector and summary for a page.
+func (s *Store) UpdateEmbedding(docPath string, pageNum int, embedding []byte, summary string) error {
+	_, err := s.db.Exec(
+		`UPDATE doc_page_index SET embedding = ?, summary = ? WHERE doc_path = ? AND page_num = ?`,
+		embedding, summary, docPath, pageNum,
+	)
+	return err
+}
+
+// SemanticSearch finds the most similar indexed pages under dirPrefix.
+func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix, query string, topK int) ([]SearchResult, error) {
+	if embedder == nil {
+		return nil, fmt.Errorf("embedder unavailable")
+	}
+	if topK <= 0 {
+		topK = 8
+	}
+	vecs, err := embedder.Embed(ctx, []string{query})
+	if err != nil {
+		return nil, fmt.Errorf("embed query: %w", err)
+	}
+	if len(vecs) == 0 || len(vecs[0]) == 0 {
+		return nil, fmt.Errorf("empty query embedding")
+	}
+	qvec := vecs[0]
+
+	rows, err := s.db.Query(
+		`SELECT id, doc_path, page_num, keywords, labels, summary, embedding, indexed_at
+		 FROM doc_page_index
+		 WHERE doc_path LIKE ? AND embedding IS NOT NULL AND length(embedding) > 0
+		 ORDER BY doc_path ASC`,
+		dirPrefix+"%",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list embeddings: %w", err)
+	}
+	defer rows.Close()
+
+	var hits []SearchResult
+	for rows.Next() {
+		entry, err := scanEntryWithEmbedding(rows)
+		if err != nil {
+			continue
+		}
+		dvec := bytesToFloats(entry.Embedding)
+		if dvec == nil || len(dvec) != len(qvec) {
+			continue
+		}
+		score := cosine(qvec, dvec)
+		if score < 0 {
+			score = 0
+		}
+		hits = append(hits, SearchResult{
+			DocPath:   entry.DocPath,
+			PageNum:   entry.PageNum,
+			Labels:    entry.Labels,
+			Summary:   entry.Summary,
+			Score:     score,
+			IndexedAt: entry.IndexedAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	sort.Slice(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
+	if len(hits) > topK {
+		hits = hits[:topK]
+	}
+	return hits, nil
+}
+
+// ListPendingEmbeddings returns pages that have labels but no embedding vector.
+func (s *Store) ListPendingEmbeddings(dirPrefix string) ([]*PageEntry, error) {
+	rows, err := s.db.Query(
+		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
+		 FROM doc_page_index
+		 WHERE doc_path LIKE ?
+		   AND (embedding IS NULL OR length(embedding) = 0)
+		   AND labels != '[]'
+		 ORDER BY doc_path ASC`,
+		dirPrefix+"%",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list pending embeddings: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []*PageEntry
+	for rows.Next() {
+		entry, err := scanEntryBasic(rows)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
 }
 
 // GetByDoc returns all PageEntry rows for a given document path.
 func (s *Store) GetByDoc(docPath string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at
+		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
 		 FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC`, docPath,
 	)
 	if err != nil {
@@ -64,7 +171,7 @@ func (s *Store) GetByDoc(docPath string) ([]*PageEntry, error) {
 
 	var entries []*PageEntry
 	for rows.Next() {
-		e, err := scanEntry(rows)
+		e, err := scanEntryBasic(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +232,7 @@ func (s *Store) ListDocsSummary(dirPrefix string) ([]*DocSummary, error) {
 // ordered by path. Each text/code file has exactly one entry (page 1).
 func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at
+		`SELECT id, doc_path, page_num, keywords, labels, summary, indexed_at
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? AND LOWER(doc_path) NOT LIKE '%.pdf'
 		 ORDER BY doc_path ASC`,
@@ -138,7 +245,7 @@ func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 
 	var entries []*PageEntry
 	for rows.Next() {
-		e, err := scanEntry(rows)
+		e, err := scanEntryBasic(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -165,10 +272,25 @@ func (s *Store) DeleteAllByPrefix(dirPrefix string) error {
 	return err
 }
 
-func scanEntry(rows *sql.Rows) (*PageEntry, error) {
+func scanEntryBasic(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
 	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.IndexedAt); err != nil {
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.Summary, &e.IndexedAt); err != nil {
+		return nil, fmt.Errorf("scan entry: %w", err)
+	}
+	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {
+		e.Keywords = []string{}
+	}
+	if err := json.Unmarshal([]byte(labelsJSON), &e.Labels); err != nil {
+		e.Labels = []string{}
+	}
+	return &e, nil
+}
+
+func scanEntryWithEmbedding(rows *sql.Rows) (*PageEntry, error) {
+	var e PageEntry
+	var keywordsJSON, labelsJSON string
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.Summary, &e.Embedding, &e.IndexedAt); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
 	}
 	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {

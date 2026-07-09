@@ -7,6 +7,18 @@ type PageEntry struct {
 	PageNum   int      `json:"pageNum"`
 	Keywords  []string `json:"keywords"`
 	Labels    []string `json:"labels"`
+	Summary   string   `json:"summary,omitempty"`
+	Embedding []byte   `json:"-"`
+	IndexedAt int64    `json:"indexedAt"`
+}
+
+// SearchResult is one semantic search hit for API responses.
+type SearchResult struct {
+	DocPath   string   `json:"docPath"`
+	PageNum   int      `json:"pageNum"`
+	Labels    []string `json:"labels"`
+	Summary   string   `json:"summary,omitempty"`
+	Score     float64  `json:"score"`
 	IndexedAt int64    `json:"indexedAt"`
 }
 

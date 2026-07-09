@@ -9,6 +9,7 @@ const (
 
 	SourceAI     = "ai"
 	SourceManual = "manual"
+	SourceIndex  = "index"
 )
 
 type Note struct {

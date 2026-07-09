@@ -16,7 +16,6 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// skipDirs are directories never worth scanning for documents.
 var skipDirs = map[string]struct{}{
 	"node_modules": {}, "vendor": {}, ".git": {}, "dist": {}, "build": {},
 	"out": {}, "target": {}, "__pycache__": {}, ".venv": {}, "venv": {},
@@ -31,6 +30,7 @@ type Indexer struct {
 	excludes         []string
 	docStore         *docindex.Store
 	loopRunner       *agent.LoopRunner
+	finalizeOpts     docindex.FinalizeOptions
 	maxConcurrent    int // number of parallel indexing sessions (Solution 2)
 	maxKeywordsBatch int // max keyword count per LLM batch (Solution 1)
 	progress         *ProgressTracker
@@ -82,6 +82,12 @@ func (idx *Indexer) WithMaxKeywordsBatch(n int) *Indexer {
 	if n > 0 {
 		idx.maxKeywordsBatch = n
 	}
+	return idx
+}
+
+// WithFinalize sets post-index embedding and dev-doc note sync options.
+func (idx *Indexer) WithFinalize(opts docindex.FinalizeOptions) *Indexer {
+	idx.finalizeOpts = opts
 	return idx
 }
 
@@ -226,6 +232,10 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		return fmt.Errorf("parallel indexing: %w", err)
 	}
 
+	if err := docindex.FinalizePendingEmbeddings(ctx, idx.docStore, idx.finalizeOpts); err != nil {
+		slog.Warn("finalize pending doc embeddings failed", "dir", idx.dir, "err", err)
+	}
+
 	idx.publishProgress(ctx, "done")
 	slog.Info("indexing complete", "dir", idx.dir, "total", len(items))
 	return nil
@@ -350,6 +360,11 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 		completed := idx.progress.Completed.Add(int32(len(b.items)))
 		slog.Info("batch completed", "title", title, "files", len(b.items),
 			"totalCompleted", completed)
+		for _, item := range b.items {
+			if err := docindex.FinalizeDocument(ctx, idx.docStore, idx.finalizeOpts, item.path); err != nil {
+				slog.Warn("finalize indexed doc failed", "path", item.path, "err", err)
+			}
+		}
 	}
 
 	idx.publishProgress(ctx, "indexing")

@@ -110,6 +110,8 @@ func summarizeStaleToolResult(toolName, content string) string {
 		return fmt.Sprintf("[较早的 bash 输出已省略 — %d 字节。如需输出请重新运行]", len(content))
 	case "codebase_map":
 		return fmt.Sprintf("[较早的 codebase_map 结果已省略 — %d 字节]", len(content))
+	case "doc_search":
+		return fmt.Sprintf("[较早的 doc_search 结果已省略 — %d 字节]", len(content))
 	default:
 		return fmt.Sprintf("[较早的 %s 结果已省略 — %d 字节]", name, len(content))
 	}
@@ -153,6 +155,7 @@ var compactToolDescriptions = map[string]string{
 	"grep":         "正则搜索文件内容",
 	"callgraph":    "查询调用图",
 	"codebase_map": "代码库结构图",
+	"doc_search":   "文档语义搜索",
 	"web_search":   "网络搜索",
 	"memory_recall": "检索历史记忆",
 	"read_plan":    "读取计划草稿",

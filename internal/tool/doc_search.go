@@ -1,0 +1,144 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
+)
+
+// DocEmbedder resolves the embedding provider for semantic doc search.
+type DocEmbedder func() (docindex.Embedder, error)
+
+// DocSearchTool performs vector search over indexed project documents.
+type DocSearchTool struct {
+	Store    *docindex.Store
+	Embedder DocEmbedder
+}
+
+func NewDocSearchTool(store *docindex.Store, embedder DocEmbedder) DocSearchTool {
+	return DocSearchTool{Store: store, Embedder: embedder}
+}
+
+func (DocSearchTool) ID() string { return "doc_search" }
+
+func (DocSearchTool) Description() string {
+	return `对已索引的工程文档/代码文件进行语义向量搜索，返回最相关的文件路径、主题标签和摘要。
+
+在回答关于项目架构、设计决策、配置或开发文档的问题时，应优先调用此工具（可配合 subdir 限定 documents/ 或 internal/）。找到相关文件后，再用 read 读取完整内容。
+
+参数：
+- query: 自然语言查询（必填）
+- subdir: 可选子目录（如 "documents"、"internal/agent"）
+- top_k: 返回结果数量（默认 8，最大 20）`
+}
+
+func (DocSearchTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"required": ["query"],
+		"properties": {
+			"query": {
+				"type": "string",
+				"description": "自然语言搜索查询"
+			},
+			"subdir": {
+				"type": "string",
+				"description": "可选的相对子目录，例如 documents"
+			},
+			"top_k": {
+				"type": "integer",
+				"description": "返回的最大结果数（默认 8）"
+			}
+		}
+	}`)
+}
+
+func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	if t.Store == nil {
+		return Result{Title: "文档搜索", Output: "文档索引不可用——请先在「文档索引」页面构建索引。"}, nil
+	}
+	if t.Embedder == nil {
+		return Result{Title: "文档搜索", Output: "嵌入模型不可用——语义搜索需要 embedding 提供商（默认使用本地模型）。"}, nil
+	}
+	embedder, err := t.Embedder()
+	if err != nil || embedder == nil {
+		return Result{Title: "文档搜索", Output: fmt.Sprintf("嵌入模型不可用：%v", err)}, nil
+	}
+
+	var params struct {
+		Query  string `json:"query"`
+		Subdir string `json:"subdir"`
+		TopK   int    `json:"top_k"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil {
+		return Result{}, fmt.Errorf("parse doc_search args: %w", err)
+	}
+	if params.Query == "" {
+		return Result{Title: "文档搜索", Output: "query 参数是必需的"}, nil
+	}
+	topK := params.TopK
+	if topK <= 0 {
+		topK = 8
+	}
+	if topK > 20 {
+		topK = 20
+	}
+
+	prefix := tctx.SessionDir
+	title := "文档搜索"
+	if params.Subdir != "" {
+		prefix = filepath.Join(tctx.SessionDir, filepath.FromSlash(params.Subdir))
+		title = fmt.Sprintf("文档搜索 / %s", params.Subdir)
+	}
+
+	hits, err := t.Store.SemanticSearch(ctx, embedder, prefix, params.Query, topK)
+	if err != nil {
+		return Result{Title: title, Output: fmt.Sprintf("搜索失败：%v", err)}, nil
+	}
+	if len(hits) == 0 {
+		msg := "未找到匹配的已索引文档——请先构建文档索引，或扩大 subdir 范围。"
+		if params.Subdir != "" {
+			msg = fmt.Sprintf("在 %q 下未找到匹配结果。", params.Subdir)
+		}
+		return Result{Title: title, Output: msg}, nil
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("查询：%s\n\n", params.Query))
+	for i, hit := range hits {
+		rel := hit.DocPath
+		if relPath, err := filepath.Rel(tctx.SessionDir, hit.DocPath); err == nil {
+			rel = filepath.ToSlash(relPath)
+		}
+		sb.WriteString(fmt.Sprintf("%d. %s  (score=%.3f)\n", i+1, rel, hit.Score))
+		if len(hit.Labels) > 0 {
+			sb.WriteString("   标签: ")
+			sb.WriteString(strings.Join(hit.Labels, ", "))
+			sb.WriteByte('\n')
+		}
+		if hit.Summary != "" {
+			lines := strings.Split(strings.TrimSpace(hit.Summary), "\n")
+			for _, line := range lines {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "#") {
+					continue
+				}
+				sb.WriteString("   ")
+				sb.WriteString(line)
+				sb.WriteByte('\n')
+				break
+			}
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString("使用 read 工具读取上述文件的完整内容。")
+
+	return Result{
+		Title:  fmt.Sprintf("%s（%d 条结果）", title, len(hits)),
+		Output: LimitToolOutputForTool("doc_search", sb.String()),
+	}, nil
+}
