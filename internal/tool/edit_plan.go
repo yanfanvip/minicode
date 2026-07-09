@@ -69,7 +69,7 @@ func (t EditPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 		return Result{}, fmt.Errorf("尚无计划草稿——请使用 submit_plan 创建初始文档")
 	}
 
-	match, ok := fuzzyFind(content, input.OldString)
+	match, _, ok := fuzzyFind(content, input.OldString)
 	if !ok {
 		return Result{}, fmt.Errorf("在计划草稿中未找到 old_string")
 	}

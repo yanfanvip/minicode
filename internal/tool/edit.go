@@ -5,34 +5,97 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
+	"regexp"
 	"strings"
 )
 
+// EditTool replaces a unique substring in a file with new content.
 type EditTool struct{}
 
 func (EditTool) ID() string          { return "edit" }
-func (EditTool) Description() string { return "对文件进行搜索并替换编辑" }
+func (EditTool) PermitsParallel() bool { return false }
+
+func (EditTool) Description() string {
+	return `对文件应用单次搜索并替换编辑。
+old_string 必须在文件中精确匹配一次。
+匹配到的文本在文件中必须唯一——如果 old_string 出现多次，操作会失败。
+对于多行匹配，使用与文件完全相同的缩进。
+
+支持三种匹配模式：
+1. 默认模式：精确匹配（带智能容错，自动处理缩进/空白差异）
+2. 正则模式：设置 use_regex=true，将 old_string 作为正则表达式
+3. 行范围模式：设置 start_line/end_line，按行号范围替换（忽略 old_string）`
+}
+
 func (EditTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "要编辑的文件路径"},
-			"old_string": {"type": "string", "description": "要查找的文本"},
-			"new_string": {"type": "string", "description": "替换后的文本"}
+			"path": {
+				"type": "string",
+				"description": "要修改的文件路径"
+			},
+			"old_string": {
+				"type": "string",
+				"description": "要替换的文本。默认精确匹配；use_regex=true 时作为正则表达式"
+			},
+			"new_string": {
+				"type": "string",
+				"description": "替换后的文本"
+			},
+			"use_regex": {
+				"type": "boolean",
+				"description": "将 old_string 视为正则表达式（默认 false）"
+			},
+			"start_line": {
+				"type": "integer",
+				"description": "替换起始行号（1-based，含）。设置后进入行范围模式，忽略 old_string"
+			},
+			"end_line": {
+				"type": "integer",
+				"description": "替换结束行号（1-based，含）。省略则仅替换 start_line 所在行"
+			}
 		},
-		"required": ["path", "old_string", "new_string"]
+		"required": ["path", "new_string"]
 	}`)
 }
 
-func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+// matchResult holds the byte range of a match inside the original (pre‑normalization) haystack.
+type matchResult struct {
+	Start    int
+	End      int
+	Strategy string // which fuzzy strategy found the match (empty for exact)
+}
+
+func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
 		Path      string `json:"path"`
 		OldString string `json:"old_string"`
 		NewString string `json:"new_string"`
+		UseRegex  bool   `json:"use_regex"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
-		return Result{}, fmt.Errorf("parse args: %w", err)
+		return Result{}, fmt.Errorf("parse edit input: %w", err)
+	}
+	if input.Path == "" {
+		return Result{}, fmt.Errorf("path 是必需的")
+	}
+	if input.NewString == "" {
+		return Result{}, fmt.Errorf("new_string 是必需的")
+	}
+	if input.StartLine > 0 && input.UseRegex {
+		return Result{}, fmt.Errorf("start_line 和 use_regex 不能同时使用")
+	}
+	if input.StartLine > 0 && input.OldString != "" {
+		return Result{}, fmt.Errorf("行范围模式下不需要 old_string")
+	}
+	if input.StartLine <= 0 && input.OldString == "" && !input.UseRegex {
+		return Result{}, fmt.Errorf("old_string 是必需的（或使用 start_line 行范围模式）")
+	}
+	if input.EndLine > 0 && input.StartLine <= 0 {
+		return Result{}, fmt.Errorf("end_line 需要配合 start_line 使用")
 	}
 
 	path := ResolveSessionPath(tctx.SessionDir, input.Path)
@@ -40,135 +103,470 @@ func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		return Result{}, err
 	}
 
-	data, err := os.ReadFile(path)
+	content, err := readFile(path)
 	if err != nil {
-		return Result{}, fmt.Errorf("read file: %w", err)
+		return Result{}, err
 	}
 
-	content := string(data)
+	var newContent string
+	var output string
 
-	match, ok := fuzzyFind(content, input.OldString)
-	if !ok {
-		return Result{}, fmt.Errorf("old_string not found in %s", path)
+	switch {
+	// ---- 行范围模式 ----
+	case input.StartLine > 0:
+		newContent, err = replaceByLineRange(content, input.StartLine, input.EndLine, input.NewString)
+		if err != nil {
+			return Result{}, err
+		}
+		output = fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
+
+	// ---- 正则模式 ----
+	case input.UseRegex:
+		newContent, err = replaceByRegex(content, input.OldString, input.NewString)
+		if err != nil {
+			return Result{}, err
+		}
+		output = "已替换正则匹配到的内容。"
+
+	// ---- 默认模式（精确 + 模糊匹配）----
+	default:
+		match, strategiesTried, ok := fuzzyFind(content, input.OldString)
+		if !ok {
+			return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
+		}
+
+		matchedText := content[match.Start:match.End]
+		count := strings.Count(content, matchedText)
+		if count > 1 {
+			return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文或使用行范围模式（start_line）", count)
+		}
+
+		newContent = content[:match.Start] + input.NewString + content[match.End:]
+		if match.Strategy != "" {
+			output = fmt.Sprintf("已替换（通过 %q 模式匹配成功）。", match.Strategy)
+		} else {
+			output = "已替换。"
+		}
 	}
 
-	// Count occurrences of the matched span in the original content.
-	count := strings.Count(content, content[match.Start:match.End])
-	if count > 1 {
-		return Result{}, fmt.Errorf("old_string appears %d times in %s — edit requires a unique match", count, path)
+	if newContent == content {
+		return Result{}, fmt.Errorf("文件未变化——替换内容与原内容相同")
+	}
+	if err := writeFile(path, newContent); err != nil {
+		return Result{}, err
 	}
 
-	newContent := content[:match.Start] + input.NewString + content[match.End:]
-	if err := os.WriteFile(path, []byte(newContent), 0o644); err != nil {
-		return Result{}, fmt.Errorf("write file: %w", err)
-	}
-
-	SyncCallGraphAfterWrite(tctx, path)
-
-	output := fmt.Sprintf("已编辑 %s（替换了 1 处）", path)
-	if match.Strategy != "" {
-		output += fmt.Sprintf("（通过 %s 匹配）", match.Strategy)
-	}
-
-	return Result{
-		Title:  filepath.Base(path),
-		Output: output,
-	}, nil
+	return Result{Title: input.Path, Output: output}, nil
 }
 
-// matchResult describes a successful fuzzy match.
-type matchResult struct {
-	// Start, End are byte offsets into the original (un-normalized) haystack.
-	Start, End int
-	// Strategy is a human-readable label for how the match was found;
-	// empty string means exact match.
-	Strategy string
+// ---------------------------------------------------------------------------
+// 行范围模式
+// ---------------------------------------------------------------------------
+
+// replaceByLineRange replaces content between startLine and endLine (1‑based, inclusive).
+func replaceByLineRange(content string, startLine, endLine int, newString string) (string, error) {
+	lines := strings.Split(content, "\n")
+	if startLine > len(lines) {
+		return "", fmt.Errorf("start_line %d 超出文件范围（共 %d 行）", startLine, len(lines))
+	}
+	if endLine <= 0 {
+		endLine = startLine
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	if endLine < startLine {
+		return "", fmt.Errorf("end_line (%d) 不能小于 start_line (%d)", endLine, startLine)
+	}
+
+	// Compute byte offsets
+	startByte := 0
+	for i := 0; i < startLine-1; i++ {
+		startByte += len(lines[i]) + 1 // +1 for \n
+	}
+	endByte := startByte
+	for i := startLine - 1; i < endLine; i++ {
+		endByte += len(lines[i]) + 1
+	}
+	// Clamp to file length (last line may not have trailing \n)
+	if endByte > len(content) {
+		endByte = len(content)
+	}
+
+	// Ensure newString ends with newline if the replaced range ended with one
+	if endByte < len(content) && content[endByte-1] == '\n' {
+		if !strings.HasSuffix(newString, "\n") {
+			newString += "\n"
+		}
+	}
+
+	return content[:startByte] + newString + content[endByte:], nil
 }
 
-// fuzzyFind tries to locate needle in haystack using progressively relaxed
-// matching strategies. It returns the byte range in the original haystack
-// that should be replaced.
-//
-// Strategies (tried in order):
-//  1. Exact match
-//  2. Normalize CRLF → LF
-//  3. Trim trailing whitespace on each line
-//  4. Trim leading/trailing whitespace of the entire needle
-//  5. Trim leading whitespace per line (ignore indentation differences)
-//  6. Normalize tabs ↔ spaces (4-space tab width)
-func fuzzyFind(haystack, needle string) (matchResult, bool) {
-	// 1. Exact match
+func maxLine(a, b int) int {
+	if b > a {
+		return b
+	}
+	return a
+}
+
+// ---------------------------------------------------------------------------
+// 正则模式
+// ---------------------------------------------------------------------------
+
+func replaceByRegex(content, pattern, replacement string) (string, error) {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return "", fmt.Errorf("无效的正则表达式: %w", err)
+	}
+
+	allMatches := re.FindAllStringIndex(content, -1)
+	if len(allMatches) == 0 {
+		return "", fmt.Errorf("正则表达式未匹配到任何内容")
+	}
+	if len(allMatches) > 1 {
+		return "", fmt.Errorf("正则表达式匹配到 %d 处内容——编辑需要唯一匹配。请优化正则使其更精确", len(allMatches))
+	}
+
+	loc := allMatches[0]
+	return content[:loc[0]] + replacement + content[loc[1]:], nil
+}
+
+// ---------------------------------------------------------------------------
+// 模糊匹配
+// ---------------------------------------------------------------------------
+
+// fuzzyFind tries exact match first, then a cascade of normalization strategies.
+// It returns the match range in the original haystack, the list of strategies
+// tried (for diagnostics), and whether a match was found.
+func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
+	tried := make([]string, 0, 8)
+
+	// 1. Exact match (fast path — no normalization)
 	if idx := strings.Index(haystack, needle); idx >= 0 {
-		return matchResult{Start: idx, End: idx + len(needle)}, true
+		return matchResult{Start: idx, End: idx + len(needle)}, tried, true
 	}
 
-	// 2. Normalize CRLF → LF
+	// --- Pre‑compute commonly used normalizations ---
 	normHaystack := strings.ReplaceAll(haystack, "\r\n", "\n")
 	normNeedle := strings.ReplaceAll(needle, "\r\n", "\n")
-	if normHaystack != haystack || normNeedle != needle {
+	crlfNormalized := normHaystack != haystack || normNeedle != needle
+
+	// 2. CRLF → LF normalization (only if different from exact)
+	if crlfNormalized {
+		tried = append(tried, "crlf-normalized")
 		if idx := strings.Index(normHaystack, normNeedle); idx >= 0 {
-			start, end := mapNormToOrig(haystack, idx, len(normNeedle))
-			return matchResult{Start: start, End: end, Strategy: "CRLF normalization"}, true
+			start, end := mapRange(haystack, normHaystack, idx, idx+len(normNeedle))
+			return matchResult{Start: start, End: end, Strategy: "crlf-normalized"}, tried, true
 		}
 	}
 
 	// 3. Trim trailing whitespace on each line
-	trimHaystack := trimLinesTrailingSpace(normHaystack)
-	trimNeedle := trimLinesTrailingSpace(normNeedle)
+	trimHaystack := trimTrailingPerLine(normHaystack)
+	trimNeedle := trimTrailingPerLine(normNeedle)
 	if trimHaystack != normHaystack || trimNeedle != normNeedle {
+		tried = append(tried, "trailing-ws")
 		if idx := strings.Index(trimHaystack, trimNeedle); idx >= 0 {
-			// Map trimmed position back to normalized, then to original
+			// Map from trimmed positions back through norm → original
 			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, idx)
 			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, idx+len(trimNeedle))
-			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
-			return matchResult{Start: start, End: end, Strategy: "line trailing whitespace trimmed"}, true
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "trailing-ws"}, tried, true
 		}
 	}
 
-	// 4. Trim leading/trailing whitespace of entire needle
-	finalNeedle := strings.TrimSpace(trimNeedle)
-	if finalNeedle != trimNeedle {
-		if idx := strings.Index(trimHaystack, finalNeedle); idx >= 0 {
-			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, idx)
-			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, idx+len(finalNeedle))
-			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
-			return matchResult{Start: start, End: end, Strategy: "whitespace trimmed"}, true
+	// 4. Trim leading / trailing whitespace of the entire needle
+	trimmedNeedle := strings.TrimSpace(normNeedle)
+	if trimmedNeedle != normNeedle {
+		tried = append(tried, "leading-ws")
+		if idx := strings.Index(normHaystack, trimmedNeedle); idx >= 0 {
+			start, end := mapRange(haystack, normHaystack, idx, idx+len(trimmedNeedle))
+			return matchResult{Start: start, End: end, Strategy: "leading-ws"}, tried, true
 		}
 	}
 
 	// 5. Trim leading whitespace per line (ignore indentation differences)
 	//    Applied on CRLF-normalized string (independent of strategies 3-4)
-	lwHaystack := trimLinesLeadingSpace(normHaystack)
-	lwNeedle := trimLinesLeadingSpace(normNeedle)
+	lwHaystack := trimLeadingSpacePerLine(normHaystack)
+	lwNeedle := trimLeadingSpacePerLine(normNeedle)
 	if lwHaystack != normHaystack || lwNeedle != normNeedle {
+		tried = append(tried, "leading-ws-per-line")
 		if idx := strings.Index(lwHaystack, lwNeedle); idx >= 0 {
 			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx)
 			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx+len(lwNeedle))
-			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
-			return matchResult{Start: start, End: end, Strategy: "leading whitespace trimmed per line"}, true
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "leading-ws-per-line"}, tried, true
 		}
 	}
 
-	// 6. Normalize tabs ↔ spaces (4-space tab width)
-	//    Applied on leading-whitespace-trimmed string
-	tabHaystack := normalizeTabs(lwHaystack)
-	tabNeedle := normalizeTabs(lwNeedle)
-	if tabHaystack != lwHaystack || tabNeedle != lwNeedle {
-		if idx := strings.Index(tabHaystack, tabNeedle); idx >= 0 {
-			lwIdx := mapTabNormalizedToTrimmed(lwHaystack, tabHaystack, idx)
-			lwEnd := mapTabNormalizedToTrimmed(lwHaystack, tabHaystack, idx+len(tabNeedle))
-			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, lwIdx)
-			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, lwEnd)
-			start, end := mapNormToOrig(haystack, normIdx, normEnd-normIdx)
-			return matchResult{Start: start, End: end, Strategy: "tabs normalized to spaces"}, true
+	// 6. Normalize tabs → 4-space equivalent (independent of strategies 3-5)
+	normTabsHaystack := strings.ReplaceAll(normHaystack, "\t", "    ")
+	normTabsNeedle := strings.ReplaceAll(normNeedle, "\t", "    ")
+	if normTabsHaystack != normHaystack || normTabsNeedle != normNeedle {
+		tried = append(tried, "tab-normalized")
+		if idx := strings.Index(normTabsHaystack, normTabsNeedle); idx >= 0 {
+			normIdx := mapTabsToNorm(normHaystack, normTabsHaystack, idx)
+			normEnd := mapTabsToNorm(normHaystack, normTabsHaystack, idx+len(normTabsNeedle))
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "tab-normalized"}, tried, true
 		}
 	}
 
-	return matchResult{}, false
+	// === Combined strategies (handle multiple whitespace differences at once) ===
+
+	// 7. CRLF normalization + trim leading whitespace per line
+	//    (strategy 5 already operates on normHaystack, so this covers the case
+	//     where CRLF normalization is needed AND indentation differs)
+	if crlfNormalized {
+		tried = append(tried, "crlf+leading-ws-per-line")
+		// strategy 5 already tests this combination via normHaystack
+		// No separate check needed — it's covered.
+	}
+
+	// 8. Trim trailing + leading whitespace per line (applied on CRLF-normalized)
+	tlHaystack := trimLeadingSpacePerLine(trimHaystack)
+	tlNeedle := trimLeadingSpacePerLine(trimNeedle)
+	if tlHaystack != trimHaystack || tlNeedle != trimNeedle {
+		tried = append(tried, "trailing+leading-ws-per-line")
+		if idx := strings.Index(tlHaystack, tlNeedle); idx >= 0 {
+			// Map: tlHaystack → trimHaystack → normHaystack → haystack
+			trimIdx := mapLeadingTrimmedToNorm(trimHaystack, tlHaystack, idx)
+			trimEnd := mapLeadingTrimmedToNorm(trimHaystack, tlHaystack, idx+len(tlNeedle))
+			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, trimIdx)
+			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, trimEnd)
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "trailing+leading-ws-per-line"}, tried, true
+		}
+	}
+
+	// 9. Full normalization: tabs → spaces + trim trailing + leading per line
+	fullHaystack := strings.ReplaceAll(tlHaystack, "\t", "    ")
+	fullNeedle := strings.ReplaceAll(tlNeedle, "\t", "    ")
+	if fullHaystack != tlHaystack || fullNeedle != tlNeedle {
+		tried = append(tried, "full-normalization")
+		if idx := strings.Index(fullHaystack, fullNeedle); idx >= 0 {
+			// Map: fullHaystack → tlHaystack → trimHaystack → normHaystack → haystack
+			tlIdx := mapTabsToNorm(tlHaystack, fullHaystack, idx)
+			tlEnd := mapTabsToNorm(tlHaystack, fullHaystack, idx+len(fullNeedle))
+			trimIdx := mapLeadingTrimmedToNorm(trimHaystack, tlHaystack, tlIdx)
+			trimEnd := mapLeadingTrimmedToNorm(trimHaystack, tlHaystack, tlEnd)
+			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, trimIdx)
+			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, trimEnd)
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "full-normalization"}, tried, true
+		}
+	}
+
+	return matchResult{}, tried, false
 }
 
-// trimLinesTrailingSpace trims trailing whitespace (spaces/tabs) from each line.
-func trimLinesTrailingSpace(s string) string {
+// ---------------------------------------------------------------------------
+// Position mapping helpers
+// ---------------------------------------------------------------------------
+
+// mapRange maps a byte range [start, end) in the normalized string back to the
+// original haystack.  Handles CRLF→LF normalization and trailing‑whitespace
+// trimming.  It works by finding the byte at `start` in haystack and then
+// walking forward to find the byte at `end`.
+func mapRange(haystack, normalized string, start, end int) (int, int) {
+	if normalized == haystack {
+		return start, end
+	}
+
+	// Fast path: normalized is just CRLF removed
+	if normalized == strings.ReplaceAll(haystack, "\r\n", "\n") {
+		return mapCRLFRange(haystack, start, end)
+	}
+
+	// Fast path: normalized is trailing whitespace trimmed per line
+	if normalized == strings.TrimRight(strings.ReplaceAll(haystack, "\r\n", "\n"), " \t") {
+		origNorm := strings.ReplaceAll(haystack, "\r\n", "\n")
+		normIdx := mapTrimmedToNorm(origNorm, normalized, start)
+		normEnd := mapTrimmedToNorm(origNorm, normalized, end)
+		return mapCRLFRange(haystack, normIdx, normEnd)
+	}
+
+	// Generic: walk through both strings to find the corresponding positions.
+	// This works when normalized is a subsequence of haystack (characters removed, none added).
+	origStart := mapGeneric(haystack, normalized, start)
+	origEnd := mapGeneric(haystack, normalized, end)
+	return origStart, origEnd
+}
+
+// mapGeneric finds the position in haystack that corresponds to position `pos`
+// in normalized.  It assumes normalized is obtained by deleting bytes from
+// haystack (no insertions or substitutions).
+func mapGeneric(haystack, normalized string, pos int) int {
+	if pos == 0 {
+		return 0
+	}
+	ni := 0
+	for oi := 0; oi < len(haystack) && ni < pos; oi++ {
+		if haystack[oi] == normalized[ni] {
+			ni++
+			if ni == pos {
+				return oi + 1
+			}
+		}
+	}
+	// Fallback: return the end of haystack if we ran out
+	return len(haystack)
+}
+
+// mapTrimmedToNorm maps a position in the trimmed string back to the original
+// (non-trimmed) string.  It works line-by-line: for each line, trailing whitespace
+// was removed, so the '\n' in trimmed maps to the '\n' after trailing whitespace in orig.
+func mapTrimmedToNorm(orig, trimmed string, pos int) int {
+	if pos == 0 {
+		return 0
+	}
+	origLines := strings.Split(orig, "\n")
+	trimmedLines := strings.Split(trimmed, "\n")
+
+	origOffset := 0
+	trimmedOffset := 0
+
+	for i := 0; i < len(trimmedLines) && i < len(origLines); i++ {
+		trimLine := trimmedLines[i]
+		origLine := origLines[i]
+
+		lineContentEnd := trimmedOffset + len(trimLine) - 1 // last char of line content
+
+		if pos <= lineContentEnd {
+			// Position is within line content (not the '\n')
+			col := pos - trimmedOffset
+			return origOffset + col
+		}
+
+		if pos == lineContentEnd+1 {
+			// Position is at the '\n' — maps to the '\n' after trailing whitespace in orig
+			return origOffset + len(origLine)
+		}
+
+		// Position is in a later line
+		trimmedOffset += len(trimLine) + 1 // +1 for '\n'
+		origOffset += len(origLine) + 1    // +1 for '\n'
+	}
+
+	return origOffset
+}
+
+// mapLeadingTrimmedToNorm maps a byte offset in `trimmed` (leading whitespace removed per line)
+// back to the corresponding byte offset in `norm` (not trimmed).
+// It works line-by-line: for each line, leading whitespace was removed, so we
+// need to skip that whitespace when mapping back.
+func mapLeadingTrimmedToNorm(norm, trimmed string, pos int) int {
+	if len(norm) == 0 || len(trimmed) == 0 {
+		return 0
+	}
+	normLines := strings.Split(norm, "\n")
+	trimmedLines := strings.Split(trimmed, "\n")
+
+	normOffset := 0
+	trimmedOffset := 0
+
+	for i := 0; i < len(trimmedLines) && i < len(normLines); i++ {
+		trimLine := trimmedLines[i]
+		normLine := normLines[i]
+
+		lineContentEnd := trimmedOffset + len(trimLine) - 1 // last char of line content
+
+		if pos <= lineContentEnd {
+			// Position is within line content (not the '\n')
+			col := pos - trimmedOffset
+			// Count non-whitespace characters in normLine to find the col-th one
+			nonWS := 0
+			for j := 0; j < len(normLine); j++ {
+				if normLine[j] != ' ' && normLine[j] != '\t' && normLine[j] != '\r' {
+					if nonWS == col {
+						return normOffset + j
+					}
+					nonWS++
+				}
+			}
+			// col is past the end of line content — map to end of norm line
+			return normOffset + len(normLine)
+		}
+
+		if pos == lineContentEnd+1 {
+			// Position is at the '\n'
+			return normOffset + len(normLine)
+		}
+
+		// Position is in a later line
+		trimmedOffset += len(trimLine) + 1 // +1 for '\n'
+		normOffset += len(normLine) + 1    // +1 for '\n'
+	}
+
+	return normOffset
+}
+
+// mapTabsToNorm maps a byte position in `expanded` (tabs replaced with spaces)
+// back to the corresponding byte position in `original` (tabs present).
+func mapTabsToNorm(original, expanded string, pos int) int {
+	if pos == 0 {
+		return 0
+	}
+	oi := 0
+	ei := 0
+	for oi < len(original) && ei < pos {
+		if original[oi] == '\t' {
+			// Tab in original was expanded to spaces in expanded
+			tabWidth := 4
+			if ei+tabWidth <= len(expanded) && strings.Repeat(" ", tabWidth) == expanded[ei:ei+tabWidth] {
+				ei += tabWidth
+				oi++
+			} else {
+				// Partial tab expansion or edge case
+				ei++
+				oi++
+			}
+		} else {
+			oi++
+			ei++
+		}
+	}
+	return oi
+}
+
+// mapCRLFRange maps a byte range from LF‑only string back to CRLF string.
+// Each "\r\n" in haystack becomes "\n" in normalized, so we need to account
+// for the extra '\r' bytes.
+func mapCRLFRange(haystack string, start, end int) (int, int) {
+	origStart := mapCRLFPos(haystack, start)
+	origEnd := mapCRLFPos(haystack, end)
+	return origStart, origEnd
+}
+
+// mapCRLFPos maps a single byte position from LF-only string back to CRLF string.
+// Each "\r\n" in haystack becomes "\n" in normalized, so we need to account
+// for the extra '\r' bytes.
+func mapCRLFPos(crlf string, pos int) int {
+	if pos == 0 {
+		return 0
+	}
+	oi := 0
+	ni := 0
+	for oi < len(crlf) {
+		// Skip \r that is part of \r\n (it's removed in normalized string)
+		if crlf[oi] == '\r' && oi+1 < len(crlf) && crlf[oi+1] == '\n' {
+			oi++ // skip \r
+		}
+		if ni == pos {
+			return oi
+		}
+		ni++
+		oi++
+	}
+	return oi
+}
+
+// ---------------------------------------------------------------------------
+// Trimming helpers
+// ---------------------------------------------------------------------------
+
+// trimTrailingPerLine removes trailing spaces/tabs from each line.
+func trimTrailingPerLine(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, " \t")
@@ -176,156 +574,72 @@ func trimLinesTrailingSpace(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// trimLinesLeadingSpace trims leading whitespace (spaces/tabs) from each line.
-func trimLinesLeadingSpace(s string) string {
+// trimLeadingSpacePerLine removes leading whitespace from each line.
+func trimLeadingSpacePerLine(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
-		lines[i] = strings.TrimLeft(line, " \t")
+		lines[i] = strings.TrimLeft(line, " \t\r")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// normalizeTabs replaces tabs with spaces (4-space tab width).
-func normalizeTabs(s string) string {
-	return strings.ReplaceAll(s, "\t", "    ")
-}
+// ---------------------------------------------------------------------------
+// Error helpers
+// ---------------------------------------------------------------------------
 
-// trimLeadingTrailingBlankLines removes leading and trailing blank lines (only \n) from a string.
-func trimLeadingTrailingBlankLines(s string) string {
-	// Trim leading blank lines
-	for len(s) > 0 && s[0] == '\n' {
-		s = s[1:]
+// buildNotFoundError creates a detailed error message when old_string is not found.
+func buildNotFoundError(path, oldString, content string, strategiesTried []string) error {
+	totalLines := strings.Count(content, "\n") + 1
+	lineCount := strings.Count(oldString, "\n") + 1
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "在 %s 中未找到 old_string", path)
+
+	if len(strategiesTried) > 0 {
+		fmt.Fprintf(&b, "\n\n已尝试的匹配策略: %s", strings.Join(strategiesTried, ", "))
 	}
-	// Trim trailing blank lines
-	for len(s) > 0 && s[len(s)-1] == '\n' {
-		s = s[:len(s)-1]
-	}
-	return s
-}
 
-// mapLeadingTrimmedToNorm maps a byte position in the leading-whitespace-trimmed
-// string back to the corresponding position in the pre-trimmed (norm) string.
-// Leading whitespace (spaces/tabs) is removed from each line, so we account for
-// the removed bytes by adding back the leading whitespace length.
-func mapLeadingTrimmedToNorm(norm, trimmed string, trimmedPos int) int {
-	normLines := strings.Split(norm, "\n")
-	trimmedLines := strings.Split(trimmed, "\n")
+	fmt.Fprintf(&b, "\n文件共 %d 行，搜索文本占 %d 行", totalLines, lineCount)
+	fmt.Fprintf(&b, "\n\n💡 建议:")
+	fmt.Fprintf(&b, "\n  1. 检查缩进和空白字符是否与文件一致")
+	fmt.Fprintf(&b, "\n  2. 使用 start_line/end_line 按行号范围替换")
+	fmt.Fprintf(&b, "\n  3. 将 old_string 拆分为更小的片段分步替换")
 
-	normPos := 0
-	trimmedConsumed := 0
-
-	for i := 0; i < len(normLines) && i < len(trimmedLines); i++ {
-		normLineLen := len(normLines[i])
-		trimmedLineLen := len(trimmedLines[i])
-
-		if trimmedConsumed+trimmedLineLen >= trimmedPos {
-			offset := trimmedPos - trimmedConsumed
-			// Compute how many leading whitespace bytes were removed
-			leadingLen := normLineLen - trimmedLineLen
-			if offset >= trimmedLineLen {
-				return normPos + normLineLen
+	// Show a hint about where to look
+	needleLines := strings.Split(oldString, "\n")
+	if len(needleLines) > 0 {
+		firstLine := strings.TrimSpace(needleLines[0])
+		if firstLine != "" && len(firstLine) > 3 {
+			// Search for first meaningful line in content
+			fileLines := strings.Split(content, "\n")
+			for i, line := range fileLines {
+				trimmed := strings.TrimSpace(line)
+				if strings.Contains(trimmed, firstLine) || strings.Contains(firstLine, trimmed) {
+					fmt.Fprintf(&b, "\n  → 文件第 %d 行附近有相似内容", i+1)
+					break
+				}
 			}
-			return normPos + leadingLen + offset
 		}
-
-		normPos += normLineLen + 1
-		trimmedConsumed += trimmedLineLen + 1
 	}
 
-	return normPos + (trimmedPos - trimmedConsumed)
+	return fmt.Errorf("%s", b.String())
 }
 
-// mapTabNormalizedToTrimmed maps a position in the tab-normalized string back
-// to the corresponding position in the pre-tab-normalized string.
-// Since tabs are replaced with exactly 4 spaces, each tab in the original maps
-// to 4 characters in the normalized version.
-func mapTabNormalizedToTrimmed(lead, tabNorm string, tabPos int) int {
-	leadPos := 0
-	tabConsumed := 0
+// ---------------------------------------------------------------------------
+// File I/O
+// ---------------------------------------------------------------------------
 
-	for leadPos < len(lead) && tabConsumed < tabPos {
-		if lead[leadPos] == '\t' {
-			tabLen := 4 // each tab becomes 4 spaces
-			if tabConsumed+tabLen > tabPos {
-				return leadPos + (tabPos - tabConsumed)
-			}
-			tabConsumed += tabLen
-			leadPos++
-		} else {
-			tabConsumed++
-			leadPos++
-		}
+func readFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("读取文件失败: %w", err)
 	}
-
-	return leadPos
+	return string(data), nil
 }
 
-// mapNormToOrig maps a position+length in the CRLF-normalized haystack back
-// to the byte range in the original haystack. The normalization only removes
-// \r from \r\n sequences, so each normalized byte maps 1:1 to an original byte,
-// except that a \r\n pair in the original becomes a single \n in the normalized
-// version. We walk the original, counting how many bytes we've consumed.
-func mapNormToOrig(orig string, normStart, normLen int) (start, end int) {
-	origPos := 0
-	normPos := 0
-
-	// Find start
-	for origPos < len(orig) && normPos < normStart {
-		if origPos+1 < len(orig) && orig[origPos] == '\r' && orig[origPos+1] == '\n' {
-			origPos += 2
-		} else {
-			origPos++
-		}
-		normPos++
+func writeFile(path, content string) error {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("写入文件失败: %w", err)
 	}
-	start = origPos
-
-	// Find end
-	normEnd := normStart + normLen
-	for origPos < len(orig) && normPos < normEnd {
-		if origPos+1 < len(orig) && orig[origPos] == '\r' && orig[origPos+1] == '\n' {
-			origPos += 2
-		} else {
-			origPos++
-		}
-		normPos++
-	}
-	end = origPos
-
-	return start, end
-}
-
-// mapTrimmedToNorm maps a byte position in the line-trimmed string back to
-// the corresponding position in the pre-trimmed (normHaystack) string.
-// Trailing whitespace is removed from each line, so we need to account for
-// the removed bytes.
-func mapTrimmedToNorm(norm, trimmed string, trimmedPos int) int {
-	normLines := strings.Split(norm, "\n")
-	trimmedLines := strings.Split(trimmed, "\n")
-
-	normPos := 0
-	trimmedConsumed := 0
-
-	for i := 0; i < len(normLines) && i < len(trimmedLines); i++ {
-		normLineLen := len(normLines[i])
-		trimmedLineLen := len(trimmedLines[i])
-
-		if trimmedConsumed+trimmedLineLen >= trimmedPos {
-			// Position falls within this line's content (or at its end)
-			offset := trimmedPos - trimmedConsumed
-			if offset >= trimmedLineLen {
-				// At or past end of trimmed line → map to end of norm line
-				// (includes any trailing whitespace that was trimmed away)
-				return normPos + normLineLen
-			}
-			return normPos + offset
-		}
-
-		// Move past this line's content and the trailing \n
-		normPos += normLineLen + 1
-		trimmedConsumed += trimmedLineLen + 1
-	}
-
-	// Position beyond known lines — return as-is relative to normPos
-	return normPos + (trimmedPos - trimmedConsumed)
+	return nil
 }
