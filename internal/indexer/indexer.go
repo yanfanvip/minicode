@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
@@ -218,12 +219,32 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		return nil
 	}
 
-	// Phase 2: Assemble batches and run in parallel.
 	idx.progress.Total.Store(int32(len(items)))
+
+	var llmItems []docItem
+	for _, item := range items {
+		ext := strings.ToLower(filepath.Ext(item.path))
+		if CanAutoIndexBySection(ext, item.pages) {
+			if err := idx.processAutoIndex(ctx, item); err != nil {
+				slog.Warn("auto section indexing failed, falling back to LLM", "path", item.path, "err", err)
+				llmItems = append(llmItems, item)
+			}
+			continue
+		}
+		llmItems = append(llmItems, item)
+	}
+
+	if len(llmItems) == 0 {
+		idx.publishProgress(ctx, "done")
+		slog.Info("indexing complete", "dir", idx.dir, "total", len(items))
+		return nil
+	}
+
+	// Phase 2: Assemble batches and run in parallel for remaining documents.
 	idx.publishProgress(ctx, "indexing")
 
-	batches := idx.assembleBatches(items)
-	slog.Info("assembled batches", "totalFiles", len(items), "batches", len(batches))
+	batches := idx.assembleBatches(llmItems)
+	slog.Info("assembled batches", "totalFiles", len(llmItems), "batches", len(batches), "autoIndexed", len(items)-len(llmItems))
 
 	g, gCtx := errgroup.WithContext(ctx)
 	g.SetLimit(idx.maxConcurrent)
@@ -244,7 +265,62 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	}
 
 	idx.publishProgress(ctx, "done")
-	slog.Info("indexing complete", "dir", idx.dir, "total", len(items))
+	slog.Info("indexing complete", "dir", idx.dir, "total", len(items), "llmFiles", len(llmItems))
+	return nil
+}
+
+func (idx *Indexer) processAutoIndex(ctx context.Context, item docItem) error {
+	if idx.docStore == nil {
+		return fmt.Errorf("doc store unavailable")
+	}
+	baseName := filepath.Base(item.path)
+	now := time.Now().UnixMilli()
+	pageTexts := make(map[int]string, len(item.pages))
+
+	for _, page := range item.pages {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		corpus := corpusForPage(item.corpora, page.PageNum)
+		labels := AutoSectionLabels(page, corpus, baseName)
+		if len(labels) == 0 {
+			return fmt.Errorf("no labels generated for page %d", page.PageNum)
+		}
+		pageTexts[page.PageNum] = page.Text
+		if err := idx.docStore.Upsert(&docindex.PageEntry{
+			DocPath:      item.path,
+			PageNum:      page.PageNum,
+			SectionTitle: page.SectionTitle,
+			HeadingLevel: page.HeadingLevel,
+			Keywords:     corpus.Keywords,
+			Labels:       labels,
+			IndexedAt:    now,
+		}); err != nil {
+			return fmt.Errorf("upsert auto labels page %d: %w", page.PageNum, err)
+		}
+	}
+
+	slog.Info("auto-indexed markdown by section", "path", item.path, "sections", len(item.pages))
+
+	finalizeOpts := idx.finalizeOpts
+	if finalizeOpts.SectionText == nil {
+		finalizeOpts.SectionText = func(docPath string, pageNum int) (string, error) {
+			if docPath != item.path {
+				return "", fmt.Errorf("unexpected doc path")
+			}
+			if text, ok := pageTexts[pageNum]; ok {
+				return text, nil
+			}
+			return "", fmt.Errorf("page %d not found", pageNum)
+		}
+	}
+
+	if err := docindex.FinalizeDocument(ctx, idx.docStore, finalizeOpts, item.path); err != nil {
+		return err
+	}
+
+	idx.progress.Completed.Add(1)
+	idx.publishProgress(ctx, "indexing")
 	return nil
 }
 

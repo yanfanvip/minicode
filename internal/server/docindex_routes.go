@@ -77,15 +77,6 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	excludes, err := ws.DocindexStore.ListExcludes(dir)
-	if err != nil {
-		slog.Warn("fetch excludes failed, indexing without them", "err", err)
-	}
-	var excludePatterns []string
-	for _, e := range excludes {
-		excludePatterns = append(excludePatterns, e.Pattern)
-	}
-
 	docStore := ws.DocindexStore
 	go func() {
 		defer func() {
@@ -99,7 +90,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			s.bus.Publish("docindex.built", map[string]string{"directory": dir})
 		}()
 
-		idx := indexer.New(dir, docStore, s.loopRunner).WithExcludes(excludePatterns)
+		idx := indexer.New(dir, docStore, s.loopRunner)
 		if input.Model != "" {
 			idx = idx.WithModel(input.Model)
 		}

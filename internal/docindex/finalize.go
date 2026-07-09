@@ -44,12 +44,21 @@ func FinalizeDocument(ctx context.Context, store *Store, opts FinalizeOptions, d
 		}
 	}
 
-	if opts.NoteStore != nil && IsDevDocument(relPathForNote(opts.WorkspaceDir, docPath)) {
+	if opts.NoteStore != nil {
 		entries, _ = store.GetByDoc(docPath)
-		if content := BuildDocumentNoteContent(relPathForNote(opts.WorkspaceDir, docPath), entries); content != "" {
-			if err := SyncDevDocumentNote(opts.NoteStore, opts.WorkspaceDir, docPath, content); err != nil {
-				slog.Warn("doc note sync failed", "path", docPath, "err", err)
+		sectionBodies := make(map[int]string)
+		if err := SyncKnowledgePointNotes(opts.NoteStore, opts.WorkspaceDir, docPath, entries, func(pageNum int) string {
+			if text, ok := sectionBodies[pageNum]; ok {
+				return text
 			}
+			text, err := loadSectionText(opts, docPath, pageNum)
+			if err != nil {
+				return ""
+			}
+			sectionBodies[pageNum] = text
+			return text
+		}); err != nil {
+			slog.Warn("knowledge point note sync failed", "path", docPath, "err", err)
 		}
 	}
 	return nil
