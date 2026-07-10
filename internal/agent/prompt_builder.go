@@ -30,6 +30,7 @@ func unifiedExplorationWorkflowPrompt() string {
 7. web_search — 需外部信息时
 
 文档与代码不一致：doc_retrieve 输出含 callgraph 校验；⚠ 或实现问题用 read 源码确认，以源码为准。
+任务中发现架构/流程/隐性约定且代码难验证时，用 save_insight 沉淀精简笔记（≤600字）。
 初始探索可并行: callgraph search + doc_retrieve。`
 }
 
@@ -157,11 +158,11 @@ func memoryMDPrompt(canWriteFiles bool, hasContent bool) string {
 	if canWriteFiles {
 		return `## MEMORY.md
 
-项目根目录 MEMORY.md 记录跨会话事实。可 edit 定向更新；保持简洁。`
+.minicode/MEMORY.md 记录跨会话事实。可 edit 定向更新；保持简洁。`
 	}
 	return `## MEMORY.md
 
-项目根目录 MEMORY.md 只读参考。`
+.minicode/MEMORY.md 只读参考。`
 }
 
 // ResponseLanguagePrompt instructs agents to use Simplified Chinese.
@@ -197,11 +198,11 @@ func parallelToolCallsPrompt() string {
 func projectNotesPrompt(canWriteFiles bool) string {
 	prompt := `## 项目笔记
 
-doc_retrieve 已内联笔记摘录；不足或需验证时用 read 源码。`
+doc_retrieve 内联索引笔记摘录；任务中发现架构/流程/隐性约定且代码难验证时，用 save_insight 沉淀精简笔记（≤600字，优先 bullet）。`
 	if canWriteFiles {
-		prompt += ` .minicode/notes/ 只读（NoteAgent 管理）。`
+		prompt += ` 极短跨会话事实写 .minicode/MEMORY.md；勿用 write 直接改 .minicode/notes/。`
 	} else {
-		prompt += ` .minicode/notes/ 只读。`
+		prompt += ` .minicode/notes/ 文件只读（save_insight 与 NoteAgent 管理）。`
 	}
 	return prompt
 }

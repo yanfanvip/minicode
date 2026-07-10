@@ -11,6 +11,9 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 )
 
+// DocEmbedder lazily opens the embedding provider for semantic doc search.
+type DocEmbedder func() (docindex.Embedder, error)
+
 // DocSearchTool performs vector search over indexed project documents.
 // Prefer doc_retrieve for Chat/Build/Plan — it inlines excerpts and verifies symbols.
 type DocSearchTool struct {
@@ -119,7 +122,7 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 			sb.WriteString(strings.Join(hit.Labels, ", "))
 			sb.WriteByte('\n')
 		}
-		notePath := notePathForDocHit(t.NoteStore, tctx.SessionDir, rel, hit.PageNum)
+		notePath := notePathForDocHit(t.NoteStore, NoteWorkspaceDir(tctx), rel, hit.PageNum)
 		if notePath != "" {
 			sb.WriteString("   笔记: ")
 			sb.WriteString(notePath)

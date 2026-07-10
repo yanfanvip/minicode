@@ -98,7 +98,7 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 		return Result{}, fmt.Errorf("end_line 需要配合 start_line 使用")
 	}
 
-	path := ResolveSessionPath(tctx.SessionDir, input.Path)
+	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
 	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
 		return Result{}, err
 	}

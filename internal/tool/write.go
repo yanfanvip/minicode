@@ -34,7 +34,7 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := ResolveSessionPath(tctx.SessionDir, input.Path)
+	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
 	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
 		return Result{}, err
 	}

@@ -19,6 +19,7 @@ var allRegisteredToolIDs = map[string]string{
 	"callgraph":             "CallGraphTool",
 	"doc_search":            "DocSearchTool",
 	"doc_retrieve":          "DocRetrieveTool",
+	"save_insight":          "SaveInsightTool",
 	"codebase_map":          "ProjectIndexTool",
 	"project_overview":      "ProjectOverviewTool",
 	"web_search":            "WebSearchTool",

@@ -153,7 +153,7 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 			sb.WriteString(strings.Join(hit.Labels, ", "))
 			sb.WriteByte('\n')
 		}
-		notePath := notePathForDocHit(t.NoteStore, tctx.SessionDir, rel, hit.PageNum)
+		notePath := notePathForDocHit(t.NoteStore, NoteWorkspaceDir(tctx), rel, hit.PageNum)
 		if notePath != "" {
 			sb.WriteString("   笔记: ")
 			sb.WriteString(notePath)
@@ -176,6 +176,7 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 		sb.WriteByte('\n')
 	}
 	sb.WriteString("摘录已内联；实现细节或 ⚠ 符号请 read 源码验证（冲突以源码为准）。")
+	appendMatchingInsightNotes(&sb, t.NoteStore, NoteWorkspaceDir(tctx), params.Query, 2)
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 条）", title, len(hits)),

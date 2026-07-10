@@ -119,11 +119,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
-	// Load AGENT.md and MEMORY.md files from session directory
-	agentMDContent := LoadAgentMD(workDir)
-	memoryMDContent := LoadMemoryMD(workDir)
+	// Load AGENT.md and MEMORY.md from project workspace (.minicode/), not task worktrees.
+	agentMDContent := LoadAgentMD(dataDir)
+	memoryMDContent := LoadMemoryMD(dataDir)
 	orientLite := orient.BuildLite(lr.collectOrientationInput(
-		ctx, workDir, string(sessionID), memoryMDContent,
+		ctx, workDir, dataDir, string(sessionID), memoryMDContent,
 		lr.docSearchAvailable(ctx),
 		lr.memoryEmbedAvailable(ctx),
 		"",
@@ -1952,7 +1952,7 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 
 	// When no MEMORY.md exists and the agent can create one, prompt it to do so.
 	if memoryMDContent == "" && canWriteFiles {
-		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在项目根目录创建一个。"
+		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在 .minicode/MEMORY.md 创建一个。"
 	}
 
 	// Inject MCP tools as a compact list to save L0 tokens.

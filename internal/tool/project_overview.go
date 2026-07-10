@@ -71,7 +71,8 @@ func (t ProjectOverviewTool) Execute(ctx context.Context, args json.RawMessage, 
 	}
 
 	in := orient.Input{
-		WorkDir:       tctx.ProjectDir,
+		WorkDir:       tctx.SessionDir,
+		ProjectDir:    tctx.ProjectDir,
 		SessionID:     string(tctx.SessionID),
 		DocStore:      t.DocStore,
 		Callgraph:     t.Callgraph,

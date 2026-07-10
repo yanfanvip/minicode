@@ -27,8 +27,7 @@ manifests/
 .DS_Store
 *.swp
 
-# Memory (personal per-user notes)
-MEMORY.md
+# Memory (personal per-user notes — lives under .minicode/, already ignored above)
 
 # Claude Code CLI
 .claude/

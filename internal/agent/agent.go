@@ -14,7 +14,7 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "web_search"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search"},
 	System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
 
 ` + projectIndexPrompt("chat") + `
@@ -29,7 +29,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "web_search"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search"},
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
 ` + projectIndexPrompt("build") + `
@@ -44,7 +44,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "web_search", "read_plan", "edit_plan", "submit_plan"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan"},
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
 ` + projectIndexPrompt("plan") + `
@@ -61,7 +61,7 @@ var BreakdownAgent = Agent{
 	ID:          "breakdown",
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
-	Tools:       []string{"bash", "read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "submit_task_breakdown"},
+	Tools:       []string{"bash", "read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "save_insight", "submit_task_breakdown"},
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
 
 ` + projectIndexPrompt("breakdown") + `

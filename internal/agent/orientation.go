@@ -9,17 +9,22 @@ import (
 // collectOrientationInput builds orient.Input from loop runner dependencies.
 func (lr *LoopRunner) collectOrientationInput(
 	ctx context.Context,
-	workDir, sessionID string,
+	workDir, projectDir, sessionID string,
 	memoryMDContent string,
 	docEmbedOK bool,
 	memoryEmbedOK bool,
 	docEmbedModel string,
 ) orient.Input {
+	storeDir := projectDir
+	if storeDir == "" {
+		storeDir = workDir
+	}
 	return orient.Input{
 		WorkDir:       workDir,
+		ProjectDir:    storeDir,
 		SessionID:     sessionID,
-		DocStore:      lr.docindexStoreOf(ctx, workDir),
-		Callgraph:     lr.callgraphStoreOf(ctx, workDir),
+		DocStore:      lr.docindexStoreOf(ctx, storeDir),
+		Callgraph:     lr.callgraphStoreOf(ctx, storeDir),
 		NoteStore:     lr.noteStoreOf(ctx),
 		Memory:        lr.memoryOf(ctx),
 		DocEmbedOK:    docEmbedOK,

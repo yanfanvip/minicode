@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestStoreDir(t *testing.T) {
+	if got := storeDir(Input{WorkDir: "/wt", ProjectDir: "/proj"}); got != "/proj" {
+		t.Fatalf("expected /proj, got %q", got)
+	}
+	if got := storeDir(Input{WorkDir: "/only"}); got != "/only" {
+		t.Fatalf("expected /only, got %q", got)
+	}
+}
+
 func TestBuildLite_MaxBytes(t *testing.T) {
 	in := Input{
 		WorkDir:       "/tmp/ws",

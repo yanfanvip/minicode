@@ -13,8 +13,20 @@ const minicodeStateErr = "cannot modify .minicode/: it is managed by minicode an
 
 // ResolveSessionPath resolves path against sessionDir when relative.
 func ResolveSessionPath(sessionDir, path string) string {
+	return ResolveWorkspacePath(sessionDir, "", path)
+}
+
+// ResolveWorkspacePath resolves workspace prompt files against projectDir.
+func ResolveWorkspacePath(sessionDir, projectDir, path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
+	}
+	if paths.IsWorkspacePromptRelPath(path) {
+		root := projectDir
+		if root == "" {
+			root = sessionDir
+		}
+		return filepath.Clean(filepath.Join(root, path))
 	}
 	return filepath.Clean(filepath.Join(sessionDir, path))
 }
@@ -24,16 +36,20 @@ func GuardWritablePath(sessionDir, projectDir, absPath string) error {
 	absPath = filepath.Clean(absPath)
 	sessionDir = filepath.Clean(sessionDir)
 
+	stateRoot := paths.StateRoot(sessionDir)
+	if projectDir != "" {
+		stateRoot = paths.StateRoot(projectDir)
+	}
+	if paths.IsAgentWritableStateFile(stateRoot, absPath) {
+		return nil
+	}
+
 	nested := filepath.Join(sessionDir, ".minicode")
 	if underDir(absPath, nested) {
 		return fmt.Errorf("%s", minicodeStateErr)
 	}
 
-	stateRoot := paths.StateRoot(sessionDir)
-	if projectDir != "" {
-		stateRoot = paths.StateRoot(projectDir)
-	}
-	if isProtectedStatePath(filepath.Clean(stateRoot), absPath) {
+	if isProtectedStatePath(stateRoot, absPath) {
 		return fmt.Errorf("%s", minicodeStateErr)
 	}
 	return nil

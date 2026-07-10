@@ -1,8 +1,10 @@
 package tool
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -182,4 +184,82 @@ func verifyHitWithCallgraph(store *callgraph.Store, directory string, hit docind
 		lines = append(lines, "   代码: ✓ "+sym+" → "+filepath.ToSlash(n.FilePath)+":"+strconv.Itoa(n.Line))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// appendMatchingInsightNotes appends task insight notes whose title/content match query terms.
+func appendMatchingInsightNotes(sb *strings.Builder, noteStore *note.Store, workspaceDir, query string, max int) {
+	if noteStore == nil || workspaceDir == "" || query == "" || max <= 0 {
+		return
+	}
+	notes, err := noteStore.List(workspaceDir)
+	if err != nil || len(notes) == 0 {
+		return
+	}
+	terms := insightQueryTerms(query)
+	if len(terms) == 0 {
+		return
+	}
+	type scored struct {
+		n     *note.Note
+		score int
+	}
+	var hits []scored
+	for _, nt := range notes {
+		if nt.Status != note.StatusDone {
+			continue
+		}
+		if nt.Source != note.SourceInsight && !strings.HasPrefix(nt.Query, insightQueryPrefix) {
+			continue
+		}
+		text := strings.ToLower(nt.Title + "\n" + nt.Content)
+		score := 0
+		for _, term := range terms {
+			if strings.Contains(text, term) {
+				score++
+			}
+		}
+		if score > 0 {
+			hits = append(hits, scored{n: nt, score: score})
+		}
+	}
+	if len(hits) == 0 {
+		return
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return hits[i].n.UpdatedAt > hits[j].n.UpdatedAt
+	})
+	sb.WriteString("\n--- 相关任务沉淀 ---\n")
+	for i, h := range hits {
+		if i >= max {
+			break
+		}
+		path := ".minicode/notes/" + h.n.ID + ".md"
+		sb.WriteString(fmt.Sprintf("· %s (%s)\n", h.n.Title, path))
+		if ex := loadNoteExcerpt(noteStore, path, 300); ex != "" {
+			preview := strings.ReplaceAll(ex, "\n", " ")
+			if len([]rune(preview)) > 120 {
+				preview = string([]rune(preview)[:120]) + "..."
+			}
+			sb.WriteString("  ")
+			sb.WriteString(preview)
+			sb.WriteByte('\n')
+		}
+	}
+}
+
+func insightQueryTerms(query string) []string {
+	seen := make(map[string]bool)
+	var terms []string
+	for _, raw := range strings.Fields(strings.ToLower(query)) {
+		raw = strings.Trim(raw, "，。、；：\"'()[]")
+		if len(raw) < 2 || seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		terms = append(terms, raw)
+	}
+	return terms
 }

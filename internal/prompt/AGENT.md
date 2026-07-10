@@ -22,7 +22,7 @@
 4. **read 源码** — 验证实现；`doc_retrieve` 标 ⚠ 或涉及行为时必须 read（大文件用 offset/limit）
 5. **codebase_map(subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
 6. 索引未覆盖或需精确字符串时，回退 **glob/grep**
-7. 历史决策 → **memory_recall** → **MEMORY.md**（L0 已注入）
+7. 历史决策 → **memory_recall** → **`.minicode/MEMORY.md`**（L0 已注入）
 8. 外部信息 → **web_search**
 
 ### 文档与代码不一致
@@ -30,6 +30,20 @@
 1. **doc_retrieve** 输出含 callgraph 校验（✓ / ⚠）
 2. ⚠ 或实现/行为问题 → **read 源码** 确认
 3. 冲突时以 **callgraph + read 源码** 为准
+
+### 知识沉淀（任务执行中）
+
+发现以下知识且**代码/callgraph 难以体现**时，用 **save_insight** 写精简笔记（≤600 字，bullet 为主）：
+
+| 类别 | 示例 |
+|------|------|
+| `architecture` | 模块分层、组件职责、数据流 |
+| `flow` | 请求/任务生命周期、探索顺序、发布流程 |
+| `convention` | 设计意图、冲突裁决规则、非显而易见的约定 |
+
+- 同一 `category` + `topic` **更新**而非重复创建
+- **callgraph 可查的实现细节**不写笔记；极短跨会话事实写 **`.minicode/MEMORY.md`**
+- 深度研究报告仍用 **Note 模式**（完整 markdown）
 
 ### 探索预算
 
