@@ -12,6 +12,21 @@ import (
 
 const summarySectionHeader = "## 已压缩的对话历史（AI 生成的摘要）"
 
+const compactionNotePrefix = "[上下文已自动压缩：早期对话已省略。] "
+
+// Compaction method labels persisted in compaction_event.reason.
+const (
+	compactionReasonLLM       = "soft-limit-llm"
+	compactionReasonTruncate  = "soft-limit-truncate"
+	compactionReasonHardTrunc = "hard-limit-truncate"
+)
+
+// MinCompactionTokenSavings is the minimum estimated token drop to count as effective compaction.
+const MinCompactionTokenSavings = 500
+
+// MinCompactionMessageDrop is the minimum message count drop to count as effective compaction.
+const MinCompactionMessageDrop = 2
+
 // PlanContextParams inputs for model-aware, cache-friendly context planning.
 type PlanContextParams struct {
 	Ctx              context.Context
@@ -71,20 +86,107 @@ func renderMessagesForSummary(messages []provider.ModelMessage) string {
 		}
 		switch {
 		case m.Role == "tool":
-			if content != "" {
-				out := content
-				if len(out) > 800 {
-					out = out[:800] + "...(truncated)"
-				}
-				fmt.Fprintf(&history, "[tool result %s]: %s\n\n", m.Name, out)
-			}
+			fmt.Fprintf(&history, "%s\n\n", compactToolResultForSummary(m.Name, content))
 		case m.ToolCalls != nil:
-			fmt.Fprintf(&history, "[assistant tool calls]: %s\n\n", string(m.ToolCalls))
+			fmt.Fprintf(&history, "%s\n\n", compactToolCallsForSummary(m.ToolCalls))
 		case content != "":
-			fmt.Fprintf(&history, "[%s]: %s\n\n", m.Role, content)
+			fmt.Fprintf(&history, "[%s]: %s\n\n", m.Role, compactTextForSummary(content))
 		}
 	}
 	return history.String()
+}
+
+const maxSummaryTextChars = 500
+const maxSummaryToolPreview = 100
+
+func compactTextForSummary(text string) string {
+	text = strings.TrimSpace(text)
+	if len(text) <= maxSummaryTextChars {
+		return text
+	}
+	return text[:maxSummaryTextChars] + "...(truncated)"
+}
+
+func compactToolResultForSummary(toolName, content string) string {
+	name := strings.TrimSpace(toolName)
+	if name == "" {
+		name = "tool"
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return fmt.Sprintf("[tool result %s]: (empty)", name)
+	}
+	if strings.HasPrefix(content, "Error:") {
+		errLine := content
+		if len(errLine) > 200 {
+			errLine = errLine[:200] + "..."
+		}
+		return fmt.Sprintf("[tool result %s]: error — %s", name, errLine)
+	}
+	if strings.Contains(content, "已省略") || strings.Contains(content, "truncated") {
+		if len(content) > 180 {
+			content = content[:180] + "..."
+		}
+		return fmt.Sprintf("[tool result %s]: %s", name, content)
+	}
+	lines := strings.Split(content, "\n")
+	preview := strings.TrimSpace(lines[0])
+	if preview == "" && len(lines) > 1 {
+		preview = strings.TrimSpace(lines[1])
+	}
+	if len(preview) > maxSummaryToolPreview {
+		preview = preview[:maxSummaryToolPreview] + "..."
+	}
+	return fmt.Sprintf("[tool result %s]: ok (%d bytes) %s", name, len(content), preview)
+}
+
+func compactToolCallsForSummary(toolCalls json.RawMessage) string {
+	type fn struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}
+	type call struct {
+		Function fn `json:"function"`
+	}
+	var calls []call
+	if err := json.Unmarshal(toolCalls, &calls); err != nil || len(calls) == 0 {
+		raw := string(toolCalls)
+		if len(raw) > 200 {
+			raw = raw[:200] + "..."
+		}
+		return "[tool calls]: " + raw
+	}
+	var b strings.Builder
+	for i, c := range calls {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "[tool call %s] %s", c.Function.Name, compactToolArgsForSummary(c.Function.Name, c.Function.Arguments))
+	}
+	return b.String()
+}
+
+func compactToolArgsForSummary(toolName, argsJSON string) string {
+	argsJSON = strings.TrimSpace(argsJSON)
+	if argsJSON == "" || argsJSON == "{}" {
+		return "(no args)"
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(argsJSON), &m) == nil {
+		for _, key := range []string{"path", "query", "pattern", "command", "file_path", "subdir", "node_id", "top_k"} {
+			if v, ok := m[key]; ok {
+				s := fmt.Sprintf("%s=%v", key, v)
+				if len(s) > 120 {
+					s = s[:120] + "..."
+				}
+				return s
+			}
+		}
+	}
+	if len(argsJSON) <= 120 {
+		return argsJSON
+	}
+	return argsJSON[:120] + "..."
 }
 
 func splitMessagesByTokenBudget(messages []provider.ModelMessage, recentBudget int) (old, recent []provider.ModelMessage) {
@@ -107,10 +209,58 @@ func splitMessagesByTokenBudget(messages []provider.ModelMessage, recentBudget i
 	if cut >= len(messages) {
 		return messages, nil
 	}
+	cut = normalizeSplitCut(messages, cut)
+	if cut <= 0 {
+		return nil, messages
+	}
+	if cut >= len(messages) {
+		return messages, nil
+	}
 	return messages[:cut], messages[cut:]
 }
 
-func compactMessagesTruncate(messages []provider.ModelMessage, strategy CompactionStrategy) []provider.ModelMessage {
+// normalizeSplitCut moves the cut point backward so recent does not start mid tool-chain.
+func normalizeSplitCut(messages []provider.ModelMessage, cut int) int {
+	for cut > 0 && cut < len(messages) && messages[cut].Role == "tool" {
+		cut--
+	}
+	if cut > 0 && cut < len(messages) && messages[cut].Role == "assistant" && len(messages[cut].ToolCalls) > 0 {
+		return cut
+	}
+	for cut > 0 && messages[cut-1].Role == "tool" {
+		cut--
+	}
+	return cut
+}
+
+// forceSplitOldRecent drops the oldest portion when all messages fit the recent budget
+// but the overall request (L0+L1+tools+messages) still exceeds the soft limit.
+func forceSplitOldRecent(messages []provider.ModelMessage, recentBudget int) (old, recent []provider.ModelMessage) {
+	old, recent = splitMessagesByTokenBudget(messages, recentBudget)
+	if len(old) > 0 {
+		return old, recent
+	}
+	if len(messages) <= 2 {
+		return nil, messages
+	}
+	cut := len(messages) / 3
+	if cut < MinCompactionMessageDrop {
+		cut = MinCompactionMessageDrop
+	}
+	if cut >= len(messages) {
+		cut = len(messages) - 1
+	}
+	return messages[:cut], messages[cut:]
+}
+
+func compactionWasEffective(before, after int, msgsBefore, msgsAfter int) bool {
+	if msgsAfter+MinCompactionMessageDrop <= msgsBefore {
+		return true
+	}
+	return before-after >= MinCompactionTokenSavings
+}
+
+func compactMessagesTruncate(messages []provider.ModelMessage, strategy CompactionStrategy, annotate bool) []provider.ModelMessage {
 	if len(messages) <= 2 {
 		return messages
 	}
@@ -120,7 +270,6 @@ func compactMessagesTruncate(messages []provider.ModelMessage, strategy Compacti
 	}
 	recent = ensureStartsWithUser(recent)
 	if len(recent) == 0 {
-		// BUG FIX: half-split 后没有 user 消息时，向前搜索包含 user 消息的位置
 		for i := len(messages)/2 - 1; i >= 0; i-- {
 			if messages[i].Role == "user" {
 				recent = messages[i:]
@@ -128,23 +277,51 @@ func compactMessagesTruncate(messages []provider.ModelMessage, strategy Compacti
 			}
 		}
 		if len(recent) == 0 {
-			// 整个会话没有 user 消息，强制截断前一半
 			recent = messages[len(messages)/2:]
 		}
 	}
 
-	note := "[上下文已自动压缩：早期对话已省略。] "
+	if !annotate {
+		return recent
+	}
+
 	var existingContent string
 	if recent[0].Content != nil {
 		_ = json.Unmarshal(recent[0].Content, &existingContent)
 	}
-	annotated := recent[0]
-	annotated.Content, _ = json.Marshal(note + existingContent)
+	if strings.HasPrefix(existingContent, compactionNotePrefix) {
+		return recent
+	}
 
+	annotated := recent[0]
+	annotated.Content, _ = json.Marshal(compactionNotePrefix + existingContent)
 	result := make([]provider.ModelMessage, 0, len(recent))
 	result = append(result, annotated)
 	result = append(result, recent[1:]...)
 	return result
+}
+
+func (lr *LoopRunner) summarizeDroppedMessages(
+	ctx context.Context,
+	p provider.Provider,
+	chatModelID string,
+	oldMessages []provider.ModelMessage,
+	strategy CompactionStrategy,
+	existingSummary string,
+) (string, bool) {
+	if len(oldMessages) == 0 || p == nil || !strategy.UseLLMSummary {
+		return existingSummary, false
+	}
+	memPart, compPart := stripMemoryFromL1(existingSummary)
+	summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, compPart)
+	if err != nil || strings.TrimSpace(summaryText) == "" {
+		return existingSummary, false
+	}
+	merged := mergeCompactionSummary(compPart, summaryText)
+	if memPart != "" {
+		merged = recomposeL1Summary(memPart, merged)
+	}
+	return merged, true
 }
 
 func (lr *LoopRunner) llmSummarizeMessages(
@@ -204,8 +381,6 @@ func (lr *LoopRunner) llmSummarizeMessages(
 		switch evt.Type {
 		case provider.EventTextDelta:
 			summary.WriteString(evt.Text)
-		case provider.EventReasoning:
-			summary.WriteString(evt.Text)
 		case provider.EventError:
 			return "", fmt.Errorf("%s", evt.Error)
 		}
@@ -223,35 +398,30 @@ func (lr *LoopRunner) compactMessages(
 	messages []provider.ModelMessage,
 	strategy CompactionStrategy,
 	existingSummary string,
-) (mergedSummary string, compacted []provider.ModelMessage, ok bool) {
+	forceSplit bool,
+) (mergedSummary string, compacted []provider.ModelMessage, ok bool, method string) {
 	oldMessages, recent := splitMessagesByTokenBudget(messages, strategy.RecentBudgetTokens)
 	recent = ensureStartsWithUser(recent)
+	if len(oldMessages) == 0 && forceSplit && len(messages) > 2 {
+		oldMessages, recent = forceSplitOldRecent(messages, strategy.RecentBudgetTokens)
+		recent = ensureStartsWithUser(recent)
+	}
 	if len(recent) == 0 {
-		trunc := compactMessagesTruncate(messages, strategy)
-		return existingSummary, trunc, len(oldMessages) > 0
+		trunc := compactMessagesTruncate(messages, strategy, true)
+		return existingSummary, trunc, len(oldMessages) > 0, compactionReasonHardTrunc
 	}
 	if len(oldMessages) == 0 {
-		return existingSummary, messages, false
+		return existingSummary, messages, false, ""
 	}
 
-	if strategy.UseLLMSummary {
-		if p == nil {
-			slog.Warn("llm compact: provider is nil, falling back to truncation")
-		} else {
-			memPart, compPart := stripMemoryFromL1(existingSummary)
-			summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, compPart)
-			if err == nil && strings.TrimSpace(summaryText) != "" {
-				merged := mergeCompactionSummary(compPart, summaryText)
-				if memPart != "" {
-					merged = recomposeL1Summary(memPart, merged)
-				}
-				return merged, recent, true
-			}
-			slog.Warn("llm compact: summary failed, falling back to truncation", "err", err)
-		}
+	if merged, summarized := lr.summarizeDroppedMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary); summarized {
+		return merged, recent, true, compactionReasonLLM
+	}
+	if strategy.UseLLMSummary && p != nil {
+		slog.Warn("llm compact: summary failed, keeping recent slice without L1 merge", "dropped", len(oldMessages))
 	}
 
-	return existingSummary, compactMessagesTruncate(messages, strategy), true
+	return existingSummary, recent, true, compactionReasonTruncate
 }
 
 // PlanContext compacts messages when over the model-aware token budget.
@@ -277,41 +447,97 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		return result
 	}
 
-	strategy := params.Profile.Strategy()
-	mergedSummary, compacted, ok := lr.compactMessages(
+	sessionSummary := params.SessionSummary
+	overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
+	if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
+		if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
+			trimmed := capCompactionSummaryText(compPart)
+			if memPart != "" {
+				sessionSummary = recomposeL1Summary(memPart, trimmed)
+			} else {
+				sessionSummary = trimmed
+			}
+		}
+	}
+
+	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, sessionSummary, params.Tools)
+	mergedSummary, compacted, ok, method := lr.compactMessages(
 		params.Ctx,
 		params.Provider,
 		params.ChatModelID,
 		params.Messages,
 		strategy,
-		params.SessionSummary,
+		sessionSummary,
+		needCompact,
 	)
 	if !ok {
 		if tokensBefore > params.Profile.HardLimitTokens {
-			compacted = compactMessagesTruncate(params.Messages, strategy)
+			compacted = compactMessagesTruncate(params.Messages, strategy, true)
 			ok = true
-			result.Reason = "hard-limit-truncate"
+			method = compactionReasonHardTrunc
 		} else {
 			return result
 		}
-	} else {
-		result.Reason = "soft-limit-llm"
 	}
 
 	result.SessionSummary = mergedSummary
 	result.Messages = compacted
-	result.DidCompact = ok
 	result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
 		params.BaseSystem, mergedSummary, compacted, params.Tools,
 	))
 
 	if result.TokensAfter > params.Profile.HardLimitTokens && len(result.Messages) > 2 {
-		result.Messages = compactMessagesTruncate(result.Messages, strategy)
+		result.Messages = compactMessagesTruncate(result.Messages, strategy, true)
 		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
 			params.BaseSystem, mergedSummary, result.Messages, params.Tools,
 		))
-		result.Reason = "hard-limit-truncate"
-		result.DidCompact = true
+		method = compactionReasonHardTrunc
+	}
+
+	result.DidCompact = ok && compactionWasEffective(
+		tokensBefore, result.TokensAfter, len(params.Messages), len(result.Messages),
+	)
+	if !result.DidCompact {
+		result.SessionSummary = params.SessionSummary
+		result.Messages = params.Messages
+		result.TokensAfter = tokensBefore
+		result.Reason = ""
+	} else {
+		result.Reason = method
+		if result.Reason == "" {
+			result.Reason = compactionReasonTruncate
+		}
+	}
+
+	// Aggressive fallback: split + summarize dropped tail when primary path had no savings.
+	if !result.DidCompact && needCompact && len(params.Messages) > 2 {
+		aggressive := strategy
+		aggressive.RecentBudgetTokens = aggressive.RecentBudgetTokens / 2
+		if aggressive.RecentBudgetTokens < 1024 {
+			aggressive.RecentBudgetTokens = 1024
+		}
+		old, recent := forceSplitOldRecent(params.Messages, aggressive.RecentBudgetTokens)
+		recent = ensureStartsWithUser(recent)
+		summary := sessionSummary
+		if len(old) > 0 {
+			if merged, okSum := lr.summarizeDroppedMessages(params.Ctx, params.Provider, params.ChatModelID, old, aggressive, sessionSummary); okSum {
+				summary = merged
+			}
+		}
+		tokAfter := estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, summary, recent, params.Tools,
+		))
+		if compactionWasEffective(tokensBefore, tokAfter, len(params.Messages), len(recent)) {
+			result.SessionSummary = summary
+			result.Messages = recent
+			result.TokensAfter = tokAfter
+			result.DidCompact = true
+			if summary != sessionSummary {
+				result.Reason = compactionReasonLLM
+			} else {
+				result.Reason = compactionReasonTruncate
+			}
+		}
 	}
 
 	return result

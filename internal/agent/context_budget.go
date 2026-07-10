@@ -248,3 +248,50 @@ func buildStreamRequestForEstimate(baseSystem, sessionSummary string, messages [
 		Tools:          tools,
 	}
 }
+
+// estimateFixedOverhead returns non-message input tokens (L0 + L1 + tools).
+func estimateFixedOverhead(baseSystem, sessionSummary string, tools []provider.ToolDefinition) int {
+	return estimateTextTokens(baseSystem) + estimateTextTokens(sessionSummary) + estimateToolTokens(tools)
+}
+
+// adjustCompactionStrategy shrinks the recent message budget so message tokens plus
+// fixed overhead stay under the model soft limit.
+func adjustCompactionStrategy(profile *ModelContextProfile, baseSystem, sessionSummary string, tools []provider.ToolDefinition) CompactionStrategy {
+	strategy := profile.Strategy()
+	if profile == nil {
+		return strategy
+	}
+	overhead := estimateFixedOverhead(baseSystem, sessionSummary, tools)
+	remaining := profile.SoftLimitTokens - overhead
+	if remaining < 2048 {
+		remaining = 2048
+	}
+	if strategy.RecentBudgetTokens > remaining {
+		strategy.RecentBudgetTokens = remaining
+	}
+	recentCap := int(float64(remaining) * 0.55)
+	if strategy.RecentBudgetTokens > recentCap {
+		strategy.RecentBudgetTokens = recentCap
+	}
+	if strategy.RecentBudgetTokens < 1536 {
+		strategy.RecentBudgetTokens = 1536
+	}
+	if strategy.MaxSummaryChars > MaxSessionSummaryChars {
+		strategy.MaxSummaryChars = MaxSessionSummaryChars
+	}
+	return strategy
+}
+
+// EstimateCacheablePrefixTokens returns tokens eligible for provider prompt cache (L0 only).
+// L1 SessionSummary, tools, and conversation messages are not marked cache_control.
+func EstimateCacheablePrefixTokens(baseSystem string) int {
+	return estimateTextTokens(baseSystem)
+}
+
+// EstimateCompactionRatio returns approximate message and token reduction ratios (0-1).
+func EstimateCompactionRatio(before, after int) float64 {
+	if before <= 0 || after >= before {
+		return 0
+	}
+	return float64(before-after) / float64(before)
+}

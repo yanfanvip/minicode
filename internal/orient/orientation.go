@@ -273,7 +273,7 @@ func BuildFull(in Input) string {
 		}
 	}
 	b.WriteString("\n### 探索顺序\n")
-	b.WriteString("定向块 → project_overview → callgraph search → doc_search → read note → read → grep\n")
+	b.WriteString("定向块 → callgraph+doc_retrieve(并行) → read 源码验证 → grep\n")
 	if in.DocEmbedModel != "" {
 		fmt.Fprintf(&b, "\n文档 embedding 模型: %s\n", in.DocEmbedModel)
 	}
@@ -294,13 +294,13 @@ func yesNo(ok bool) string {
 
 func nextStepHint(snap Snapshot, in Input) string {
 	if snap.DocFiles == 0 && snap.CGNodes == 0 {
-		return "索引未构建 → 提示用户在 Web UI 构建文档索引与调用图，或回退 grep"
+		return "索引未构建 → 调用图将自动构建；可先用 grep/read"
 	}
 	if snap.DocFiles == 0 {
-		return "无文档索引 → callgraph search 定位源码；或构建文档索引"
+		return "无文档索引 → callgraph search 定位源码（自动构建中或已完成）"
 	}
 	if snap.CGNodes == 0 && in.CallGraphOn {
-		return "无调用图 → doc_search + read note；源码用 grep/read"
+		return "调用图为空 → 后台自动构建中；先用 doc_retrieve/read 源码"
 	}
-	return "信息不足时 project_overview；架构 doc_search；符号 callgraph search"
+	return "信息不足时 project_overview；架构 doc_retrieve；符号 callgraph search"
 }

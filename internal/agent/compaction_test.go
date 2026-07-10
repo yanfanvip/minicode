@@ -135,7 +135,7 @@ func TestEnsureStartsWithUser_Empty(t *testing.T) {
 func TestCompactMessagesTruncate_ReducesMessages(t *testing.T) {
 	msgs := makeTestMessages(20, 300)
 	strategy := CompactionStrategy{RecentBudgetTokens: 2000}
-	result := compactMessagesTruncate(msgs, strategy)
+	result := compactMessagesTruncate(msgs, strategy, true)
 
 	if len(result) >= len(msgs) {
 		t.Fatalf("compaction should reduce messages: before=%d after=%d", len(msgs), len(result))
@@ -155,7 +155,7 @@ func TestCompactMessagesTruncate_ReducesMessages(t *testing.T) {
 func TestCompactMessagesTruncate_TwoMessages(t *testing.T) {
 	msgs := makeTestMessages(2, 100)
 	strategy := CompactionStrategy{RecentBudgetTokens: 500}
-	result := compactMessagesTruncate(msgs, strategy)
+	result := compactMessagesTruncate(msgs, strategy, true)
 	// <=2 messages should not be truncated
 	if len(result) != 2 {
 		t.Fatalf("2 messages should not be truncated, got %d", len(result))
@@ -173,7 +173,7 @@ func TestCompactMessagesTruncate_DoesNotMutateOriginalContent(t *testing.T) {
 		{Role: "user", Content: mustJSON("third question")},
 	}
 	strategy := CompactionStrategy{RecentBudgetTokens: 1000}
-	result := compactMessagesTruncate(msgs, strategy)
+	result := compactMessagesTruncate(msgs, strategy, true)
 
 	// Check: the ORIGINAL first user message content should not be modified
 	var firstContent string
@@ -204,7 +204,7 @@ func TestCompactMessagesTruncate_FallbackToHalfWhenAllExceedBudget(t *testing.T)
 		{Role: "user", Content: mustJSON(strings.Repeat("e", 10000))},
 	}
 	strategy := CompactionStrategy{RecentBudgetTokens: 100}
-	result := compactMessagesTruncate(msgs, strategy)
+	result := compactMessagesTruncate(msgs, strategy, true)
 	// Should fall back to half-split
 	if len(result) >= len(msgs) {
 		t.Fatalf("should truncate even when all exceed budget: before=%d after=%d", len(msgs), len(result))
@@ -551,12 +551,28 @@ func TestRenderMessagesForSummary_TruncatesLongToolResults(t *testing.T) {
 		{Role: "tool", Content: mustJSON(longOutput), Name: "read"},
 	}
 	rendered := renderMessagesForSummary(msgs)
-	// Tool results are truncated at 800 chars
 	if strings.Contains(rendered, longOutput) {
-		t.Fatal("long tool results should be truncated")
+		t.Fatal("long tool results should not appear in full")
 	}
-	if !strings.Contains(rendered, "...(truncated)") {
-		t.Fatal("truncated results should have truncation notice")
+	if !strings.Contains(rendered, "[tool result read]: ok") {
+		t.Fatal("should use compact ok format")
+	}
+	if !strings.Contains(rendered, "bytes)") {
+		t.Fatal("should include byte count")
+	}
+}
+
+func TestRenderMessagesForSummary_CompactToolCalls(t *testing.T) {
+	toolCalls := json.RawMessage(`[{"id":"c1","function":{"name":"read","arguments":"{\"path\":\"main.go\"}"}}]`)
+	msgs := []provider.ModelMessage{
+		{Role: "assistant", ToolCalls: toolCalls},
+	}
+	rendered := renderMessagesForSummary(msgs)
+	if strings.Contains(rendered, `"function"`) {
+		t.Fatal("should not include raw tool call JSON")
+	}
+	if !strings.Contains(rendered, "[tool call read] path=main.go") {
+		t.Fatalf("unexpected compact tool call format: %q", rendered)
 	}
 }
 
@@ -662,6 +678,76 @@ func makeTestTools() []provider.ToolDefinition {
 // ============================================================================
 // Integration-style test: full compaction pipeline
 // ============================================================================
+
+func TestCompaction_OverheadAwareSplit(t *testing.T) {
+	profile := ResolveContextProfile(nil, "gpt-4o", nil)
+	largeBase := strings.Repeat("system ", 20000) // ~140K chars → large overhead
+	msgs := makeTestMessages(308, 200)            // many small messages like user's log
+
+	strategy := adjustCompactionStrategy(profile, largeBase, "", makeTestTools())
+	old, recent := splitMessagesByTokenBudget(msgs, strategy.RecentBudgetTokens)
+	if len(old) == 0 {
+		old, recent = forceSplitOldRecent(msgs, strategy.RecentBudgetTokens)
+	}
+	if len(old) == 0 {
+		t.Fatal("expected forced split when overhead consumes soft budget")
+	}
+	if len(recent) >= len(msgs) {
+		t.Fatalf("recent should be shorter: %d vs %d", len(recent), len(msgs))
+	}
+	t.Logf("split with overhead: %d → %d messages, recentBudget=%d", len(msgs), len(recent), strategy.RecentBudgetTokens)
+}
+
+func TestCompaction_NoOpNotRecorded(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := ResolveContextProfile(nil, "gpt-4o", nil)
+	// Small payload below soft limit — should not compact
+	msgs := makeTestMessages(4, 100)
+	result := lr.PlanContext(PlanContextParams{
+		Profile:    profile,
+		Messages:   msgs,
+		BaseSystem: "short",
+		Tools:      makeTestTools(),
+	})
+	if result.DidCompact {
+		t.Fatal("small payload should not compact")
+	}
+}
+
+func TestCompactMessagesTruncate_IdempotentAnnotation(t *testing.T) {
+	msgs := makeTestMessages(10, 400)
+	strategy := CompactionStrategy{RecentBudgetTokens: 1500}
+	first := compactMessagesTruncate(msgs, strategy, true)
+	second := compactMessagesTruncate(first, strategy, true)
+	var c1, c2 string
+	_ = json.Unmarshal(first[0].Content, &c1)
+	_ = json.Unmarshal(second[0].Content, &c2)
+	if c1 != c2 {
+		t.Fatalf("annotation should be idempotent: %q vs %q", c1[:min(60, len(c1))], c2[:min(60, len(c2))])
+	}
+}
+
+func TestNormalizeSplitCut_ToolChain(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("q1")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"1","type":"function"}]`)},
+		{Role: "tool", Name: "read", Content: mustJSON("out"), ToolCallID: "1"},
+		{Role: "user", Content: mustJSON("q2")},
+	}
+	old, recent := splitMessagesByTokenBudget(msgs, 50)
+	if len(recent) > 0 && recent[0].Role == "tool" {
+		t.Fatalf("recent should not start with tool role, got %s", recent[0].Role)
+	}
+	_ = old
+}
+
+func TestEstimateCacheablePrefixTokens(t *testing.T) {
+	base := strings.Repeat("stable system ", 1000)
+	got := EstimateCacheablePrefixTokens(base)
+	if got <= 0 {
+		t.Fatal("expected positive cacheable estimate")
+	}
+}
 
 func TestCompaction_FullPipeline(t *testing.T) {
 	lr := &LoopRunner{}

@@ -87,12 +87,21 @@ export const CallGraphProvider: ParentComponent = (props) => {
     }
   }
 
+  const autoBuildAttempted = new Set<string>();
+
   createEffect(on(server.directory, (dir) => {
     if (refreshDebounce) {
       clearTimeout(refreshDebounce);
       refreshDebounce = null;
     }
     if (dir) refresh();
+  }));
+
+  createEffect(on(() => [server.directory(), stats(), building()] as const, ([dir, s, isBuilding]) => {
+    if (!dir || isBuilding || (s && s.nodes > 0)) return;
+    if (autoBuildAttempted.has(dir)) return;
+    autoBuildAttempted.add(dir);
+    void build(false);
   }));
 
   createEffect(on(server.connected, (isConnected) => {

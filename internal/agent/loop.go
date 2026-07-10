@@ -48,6 +48,8 @@ type LoopRunner struct {
 	DocindexStoreFor  func(directory string) *docindex.Store
 	NoteStore         *note.Store
 	CallGraphEnabled  bool
+	// EnsureCallGraphBuilt triggers a background full build when the graph is empty.
+	EnsureCallGraphBuilt func(workDir string)
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -101,6 +103,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 	if sess.Directory != "" {
 		workDir = sess.Directory
+	}
+
+	if lr.CallGraphEnabled && lr.EnsureCallGraphBuilt != nil && workDir != "" {
+		lr.EnsureCallGraphBuilt(workDir)
 	}
 
 	// Warn if the agent name doesn't match the session type — catches accidental
@@ -496,6 +502,15 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			lr.recordCompactionEvent(ctx, sessionID, planResult.Reason,
 				planResult.TokensBefore, planResult.TokensAfter,
 				len(modelMessages), len(planResult.Messages))
+			cacheable := EstimateCacheablePrefixTokens(system)
+			slog.Info("压缩后 KV cache 可复用估算",
+				"session", sessionID,
+				"cacheable_l0_tokens", cacheable,
+				"l1_tokens", estimateTextTokens(planResult.SessionSummary),
+				"msg_tokens", planResult.TokensAfter-cacheable-estimateTextTokens(planResult.SessionSummary)-estimateToolTokens(providerTools),
+				"msg_reduction", fmt.Sprintf("%.1f%%", EstimateCompactionRatio(len(modelMessages), len(planResult.Messages))*100),
+				"token_reduction", fmt.Sprintf("%.1f%%", EstimateCompactionRatio(planResult.TokensBefore, planResult.TokensAfter)*100),
+			)
 			lr.Bus.Publish("loop.compacted", map[string]string{
 				"sessionId": string(sessionID),
 				"reason":    planResult.Reason,
@@ -520,10 +535,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		compactionCount := 0
 		if planResult.DidCompact {
 			compactionCount = 1
-			slog.Info("✅ 上下文压缩已执行", 
-				"session", sessionID, 
+			slog.Info("✅ 上下文压缩已执行",
+				"session", sessionID,
 				"reason", planResult.Reason,
-				"messages_before", len(planResult.Messages),
+				"messages_before", len(modelMessages),
+				"messages_after", len(planResult.Messages),
 				"tokens_before", planResult.TokensBefore,
 				"tokens_after", planResult.TokensAfter,
 				"reduction", fmt.Sprintf("%.1f%%", float64(planResult.TokensBefore-planResult.TokensAfter)/float64(planResult.TokensBefore)*100),
@@ -1501,11 +1517,15 @@ func toolNames(calls []pendingToolCall) []string {
 	return names
 }
 
-// extractLastAssistantText returns the text from the most recent assistant message
-// that contains text but no tool calls (i.e. a final response, not a mid-loop tool step).
-// For thinking/reasoning models the synthesis may be in the reasoning part rather than
-// the text part — we fall back to reasoning when text is empty.
+// extractLastAssistantText returns visible assistant text for L1 continuity (text parts only).
+// Reasoning/thinking is UI-only and intentionally excluded from L1.
 func extractLastAssistantText(messages []*session.MessageWithParts) string {
+	return extractLastAssistantTextOpts(messages, false)
+}
+
+// extractLastAssistantTextOpts returns the latest final assistant message text.
+// allowReasoning enables reasoning fallback (e.g. search synthesis when models emit answer in thinking).
+func extractLastAssistantTextOpts(messages []*session.MessageWithParts, allowReasoning bool) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
 		if msg.Info.Role != session.RoleAssistant {
@@ -1523,9 +1543,11 @@ func extractLastAssistantText(messages []*session.MessageWithParts) string {
 					text = data.Text
 				}
 			case session.PartReasoning:
-				var data session.ReasoningPartData
-				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					reasoning = data.Text
+				if allowReasoning {
+					var data session.ReasoningPartData
+					if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+						reasoning = data.Text
+					}
 				}
 			}
 		}
@@ -1535,7 +1557,7 @@ func extractLastAssistantText(messages []*session.MessageWithParts) string {
 		if text != "" {
 			return text
 		}
-		if reasoning != "" {
+		if allowReasoning && reasoning != "" {
 			return reasoning
 		}
 	}
@@ -1906,6 +1928,7 @@ func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, ag
 	// ✅ P0修复: 移除动态时间戳,确保system prompt稳定性以支持KV Cache
 	// 日期信息将通过user message注入(见convertMessages)
 	systemBody := substituteProjectIndexWhenAgentMD(a.System, a.ID, agentMDContent != "")
+	systemBody = stripRedundantExplorationPrompts(systemBody, a.ID, agentMDContent != "")
 	prompt := fmt.Sprintf(`%s
 
 Working directory: %s
@@ -1947,7 +1970,9 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 		}
 	}
 
-	prompt += "\n\n" + explorationBudgetPrompt()
+	if !(agentMDContent != "" && isUnifiedExplorationRole(a.ID)) {
+		prompt += "\n\n" + explorationBudgetPrompt()
+	}
 
 	if a.ID == "note" {
 		prompt += "\n\n" + markdownCapabilitiesPrompt()
@@ -2130,7 +2155,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	if err != nil {
 		return "", fmt.Errorf("load search messages: %w", err)
 	}
-	answer := extractLastAssistantText(msgs)
+	answer := extractLastAssistantTextOpts(msgs, true)
 	if strings.TrimSpace(answer) == "" {
 		return "The search agent did not produce a final answer (it may have run out of steps or every page fetch failed). Try a narrower query.", nil
 	}

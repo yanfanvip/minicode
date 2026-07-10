@@ -185,7 +185,7 @@ func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []prov
 
 func isOrientationTool(name string) bool {
 	switch name {
-	case "project_overview", "doc_search", "codebase_map", "callgraph", "memory_recall":
+	case "project_overview", "doc_search", "doc_retrieve", "codebase_map", "callgraph", "memory_recall":
 		return true
 	default:
 		return false
@@ -210,6 +210,8 @@ func summarizeStaleToolResult(toolName, content string) string {
 		return fmt.Sprintf("[较早的 bash 输出已省略 — %d 字节。如需输出请重新运行]", len(content))
 	case "codebase_map":
 		return fmt.Sprintf("[较早的 codebase_map 结果已省略 — %d 字节]", len(content))
+	case "doc_retrieve":
+		return fmt.Sprintf("[较早的 doc_retrieve 结果已省略 — %d 字节]", len(content))
 	case "doc_search":
 		return fmt.Sprintf("[较早的 doc_search 结果已省略 — %d 字节]", len(content))
 	default:
@@ -255,7 +257,8 @@ var compactToolDescriptions = map[string]string{
 	"grep":         "正则搜索文件内容",
 	"callgraph":    "查询调用图",
 	"codebase_map": "代码库结构图",
-	"doc_search":   "文档语义搜索",
+	"doc_search":          "文档语义搜索",
+	"doc_retrieve":        "文档检索+摘录",
 	"project_overview": "项目全能力定向快照",
 	"web_search":   "网络搜索",
 	"memory_recall": "检索历史记忆",

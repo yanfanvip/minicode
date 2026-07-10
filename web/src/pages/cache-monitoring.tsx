@@ -54,6 +54,7 @@ function compactionReasonLabel(reason: string): string {
     return `上下文超限 · ${sub}`;
   }
   if (reason === 'soft-limit-llm') return '软限制 · LLM 摘要';
+  if (reason === 'soft-limit-truncate') return '软限制 · 截断保留';
   if (reason === 'hard-limit-truncate') return '硬限制 · 截断';
   return reason;
 }

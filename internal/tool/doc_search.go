@@ -11,10 +11,8 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 )
 
-// DocEmbedder resolves the embedding provider for semantic doc search.
-type DocEmbedder func() (docindex.Embedder, error)
-
 // DocSearchTool performs vector search over indexed project documents.
+// Prefer doc_retrieve for Chat/Build/Plan — it inlines excerpts and verifies symbols.
 type DocSearchTool struct {
 	Store     *docindex.Store
 	Embedder  DocEmbedder
@@ -28,7 +26,7 @@ func NewDocSearchTool(store *docindex.Store, embedder DocEmbedder, noteStore *no
 func (DocSearchTool) ID() string { return "doc_search" }
 
 func (DocSearchTool) Description() string {
-	return `语义搜索已索引文档。命中后优先 read 输出中的笔记路径，再读源文档。参数: query(必填), subdir, top_k(默认5)`
+	return `语义搜索已索引文档（仅返回路径与短摘要）。推荐改用 doc_retrieve 内联摘录。参数: query(必填), subdir, top_k(默认5)`
 }
 
 func (DocSearchTool) Parameters() json.RawMessage {
@@ -46,7 +44,7 @@ func (DocSearchTool) Parameters() json.RawMessage {
 			},
 			"top_k": {
 				"type": "integer",
-				"description": "返回的最大结果数（默认 8）"
+				"description": "返回的最大结果数（默认 5）"
 			}
 		}
 	}`)
@@ -77,7 +75,7 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	}
 	topK := params.TopK
 	if topK <= 0 {
-		topK = 5 // 降低默认值以减少 token 占用
+		topK = 5
 	}
 	if topK > 20 {
 		topK = 20
@@ -121,8 +119,21 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 			sb.WriteString(strings.Join(hit.Labels, ", "))
 			sb.WriteByte('\n')
 		}
-		if hit.Summary != "" {
-			// 限制摘要长度，只取第一行且最多 100 字符
+		notePath := notePathForDocHit(t.NoteStore, tctx.SessionDir, rel, hit.PageNum)
+		if notePath != "" {
+			sb.WriteString("   笔记: ")
+			sb.WriteString(notePath)
+			sb.WriteByte('\n')
+			if ex := excerptForHit(t.NoteStore, hit, notePath, 400); ex != "" {
+				preview := ex
+				if len([]rune(preview)) > 200 {
+					preview = string([]rune(preview)[:200]) + "..."
+				}
+				sb.WriteString("   摘录: ")
+				sb.WriteString(strings.ReplaceAll(preview, "\n", " "))
+				sb.WriteByte('\n')
+			}
+		} else if hit.Summary != "" {
 			lines := strings.Split(strings.TrimSpace(hit.Summary), "\n")
 			for _, line := range lines {
 				line = strings.TrimSpace(line)
@@ -138,35 +149,12 @@ func (t DocSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 				break
 			}
 		}
-		if notePath := t.notePathForHit(tctx.SessionDir, rel, hit.PageNum); notePath != "" {
-			sb.WriteString("   笔记: ")
-			sb.WriteString(notePath)
-			sb.WriteByte('\n')
-		}
 		sb.WriteByte('\n')
 	}
-	sb.WriteString("优先 read 笔记路径；不足再 read 源文档。")
+	sb.WriteString("优先使用 doc_retrieve；或 read 笔记后 read 源码验证（冲突以源码为准）。")
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 条结果）", title, len(hits)),
 		Output: LimitToolOutputForTool("doc_search", sb.String()),
 	}, nil
-}
-
-func (t DocSearchTool) notePathForHit(workspaceDir, relPath string, pageNum int) string {
-	if t.NoteStore == nil || workspaceDir == "" || relPath == "" {
-		return ""
-	}
-	queries := []string{
-		docindex.SectionNoteQuery(relPath, pageNum),
-		docindex.NoteQueryKey(relPath),
-	}
-	for _, q := range queries {
-		nt, err := t.NoteStore.GetByQuery(workspaceDir, q)
-		if err != nil || nt == nil || nt.Status != note.StatusDone {
-			continue
-		}
-		return ".minicode/notes/" + nt.ID + ".md"
-	}
-	return ""
 }

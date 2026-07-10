@@ -800,7 +800,7 @@ export default function CallGraphExplorer() {
                     </svg>
                     <p class="text-[14px] text-zinc-300 font-semibold">暂无调用图数据</p>
                     <p class="text-[12px] text-zinc-500 mt-2 max-w-[280px] leading-relaxed">
-                      让 AI 探索您的代码库，自动映射每个函数、类型、接口和模块。
+                      正在自动构建调用图；也可点击下方按钮立即开始。
                     </p>
                     <button
                       onClick={() => openBuildModal(false)}
@@ -809,7 +809,7 @@ export default function CallGraphExplorer() {
                       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                       </svg>
-                      构建 Call Graph
+                      立即构建
                     </button>
                   </>
                 }>

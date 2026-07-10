@@ -39,6 +39,14 @@
 - **orient 模块提示**：解析 `documents/ARCHITECTURE.md` 分层表，写入定向块（≤4 条）。
 - **L1**：`MaxSessionSummaryChars` 24K → 20K。
 
+## 压缩有效性修复（2026-07-10）
+
+- **根因**：软限制按「整包请求」触发，但 `splitMessagesByTokenBudget` 仅用 `RecentBudgetTokens`（未扣 L0/L1/工具开销），导致所有消息落在 recent 内 → LLM 失败回退截断也不减条数 → 日志 `308→308`、token 几乎不变。
+- **adjustCompactionStrategy**：recent 预算 = softLimit − BaseSystem − SessionSummary − tools。
+- **forceSplitOldRecent**：预算内仍超软限时强制丢弃最旧 1/3 消息。
+- **compactionWasEffective**：消息数或 token 无实质下降时不记 `DidCompact`、不持久化摘要（避免每 step 空跑 LLM）。
+- **soft-limit-truncate**：无效 LLM 压缩后自动激进截断回退。
+
 ## 变更记录
 
 - 2026-07-10：全能力定向优化；Memory 模式 L1 分离；P0/P1 KV cache 断点修复。

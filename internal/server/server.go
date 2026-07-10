@@ -65,6 +65,7 @@ type Server struct {
 	cgBuildMu      sync.Mutex
 	cgBuildRunning bool
 	cgBuildDir     string
+	cgAutoQueued   map[string]struct{} // dirs that already received an auto-build kickoff
 
 	// searchUsed tracks the latest user message that consumed web_search per session.
 	searchUsedMu sync.Mutex
@@ -98,8 +99,9 @@ func New(opts Options) *Server {
 		mode:       opts.Mode,
 		listenType: normalizeListenType(opts.ListenType),
 		webRoot:    normalizeWebRoot(opts.WebRoot),
-		running:    make(map[session.SessionID]context.CancelFunc),
+		running:      make(map[session.SessionID]context.CancelFunc),
 		runningToken: make(map[session.SessionID]uint64),
+		cgAutoQueued: make(map[string]struct{}),
 	}
 }
 
@@ -222,6 +224,8 @@ func (s *Server) Start() error {
 		},
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
+	s.loopRunner.EnsureCallGraphBuilt = s.EnsureCallGraphBuilt
+	go s.EnsureCallGraphBuilt(s.dir)
 
 	r := s.routes()
 

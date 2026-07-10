@@ -1,6 +1,11 @@
 package agent
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/session"
+)
 
 func TestDowngradeReasoningMode(t *testing.T) {
 	tests := []struct {
@@ -29,4 +34,52 @@ func TestToolNeedsSerialExecution(t *testing.T) {
 	if toolNeedsSerialExecution("read") {
 		t.Fatal("read should be parallel")
 	}
+}
+
+func TestExtractLastAssistantText_SkipsReasoning(t *testing.T) {
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{Role: session.RoleAssistant},
+			Parts: []session.Part{
+				{Type: session.PartReasoning, Data: jsonReasoningPart("thinking only")},
+			},
+		},
+	}
+	if got := extractLastAssistantText(msgs); got != "" {
+		t.Fatalf("L1 should not use reasoning, got %q", got)
+	}
+}
+
+func TestExtractLastAssistantTextOpts_AllowsReasoning(t *testing.T) {
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{Role: session.RoleAssistant},
+			Parts: []session.Part{
+				{Type: session.PartReasoning, Data: jsonReasoningPart("search answer")},
+			},
+		},
+	}
+	if got := extractLastAssistantTextOpts(msgs, true); got != "search answer" {
+		t.Fatalf("search synthesis may use reasoning fallback, got %q", got)
+	}
+}
+
+func TestExtractLastAssistantText_PrefersTextOverReasoning(t *testing.T) {
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{Role: session.RoleAssistant},
+			Parts: []session.Part{
+				{Type: session.PartReasoning, Data: jsonReasoningPart("thinking")},
+				{Type: session.PartText, Data: jsonTextPart("visible answer")},
+			},
+		},
+	}
+	if got := extractLastAssistantText(msgs); got != "visible answer" {
+		t.Fatalf("text should win over reasoning, got %q", got)
+	}
+}
+
+func jsonReasoningPart(text string) []byte {
+	b, _ := json.Marshal(session.ReasoningPartData{Text: text})
+	return b
 }

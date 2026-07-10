@@ -18,6 +18,8 @@ const (
 	MapToolOutputBytes = 8 * 1024
 	// DocSearchToolOutputBytes caps doc_search results to reduce token usage.
 	DocSearchToolOutputBytes = 4 * 1024
+	// DocRetrieveToolOutputBytes caps doc_retrieve inline excerpts.
+	DocRetrieveToolOutputBytes = 6 * 1024
 	// CallGraphToolOutputBytes caps callgraph search results.
 	CallGraphToolOutputBytes = 6 * 1024
 	// OverviewToolOutputBytes caps project_overview output.
@@ -51,6 +53,8 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return TruncateToolOutput(s, MapToolOutputBytes)
 	case "doc_search":
 		return TruncateToolOutput(s, DocSearchToolOutputBytes)
+	case "doc_retrieve":
+		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)
 	case "callgraph":
 		return TruncateToolOutput(s, CallGraphToolOutputBytes)
 	case "project_overview":

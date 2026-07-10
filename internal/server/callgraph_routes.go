@@ -1,9 +1,7 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -86,63 +84,30 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 		dir = NormalizePath(dir)
 	}
 
-	ws, err := s.workspace(dir)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
 	s.cgBuildMu.Lock()
 	if s.cgBuildRunning {
+		dirRunning := s.cgBuildDir
 		s.cgBuildMu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"running":   true,
-			"directory": s.cgBuildDir,
+			"directory": dirRunning,
 		})
 		return
 	}
-	s.cgBuildRunning = true
-	s.cgBuildDir = dir
 	s.cgBuildMu.Unlock()
 
-	if input.Rebuild {
-		if err := ws.CallgraphStore.DeleteNodesByDirectory(dir); err != nil {
-			s.cgBuildMu.Lock()
-			s.cgBuildRunning = false
-			s.cgBuildDir = ""
-			s.cgBuildMu.Unlock()
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	started, err := s.StartCallGraphBuild(dir, input.Rebuild)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	go func(store *callgraph.Store) {
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("callgraph build panicked", "dir", dir, "recover", r)
-			}
-			s.cgBuildMu.Lock()
-			s.cgBuildRunning = false
-			s.cgBuildDir = ""
-			s.cgBuildMu.Unlock()
-			s.bus.Publish("callgraph.built", map[string]string{"directory": dir})
-			s.bus.Publish("callgraph.updated", map[string]string{"directory": dir, "scope": "full"})
-		}()
-
-		builder := callgraph.NewBuilder(store, dir)
-		result, err := builder.Run(context.Background())
-		if err != nil {
-			slog.Error("callgraph build failed", "dir", dir, "err", err)
-			return
-		}
-		slog.Info("callgraph build finished",
-			"dir", dir,
-			"files", result.FilesProcessed,
-			"nodes", result.NodesUpserted,
-			"edges", result.EdgesAdded,
-			"errors", len(result.Errors),
-		)
-	}(ws.CallgraphStore)
+	if !started {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"running":   true,
+			"directory": dir,
+		})
+		return
+	}
 
 	writeJSON(w, http.StatusAccepted, map[string]any{"running": true, "directory": dir})
 }
