@@ -215,7 +215,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	case "reachable":
 		return t.reachable(ctx, dir, params.NodeID, params.MaxDepth)
 	case "sync_file":
-		return t.syncFile(dir, params.FilePath, tctx)
+		return t.syncFile(ctx, dir, params.FilePath, tctx)
 	case "upsert_node":
 		return t.upsertNode(dir, params.Node)
 	case "add_edge":
@@ -225,7 +225,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	case "add_edges_batch":
 		return t.addEdgesBatch(dir, params.Edges)
 	case "delete_nodes_by_file":
-		return t.deleteNodesByFile(dir, params.FilePath)
+		return t.deleteNodesByFile(ctx, dir, params.FilePath)
 	case "clear":
 		return t.clear(dir)
 	default:
@@ -733,7 +733,7 @@ func (t CallGraphTool) clear(dir string) (Result, error) {
 	return Result{Title: "CallGraph 已清空", Output: fmt.Sprintf("已清空 %s 的所有调用图数据", dir)}, nil
 }
 
-func (t CallGraphTool) syncFile(dir, filePath string, tctx Context) (Result, error) {
+func (t CallGraphTool) syncFile(ctx context.Context, dir, filePath string, tctx Context) (Result, error) {
 	if filePath == "" {
 		return Result{Title: "CallGraph", Output: "sync_file 操作需要 file_path 参数。"}, nil
 	}
@@ -743,15 +743,29 @@ func (t CallGraphTool) syncFile(dir, filePath string, tctx Context) (Result, err
 		}
 		return Result{Title: "CallGraph 文件已同步", Output: fmt.Sprintf("已重建 %s 在 %s 中的调用图数据", filePath, dir)}, nil
 	}
+	if t.Semantic != nil {
+		if err := t.Semantic.SyncFile(ctx, dir, filePath); err != nil {
+			return Result{}, fmt.Errorf("sync file: %w", err)
+		}
+		return Result{Title: "CallGraph 文件已同步", Output: fmt.Sprintf("已重建 %s 在 %s 中的调用图数据", filePath, dir)}, nil
+	}
+	if t.Store == nil {
+		return Result{Title: "CallGraph", Output: "调用图存储不可用。"}, nil
+	}
 	if err := callgraph.SyncFileIfSource(t.Store, dir, filePath); err != nil {
 		return Result{}, fmt.Errorf("sync file: %w", err)
 	}
 	return Result{Title: "CallGraph 文件已同步", Output: fmt.Sprintf("已重建 %s 在 %s 中的调用图数据", filePath, dir)}, nil
 }
 
-func (t CallGraphTool) deleteNodesByFile(dir, filePath string) (Result, error) {
+func (t CallGraphTool) deleteNodesByFile(ctx context.Context, dir, filePath string) (Result, error) {
 	if filePath == "" {
 		return Result{Title: "CallGraph", Output: "delete_nodes_by_file 操作需要 file_path 参数。"}, nil
+	}
+	if t.Semantic != nil {
+		if err := t.Semantic.DeleteFileIndex(ctx, dir, filePath); err != nil {
+			return Result{}, fmt.Errorf("delete semantic index: %w", err)
+		}
 	}
 	store, err := t.requireLegacyStore()
 	if err != nil {

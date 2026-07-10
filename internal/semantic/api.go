@@ -14,5 +14,6 @@ type API interface {
 	Imports(ctx context.Context, directory, file string) ([]ImportHit, error)
 	Stats(ctx context.Context, directory string) (*IndexStats, error)
 	SyncFile(ctx context.Context, directory, relPath string) error
+	DeleteFileIndex(ctx context.Context, directory, relPath string) error
 	Build(ctx context.Context, directory string, rebuild bool) (*BuildProgress, error)
 }

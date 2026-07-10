@@ -156,6 +156,8 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 		return Result{}, err
 	}
 
+	SyncCallGraphAfterWrite(tctx, path)
+
 	return Result{Title: input.Path, Output: output}, nil
 }
 

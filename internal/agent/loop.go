@@ -422,8 +422,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		// Resolve tools for this agent (workspace registry + global extras like web_search)
-		toolsReg := lr.toolsOf(ctx)
-		if toolsReg == nil {
+		var toolsReg *tool.Registry
+		if toolsReg = lr.toolsOf(ctx); toolsReg == nil {
 			toolsReg = lr.Tools
 		}
 		agentTools := tool.ForAgentFromRegistries(agent.Tools, toolsReg, lr.Tools)
@@ -994,7 +994,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if toolCallsExecuted {
 			var serialCalls, parallelCalls []pendingToolCall
 			for _, tc := range readyCalls {
-				if toolNeedsSerialExecution(tc.Name) {
+				if tool.NeedsSerialExecution(tc.Name, tc.Input, toolsReg, lr.Tools) {
 					serialCalls = append(serialCalls, tc)
 				} else {
 					parallelCalls = append(parallelCalls, tc)
@@ -2222,16 +2222,6 @@ func truncateText(s string, max int) string {
 		return s
 	}
 	return s[:max] + "…"
-}
-
-func toolNeedsSerialExecution(toolName string) bool {
-	switch tool.CanonicalName(toolName) {
-	case "bash", "write", "edit", "save_insight", "submit_plan", "edit_plan",
-		"submit_doc_index", "submit_task_breakdown":
-		return true
-	default:
-		return false
-	}
 }
 
 // downgradeReasoningMode steps down reasoning effort on thinking-overflow retries

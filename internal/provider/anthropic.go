@@ -390,6 +390,12 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
+	slog.Debug("anthropic stream request",
+		"model", model,
+		"body_bytes", len(jsonBody),
+		"kv_cache", DescribeKVCacheStatus(req, p.presetType, p.id),
+	)
+
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", anthropicMessagesURL(p.baseURL), bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

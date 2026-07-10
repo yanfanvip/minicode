@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
 func TestDowngradeReasoningMode(t *testing.T) {
@@ -25,16 +26,19 @@ func TestDowngradeReasoningMode(t *testing.T) {
 }
 
 func TestToolNeedsSerialExecution(t *testing.T) {
-	if !toolNeedsSerialExecution("write") {
+	reg := tool.NewRegistry()
+	reg.Register(tool.WriteTool{})
+	reg.Register(tool.EditTool{})
+	if !tool.NeedsSerialExecution("write", nil, reg, nil) {
 		t.Fatal("write should be serial")
 	}
-	if !toolNeedsSerialExecution("Bash") {
+	if !tool.NeedsSerialExecution("Bash", nil, reg, nil) {
 		t.Fatal("bash should be serial")
 	}
-	if !toolNeedsSerialExecution("save_insight") {
+	if !tool.NeedsSerialExecution("save_insight", nil, reg, nil) {
 		t.Fatal("save_insight should be serial")
 	}
-	if toolNeedsSerialExecution("read") {
+	if tool.NeedsSerialExecution("read", nil, reg, nil) {
 		t.Fatal("read should be parallel")
 	}
 }

@@ -685,20 +685,13 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	url := strings.TrimRight(p.baseURL, "/") + "/chat/completions"
-	// 调试: 输出 KV Cache 状态
-	cacheStatus := "disabled"
-	if req.CacheControl != nil && req.CacheControl.Enabled {
-		switch {
-		case p.presetType == WireOllama || p.presetType == WireAnthropicCompat || p.id == "ollama":
-			cacheStatus = "skipped (provider unsupported)"
-		default:
-			cacheStatus = "enabled"
-			if p.id != "openai" {
-				cacheStatus = fmt.Sprintf("enabled (%s)", p.id)
-			}
-		}
-	}
-	slog.Debug("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody), "kv_cache", cacheStatus)
+	slog.Debug("streaming chat request",
+		"provider", p.id,
+		"model", model,
+		"url", url,
+		"body_bytes", len(jsonBody),
+		"kv_cache", DescribeKVCacheStatus(req, p.presetType, p.id),
+	)
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

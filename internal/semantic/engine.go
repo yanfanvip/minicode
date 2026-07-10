@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"context"
+	"path/filepath"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
@@ -274,6 +275,21 @@ func (e *Engine) calleesLegacy(id int64, limit int) ([]CallEdgeHit, error) {
 		}
 	}
 	return out, nil
+}
+
+func (e *Engine) DeleteFileIndex(ctx context.Context, directory, relPath string) error {
+	_ = ctx
+	if e.Index == nil {
+		return nil
+	}
+	rel := filepath.ToSlash(relPath)
+	if _, err := e.Index.DeleteSymbolsByFile(directory, rel); err != nil {
+		return err
+	}
+	if err := e.Index.DeleteImportsByFile(directory, rel); err != nil {
+		return err
+	}
+	return e.Index.DeleteCallsByFile(directory, rel)
 }
 
 func verifyHitsWithLSP(mgr *lsp.Manager, hits []SymbolHit) []SymbolHit {
