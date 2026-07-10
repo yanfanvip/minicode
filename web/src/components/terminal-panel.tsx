@@ -1,19 +1,23 @@
 import { createEffect, onCleanup, Show, createSignal } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
 import { connectTerminal } from '../lib/terminal-ws';
+import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
 
-let xtermModule: typeof import('@xterm/xterm') | null = null;
-let fitModule: typeof import('@xterm/addon-fit') | null = null;
+type XtermTerminal = InstanceType<NonNullable<Window['Terminal']>>;
+type XtermFitAddon = InstanceType<NonNullable<Window['FitAddon']>>;
 
 async function loadXterm() {
-  if (!xtermModule) {
-    xtermModule = await import('@xterm/xterm');
-    await import('@xterm/xterm/css/xterm.css');
+  await Promise.all([
+    loadStylesheet(vendorUrl('xterm/xterm.css')),
+    loadScript(vendorUrl('xterm/xterm.min.js')),
+    loadScript(vendorUrl('xterm/addon-fit.min.js')),
+  ]);
+  const Terminal = window.Terminal;
+  const FitAddon = window.FitAddon;
+  if (!Terminal || !FitAddon) {
+    throw new Error('xterm vendor scripts did not expose Terminal / FitAddon');
   }
-  if (!fitModule) {
-    fitModule = await import('@xterm/addon-fit');
-  }
-  return { Terminal: xtermModule.Terminal, FitAddon: fitModule.FitAddon };
+  return { Terminal, FitAddon };
 }
 
 export default function TerminalPanel() {
@@ -45,8 +49,8 @@ export default function TerminalPanel() {
           cursor: '#60a5fa',
           selectionBackground: 'rgba(96, 165, 250, 0.3)',
         },
-      });
-      const fitAddon = new FitAddon();
+      }) as XtermTerminal;
+      const fitAddon = new FitAddon() as XtermFitAddon;
       term.loadAddon(fitAddon);
       term.open(containerRef);
 

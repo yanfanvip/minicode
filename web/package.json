@@ -9,12 +9,11 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-vendor.mjs",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "vendor:force": "node scripts/copy-vendor.mjs --force"
   },
   "dependencies": {
     "@solidjs/router": "^0.16.1",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0",
     "dompurify": "^3.4.1",
     "marked": "^18.0.2",
     "marked-highlight": "^2.2.4",
@@ -22,6 +21,8 @@
     "solid-js": "^1.9.5"
   },
   "devDependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
     "d3": "^7.9.0",
     "highlight.js": "^11.11.1",
     "katex": "^0.16.47",

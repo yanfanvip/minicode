@@ -33,6 +33,18 @@ declare global {
     hljs?: HljsAPI;
     katex?: KatexAPI;
     d3?: D3;
+    Terminal?: new (options?: Record<string, unknown>) => {
+      loadAddon(addon: unknown): void;
+      open(el: HTMLElement): void;
+      write(data: string): void;
+      writeln(data: string): void;
+      onData(handler: (data: string) => void): void;
+      dispose(): void;
+    };
+    FitAddon?: new () => {
+      fit(): void;
+      proposeDimensions(): { cols: number; rows: number } | undefined;
+    };
     require?: {
       (deps: string[], onLoad: () => void, onError?: (err: unknown) => void): void;
       config?(opts: { paths?: Record<string, string> }): void;

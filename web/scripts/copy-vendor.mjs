@@ -1,8 +1,10 @@
 /**
  * Copy pre-built vendor bundles from node_modules into public/vendor/.
- * These files are served as static assets (not processed by Vite/Rollup).
+ * Incremental: skips unchanged packages (by version / content hash) to speed up prebuild.
  */
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -10,72 +12,215 @@ import * as esbuild from 'esbuild';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const vendorDir = join(root, 'public', 'vendor');
 const nm = join(root, 'node_modules');
+const manifestPath = join(vendorDir, '.manifest.json');
+const force = process.argv.includes('--force');
 
-const copies = [
+async function pathExists(p) {
+  try {
+    await access(p, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readManifest() {
+  try {
+    return JSON.parse(await readFile(manifestPath, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+async function pkgVersion(pkgDir) {
+  const pkg = JSON.parse(await readFile(join(pkgDir, 'package.json'), 'utf8'));
+  return pkg.version;
+}
+
+function hashText(text) {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+async function copyIfNeeded(manifest, key, version, from, to) {
+  if (!force && manifest[key] === version && (await pathExists(to))) {
+    return false;
+  }
+  await rm(to, { recursive: true, force: true });
+  await mkdir(dirname(to), { recursive: true });
+  await cp(from, to, { recursive: true });
+  manifest[key] = version;
+  return true;
+}
+
+async function buildIifeIfNeeded(manifest, key, entry, outfile, globalName, versionSalt = '') {
+  const entrySrc = await readFile(entry, 'utf8');
+  const fingerprint = hashText(entrySrc + versionSalt + esbuild.version);
+  if (!force && manifest[key] === fingerprint && (await pathExists(outfile))) {
+    return false;
+  }
+  await mkdir(dirname(outfile), { recursive: true });
+  await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    format: 'iife',
+    globalName,
+    outfile,
+    minify: true,
+    platform: 'browser',
+    logLevel: 'silent',
+  });
+  manifest[key] = fingerprint;
+  return true;
+}
+
+async function scopeKatexCssIfNeeded(manifest, cssKey) {
+  const katexCssPath = join(vendorDir, 'katex', 'katex.min.css');
+  const scopedPath = join(vendorDir, 'katex', 'katex-scoped.min.css');
+  const scopedKey = 'katex-scoped-css';
+  if (!force && manifest[scopedKey] === manifest[cssKey] && (await pathExists(scopedPath))) {
+    return false;
+  }
+  const katexCss = await readFile(katexCssPath, 'utf8');
+  const katexScoped = katexCss.replace(
+    /body\{counter-reset:katexEqnNo mmlEqnNo\}/g,
+    '.prose-chat,.note-editor,.math-block{counter-reset:katexEqnNo mmlEqnNo}',
+  );
+  await writeFile(scopedPath, katexScoped);
+  manifest[scopedKey] = manifest[cssKey];
+  return true;
+}
+
+await mkdir(vendorDir, { recursive: true });
+const manifest = await readManifest();
+const started = performance.now();
+let copied = 0;
+
+const monacoVer = await pkgVersion(join(nm, 'monaco-editor'));
+const plotlyVer = await pkgVersion(join(nm, 'plotly.js-dist-min'));
+const mermaidVer = await pkgVersion(join(nm, 'mermaid'));
+const d3Ver = await pkgVersion(join(nm, 'd3'));
+const katexVer = await pkgVersion(join(nm, 'katex'));
+const hljsVer = await pkgVersion(join(nm, 'highlight.js'));
+const xtermVer = await pkgVersion(join(nm, '@xterm', 'xterm'));
+const xtermFitVer = await pkgVersion(join(nm, '@xterm', 'addon-fit'));
+
+const copyJobs = [
   {
+    key: 'monaco-editor',
+    version: monacoVer,
     from: join(nm, 'monaco-editor', 'min', 'vs'),
     to: join(vendorDir, 'monaco', 'vs'),
   },
   {
+    key: 'plotly.js-dist-min',
+    version: plotlyVer,
     from: join(nm, 'plotly.js-dist-min', 'plotly.min.js'),
     to: join(vendorDir, 'plotly.min.js'),
   },
   {
+    key: 'mermaid',
+    version: mermaidVer,
     from: join(nm, 'mermaid', 'dist', 'mermaid.min.js'),
     to: join(vendorDir, 'mermaid.min.js'),
   },
   {
+    key: 'd3',
+    version: d3Ver,
     from: join(nm, 'd3', 'dist', 'd3.min.js'),
     to: join(vendorDir, 'd3.min.js'),
   },
   {
+    key: 'katex-css',
+    version: katexVer,
     from: join(nm, 'katex', 'dist', 'katex.min.css'),
     to: join(vendorDir, 'katex', 'katex.min.css'),
   },
   {
+    key: 'katex-fonts',
+    version: katexVer,
     from: join(nm, 'katex', 'dist', 'fonts'),
     to: join(vendorDir, 'katex', 'fonts'),
   },
   {
+    key: 'highlight.js-css',
+    version: hljsVer,
     from: join(nm, 'highlight.js', 'styles', 'github-dark-dimmed.css'),
     to: join(vendorDir, 'highlight-github-dark-dimmed.css'),
   },
+  {
+    key: '@xterm/xterm-css',
+    version: xtermVer,
+    from: join(nm, '@xterm', 'xterm', 'css', 'xterm.css'),
+    to: join(vendorDir, 'xterm', 'xterm.css'),
+  },
 ];
 
-await rm(vendorDir, { recursive: true, force: true });
-await mkdir(vendorDir, { recursive: true });
+const copyResults = await Promise.all(
+  copyJobs.map(({ key, version, from, to }) => copyIfNeeded(manifest, key, version, from, to)),
+);
+copied += copyResults.filter(Boolean).length;
 
-for (const { from, to } of copies) {
-  await cp(from, to, { recursive: true });
+if (
+  await buildIifeIfNeeded(
+    manifest,
+    'esbuild:highlight.js',
+    join(nm, 'highlight.js', 'lib', 'index.js'),
+    join(vendorDir, 'highlight.min.js'),
+    'hljs',
+    hljsVer,
+  )
+) {
+  copied++;
 }
 
-await esbuild.build({
-  entryPoints: [join(nm, 'highlight.js', 'lib', 'index.js')],
-  bundle: true,
-  format: 'iife',
-  globalName: 'hljs',
-  outfile: join(vendorDir, 'highlight.min.js'),
-  minify: true,
-  platform: 'browser',
-});
+if (
+  await buildIifeIfNeeded(
+    manifest,
+    'esbuild:katex',
+    join(root, 'scripts', 'katex-vendor-entry.mjs'),
+    join(vendorDir, 'katex', 'katex.min.js'),
+    'katex',
+    katexVer,
+  )
+) {
+  copied++;
+}
 
-await esbuild.build({
-  entryPoints: [join(root, 'scripts', 'katex-vendor-entry.mjs')],
-  bundle: true,
-  format: 'iife',
-  globalName: 'katex',
-  outfile: join(vendorDir, 'katex', 'katex.min.js'),
-  minify: true,
-  platform: 'browser',
-});
+if (
+  await buildIifeIfNeeded(
+    manifest,
+    'esbuild:xterm',
+    join(root, 'scripts', 'xterm-vendor-entry.mjs'),
+    join(vendorDir, 'xterm', 'xterm.min.js'),
+    'Terminal',
+    xtermVer,
+  )
+) {
+  copied++;
+}
 
-console.log('Vendor assets copied to public/vendor/');
+if (
+  await buildIifeIfNeeded(
+    manifest,
+    'esbuild:xterm-fit',
+    join(root, 'scripts', 'xterm-fit-vendor-entry.mjs'),
+    join(vendorDir, 'xterm', 'addon-fit.min.js'),
+    'FitAddon',
+    xtermFitVer,
+  )
+) {
+  copied++;
+}
 
-const katexCssPath = join(vendorDir, 'katex', 'katex.min.css');
-const katexCss = await readFile(katexCssPath, 'utf8');
-const katexScoped = katexCss.replace(
-  /body\{counter-reset:katexEqnNo mmlEqnNo\}/g,
-  '.prose-chat,.note-editor,.math-block{counter-reset:katexEqnNo mmlEqnNo}',
-);
-await writeFile(join(vendorDir, 'katex', 'katex-scoped.min.css'), katexScoped);
-console.log('KaTeX CSS scoped for markdown containers');
+if (await scopeKatexCssIfNeeded(manifest, 'katex-css')) {
+  copied++;
+}
+
+await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+
+const elapsed = ((performance.now() - started) / 1000).toFixed(2);
+if (copied === 0) {
+  console.log(`Vendor assets up to date (${elapsed}s, skipped)`);
+} else {
+  console.log(`Vendor assets updated: ${copied} item(s) in ${elapsed}s`);
+}
