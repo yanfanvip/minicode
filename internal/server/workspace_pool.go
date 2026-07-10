@@ -109,7 +109,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		CallgraphStore: callgraph.NewStore(database),
 		DocindexStore:  docindex.NewStore(database),
 	}
-	h.Tools = buildWorkspaceTools(h, p.docEmbedderTool())
+	h.Tools = buildWorkspaceTools(h, p, p.docEmbedderTool())
 
 	if stuck, err := h.NoteStore.RecoverStuckNotes(); err != nil {
 		slog.Warn("recover stuck notes", "workspace", dir, "err", err)
@@ -183,7 +183,7 @@ func (p *WorkspacePool) CloseAll() {
 	}
 }
 
-func buildWorkspaceTools(h *WorkspaceHandle, docEmbedder tool.DocEmbedder) *tool.Registry {
+func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.DocEmbedder) *tool.Registry {
 	reg := tool.NewRegistry()
 	reg.Register(tool.BashTool{})
 	reg.Register(tool.ReadTool{})
@@ -198,8 +198,17 @@ func buildWorkspaceTools(h *WorkspaceHandle, docEmbedder tool.DocEmbedder) *tool
 	reg.Register(tool.NewCallGraphTool(h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
 	reg.Register(tool.NewProjectIndexTool(h.DocindexStore))
+	docEmbedOK := docEmbedder != nil
+	reg.Register(tool.NewProjectOverviewTool(tool.ProjectOverviewOpts{
+		DocStore:    h.DocindexStore,
+		Callgraph:   h.CallgraphStore,
+		NoteStore:   h.NoteStore,
+		Memory:      func() *memory.Memory { return p.Memory(h) },
+		DocEmbedOK:  docEmbedOK,
+		CallGraphOn: true,
+	}))
 	if docEmbedder != nil {
-		reg.Register(tool.NewDocSearchTool(h.DocindexStore, docEmbedder))
+		reg.Register(tool.NewDocSearchTool(h.DocindexStore, docEmbedder, h.NoteStore))
 	}
 	return reg
 }

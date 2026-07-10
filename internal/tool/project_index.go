@@ -30,7 +30,7 @@ func NewProjectIndexTool(store *docindex.Store) ProjectIndexTool {
 func (ProjectIndexTool) ID() string { return "codebase_map" }
 
 func (ProjectIndexTool) Description() string {
-	return "返回已索引文档文件的 ASCII 目录树（默认 max_depth=3，每个文件夹最多 20 个文件）。每行文件可能包含 [方括号] 中的主题标签。使用 subdir 限定结果范围（例如 \"documents\"）。对折叠的目录再次调用时传入 subdir，或设 max_depth=0 获取完整树。"
+	return "返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码。源码符号请用 callgraph search。默认 max_depth=2，每目录最多 15 个文件。每行可有 [主题标签]。用 subdir 限定范围(如 \"documents\")。源码导航勿用本工具。"
 }
 
 func (ProjectIndexTool) Parameters() json.RawMessage {

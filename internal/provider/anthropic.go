@@ -346,12 +346,9 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 			}
 			blocks = append(blocks, block)
 		}
+		// L1 (SessionSummary) is dynamic — intentionally not cached.
 		if req.SessionSummary != "" {
-			block := anthropicSystemBlock{Type: "text", Text: req.SessionSummary}
-			if cacheEnabled {
-				block.CacheControl = &anthropicCacheControl{Type: "ephemeral"}
-			}
-			blocks = append(blocks, block)
+			blocks = append(blocks, anthropicSystemBlock{Type: "text", Text: req.SessionSummary})
 		}
 		systemBlocks = blocks
 	} else {

@@ -545,13 +545,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
 	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
-	// ✅ KV Cache: 计算 cacheEnabled 供后续断点使用
-	cacheEnabled := false
-	if req.CacheControl != nil && req.CacheControl.Enabled {
-		if p.presetType != WireOllama && p.presetType != WireAnthropicCompat {
-			cacheEnabled = true
-		}
-	}
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -653,29 +646,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 				Parameters:  t.Parameters,
 			},
 		})
-	}
-
-	// ✅ KV Cache 优化: 为 tools 和对话消息添加 cache_control 断点
-	// OpenAI 支持最多 4 个缓存断点:
-	//   1. BaseSystem system message (已在 appendOpenAISystemMessages 中设置)
-	//   2. SessionSummary system message (已在 appendOpenAISystemMessages 中设置)
-	//   3. 最后一个 tool definition (缓存 system+tools 前缀)
-	//   4. 倒数第二个 user message (缓存对话前缀)
-	if cacheEnabled && len(tools) > 0 {
-		tools[len(tools)-1].CacheControl = &oaiCacheControl{Type: "ephemeral"}
-	}
-	if cacheEnabled && len(messages) > 4 {
-		// 找到倒数第二个 user/assistant 消息作为对话前缀缓存断点
-		userCount := 0
-		for i := len(messages) - 1; i >= 0; i-- {
-			if messages[i].Role == "user" || messages[i].Role == "assistant" {
-				userCount++
-				if userCount == 2 {
-					messages[i].CacheControl = &oaiCacheControl{Type: "ephemeral"}
-					break
-				}
-			}
-		}
 	}
 
 	body := oaiRequest{
@@ -948,12 +918,9 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 		}
 		messages = append(messages, msg)
 	}
+	// L1 (SessionSummary) is dynamic — intentionally not cached.
 	if req.SessionSummary != "" {
-		msg := oaiMessage{Role: "system", Content: req.SessionSummary}
-		if cacheEnabled {
-			msg.CacheControl = &oaiCacheControl{Type: "ephemeral"}
-		}
-		messages = append(messages, msg)
+		messages = append(messages, oaiMessage{Role: "system", Content: req.SessionSummary})
 	}
 	return messages
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,6 +53,42 @@ func TestCapCompactionSummaryText(t *testing.T) {
 	capped := capCompactionSummaryText(long)
 	if len(capped) > MaxSessionSummaryChars+200 {
 		t.Fatalf("summary not capped enough: %d", len(capped))
+	}
+}
+
+func TestLimitSummarySections(t *testing.T) {
+	sections := make([]string, 0, 10)
+	sections = append(sections, summarySectionHeader)
+	for i := 1; i <= 8; i++ {
+		sections = append(sections, fmt.Sprintf("section %d", i))
+	}
+	long := strings.Join(sections, "\n\n---\n\n")
+	limited := limitSummarySections(long, MaxSummarySections)
+	parts := strings.Split(limited, "\n\n---\n\n")
+	if len(parts) > MaxSummarySections {
+		t.Fatalf("expected at most %d sections, got %d", MaxSummarySections, len(parts))
+	}
+	if !strings.Contains(limited, "section 8") {
+		t.Fatal("should keep most recent section")
+	}
+}
+
+func TestComposeL1Summary_MemoryOnly(t *testing.T) {
+	got := composeL1Summary("fact one", "")
+	if !strings.Contains(got, memoryL1Header) || !strings.Contains(got, "fact one") {
+		t.Fatalf("unexpected memory L1: %q", got)
+	}
+}
+
+func TestStripMemoryFromL1(t *testing.T) {
+	full := composeL1Summary("mem", "compaction text")
+	mem, comp := stripMemoryFromL1(full)
+	if mem == "" || comp != "compaction text" {
+		t.Fatalf("split failed: mem=%q comp=%q", mem, comp)
+	}
+	_, compOnly := stripMemoryFromL1("plain summary")
+	if compOnly != "plain summary" {
+		t.Fatalf("expected plain summary, got %q", compOnly)
 	}
 }
 

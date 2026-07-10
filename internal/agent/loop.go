@@ -13,10 +13,12 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/id"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/orient"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -43,6 +45,7 @@ type LoopRunner struct {
 	PlanStoreFor      func(directory string) *plan.Store
 	PlanSyncFor       func(directory string, p *plan.Plan)
 	CallgraphStoreFor func(directory string) *callgraph.Store
+	DocindexStoreFor  func(directory string) *docindex.Store
 	NoteStore         *note.Store
 	CallGraphEnabled  bool
 }
@@ -113,6 +116,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// Load AGENT.md and MEMORY.md files from session directory
 	agentMDContent := LoadAgentMD(workDir)
 	memoryMDContent := LoadMemoryMD(workDir)
+	orientLite := orient.BuildLite(lr.collectOrientationInput(
+		ctx, workDir, string(sessionID), memoryMDContent,
+		lr.docSearchAvailable(ctx),
+		lr.memoryEmbedAvailable(ctx),
+		"",
+	))
 	activeMCP := lr.resolveMCP(ctx, workDir)
 
 	// For callgraph sessions: publish callgraph.built when the loop exits so the frontend refreshes.
@@ -271,6 +280,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	effectiveReasoningMode := reasoningMode
 	initialViewportW, initialViewportH := viewportWidth, viewportHeight
 	memoryTurnsSinceWrite := 0
+	turnsSinceSummary := 0
+
+	// Cache L0 system prompt once per loop for KV cache stability (avoid per-step rebuild).
+	var cachedMCP map[string]mcp.ToolDef
+	if activeMCP != nil {
+		cachedMCP = activeMCP.Tools()
+	}
+	vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
+	cachedBaseSystem := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, agentMDContent, memoryMDContent, cachedMCP, vpW, vpH)
+	if orientLite != "" {
+		cachedBaseSystem += "\n\n" + orientLite
+	}
 
 	flushMemory := func(force bool) {
 		if !memoryEnabled {
@@ -326,12 +347,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if !memoryEnabled && finish == "stop" {
 				turnStartIdx := findLastTextUserMessageIndex(messages)
 				if turnStartIdx >= 0 {
-					opts := convertOptsForTurn(messages, turnStartIdx)
-					turnMsgs := toProviderMessages(messages[turnStartIdx:], "", messages, turnStartIdx, opts)
-					if merged, ok := lr.SummarizeTurn(ctx, p, modelID, profile, turnMsgs, compactionSummary); ok {
-						compactionSummary = merged
-						if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
-							slog.Error("persist turn summary", "err", err)
+					turnsSinceSummary++
+					if turnsSinceSummary >= TurnSummaryBatchTurns {
+						opts := convertOptsForTurn(messages, turnStartIdx)
+						turnMsgs := toProviderMessages(messages[turnStartIdx:], false, messages, turnStartIdx, opts)
+						if merged, ok := lr.SummarizeTurn(ctx, p, modelID, profile, turnMsgs, compactionSummary); ok {
+							compactionSummary = merged
+							turnsSinceSummary = 0
+							if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
+								slog.Error("persist turn summary", "err", err)
+							}
 						}
 					}
 				}
@@ -424,27 +449,27 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		providerTools = filterProviderTools(agent.ID, providerTools)
 
-		// Build system prompt
-		var mcpTools map[string]mcp.ToolDef
-		if activeMCP != nil {
-			mcpTools = activeMCP.Tools()
-		}
-		vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
-		system := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, lr.CallGraphEnabled, agentMDContent, memoryMDContent, mcpTools, vpW, vpH)
+		system := cachedBaseSystem
 
 		turnStartIdx := findLastTextUserMessageIndex(messages)
-		opts := convertOptsForTurn(messages, turnStartIdx)
 		var modelMessages []provider.ModelMessage
 		if memoryEnabled {
-			// Agentic memory: last user turn + prior_context in user message.
-			modelMessages = toProviderMessages(messages, memoryText, messages, turnStartIdx, opts)
+			// Memory mode: current turn messages only; memory context lives in L1 (SessionSummary).
+			memOpts := convertOptsForMemoryTurn(messages, turnStartIdx)
+			modelMessages = toProviderMessages(messages, true, messages, turnStartIdx, memOpts)
 		} else {
+			opts := convertOptsForTurn(messages, turnStartIdx)
 			// Compaction path: current user turn messages; earlier turns live in SessionSummary (L1).
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
-				modelMessages = toProviderMessages(messages[turnStartIdx:], "", messages, turnStartIdx, opts)
+				modelMessages = toProviderMessages(messages[turnStartIdx:], false, messages, turnStartIdx, opts)
 			} else {
-				modelMessages = toProviderMessages(messages, "", messages, 0, opts)
+				modelMessages = toProviderMessages(messages, false, messages, 0, opts)
 			}
+		}
+
+		l1Summary := compactionSummary
+		if memoryEnabled {
+			l1Summary = composeL1Summary(memoryText, compactionSummary)
 		}
 
 		planResult := lr.PlanContext(PlanContextParams{
@@ -453,13 +478,17 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			ChatModelID:    modelID,
 			Profile:        profile,
 			BaseSystem:     system,
-			SessionSummary: compactionSummary,
+			SessionSummary: l1Summary,
 			Messages:       modelMessages,
 			Tools:          providerTools,
 		})
 		if planResult.DidCompact {
-			if planResult.SessionSummary != compactionSummary {
-				compactionSummary = planResult.SessionSummary
+			persistSummary := planResult.SessionSummary
+			if memoryEnabled {
+				_, persistSummary = stripMemoryFromL1(planResult.SessionSummary)
+			}
+			if persistSummary != compactionSummary {
+				compactionSummary = persistSummary
 				if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
 					slog.Error("persist compaction summary", "err", err)
 				}
@@ -551,8 +580,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				})
 				streamReq.SessionSummary = reactive.SessionSummary
 				streamReq.Messages = reactive.Messages
-				if reactive.SessionSummary != compactionSummary {
-					compactionSummary = reactive.SessionSummary
+				persistSummary := reactive.SessionSummary
+				if memoryEnabled {
+					_, persistSummary = stripMemoryFromL1(reactive.SessionSummary)
+				}
+				if persistSummary != compactionSummary {
+					compactionSummary = persistSummary
 					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
 						slog.Error("persist compaction summary", "err", err)
 					}
@@ -1701,10 +1734,10 @@ func findLastTextUserMessageIndex(messages []*session.MessageWithParts) int {
 	return -1
 }
 
-func toProviderMessages(messages []*session.MessageWithParts, memoryText string, all []*session.MessageWithParts, sliceStart int, opts messageConvertOpts) []provider.ModelMessage {
-	// When memory is active, filter to only the last user message and everything after.
-	// This replaces full history with the compressed <prior_context> block.
-	if memoryText != "" {
+func toProviderMessages(messages []*session.MessageWithParts, memoryMode bool, all []*session.MessageWithParts, sliceStart int, opts messageConvertOpts) []provider.ModelMessage {
+	// Memory mode: filter to the last user turn only. Context is sent via SessionSummary (L1)
+	// so user message text stays stable within a turn for KV cache.
+	if memoryMode {
 		// Find the last user message index
 		lastUserIdx := -1
 		for i := len(messages) - 1; i >= 0; i-- {
@@ -1732,23 +1765,8 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryText string,
 				absStart = lastUserIdx
 			}
 
-			// Prepend <prior_context> to the first user message
-			result := convertMessages(filtered, convertOptsForTurn(all, absStart))
-
-			// Find the first user message and prepend context
-			for i, msg := range result {
-				if msg.Role == "user" {
-					var content string
-					if msg.Content != nil {
-						json.Unmarshal(msg.Content, &content)
-					}
-					content = "<prior_context>\n" + memoryText + "\n</prior_context>\n\n" + content
-					result[i].Content, _ = json.Marshal(content)
-					break
-				}
-			}
-
-			return compressStaleToolResults(result, opts.toolWindowKeep)
+			result := convertMessages(filtered, opts)
+			return result
 		}
 	}
 
@@ -1881,35 +1899,22 @@ func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified st
 	return "", false
 }
 
-func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, callGraphEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
+func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
 	if stateDir == "" {
 		stateDir = workDir
 	}
 	// ✅ P0修复: 移除动态时间戳,确保system prompt稳定性以支持KV Cache
-	// 日期信息将通过user message注入(见toProviderMessages函数)
+	// 日期信息将通过user message注入(见convertMessages)
+	systemBody := substituteProjectIndexWhenAgentMD(a.System, a.ID, agentMDContent != "")
 	prompt := fmt.Sprintf(`%s
 
 Working directory: %s
-Platform: %s/%s`, a.System, workDir, runtime.GOOS, runtime.GOARCH)
+Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 
 	// 放在 system prompt 开尾部，确保模型在生成 thinking/reasoning 时优先注意到语言要求
 	prompt += "\n\n" + ResponseLanguagePrompt()
 
-	prompt += fmt.Sprintf(`
-
-## Project data
-
-Workspace-scoped state for this repository is stored under:
-%s
-
-- Notes: glob %q
-- Past plan archives: %s
-- Global settings (providers, MCP, caches): %s`,
-		paths.StateRoot(stateDir),
-		paths.NotesGlobPattern(stateDir),
-		paths.ArchivesRelDir(stateDir),
-		paths.GlobalRoot(),
-	)
+	prompt += fmt.Sprintf("\n\n## 状态路径\n%s（notes/archives/plan）\n", paths.StateRoot(stateDir))
 
 	if agentMDContent != "" {
 		prompt += agentMDContent
@@ -1919,136 +1924,62 @@ Workspace-scoped state for this repository is stored under:
 		prompt += memoryMDContent
 	}
 
-	// MEMORY.md section: role-aware instructions based on whether the agent
-	// can write files. BuildAgent gets full read/write maintenance instructions;
-	// read-only agents (Plan, Note) get read-only guidance.
 	canWriteFiles := a.HasTool("write") || a.HasTool("edit")
-	prompt += "\n\n" + memoryMDPrompt(canWriteFiles)
+	prompt += "\n\n" + memoryMDPrompt(canWriteFiles, memoryMDContent != "")
 
 	// When no MEMORY.md exists and the agent can create one, prompt it to do so.
 	if memoryMDContent == "" && canWriteFiles {
 		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在项目根目录创建一个。"
 	}
 
-	// Inject MCP skill descriptions (excluding memory tools)
+	// Inject MCP tools as a compact list to save L0 tokens.
 	if len(mcpTools) > 0 {
-		prompt += "\n\n## 可用技能\n\n"
-		prompt += "你可以通过 MCP 使用专用工具。在相关时主动使用它们：\n\n"
-
-		skillSections := []struct {
-			heading string
-			tools   []skillDesc
-		}{
-			{
-				heading: "### 代码库研究",
-				tools: []skillDesc{
-					{name: "answer_codebase", tip: "首选：用于基于提交代码的综合回答，包含文件路径和行号引用。"},
-					{name: "query_codebase", tip: "用于在提交的索引中进行针对性搜索（语义、模式或混合搜索）。"},
-					{name: "cache_map", tip: "在进行更深入查询前，先使用此工具了解源包含什么内容。"},
-				},
-			},
-			{
-				heading: "### 实时/未提交更改",
-				tools: []skillDesc{
-											{name: "hot_answer", tip: "首选：用于关于未提交工作树编辑的问答。当用户询问「我的更改」或最近的本地修改时使用。"},
-					{name: "hot_query", tip: "用于对未提交更改进行实时搜索。"},
-				},
-			},
-			{
-				heading: "### 多仓库（Tracks）",
-				tools: []skillDesc{
-					{name: "track_answer", tip: "用于跨 Track 中多个仓库的综合回答。"},
-					{name: "track_query", tip: "用于在 Track 的所有源中进行针对性搜索。"},
-					{name: "hot_track_answer", tip: "用于跨 Track 中实时未提交更改的问答。"},
-					{name: "hot_track_query", tip: "用于跨 Track 中实时更改的实时搜索。"},
-				},
-			},
-		}
-
-		for _, section := range skillSections {
-			hasTool := false
-			for _, s := range section.tools {
-				if _, ok := mcpToolLookup(mcpTools, s.name); ok {
-					hasTool = true
-					break
-				}
-			}
-			if !hasTool {
-				continue
-			}
-			prompt += section.heading + "\n"
-			for _, s := range section.tools {
-				if qualified, ok := mcpToolLookup(mcpTools, s.name); ok {
-					prompt += fmt.Sprintf("- **%s**: %s\n", qualified, s.tip)
-				}
-			}
-			prompt += "\n"
-		}
-
-		listed := map[string]bool{}
-		for _, section := range skillSections {
-			for _, s := range section.tools {
-				if qualified, ok := mcpToolLookup(mcpTools, s.name); ok {
-					listed[qualified] = true
-				}
-			}
-		}
-		var other []string
-		for name, td := range mcpTools {
-			if listed[name] {
-				continue
-			}
-			desc := strings.TrimSpace(td.Description)
-			if desc == "" {
-				desc = "来自已连接服务器的 MCP 工具"
-			}
-			other = append(other, fmt.Sprintf("- **%s**: %s", name, desc))
-		}
-		if len(other) > 0 {
-			sort.Strings(other)
-			prompt += "### 其他 MCP 工具\n"
-			for _, line := range other {
-				prompt += line + "\n"
-			}
-			prompt += "\n"
-		}
-	}
-
-	// Inject callgraph instructions for agents that use the callgraph tool,
-	// but not for the dedicated callgraph builder (it has its own system prompt).
-	if callGraphEnabled && a.ID != "callgraph" && a.HasTool("callgraph") {
-		role := "plan"
-		if a.ID == "build" {
-			role = "build"
-		} else if a.ID == "chat" {
-			role = "chat"
-		}
-		prompt += "\n\n" + callGraphPrompt(role)
+		prompt += "\n\n## MCP 工具\n" + formatMCPToolsCompact(mcpTools)
 	}
 
 	if memoryEnabled {
-		prompt += `
-
-你拥有 agentic memory 能力。过往对话上下文通过 <prior_context> 块提供。
-
-**重要:避免重复询问相同问题**
-- 用户再次提出类似问题时,先检查 <prior_context> 中是否已有答案
-- 如需更详细的历史信息,主动使用 memory_recall 工具检索
-- 不要猜测或编造历史细节——先查记忆
-
-当问题涉及过往上下文、先前决策或早期工作时,应主动调用 memory_recall。`
+		prompt += "\n\n历史上下文在 L1 Agentic Memory。重复问题先查 L1 或 memory_recall，勿编造。"
 	}
 
+	if agentMDContent == "" {
+		if wf := roleWorkflowFallback(a.ID); wf != "" {
+			prompt += "\n\n" + wf
+		}
+	}
 
-	// Inject viewport dimensions so agents can make responsive design decisions.
-	prompt += viewportPrompt(viewportWidth, viewportHeight)
+	prompt += "\n\n" + explorationBudgetPrompt()
+
+	if a.ID == "note" {
+		prompt += "\n\n" + markdownCapabilitiesPrompt()
+		prompt += viewportPrompt(viewportWidth, viewportHeight)
+	}
 
 	return prompt
 }
 
-type skillDesc struct {
-	name string
-	tip  string
+func formatMCPToolsCompact(mcpTools map[string]mcp.ToolDef) string {
+	names := make([]string, 0, len(mcpTools))
+	for n := range mcpTools {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		td := mcpTools[name]
+		desc := strings.TrimSpace(td.Description)
+		if idx := strings.IndexAny(desc, "\n\r"); idx >= 0 {
+			desc = desc[:idx]
+		}
+		desc = strings.TrimSpace(desc)
+		if len(desc) > 48 {
+			desc = desc[:48] + "..."
+		}
+		if desc == "" {
+			desc = "MCP"
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", name, desc)
+	}
+	return b.String()
 }
 
 func mustMarshal(v any) json.RawMessage {

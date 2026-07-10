@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -81,6 +82,13 @@ func (lr *LoopRunner) toolsOf(ctx context.Context) *tool.Registry {
 func (lr *LoopRunner) callgraphStoreOf(_ context.Context, workDir string) *callgraph.Store {
 	if lr.CallgraphStoreFor != nil && workDir != "" {
 		return lr.CallgraphStoreFor(workDir)
+	}
+	return nil
+}
+
+func (lr *LoopRunner) docindexStoreOf(_ context.Context, workDir string) *docindex.Store {
+	if lr.DocindexStoreFor != nil && workDir != "" {
+		return lr.DocindexStoreFor(workDir)
 	}
 	return nil
 }

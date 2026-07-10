@@ -39,12 +39,13 @@ type PlanContextResult struct {
 func mergeCompactionSummary(existing, delta string) string {
 	delta = strings.TrimSpace(delta)
 	if delta == "" {
-		return capCompactionSummaryText(existing)
+		return capCompactionSummaryText(limitSummarySections(existing, MaxSummarySections))
 	}
 	if strings.TrimSpace(existing) == "" {
-		return capCompactionSummaryText(formatSummaryAddendum(delta))
+		return capCompactionSummaryText(limitSummarySections(formatSummaryAddendum(delta), MaxSummarySections))
 	}
-	return capCompactionSummaryText(existing + "\n\n---\n\n" + delta)
+	merged := existing + "\n\n---\n\n" + delta
+	return capCompactionSummaryText(limitSummarySections(merged, MaxSummarySections))
 }
 
 func formatSummaryAddendum(summary string) string {
@@ -237,9 +238,13 @@ func (lr *LoopRunner) compactMessages(
 		if p == nil {
 			slog.Warn("llm compact: provider is nil, falling back to truncation")
 		} else {
-			summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary)
+			memPart, compPart := stripMemoryFromL1(existingSummary)
+			summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, compPart)
 			if err == nil && strings.TrimSpace(summaryText) != "" {
-				merged := mergeCompactionSummary(existingSummary, summaryText)
+				merged := mergeCompactionSummary(compPart, summaryText)
+				if memPart != "" {
+					merged = recomposeL1Summary(memPart, merged)
+				}
 				return merged, recent, true
 			}
 			slog.Warn("llm compact: summary failed, falling back to truncation", "err", err)

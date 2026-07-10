@@ -25,7 +25,7 @@ func (ReadTool) Parameters() json.RawMessage {
 				"description": "当路径是目录时，展开的最大深度（默认 3）。设为 0 表示无限制。"
 			},
 			"offset": {"type": "number", "description": "开始读取的行偏移量"},
-			"limit": {"type": "number", "description": "要读取的最大行数（文件默认 200）"}
+			"limit": {"type": "number", "description": "要读取的最大行数（文件默认 70）"}
 		},
 		"required": ["path"]
 	}`)

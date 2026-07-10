@@ -210,6 +210,7 @@ func (s *Server) Start() error {
 		ToolsFor:         s.toolsForDir,
 		PlanStoreFor:     s.planStoreForDir,
 		CallgraphStoreFor: s.callgraphStoreForDir,
+		DocindexStoreFor:  s.docindexStoreForDir,
 		PlanSyncFor: func(dir string, p *plan.Plan) {
 			s.syncPlanFile(p)
 		},
@@ -507,6 +508,14 @@ func (s *Server) callgraphStoreForDir(dir string) *callgraph.Store {
 		return nil
 	}
 	return ws.CallgraphStore
+}
+
+func (s *Server) docindexStoreForDir(dir string) *docindex.Store {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.DocindexStore
 }
 
 func (s *Server) memoryForDir(dir string) *memory.Memory {

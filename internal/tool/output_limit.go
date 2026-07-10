@@ -7,7 +7,7 @@ import (
 
 const (
 	// DefaultReadFileLineLimit applies when read is called without an explicit limit.
-	DefaultReadFileLineLimit = 100
+	DefaultReadFileLineLimit = 70
 	// MaxToolOutputBytes caps tool output returned to the model (per tool call).
 	MaxToolOutputBytes = 12 * 1024
 	// ReadToolOutputBytes is the cap for read/grep/glob results.
@@ -20,6 +20,8 @@ const (
 	DocSearchToolOutputBytes = 4 * 1024
 	// CallGraphToolOutputBytes caps callgraph search results.
 	CallGraphToolOutputBytes = 6 * 1024
+	// OverviewToolOutputBytes caps project_overview output.
+	OverviewToolOutputBytes = 4 * 1024
 	// GrepMaxMatches limits grep hits before truncation.
 	GrepMaxMatches = 30
 )
@@ -51,6 +53,8 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return TruncateToolOutput(s, DocSearchToolOutputBytes)
 	case "callgraph":
 		return TruncateToolOutput(s, CallGraphToolOutputBytes)
+	case "project_overview":
+		return TruncateToolOutput(s, OverviewToolOutputBytes)
 	default:
 		return LimitToolOutput(s)
 	}

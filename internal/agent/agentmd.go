@@ -14,30 +14,47 @@ const (
 	maxAgentMDSize  = 32 * 1024 // 32KB max total across all files
 )
 
-// agentMD cache to avoid repeated file reads
-var (
-	agentMDCache sync.Map // map[dir]string
-	agentMDMu    sync.RWMutex
-)
+type agentMDCacheEntry struct {
+	fingerprint int64
+	content     string
+}
+
+// agentMD cache keyed by workspace dir; invalidated when any AGENT.md mtime changes.
+var agentMDCache sync.Map // map[string]agentMDCacheEntry
+
+func agentMDFingerprint(paths []string) int64 {
+	var fp int64
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		fp ^= info.ModTime().UnixNano()
+	}
+	return fp
+}
 
 // LoadAgentMD discovers and loads AGENT.md files by walking from dir up to
 // the filesystem root. Files are returned in root-to-leaf order (outermost
 // first), so that closer/leaf files appear later in the concatenated result
 // and naturally take precedence for the LLM.
-//
-// Missing files are silently skipped. Permission or read errors are logged
-// as warnings and the file is skipped.
-//
-// ✅ 优化: 使用缓存避免重复读取文件
 func LoadAgentMD(dir string) string {
-	// Check cache first
+	paths := discoverAgentMDPaths(dir)
+	fp := agentMDFingerprint(paths)
 	if cached, ok := agentMDCache.Load(dir); ok {
-		return cached.(string)
+		entry := cached.(agentMDCacheEntry)
+		if entry.fingerprint == fp {
+			return entry.content
+		}
 	}
 
-	paths := discoverAgentMDPaths(dir)
+	result := loadAgentMDContent(paths, dir)
+	agentMDCache.Store(dir, agentMDCacheEntry{fingerprint: fp, content: result})
+	return result
+}
+
+func loadAgentMDContent(paths []string, dir string) string {
 	if len(paths) == 0 {
-		agentMDCache.Store(dir, "")
 		return ""
 	}
 
@@ -78,10 +95,7 @@ func LoadAgentMD(dir string) string {
 		totalSize += len(trimmed)
 	}
 
-	result := b.String()
-	// Store in cache
-	agentMDCache.Store(dir, result)
-	return result
+	return b.String()
 }
 
 // discoverAgentMDPaths walks from dir up to the filesystem root,
@@ -104,7 +118,6 @@ func discoverAgentMDPaths(dir string) []string {
 		current = parent
 	}
 
-	// Reverse to get root-to-leaf order
 	for i, j := 0, len(paths)-1; i < j; i, j = i+1, j-1 {
 		paths[i], paths[j] = paths[j], paths[i]
 	}

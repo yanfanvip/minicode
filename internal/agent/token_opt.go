@@ -12,9 +12,16 @@ import (
 
 const (
 	// MaxSessionSummaryChars caps L1 compaction summary size sent each request.
-	MaxSessionSummaryChars = 32000
+	MaxSessionSummaryChars = 20000
+	// MaxSummarySections limits rolling L1 sections before oldest are dropped.
+	MaxSummarySections = 6
+	// TurnSummaryBatchTurns batches turn-end summaries to reduce L1 churn.
+	TurnSummaryBatchTurns = 2
 	// ToolResultWindowKeep is how many recent tool results stay at full size per turn.
 	ToolResultWindowKeep = 3
+	// ToolResultWindowKeepMemory keeps more tool results in memory mode within a turn.
+	ToolResultWindowKeepMemory = 8
+	// orientationToolNames are never compressed within a turn (KV/token friendly).
 	// MaxBreakdownDraftChars limits plan draft text in breakdown user prompt.
 	MaxBreakdownDraftChars = 24000
 	// TurnSummarySkipTokenThreshold skips LLM turn summary below this estimate.
@@ -34,6 +41,83 @@ func convertOptsForTurn(all []*session.MessageWithParts, turnStartIdx int) messa
 		injectDate:     shouldInjectSessionDate(all, turnStartIdx),
 		toolWindowKeep: ToolResultWindowKeep,
 	}
+}
+
+func convertOptsForMemoryTurn(all []*session.MessageWithParts, turnStartIdx int) messageConvertOpts {
+	return messageConvertOpts{
+		injectDate:     shouldInjectSessionDate(all, turnStartIdx),
+		toolWindowKeep: ToolResultWindowKeepMemory,
+	}
+}
+
+func formatMemorySessionSummary(memoryText string) string {
+	memoryText = strings.TrimSpace(memoryText)
+	if memoryText == "" {
+		return ""
+	}
+	return memoryL1Header + "\n\n" + memoryText
+}
+
+const memoryL1Header = "## Agentic Memory Context"
+
+// stripMemoryFromL1 splits composed L1 into memory (static per loop) and compaction parts.
+func stripMemoryFromL1(l1 string) (memoryPart, compactionPart string) {
+	l1 = strings.TrimSpace(l1)
+	if l1 == "" {
+		return "", ""
+	}
+	if !strings.HasPrefix(l1, memoryL1Header) {
+		return "", l1
+	}
+	rest := strings.TrimSpace(l1[len(memoryL1Header):])
+	rest = strings.TrimPrefix(rest, "\n\n")
+	if rest == "" {
+		return l1, ""
+	}
+	sections := strings.SplitN(rest, "\n\n---\n\n", 2)
+	if len(sections) == 1 {
+		return memoryL1Header + "\n\n" + strings.TrimSpace(sections[0]), ""
+	}
+	memBody := strings.TrimSpace(sections[0])
+	memBlock := memoryL1Header + "\n\n" + memBody
+	return memBlock, strings.TrimSpace(sections[1])
+}
+
+// composeL1Summary merges memory context and compaction summary into L1 payload.
+func composeL1Summary(memoryText, compactionSummary string) string {
+	return recomposeL1Summary(formatMemorySessionSummary(memoryText), strings.TrimSpace(compactionSummary))
+}
+
+func recomposeL1Summary(memoryPart, compactionPart string) string {
+	memoryPart = strings.TrimSpace(memoryPart)
+	compactionPart = strings.TrimSpace(compactionPart)
+	if memoryPart == "" {
+		return capCompactionSummaryText(compactionPart)
+	}
+	if compactionPart == "" {
+		return memoryPart
+	}
+	return capCompactionSummaryText(memoryPart + "\n\n---\n\n" + compactionPart)
+}
+
+// limitSummarySections keeps the header and most recent sections to reduce L1 growth churn.
+func limitSummarySections(summary string, maxSections int) string {
+	summary = strings.TrimSpace(summary)
+	if summary == "" || maxSections <= 1 {
+		return summary
+	}
+	sections := strings.Split(summary, "\n\n---\n\n")
+	if len(sections) <= maxSections {
+		return summary
+	}
+	kept := make([]string, 0, maxSections)
+	kept = append(kept, sections[0])
+	kept = append(kept, sections[len(sections)-(maxSections-1):]...)
+	merged := strings.Join(kept, "\n\n---\n\n")
+	if len(merged) > MaxSessionSummaryChars {
+		return capCompactionSummaryText(merged)
+	}
+	return merged
 }
 
 func shouldInjectSessionDate(messages []*session.MessageWithParts, turnStartIdx int) bool {
@@ -67,12 +151,19 @@ func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []prov
 			toolIdxs = append(toolIdxs, i)
 		}
 	}
-	if len(toolIdxs) <= keepFull {
+	var compressible []int
+	for _, idx := range toolIdxs {
+		if isOrientationTool(tool.CanonicalName(msgs[idx].Name)) {
+			continue
+		}
+		compressible = append(compressible, idx)
+	}
+	if len(compressible) <= keepFull {
 		return msgs
 	}
-	truncate := len(toolIdxs) - keepFull
+	truncate := len(compressible) - keepFull
 	truncateSet := make(map[int]bool, truncate)
-	for _, idx := range toolIdxs[:truncate] {
+	for _, idx := range compressible[:truncate] {
 		truncateSet[idx] = true
 	}
 	out := make([]provider.ModelMessage, len(msgs))
@@ -90,6 +181,15 @@ func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []prov
 		out[i].Images = nil
 	}
 	return out
+}
+
+func isOrientationTool(name string) bool {
+	switch name {
+	case "project_overview", "doc_search", "codebase_map", "callgraph", "memory_recall":
+		return true
+	default:
+		return false
+	}
 }
 
 func summarizeStaleToolResult(toolName, content string) string {
@@ -156,6 +256,7 @@ var compactToolDescriptions = map[string]string{
 	"callgraph":    "查询调用图",
 	"codebase_map": "代码库结构图",
 	"doc_search":   "文档语义搜索",
+	"project_overview": "项目全能力定向快照",
 	"web_search":   "网络搜索",
 	"memory_recall": "检索历史记忆",
 	"read_plan":    "读取计划草稿",

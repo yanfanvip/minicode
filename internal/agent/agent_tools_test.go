@@ -19,6 +19,7 @@ var allRegisteredToolIDs = map[string]string{
 	"callgraph":             "CallGraphTool",
 	"doc_search":            "DocSearchTool",
 	"codebase_map":          "ProjectIndexTool",
+	"project_overview":      "ProjectOverviewTool",
 	"web_search":            "WebSearchTool",
 	"memory_recall":         "MemoryRecallTool",
 	"read_plan":             "ReadPlanTool",
@@ -121,6 +122,7 @@ func TestPromptToolsAvailable(t *testing.T) {
 	toolKeywords := map[string]string{
 		"callgraph":             "callgraph",
 		"doc_search":            "doc_search",
+		"project_overview":      "project_overview",
 		"codebase_map":          "codebase_map",
 		"web_search":            "web_search",
 		"memory_recall":         "memory_recall",

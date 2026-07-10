@@ -466,9 +466,9 @@ func TestCompaction_MemoryModeSmallMessageNoTrigger(t *testing.T) {
 		RecentBudgetTokens:  40000,
 	}
 
-	// Memory mode typically sends: 1 user msg (with prior_context) + a few tool messages
+	// Memory mode: user message stays stable; memory context is in L1 SessionSummary.
 	msgs := []provider.ModelMessage{
-		{Role: "user", Content: mustJSON("<prior_context>\nmemory info here\n</prior_context>\n\nhelp me fix the bug")},
+		{Role: "user", Content: mustJSON("help me fix the bug")},
 		{Role: "assistant", Content: mustJSON("let me look at the code")},
 		{Role: "assistant", ToolCalls: mustJSON(`[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]`)},
 		{Role: "tool", Content: mustJSON("func main() { ... }"), ToolCallID: "call_1", Name: "read"},
