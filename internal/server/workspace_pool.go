@@ -228,11 +228,20 @@ func (p *WorkspacePool) docEmbedderTool() tool.DocEmbedder {
 	}
 }
 
-func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
+func (s *Server) openWorkspace(dir string) (*WorkspaceHandle, error) {
 	if s.pool == nil {
 		return nil, fmt.Errorf("workspace pool unavailable")
 	}
 	return s.pool.Open(dir)
+}
+
+func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
+	h, err := s.openWorkspace(dir)
+	if err != nil {
+		return nil, err
+	}
+	s.scheduleCallGraphEnsureOnce(dir)
+	return h, nil
 }
 
 func (s *Server) workspaceForRequest(r *http.Request) (*WorkspaceHandle, error) {

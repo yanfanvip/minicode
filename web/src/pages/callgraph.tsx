@@ -12,6 +12,10 @@ import { loadD3 } from '../lib/d3-vendor';
 
 // ─── D3 force graph ───
 
+/** When true, layout runs synchronously with no drifting animation. */
+const CALLGRAPH_STATIC_LAYOUT = true;
+const CALLGRAPH_LAYOUT_TICKS = 280;
+
 interface SimNode extends D3.SimulationNodeDatum {
   id: number;
   symbol: string;
@@ -486,18 +490,22 @@ export default function CallGraphExplorer() {
       .attr('cursor', 'pointer')
       .call(d3.drag<SVGGElement, SimNode, SimNode>()
         .on('start', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
-          if (!event.active) simulation?.alphaTarget(0.3).restart();
           event.subject.fx = event.subject.x;
           event.subject.fy = event.subject.y;
         })
         .on('drag', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
           event.subject.fx = event.x;
           event.subject.fy = event.y;
+          event.subject.x = event.x;
+          event.subject.y = event.y;
+          updateGraphPositions();
         })
         .on('end', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
-          if (!event.active) simulation?.alphaTarget(0);
-          event.subject.fx = null;
-          event.subject.fy = null;
+          event.subject.fx = event.x;
+          event.subject.fy = event.y;
+          event.subject.x = event.x;
+          event.subject.y = event.y;
+          updateGraphPositions();
         })
       );
 
@@ -626,22 +634,10 @@ export default function CallGraphExplorer() {
       }
     });
 
-    // Force simulation
-    simulation = d3.forceSimulation<SimNode>(simNodes)
-      .force('link', d3.forceLink<SimNode, SimLink>(simLinks)
-        .id((d: SimNode) => d.id)
-        .distance(160)
-        .strength(0.6)
-      )
-      .force('charge', d3.forceManyBody().strength(-520))
-      .force('center', d3.forceCenter(width / 2, height / 2))
-      .force('collision', d3.forceCollide<SimNode>().radius((d) => nodeCollideRadius(d.symbol)))
-      .alpha(0.9)
-      .alphaDecay(0.025)
-      .on('tick', () => {
-        link.attr('d', linkPath);
-        nodeGroup.attr('transform', (d: SimNode) => `translate(${d.x ?? 0},${d.y ?? 0})`);
-      });
+    const updateGraphPositions = () => {
+      link.attr('d', linkPath);
+      nodeGroup.attr('transform', (d: SimNode) => `translate(${d.x ?? 0},${d.y ?? 0})`);
+    };
 
     const fitGraphToView = () => {
       const bounds = (g.node() as SVGGElement | null)?.getBBox();
@@ -654,13 +650,37 @@ export default function CallGraphExplorer() {
       );
       const tx = width / 2 - scale * (bounds.x + bounds.width / 2);
       const ty = height / 2 - scale * (bounds.y + bounds.height / 2);
-      svg.transition().duration(450).call(
+      svg.call(
         zoomBehavior!.transform,
         d3.zoomIdentity.translate(tx, ty).scale(scale),
       );
     };
 
-    simulation.on('end', fitGraphToView);
+    // Force layout (static: compute positions off-screen, then render once)
+    simulation = d3.forceSimulation<SimNode>(simNodes)
+      .force('link', d3.forceLink<SimNode, SimLink>(simLinks)
+        .id((d: SimNode) => d.id)
+        .distance(160)
+        .strength(0.6)
+      )
+      .force('charge', d3.forceManyBody().strength(-520))
+      .force('center', d3.forceCenter(width / 2, height / 2))
+      .force('collision', d3.forceCollide<SimNode>().radius((d) => nodeCollideRadius(d.symbol)));
+
+    if (CALLGRAPH_STATIC_LAYOUT) {
+      simulation.stop();
+      for (let i = 0; i < CALLGRAPH_LAYOUT_TICKS; i++) {
+        simulation.tick();
+      }
+      updateGraphPositions();
+      fitGraphToView();
+    } else {
+      simulation
+        .alpha(0.9)
+        .alphaDecay(0.025)
+        .on('tick', updateGraphPositions)
+        .on('end', fitGraphToView);
+    }
   };
 
   // Re-render graph when data changes
@@ -958,7 +978,7 @@ export default function CallGraphExplorer() {
                 <button
                   onClick={() => {
                     if (svgRef && zoomBehavior && d3Api) {
-                      d3Api.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 1.3);
+                      d3Api.select(svgRef).call(zoomBehavior.scaleBy, 1.3);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
@@ -971,7 +991,7 @@ export default function CallGraphExplorer() {
                 <button
                   onClick={() => {
                     if (svgRef && zoomBehavior && d3Api) {
-                      d3Api.select(svgRef).transition().duration(300).call(zoomBehavior.scaleBy, 0.7);
+                      d3Api.select(svgRef).call(zoomBehavior.scaleBy, 0.7);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"
@@ -984,7 +1004,7 @@ export default function CallGraphExplorer() {
                 <button
                   onClick={() => {
                     if (svgRef && zoomBehavior && d3Api) {
-                      d3Api.select(svgRef).transition().duration(500).call(zoomBehavior.transform, d3Api.zoomIdentity);
+                      d3Api.select(svgRef).call(zoomBehavior.transform, d3Api.zoomIdentity);
                     }
                   }}
                   class="w-7 h-7 rounded-md bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-500 hover:text-zinc-200 hover:border-[color:var(--border-default)] flex items-center justify-center transition"

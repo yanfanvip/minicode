@@ -67,6 +67,9 @@ type Server struct {
 	cgBuildRunning bool
 	cgBuildDir     string
 	cgAutoQueued   map[string]struct{} // dirs that already received an auto-build kickoff
+	cgEnsureScheduled map[string]struct{} // dirs with a lazy ensure goroutine already spawned
+
+	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
 
 	// searchUsed tracks the latest user message that consumed web_search per session.
 	searchUsedMu sync.Mutex
@@ -103,6 +106,7 @@ func New(opts Options) *Server {
 		running:      make(map[session.SessionID]context.CancelFunc),
 		runningToken: make(map[session.SessionID]uint64),
 		cgAutoQueued: make(map[string]struct{}),
+		cgEnsureScheduled: make(map[string]struct{}),
 	}
 }
 
@@ -226,8 +230,7 @@ func (s *Server) Start() error {
 		},
 		CallGraphEnabled: cgAgentCfg.Enabled,
 	}
-	s.loopRunner.EnsureCallGraphBuilt = s.EnsureCallGraphBuilt
-	go s.EnsureCallGraphBuilt(s.dir)
+	s.acceptingRequests = true
 
 	r := s.routes()
 

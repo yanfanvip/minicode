@@ -504,7 +504,3 @@ textarea.auto-resize {
     radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.045) 1px, transparent 0);
   background-size: 24px 24px;
 }
-
-.callgraph-canvas .cg-node {
-  transition: opacity 0.15s ease;
-}

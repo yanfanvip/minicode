@@ -15,7 +15,7 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 		return false, nil
 	}
 
-	ws, err := s.workspace(dir)
+	ws, err := s.openWorkspace(dir)
 	if err != nil {
 		return false, err
 	}
@@ -100,6 +100,29 @@ func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool
 	)
 }
 
+// scheduleCallGraphEnsureOnce kicks off a background build the first time a workspace
+// is accessed via API after startup (not during server boot).
+func (s *Server) scheduleCallGraphEnsureOnce(dir string) {
+	if s == nil || !s.acceptingRequests || s.loopRunner == nil || !s.loopRunner.CallGraphEnabled {
+		return
+	}
+	dir = NormalizePath(dir)
+	if dir == "" {
+		return
+	}
+	s.cgBuildMu.Lock()
+	if s.cgEnsureScheduled == nil {
+		s.cgEnsureScheduled = make(map[string]struct{})
+	}
+	if _, scheduled := s.cgEnsureScheduled[dir]; scheduled {
+		s.cgBuildMu.Unlock()
+		return
+	}
+	s.cgEnsureScheduled[dir] = struct{}{}
+	s.cgBuildMu.Unlock()
+	go s.EnsureCallGraphBuilt(dir)
+}
+
 // EnsureCallGraphBuilt starts a background build when the graph is empty and
 // callgraph is enabled.
 func (s *Server) EnsureCallGraphBuilt(dir string) {
@@ -119,7 +142,7 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 	}
 	s.cgBuildMu.Unlock()
 
-	ws, err := s.workspace(dir)
+	ws, err := s.openWorkspace(dir)
 	if err != nil {
 		slog.Warn("callgraph auto-build: workspace unavailable", "dir", dir, "err", err)
 		return

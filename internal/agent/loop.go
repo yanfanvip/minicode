@@ -50,8 +50,6 @@ type LoopRunner struct {
 	DocindexStoreFor  func(directory string) *docindex.Store
 	NoteStore         *note.Store
 	CallGraphEnabled  bool
-	// EnsureCallGraphBuilt triggers a background full build when the graph is empty.
-	EnsureCallGraphBuilt func(workDir string)
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -105,10 +103,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 	if sess.Directory != "" {
 		workDir = sess.Directory
-	}
-
-	if lr.CallGraphEnabled && lr.EnsureCallGraphBuilt != nil && workDir != "" {
-		lr.EnsureCallGraphBuilt(workDir)
 	}
 
 	// Warn if the agent name doesn't match the session type — catches accidental
