@@ -17,6 +17,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -32,6 +33,7 @@ type WorkspaceHandle struct {
 	TaskStore      *task.Store
 	NoteStore      *note.Store
 	CallgraphStore *callgraph.Store
+	Semantic       *semantic.Service
 	DocindexStore  *docindex.Store
 	Tools          *tool.Registry
 
@@ -107,6 +109,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		TaskStore:      task.NewStore(database),
 		NoteStore:      note.NewStore(database),
 		CallgraphStore: callgraph.NewStore(database),
+		Semantic:       semantic.NewService(database, dir),
 		DocindexStore:  docindex.NewStore(database),
 	}
 	h.Tools = buildWorkspaceTools(h, p, p.docEmbedderTool())
@@ -195,7 +198,7 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	reg.Register(tool.NewSubmitPlanTool(h.PlanStore))
 	reg.Register(tool.NewReadPlanTool(h.PlanStore))
 	reg.Register(tool.NewEditPlanTool(h.PlanStore))
-	reg.Register(tool.NewCallGraphTool(h.CallgraphStore))
+	reg.Register(tool.NewCallGraphTool(h.Semantic, h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
 	reg.Register(tool.NewProjectIndexTool(h.DocindexStore))
 	docEmbedOK := docEmbedder != nil
@@ -209,7 +212,7 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	}))
 	if docEmbedder != nil {
 		reg.Register(tool.NewDocSearchTool(h.DocindexStore, docEmbedder, h.NoteStore))
-		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore, h.CallgraphStore))
+		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore, h.Semantic))
 	}
 	reg.Register(tool.NewSaveInsightTool(h.NoteStore))
 	return reg

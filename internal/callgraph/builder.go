@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -45,7 +46,7 @@ func (b *Builder) Run(ctx context.Context) (*BuildResult, error) {
 	}
 
 	result := &BuildResult{}
-	var extracted []*fileSymbols
+	var extracted []*FileSymbols
 
 	for _, absPath := range files {
 		if ctx.Err() != nil {
@@ -123,7 +124,7 @@ func SyncFile(store *Store, directory, relFilePath string) error {
 	}
 
 	b := &Builder{Store: store, Directory: directory}
-	if _, err := b.ingestFiles([]*fileSymbols{fs}); err != nil {
+	if _, err := b.ingestFiles([]*FileSymbols{fs}); err != nil {
 		return err
 	}
 
@@ -144,7 +145,11 @@ func SyncFile(store *Store, directory, relFilePath string) error {
 	return nil
 }
 
-func (b *Builder) ingestFiles(extracted []*fileSymbols) (*BuildResult, error) {
+func (b *Builder) IngestFiles(extracted []*FileSymbols) (*BuildResult, error) {
+	return b.ingestFiles(extracted)
+}
+
+func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 	result := &BuildResult{FilesProcessed: len(extracted)}
 
 	nodeIDByKey := make(map[nodeKey]int64)
@@ -227,21 +232,16 @@ func (b *Builder) ingestFiles(extracted []*fileSymbols) (*BuildResult, error) {
 	return result, nil
 }
 
-func buildCallerIndex(defs []symbolDef) []symbolDef {
-	// defs sorted by start byte for containment lookup
-	out := append([]symbolDef(nil), defs...)
-	for i := 0; i < len(out); i++ {
-		for j := i + 1; j < len(out); j++ {
-			if out[j].StartByte < out[i].StartByte {
-				out[i], out[j] = out[j], out[i]
-			}
-		}
-	}
+func buildCallerIndex(defs []SymbolDef) []SymbolDef {
+	out := append([]SymbolDef(nil), defs...)
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].StartByte < out[j].StartByte
+	})
 	return out
 }
 
-func findCallerID(ref symbolRef, defs []symbolDef, pkg string, nodeIDByKey map[nodeKey]int64) int64 {
-	var best *symbolDef
+func findCallerID(ref SymbolRef, defs []SymbolDef, pkg string, nodeIDByKey map[nodeKey]int64) int64 {
+	var best *SymbolDef
 	for i := range defs {
 		d := &defs[i]
 		if ref.StartByte < d.StartByte || ref.StartByte >= d.EndByte {

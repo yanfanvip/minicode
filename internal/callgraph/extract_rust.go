@@ -19,7 +19,7 @@ const rustTagsQuery = `
 (call_expression function: (scoped_identifier path: (identifier) name: (identifier) @name)) @reference.call
 `
 
-func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	fs, err := extractWithTagsQuery(relPath, pkg, src, entry, rustTagsQuery)
 	if err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry)
 	return fs, nil
 }
 
-func extractRustImplMethods(src []byte, lang *gts.Language, pkg string) ([]symbolDef, error) {
+func extractRustImplMethods(src []byte, lang *gts.Language, pkg string) ([]SymbolDef, error) {
 	q, err := gts.NewQuery(`
 (impl_item
   type: [
@@ -52,7 +52,7 @@ func extractRustImplMethods(src []byte, lang *gts.Language, pkg string) ([]symbo
 	}
 	defer tree.Release()
 
-	var defs []symbolDef
+	var defs []SymbolDef
 	for _, m := range q.Execute(tree) {
 		var typ, name string
 		var start, end uint32
@@ -72,7 +72,7 @@ func extractRustImplMethods(src []byte, lang *gts.Language, pkg string) ([]symbo
 		if typ == "" || name == "" {
 			continue
 		}
-		defs = append(defs, symbolDef{
+		defs = append(defs, SymbolDef{
 			Package:   pkg,
 			Symbol:    typ + "." + name,
 			Kind:      KindMethod,

@@ -16,6 +16,6 @@ const pythonTagsQuery = `
 (call function: (attribute attribute: (identifier) @name)) @reference.call
 `
 
-func extractPythonFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractPythonFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	return extractWithTagsQuery(relPath, pkg, src, entry, pythonTagsQuery)
 }

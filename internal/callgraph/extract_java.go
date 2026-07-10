@@ -20,7 +20,7 @@ const javaTagsQuery = `
 (object_creation_expression type: (type_identifier) @name) @reference.call
 `
 
-func extractJavaFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractJavaFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	if m := javaPackageRE.FindSubmatch(src); len(m) > 1 {
 		pkg = string(m[1])
 	}

@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 )
 
 // StartCallGraphBuild kicks off a background full callgraph scan for dir.
-// When rebuild is true, existing nodes for the directory are deleted first.
-// Returns started=false when a build is already running (any directory).
 func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 	dir = NormalizePath(dir)
 	if dir == "" {
@@ -33,21 +32,11 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 	s.cgBuildDir = dir
 	s.cgBuildMu.Unlock()
 
-	if rebuild {
-		if err := ws.CallgraphStore.DeleteNodesByDirectory(dir); err != nil {
-			s.cgBuildMu.Lock()
-			s.cgBuildRunning = false
-			s.cgBuildDir = ""
-			s.cgBuildMu.Unlock()
-			return false, err
-		}
-	}
-
-	go s.runCallGraphBuild(ws.CallgraphStore, dir)
+	go s.runCallGraphBuild(ws, dir, rebuild)
 	return true, nil
 }
 
-func (s *Server) runCallGraphBuild(store *callgraph.Store, dir string) {
+func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("callgraph build panicked", "dir", dir, "recover", r)
@@ -62,7 +51,27 @@ func (s *Server) runCallGraphBuild(store *callgraph.Store, dir string) {
 		}
 	}()
 
-	builder := callgraph.NewBuilder(store, dir)
+	if ws.Semantic != nil {
+		ws.Semantic.SetProgressHook(func(done, total, symbols, calls int, phase string) {
+			if s.bus != nil {
+				s.bus.Publish("callgraph.build.progress", map[string]string{
+					"directory": dir,
+					"filesDone": fmt.Sprintf("%d", done),
+					"filesTotal": fmt.Sprintf("%d", total),
+					"symbols":   fmt.Sprintf("%d", symbols),
+					"calls":     fmt.Sprintf("%d", calls),
+					"phase":     phase,
+				})
+			}
+		})
+		_, err := ws.Semantic.Build(context.Background(), dir, rebuild)
+		if err != nil {
+			slog.Error("semantic build failed", "dir", dir, "err", err)
+		}
+		return
+	}
+
+	builder := callgraph.NewBuilder(ws.CallgraphStore, dir)
 	result, err := builder.Run(context.Background())
 	if err != nil {
 		slog.Error("callgraph build failed", "dir", dir, "err", err)
@@ -78,8 +87,7 @@ func (s *Server) runCallGraphBuild(store *callgraph.Store, dir string) {
 }
 
 // EnsureCallGraphBuilt starts a background build when the graph is empty and
-// callgraph is enabled. Safe to call repeatedly; at most one auto-build is
-// queued per directory per server lifetime (manual rebuild clears the guard).
+// callgraph is enabled.
 func (s *Server) EnsureCallGraphBuilt(dir string) {
 	if s == nil || s.loopRunner == nil || !s.loopRunner.CallGraphEnabled {
 		return
@@ -102,12 +110,19 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 		slog.Warn("callgraph auto-build: workspace unavailable", "dir", dir, "err", err)
 		return
 	}
-	nodes, _, err := ws.CallgraphStore.Stats(dir)
-	if err != nil {
-		slog.Warn("callgraph auto-build: stats failed", "dir", dir, "err", err)
-		return
+	symbols := 0
+	if ws.Semantic != nil {
+		st, err := ws.Semantic.Stats(context.Background(), dir)
+		if err == nil && st != nil {
+			symbols = st.Symbols
+		}
+	} else {
+		n, _, err := ws.CallgraphStore.Stats(dir)
+		if err == nil {
+			symbols = n
+		}
 	}
-	if nodes > 0 {
+	if symbols > 0 {
 		s.cgBuildMu.Lock()
 		if s.cgAutoQueued == nil {
 			s.cgAutoQueued = make(map[string]struct{})
@@ -120,13 +135,6 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 	started, err := s.StartCallGraphBuild(dir, false)
 	if err != nil {
 		slog.Warn("callgraph auto-build failed to start", "dir", dir, "err", err)
-		s.cgBuildMu.Lock()
-		if s.cgAutoQueued == nil {
-			s.cgAutoQueued = make(map[string]struct{})
-		}
-		s.cgAutoQueued[dir] = struct{}{}
-		s.cgBuildMu.Unlock()
-		return
 	}
 	if !started {
 		return

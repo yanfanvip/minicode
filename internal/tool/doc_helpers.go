@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 )
 
 const (
@@ -21,7 +23,8 @@ const (
 
 var (
 	backtickPattern    = regexp.MustCompile("`([^`]+)`")
-	identifierPattern  = regexp.MustCompile(`\b[A-Z][A-Za-z0-9_]{2,}\b`)
+	identifierPattern  = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]{2,}\b`)
+	goLowerFuncPattern = regexp.MustCompile(`\b[a-z][a-zA-Z0-9_]{2,}\b`)
 	goFilePathPattern  = regexp.MustCompile(`(?:[\w.-]+/)*[\w.-]+\.(?:go|rs|py|ts|tsx|java)\b`)
 )
 
@@ -137,6 +140,15 @@ func extractVerifyCandidates(hit docindex.SearchResult) []string {
 			break
 		}
 	}
+	for _, m := range goLowerFuncPattern.FindAllString(combined, -1) {
+		if isCommonWord(m) {
+			continue
+		}
+		add(m)
+		if len(out) >= maxVerifySymbols*2 {
+			break
+		}
+	}
 	if len(out) > maxVerifySymbols*2 {
 		out = out[:maxVerifySymbols*2]
 	}
@@ -159,7 +171,58 @@ func isCommonWord(s string) bool {
 	return len(s) <= 5
 }
 
-// verifyHitWithCallgraph checks candidate symbols against the callgraph store.
+// verifyHitWithSemantic checks candidate symbols via the unified Semantic API.
+func verifyHitWithSemantic(api semantic.API, directory string, hit docindex.SearchResult) string {
+	if api == nil || directory == "" {
+		return verifyHitWithCallgraph(nil, directory, hit)
+	}
+	candidates := extractVerifyCandidates(hit)
+	if len(candidates) == 0 {
+		return ""
+	}
+	var lines []string
+	checked := 0
+	ctx := context.Background()
+	for _, sym := range candidates {
+		if checked >= maxVerifySymbols {
+			break
+		}
+		checked++
+		hits, err := api.Search(ctx, semantic.Query{
+			Directory: directory,
+			Text:      sym,
+			Limit:     3,
+			Mode:      semantic.ModePrecise,
+		})
+		if err != nil || len(hits) == 0 {
+			lines = append(lines, "   代码: ⚠ "+sym+" 调用图未找到（文档可能过期）")
+			continue
+		}
+		n := pickBestVerifyHit(hits, hit, sym)
+		lines = append(lines, "   代码: ✓ "+sym+" → "+filepath.ToSlash(n.FilePath)+":"+strconv.Itoa(n.Line))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func pickBestVerifyHit(hits []semantic.SymbolHit, hit docindex.SearchResult, sym string) semantic.SymbolHit {
+	if len(hits) == 1 {
+		return hits[0]
+	}
+	rel := filepath.ToSlash(hit.DocPath)
+	for _, h := range hits {
+		if strings.EqualFold(h.Name, sym) && strings.Contains(h.FilePath, rel) {
+			return h
+		}
+	}
+	for _, h := range hits {
+		if strings.EqualFold(h.Name, sym) {
+			return h
+		}
+	}
+	return hits[0]
+}
+
+// verifyHitWithCallgraph checks candidate symbols against the legacy callgraph store.
 func verifyHitWithCallgraph(store *callgraph.Store, directory string, hit docindex.SearchResult) string {
 	if store == nil || directory == "" {
 		return ""

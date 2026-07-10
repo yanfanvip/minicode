@@ -27,7 +27,7 @@ const goTagsQuery = `
 (import_spec path: (interpreted_string_literal) @path) @reference.import
 `
 
-func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	lang := entry.Language()
 	tagger, err := gts.NewTagger(lang, goTagsQuery)
 	if err != nil {
@@ -35,13 +35,13 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 	}
 
 	recvByNameByte := assocGoReceivers(src, lang)
-	out := &fileSymbols{RelPath: relPath}
+	out := &FileSymbols{RelPath: relPath}
 
 	for _, tag := range tagger.Tag(src) {
 		line := int(tag.Range.StartPoint.Row) + 1
 		switch tag.Kind {
 		case "definition.function":
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package:   pkg,
 				Symbol:    tag.Name,
 				Kind:      KindFunction,
@@ -55,7 +55,7 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 			if recv, ok := recvByNameByte[tag.NameRange.StartByte]; ok && recv != "" {
 				symbol = recv + "." + tag.Name
 			}
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package:   pkg,
 				Symbol:    symbol,
 				Kind:      KindMethod,
@@ -65,27 +65,27 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 				Signature: truncateSignature(textSpan(src, tag.Range)),
 			})
 		case "definition.type":
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindType,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})
 		case "definition.interface":
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindInterface,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})
 		case "definition.constant":
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindConst,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})
 		case "definition.variable":
-			out.Defs = append(out.Defs, symbolDef{
+			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindVariable,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})
 		case "reference.call":
-			out.Refs = append(out.Refs, symbolRef{
+			out.Refs = append(out.Refs, SymbolRef{
 				Package: pkg, Name: tag.Name, RefKind: tag.Kind,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})
@@ -94,7 +94,7 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 			if importPath == "" {
 				continue
 			}
-			out.Refs = append(out.Refs, symbolRef{
+			out.Refs = append(out.Refs, SymbolRef{
 				Package: pkg, Name: importPath, RefKind: tag.Kind,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 			})

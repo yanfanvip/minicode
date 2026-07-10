@@ -1,0 +1,421 @@
+package semindex
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+)
+
+// Store provides symbol/import/call index persistence.
+type Store struct {
+	db *db.DB
+}
+
+func NewStore(database *db.DB) *Store {
+	return &Store{db: database}
+}
+
+func (s *Store) Stats(directory string) (symbols, imports, calls int, err error) {
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM symbol_index WHERE directory = ?`, directory).Scan(&symbols); err != nil {
+		return 0, 0, 0, err
+	}
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM import_index WHERE directory = ?`, directory).Scan(&imports); err != nil {
+		return 0, 0, 0, err
+	}
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM call_index WHERE directory = ?`, directory).Scan(&calls); err != nil {
+		return 0, 0, 0, err
+	}
+	return symbols, imports, calls, nil
+}
+
+func (s *Store) DeleteByDirectory(directory string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM call_index WHERE directory = ?`,
+		`DELETE FROM import_index WHERE directory = ?`,
+		`DELETE FROM symbol_index WHERE directory = ?`,
+	} {
+		if _, err := tx.Exec(q, directory); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) DeleteSymbolsByFile(directory, filePath string) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM symbol_index WHERE directory = ? AND file_path = ?`, directory, filePath)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) DeleteImportsByFile(directory, filePath string) error {
+	_, err := s.db.Exec(`DELETE FROM import_index WHERE directory = ? AND file_path = ?`, directory, filePath)
+	return err
+}
+
+func (s *Store) DeleteCallsByFile(directory, filePath string) error {
+	_, err := s.db.Exec(`DELETE FROM call_index WHERE directory = ? AND file_path = ?`, directory, filePath)
+	return err
+}
+
+func (s *Store) GetSymbol(id int64) (*SymbolRecord, error) {
+	row := s.db.QueryRow(`
+		SELECT id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+		       signature, doc, start_byte, end_byte, created_at, updated_at
+		FROM symbol_index WHERE id = ?`, id)
+	return scanSymbol(row)
+}
+
+func (s *Store) SearchSymbols(f SearchFilter) ([]SymbolRecord, error) {
+	if f.Limit <= 0 {
+		f.Limit = 20
+	}
+	if f.Limit > 100 {
+		f.Limit = 100
+	}
+	query := `
+		SELECT id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+		       signature, doc, start_byte, end_byte, created_at, updated_at
+		FROM symbol_index WHERE directory = ?`
+	args := []any{f.Directory}
+	if f.Text != "" {
+		pat := "%" + strings.ToLower(f.Text) + "%"
+		query += ` AND (LOWER(name) LIKE ? OR LOWER(qualified_name) LIKE ? OR LOWER(signature) LIKE ? OR LOWER(doc) LIKE ? OR LOWER(file_path) LIKE ?)`
+		args = append(args, pat, pat, pat, pat, pat)
+	}
+	if f.Package != "" {
+		query += ` AND package = ?`
+		args = append(args, f.Package)
+	}
+	if f.File != "" {
+		query += ` AND file_path LIKE ?`
+		args = append(args, "%"+f.File+"%")
+	}
+	if f.Kind != "" {
+		query += ` AND kind = ?`
+		args = append(args, string(f.Kind))
+	}
+	if f.Text != "" {
+		query += `
+		ORDER BY
+		  CASE
+		    WHEN LOWER(name) = LOWER(?) THEN 0
+		    WHEN LOWER(name) LIKE LOWER(?) THEN 1
+		    WHEN LOWER(file_path) LIKE ? THEN 2
+		    ELSE 3
+		  END, package, name`
+		filePat := "%" + strings.ToLower(f.Text) + "%"
+		args = append(args, f.Text, f.Text+"%", filePat)
+	} else {
+		query += ` ORDER BY package, name`
+	}
+	query += ` LIMIT ?`
+	args = append(args, f.Limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search symbols: %w", err)
+	}
+	defer rows.Close()
+	var out []SymbolRecord
+	for rows.Next() {
+		rec, err := scanSymbolRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListSymbolsByDirectory(directory, pkg string, kind callgraph.NodeKind) ([]SymbolRecord, error) {
+	q := `
+		SELECT id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+		       signature, doc, start_byte, end_byte, created_at, updated_at
+		FROM symbol_index WHERE directory = ?`
+	args := []any{directory}
+	if pkg != "" {
+		q += ` AND package = ?`
+		args = append(args, pkg)
+	}
+	if kind != "" {
+		q += ` AND kind = ?`
+		args = append(args, string(kind))
+	}
+	q += ` ORDER BY package, name LIMIT 500`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SymbolRecord
+	for rows.Next() {
+		rec, err := scanSymbolRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) LoadSymbolMap(directory string) (map[SymbolKey]int64, error) {
+	rows, err := s.db.Query(`
+		SELECT id, package, name FROM symbol_index WHERE directory = ?`, directory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := make(map[SymbolKey]int64)
+	for rows.Next() {
+		var id int64
+		var pkg, name string
+		if err := rows.Scan(&id, &pkg, &name); err != nil {
+			return nil, err
+		}
+		m[SymbolKey{Package: pkg, Name: name}] = id
+	}
+	return m, rows.Err()
+}
+
+func (s *Store) CalleesOf(symbolID int64, limit int) ([]CallRecord, []SymbolRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT c.id, c.directory, c.caller_symbol_id, c.callee_symbol_id, c.call_type, c.file_path, c.line,
+		       c.start_byte, c.end_byte, c.created_at,
+		       s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+		       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at
+		FROM call_index c
+		JOIN symbol_index s ON s.id = c.callee_symbol_id
+		WHERE c.caller_symbol_id = ?
+		ORDER BY c.call_type, s.package, s.name
+		LIMIT ?`, symbolID, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	return scanCallJoinRows(rows)
+}
+
+func (s *Store) CallersOf(symbolID int64, limit int) ([]CallRecord, []SymbolRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT c.id, c.directory, c.caller_symbol_id, c.callee_symbol_id, c.call_type, c.file_path, c.line,
+		       c.start_byte, c.end_byte, c.created_at,
+		       s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+		       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at
+		FROM call_index c
+		JOIN symbol_index s ON s.id = c.caller_symbol_id
+		WHERE c.callee_symbol_id = ?
+		ORDER BY c.call_type, s.package, s.name
+		LIMIT ?`, symbolID, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	return scanCallJoinRows(rows)
+}
+
+func (s *Store) ListImports(directory, filePath string) ([]ImportRecord, error) {
+	rows, err := s.db.Query(`
+		SELECT id, directory, file_path, import_path, alias, line, is_stdlib, created_at, updated_at
+		FROM import_index WHERE directory = ? AND file_path = ?
+		ORDER BY line`, directory, filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ImportRecord
+	for rows.Next() {
+		var r ImportRecord
+		var std int
+		if err := rows.Scan(&r.ID, &r.Directory, &r.FilePath, &r.ImportPath, &r.Alias, &r.Line, &std, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.IsStdlib = std != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64, error) {
+	if len(records) == 0 {
+		return map[SymbolKey]int64{}, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO symbol_index (directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+			signature, doc, start_byte, end_byte, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(directory, qualified_name) DO UPDATE SET
+			language = excluded.language,
+			package = excluded.package,
+			name = excluded.name,
+			kind = excluded.kind,
+			file_path = excluded.file_path,
+			line = excluded.line,
+			end_line = excluded.end_line,
+			signature = excluded.signature,
+			doc = excluded.doc,
+			start_byte = excluded.start_byte,
+			end_byte = excluded.end_byte,
+			updated_at = excluded.updated_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+
+	now := time.Now().UnixMilli()
+	keyToID := make(map[SymbolKey]int64, len(records))
+	for _, r := range records {
+		if r.QualifiedName == "" {
+			r.QualifiedName = QualifiedName(r.Package, r.Name)
+		}
+		if r.CreatedAt == 0 {
+			r.CreatedAt = now
+		}
+		if _, err := stmt.Exec(r.Directory, r.Language, r.Package, r.Name, r.QualifiedName, string(r.Kind),
+			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	// Fetch IDs for keys in this batch
+	dir := records[0].Directory
+	for _, r := range records {
+		qn := r.QualifiedName
+		if qn == "" {
+			qn = QualifiedName(r.Package, r.Name)
+		}
+		var id int64
+		err := s.db.QueryRow(`SELECT id FROM symbol_index WHERE directory = ? AND qualified_name = ?`, dir, qn).Scan(&id)
+		if err != nil {
+			continue
+		}
+		keyToID[SymbolKey{Package: r.Package, Name: r.Name}] = id
+	}
+	return keyToID, nil
+}
+
+func (s *Store) UpsertImportsBatch(records []ImportRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`
+		INSERT INTO import_index (directory, file_path, import_path, alias, line, is_stdlib, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().UnixMilli()
+	for _, r := range records {
+		std := 0
+		if r.IsStdlib {
+			std = 1
+		}
+		if _, err := stmt.Exec(r.Directory, r.FilePath, r.ImportPath, r.Alias, r.Line, std, now, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) UpsertCallsBatch(records []CallRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`
+		INSERT INTO call_index (directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line, start_byte, end_byte, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().UnixMilli()
+	for _, r := range records {
+		if _, err := stmt.Exec(r.Directory, r.CallerSymbolID, r.CalleeSymbolID, string(r.CallType),
+			r.FilePath, r.Line, r.StartByte, r.EndByte, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func scanSymbol(row *sql.Row) (*SymbolRecord, error) {
+	var r SymbolRecord
+	var kind string
+	if err := row.Scan(&r.ID, &r.Directory, &r.Language, &r.Package, &r.Name, &r.QualifiedName, &kind,
+		&r.FilePath, &r.Line, &r.EndLine, &r.Signature, &r.Doc, &r.StartByte, &r.EndByte, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		return nil, err
+	}
+	r.Kind = callgraph.NodeKind(kind)
+	return &r, nil
+}
+
+func scanSymbolRows(rows *sql.Rows) (*SymbolRecord, error) {
+	var r SymbolRecord
+	var kind string
+	if err := rows.Scan(&r.ID, &r.Directory, &r.Language, &r.Package, &r.Name, &r.QualifiedName, &kind,
+		&r.FilePath, &r.Line, &r.EndLine, &r.Signature, &r.Doc, &r.StartByte, &r.EndByte, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		return nil, err
+	}
+	r.Kind = callgraph.NodeKind(kind)
+	return &r, nil
+}
+
+func scanCallJoinRows(rows *sql.Rows) ([]CallRecord, []SymbolRecord, error) {
+	var calls []CallRecord
+	var syms []SymbolRecord
+	for rows.Next() {
+		var c CallRecord
+		var ct string
+		var s SymbolRecord
+		var kind string
+		if err := rows.Scan(
+			&c.ID, &c.Directory, &c.CallerSymbolID, &c.CalleeSymbolID, &ct, &c.FilePath, &c.Line, &c.StartByte, &c.EndByte, &c.CreatedAt,
+			&s.ID, &s.Directory, &s.Language, &s.Package, &s.Name, &s.QualifiedName, &kind, &s.FilePath,
+			&s.Line, &s.EndLine, &s.Signature, &s.Doc, &s.StartByte, &s.EndByte, &s.CreatedAt, &s.UpdatedAt,
+		); err != nil {
+			return nil, nil, err
+		}
+		c.CallType = callgraph.CallType(ct)
+		s.Kind = callgraph.NodeKind(kind)
+		calls = append(calls, c)
+		syms = append(syms, s)
+	}
+	return calls, syms, rows.Err()
+}

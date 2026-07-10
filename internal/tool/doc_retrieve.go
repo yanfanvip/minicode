@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 )
 
 // DocRetrieveTool performs semantic doc search and returns inline excerpts
@@ -18,20 +18,20 @@ type DocRetrieveTool struct {
 	Store         *docindex.Store
 	Embedder      DocEmbedder
 	NoteStore     *note.Store
-	CallgraphStore *callgraph.Store
+	Semantic   semantic.API
 }
 
 func NewDocRetrieveTool(
 	store *docindex.Store,
 	embedder DocEmbedder,
 	noteStore *note.Store,
-	cgStore *callgraph.Store,
+	sem semantic.API,
 ) DocRetrieveTool {
 	return DocRetrieveTool{
-		Store:          store,
-		Embedder:       embedder,
-		NoteStore:      noteStore,
-		CallgraphStore: cgStore,
+		Store:      store,
+		Embedder:   embedder,
+		NoteStore:  noteStore,
+		Semantic:   sem,
 	}
 }
 
@@ -168,7 +168,7 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 			}
 		}
 		if verifyCode {
-			if v := verifyHitWithCallgraph(t.CallgraphStore, tctx.SessionDir, hit); v != "" {
+			if v := verifyHitWithSemantic(t.Semantic, tctx.SessionDir, hit); v != "" {
 				sb.WriteString(v)
 				sb.WriteByte('\n')
 			}

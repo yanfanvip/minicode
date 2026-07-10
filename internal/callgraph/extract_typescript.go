@@ -23,6 +23,6 @@ const jsTagsQuery = `
 (new_expression constructor: (member_expression property: (property_identifier) @name)) @reference.call
 `
 
-func extractJSFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractJSFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	return extractWithTagsQuery(relPath, pkg, src, entry, jsTagsQuery)
 }

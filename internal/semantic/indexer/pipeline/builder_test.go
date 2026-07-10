@@ -1,0 +1,64 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
+	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
+)
+
+func TestPipeline_RunSmallGoModule(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, ".minicode", "test.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	idx := semindex.NewStore(database)
+	leg := callgraph.NewStore(database)
+	p := NewPipeline(idx, leg)
+	p.Workers = 2
+	p.BatchSize = 10
+
+	res, err := p.Run(context.Background(), dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SymbolsWritten == 0 {
+		t.Fatal("expected symbols written")
+	}
+}
+
+func BenchmarkPipeline_ExtractOnly(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 20; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("f%d.go", i))
+		_ = os.WriteFile(name, []byte(fmt.Sprintf("package main\nfunc F%d() {}\n", i)), 0o644)
+	}
+	dbPath := filepath.Join(dir, ".minicode", "bench.db")
+	_ = os.MkdirAll(filepath.Dir(dbPath), 0o755)
+	database, err := db.Open(dbPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer database.Close()
+	p := NewPipeline(semindex.NewStore(database), callgraph.NewStore(database))
+	p.Workers = 4
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = p.Run(context.Background(), dir, true)
+	}
+}

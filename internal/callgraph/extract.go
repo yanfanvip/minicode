@@ -9,8 +9,8 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// symbolDef is a definition extracted from a source file.
-type symbolDef struct {
+// SymbolDef is a definition extracted from a source file.
+type SymbolDef struct {
 	Package   string
 	Symbol    string
 	Kind      NodeKind
@@ -20,8 +20,8 @@ type symbolDef struct {
 	Signature string
 }
 
-// symbolRef is a reference (typically a call) extracted from a source file.
-type symbolRef struct {
+// SymbolRef is a reference (typically a call) extracted from a source file.
+type SymbolRef struct {
 	Package   string
 	Name      string
 	RefKind   string
@@ -30,17 +30,17 @@ type symbolRef struct {
 	EndByte   uint32
 }
 
-// fileSymbols holds extracted symbols from one file.
-type fileSymbols struct {
+// FileSymbols holds extracted symbols from one file.
+type FileSymbols struct {
 	RelPath string
-	Defs    []symbolDef
-	Refs    []symbolRef
+	Defs    []SymbolDef
+	Refs    []SymbolRef
 }
 
 var goPackageRE = regexp.MustCompile(`(?m)^package\s+(\w+)`)
 
 // ExtractFile parses a source file and returns symbol definitions and references.
-func ExtractFile(absPath, root string) (*fileSymbols, error) {
+func ExtractFile(absPath, root string) (*FileSymbols, error) {
 	entry := grammars.DetectLanguage(absPath)
 	if entry == nil {
 		return nil, nil
@@ -69,6 +69,20 @@ func ExtractFile(absPath, root string) (*fileSymbols, error) {
 		return extractRustFile(relPath, pkg, src, entry)
 	case "java":
 		return extractJavaFile(relPath, pkg, src, entry)
+	case "csharp", "c_sharp":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "kotlin":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "cpp", "c":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "ruby":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "php":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "swift":
+		return extractGenericFile(relPath, pkg, src, entry)
+	case "scala":
+		return extractGenericFile(relPath, pkg, src, entry)
 	default:
 		return extractGenericFile(relPath, pkg, src, entry)
 	}
@@ -92,7 +106,7 @@ func packageName(langName, relPath string, src []byte) string {
 	return strings.ReplaceAll(dir, string(filepath.Separator), "/")
 }
 
-func extractGenericFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*fileSymbols, error) {
+func extractGenericFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	return extractWithTagsQuery(relPath, pkg, src, entry, grammars.ResolveTagsQuery(*entry))
 }
 
