@@ -244,6 +244,13 @@ func limitCallgraphOutput(s string) string {
 	return LimitToolOutputForTool("callgraph", s)
 }
 
+func (t CallGraphTool) requireLegacyStore() (*callgraph.Store, error) {
+	if t.Store == nil {
+		return nil, fmt.Errorf("callgraph legacy store unavailable")
+	}
+	return t.Store, nil
+}
+
 func parseQueryMode(mode string) semantic.QueryMode {
 	if strings.EqualFold(mode, "precise") {
 		return semantic.ModePrecise
@@ -530,8 +537,11 @@ func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit i
 	res, err := t.Semantic.Neighbors(ctx, semantic.Query{
 		Directory: dir, Text: query, Limit: limit, Mode: parseQueryMode(mode),
 	}, 1)
-	if err != nil || res == nil {
+	if err != nil {
 		return Result{}, err
+	}
+	if res == nil {
+		return Result{Title: "CallGraph Neighbors", Output: fmt.Sprintf("未找到 %q 的符号。", query)}, nil
 	}
 	var b strings.Builder
 	s := res.Symbol
@@ -568,6 +578,10 @@ func (t CallGraphTool) upsertNode(dir string, node *struct {
 	if node == nil {
 		return Result{Title: "CallGraph", Output: "upsert_node 操作需要 node 数据。"}, nil
 	}
+	store, err := t.requireLegacyStore()
+	if err != nil {
+		return Result{Title: "CallGraph", Output: err.Error()}, nil
+	}
 	kind := callgraph.NodeKind(node.Kind)
 	if !callgraph.ValidNodeKind(kind) {
 		return Result{Title: "CallGraph", Output: fmt.Sprintf("无效的节点类型 %q；有效值："+validNodeKindList, node.Kind)}, nil
@@ -582,7 +596,7 @@ func (t CallGraphTool) upsertNode(dir string, node *struct {
 		Signature: node.Signature,
 		Doc:       node.Doc,
 	}
-	result, err := t.Store.UpsertNode(n)
+	result, err := store.UpsertNode(n)
 	if err != nil {
 		return Result{}, fmt.Errorf("upsert call node: %w", err)
 	}
@@ -603,6 +617,10 @@ func (t CallGraphTool) addEdge(dir string, edge *struct {
 	if edge == nil {
 		return Result{Title: "CallGraph", Output: "add_edge 操作需要 edge 数据。"}, nil
 	}
+	store, err := t.requireLegacyStore()
+	if err != nil {
+		return Result{Title: "CallGraph", Output: err.Error()}, nil
+	}
 	ct := callgraph.CallType(edge.CallType)
 	if !callgraph.ValidCallType(ct) {
 		return Result{Title: "CallGraph", Output: fmt.Sprintf("无效的调用类型 %q；有效值："+validCallTypeList, edge.CallType)}, nil
@@ -613,7 +631,7 @@ func (t CallGraphTool) addEdge(dir string, edge *struct {
 		CalleeID:  edge.CalleeID,
 		CallType:  ct,
 	}
-	result, err := t.Store.AddEdge(e)
+	result, err := store.AddEdge(e)
 	if err != nil {
 		return Result{}, fmt.Errorf("add call edge: %w", err)
 	}
@@ -632,6 +650,10 @@ func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
 	if len(nodes) == 0 {
 		return Result{Title: "CallGraph", Output: "未提供节点。"}, nil
 	}
+	store, err := t.requireLegacyStore()
+	if err != nil {
+		return Result{Title: "CallGraph", Output: err.Error()}, nil
+	}
 	var results []callgraph.CallNode
 	for _, node := range nodes {
 		kind := callgraph.NodeKind(node.Kind)
@@ -648,7 +670,7 @@ func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
 			Signature: node.Signature,
 			Doc:       node.Doc,
 		}
-		result, err := t.Store.UpsertNode(n)
+		result, err := store.UpsertNode(n)
 		if err != nil {
 			return Result{}, fmt.Errorf("upsert call node %s.%s: %w", n.Package, n.Symbol, err)
 		}
@@ -673,6 +695,10 @@ func (t CallGraphTool) addEdgesBatch(dir string, edges []struct {
 	if len(edges) == 0 {
 		return Result{Title: "CallGraph", Output: "未提供边。"}, nil
 	}
+	store, err := t.requireLegacyStore()
+	if err != nil {
+		return Result{Title: "CallGraph", Output: err.Error()}, nil
+	}
 	var cgEdges []callgraph.CallEdge
 	for _, e := range edges {
 		ct := callgraph.CallType(e.CallType)
@@ -686,7 +712,7 @@ func (t CallGraphTool) addEdgesBatch(dir string, edges []struct {
 			CallType:  ct,
 		})
 	}
-	if err := t.Store.AddEdgesBatch(cgEdges); err != nil {
+	if err := store.AddEdgesBatch(cgEdges); err != nil {
 		return Result{}, fmt.Errorf("add edges batch: %w", err)
 	}
 	return Result{Title: fmt.Sprintf("CallGraph：%d 条边已添加", len(cgEdges)), Output: fmt.Sprintf("已添加 %d 条边。", len(cgEdges))}, nil
@@ -727,7 +753,11 @@ func (t CallGraphTool) deleteNodesByFile(dir, filePath string) (Result, error) {
 	if filePath == "" {
 		return Result{Title: "CallGraph", Output: "delete_nodes_by_file 操作需要 file_path 参数。"}, nil
 	}
-	deleted, err := t.Store.DeleteNodesByFile(dir, filePath)
+	store, err := t.requireLegacyStore()
+	if err != nil {
+		return Result{Title: "CallGraph", Output: err.Error()}, nil
+	}
+	deleted, err := store.DeleteNodesByFile(dir, filePath)
 	if err != nil {
 		return Result{}, fmt.Errorf("delete nodes by file: %w", err)
 	}

@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -267,6 +268,18 @@ var compactToolDescriptions = map[string]string{
 	"edit_plan":    "编辑计划草稿",
 	"submit_plan":  "提交计划正文",
 	"submit_task_breakdown": "提交任务分解 JSON",
+}
+
+// sortProviderToolsByName stabilizes tool definition order for KV cache prefix reuse.
+func sortProviderToolsByName(tools []provider.ToolDefinition) []provider.ToolDefinition {
+	if len(tools) <= 1 {
+		return tools
+	}
+	out := append([]provider.ToolDefinition(nil), tools...)
+	sort.Slice(out, func(i, j int) bool {
+		return tool.CanonicalName(out[i].Name) < tool.CanonicalName(out[j].Name)
+	})
+	return out
 }
 
 // filterProviderTools removes irrelevant tools and uses compact descriptions.

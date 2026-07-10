@@ -637,15 +637,21 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	flushImages()
 
 	tools := make([]oaiTool, 0, len(req.Tools))
-	for _, t := range req.Tools {
-		tools = append(tools, oaiTool{
+	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled &&
+		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
+	for i, t := range req.Tools {
+		toolDef := oaiTool{
 			Type: "function",
 			Function: oaiFunction{
 				Name:        t.Name,
 				Description: t.Description,
 				Parameters:  t.Parameters,
 			},
-		})
+		}
+		if cacheTools && i == len(req.Tools)-1 {
+			toolDef.CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		}
+		tools = append(tools, toolDef)
 	}
 
 	body := oaiRequest{
@@ -682,10 +688,14 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	// 调试: 输出 KV Cache 状态
 	cacheStatus := "disabled"
 	if req.CacheControl != nil && req.CacheControl.Enabled {
-		if p.id == "openai" {
-			cacheStatus = "enabled (OpenAI only)"
-		} else {
-			cacheStatus = fmt.Sprintf("requested but not supported by %s", p.id)
+		switch {
+		case p.presetType == WireOllama || p.presetType == WireAnthropicCompat || p.id == "ollama":
+			cacheStatus = "skipped (provider unsupported)"
+		default:
+			cacheStatus = "enabled"
+			if p.id != "openai" {
+				cacheStatus = fmt.Sprintf("enabled (%s)", p.id)
+			}
 		}
 	}
 	slog.Debug("streaming chat request", "provider", p.id, "model", model, "url", url, "body_bytes", len(jsonBody), "kv_cache", cacheStatus)

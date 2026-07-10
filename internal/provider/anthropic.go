@@ -356,12 +356,16 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 	}
 
 	tools := make([]anthropicTool, 0, len(req.Tools))
-	for _, t := range req.Tools {
-		tools = append(tools, anthropicTool{
+	for i, t := range req.Tools {
+		toolDef := anthropicTool{
 			Name:        t.Name,
 			Description: t.Description,
 			InputSchema: t.Parameters,
-		})
+		}
+		if cacheEnabled && i == len(req.Tools)-1 {
+			toolDef.CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+		}
+		tools = append(tools, toolDef)
 	}
 
 	maxOut := req.MaxTokens
@@ -563,9 +567,10 @@ type anthropicMessage struct {
 }
 
 type anthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	InputSchema  json.RawMessage        `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicEvent struct {

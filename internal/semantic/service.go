@@ -73,8 +73,10 @@ func (s *Service) Build(ctx context.Context, directory string, rebuild bool) (*B
 	}, nil
 }
 
-// SyncFile re-indexes one file via legacy sync (semantic index updated on next full build).
+// SyncFile re-indexes one file into semantic indexes and legacy callgraph.
 func (s *Service) SyncFile(ctx context.Context, directory, relPath string) error {
-	_ = ctx
-	return callgraph.SyncFileIfSource(s.legacy, directory, relPath)
+	if s.pipeline == nil {
+		return callgraph.SyncFileIfSource(s.legacy, directory, relPath)
+	}
+	return s.pipeline.SyncFile(ctx, directory, relPath)
 }

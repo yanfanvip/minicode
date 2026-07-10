@@ -26,6 +26,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
@@ -212,6 +213,7 @@ func (s *Server) Start() error {
 		ToolsFor:         s.toolsForDir,
 		PlanStoreFor:     s.planStoreForDir,
 		CallgraphStoreFor: s.callgraphStoreForDir,
+		SemanticFor:       s.semanticForDir,
 		DocindexStoreFor:  s.docindexStoreForDir,
 		PlanSyncFor: func(dir string, p *plan.Plan) {
 			s.syncPlanFile(p)
@@ -512,6 +514,14 @@ func (s *Server) callgraphStoreForDir(dir string) *callgraph.Store {
 		return nil
 	}
 	return ws.CallgraphStore
+}
+
+func (s *Server) semanticForDir(dir string) *semantic.Service {
+	ws, err := s.workspace(dir)
+	if err != nil {
+		return nil
+	}
+	return ws.Semantic
 }
 
 func (s *Server) docindexStoreForDir(dir string) *docindex.Store {

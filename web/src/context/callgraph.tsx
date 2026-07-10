@@ -80,9 +80,21 @@ export const CallGraphProvider: ParentComponent = (props) => {
     if (building()) return;
     setBuilding(true);
     try {
-      await buildCallGraph(server.directory() || undefined, rebuild);
+      const result = await buildCallGraph(server.directory() || undefined, rebuild);
+      if (result?.running) {
+        setBuilding(true);
+      }
     } catch (e) {
       console.error('start call graph build failed:', e);
+      try {
+        const status = await getCallGraphBuildStatus();
+        if (status.running) {
+          setBuilding(true);
+          return;
+        }
+      } catch {
+        // ignore secondary status check failure
+      }
       setBuilding(false);
     }
   }

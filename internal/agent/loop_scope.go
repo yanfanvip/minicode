@@ -6,6 +6,7 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -82,6 +83,13 @@ func (lr *LoopRunner) toolsOf(ctx context.Context) *tool.Registry {
 func (lr *LoopRunner) callgraphStoreOf(_ context.Context, workDir string) *callgraph.Store {
 	if lr.CallgraphStoreFor != nil && workDir != "" {
 		return lr.CallgraphStoreFor(workDir)
+	}
+	return nil
+}
+
+func (lr *LoopRunner) semanticFor(_ context.Context, workDir string) *semantic.Service {
+	if lr.SemanticFor != nil && workDir != "" {
+		return lr.SemanticFor(workDir)
 	}
 	return nil
 }

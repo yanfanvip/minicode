@@ -22,6 +22,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
@@ -45,6 +46,7 @@ type LoopRunner struct {
 	PlanStoreFor      func(directory string) *plan.Store
 	PlanSyncFor       func(directory string, p *plan.Plan)
 	CallgraphStoreFor func(directory string) *callgraph.Store
+	SemanticFor       func(directory string) *semantic.Service
 	DocindexStoreFor  func(directory string) *docindex.Store
 	NoteStore         *note.Store
 	CallGraphEnabled  bool
@@ -453,7 +455,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 		slog.Debug("resolved tools", "count", len(providerTools))
 
-		providerTools = filterProviderTools(agent.ID, providerTools)
+		providerTools = sortProviderToolsByName(filterProviderTools(agent.ID, providerTools))
 
 		system := cachedBaseSystem
 
@@ -1403,7 +1405,51 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			ModelSupportsImages: modelSupportsImages,
 			Model:               model,
 		}
-		if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
+		if sem := lr.semanticFor(ctx, dataDir); sem != nil {
+			dir := workDir
+			publishCallGraphUpdated := func(props map[string]string) {
+				if lr.Bus == nil {
+					return
+				}
+				if props == nil {
+					props = map[string]string{}
+				}
+				if props["directory"] == "" {
+					props["directory"] = dir
+				}
+				lr.Bus.Publish("callgraph.updated", props)
+			}
+			syncOne := func(relPath string) error {
+				return sem.SyncFile(ctx, dir, relPath)
+			}
+			tctx.SyncCallGraph = func(relPath string) error {
+				if err := syncOne(relPath); err != nil {
+					return err
+				}
+				publishCallGraphUpdated(map[string]string{"file": relPath})
+				return nil
+			}
+			tctx.SyncCallGraphBatch = func(relPaths []string) error {
+				synced := 0
+				var firstErr error
+				for _, rel := range relPaths {
+					if err := syncOne(rel); err != nil {
+						if firstErr == nil {
+							firstErr = err
+						}
+						slog.Warn("callgraph batch sync failed", "file", rel, "err", err)
+						continue
+					}
+					synced++
+				}
+				if synced > 0 {
+					publishCallGraphUpdated(map[string]string{
+						"count": fmt.Sprintf("%d", synced),
+					})
+				}
+				return firstErr
+			}
+		} else if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
 			dir := workDir
 			store := cgStore
 			publishCallGraphUpdated := func(props map[string]string) {
@@ -2180,7 +2226,8 @@ func truncateText(s string, max int) string {
 
 func toolNeedsSerialExecution(toolName string) bool {
 	switch tool.CanonicalName(toolName) {
-	case "bash", "write", "edit":
+	case "bash", "write", "edit", "save_insight", "submit_plan", "edit_plan",
+		"submit_doc_index", "submit_task_breakdown":
 		return true
 	default:
 		return false

@@ -42,6 +42,44 @@ func TestPipeline_RunSmallGoModule(t *testing.T) {
 	}
 }
 
+func TestPipeline_SyncFile(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(mainPath, []byte("package main\n\nfunc Alpha() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, ".minicode", "test.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	idx := semindex.NewStore(database)
+	leg := callgraph.NewStore(database)
+	p := NewPipeline(idx, leg)
+
+	if _, err := p.Run(context.Background(), dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mainPath, []byte("package main\n\nfunc Beta() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SyncFile(context.Background(), dir, "main.go"); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := idx.SearchSymbols(semindex.SearchFilter{Directory: dir, Text: "Beta", Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) == 0 {
+		t.Fatal("expected Beta after sync")
+	}
+}
+
 func BenchmarkPipeline_ExtractOnly(b *testing.B) {
 	dir := b.TempDir()
 	for i := 0; i < 20; i++ {

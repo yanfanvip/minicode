@@ -88,9 +88,10 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 	if s.cgBuildRunning {
 		dirRunning := s.cgBuildDir
 		s.cgBuildMu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"running":   true,
-			"directory": dirRunning,
+		writeJSON(w, http.StatusOK, map[string]any{
+			"running":        true,
+			"directory":      dirRunning,
+			"alreadyRunning": true,
 		})
 		return
 	}
@@ -102,9 +103,10 @@ func (s *Server) handleBuildCallGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !started {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"running":   true,
-			"directory": dir,
+		writeJSON(w, http.StatusOK, map[string]any{
+			"running":        true,
+			"directory":      dir,
+			"alreadyRunning": true,
 		})
 		return
 	}

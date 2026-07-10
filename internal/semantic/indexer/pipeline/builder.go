@@ -225,3 +225,73 @@ func (p *Pipeline) report(done, total, symbols, calls int, phase string) {
 		p.OnProgress(done, total, symbols, calls, phase)
 	}
 }
+
+// SyncFile re-indexes one source file into symbol/import/call indexes and legacy callgraph.
+func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) error {
+	if p.Index == nil {
+		return nil
+	}
+	absPath := filePath
+	if !filepath.IsAbs(absPath) {
+		absPath = filepath.Join(directory, filePath)
+	}
+	if !callgraph.IsSourceFile(absPath) {
+		return nil
+	}
+	rel := filePath
+	if filepath.IsAbs(filePath) {
+		var err error
+		rel, err = filepath.Rel(directory, absPath)
+		if err != nil {
+			rel = filepath.Base(absPath)
+		}
+	}
+	rel = filepath.ToSlash(rel)
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, err := p.Index.DeleteSymbolsByFile(directory, rel); err != nil {
+		return err
+	}
+	if err := p.Index.DeleteImportsByFile(directory, rel); err != nil {
+		return err
+	}
+	if err := p.Index.DeleteCallsByFile(directory, rel); err != nil {
+		return err
+	}
+
+	fs, lang, err := treesitter.Extract(absPath, directory)
+	if err != nil {
+		return err
+	}
+	if fs == nil {
+		if p.Legacy != nil {
+			return callgraph.SyncFileIfSource(p.Legacy, directory, rel)
+		}
+		return nil
+	}
+
+	syms, imps := treesitter.FileToRecords(directory, lang, fs)
+	if _, err := p.Index.UpsertSymbolsBatch(syms); err != nil {
+		return err
+	}
+	if err := p.Index.UpsertImportsBatch(imps); err != nil {
+		return err
+	}
+	if p.Legacy != nil {
+		b := callgraph.NewBuilder(p.Legacy, directory)
+		if _, err := b.IngestFiles([]*callgraph.FileSymbols{fs}); err != nil {
+			return err
+		}
+	}
+	symMap, err := p.Index.LoadSymbolMap(directory)
+	if err != nil {
+		return err
+	}
+	calls := treesitter.ResolveCalls(directory, fs, symMap)
+	if err := p.Index.UpsertCallsBatch(calls); err != nil {
+		return err
+	}
+	return nil
+}

@@ -227,8 +227,12 @@ func normalizeSplitCut(messages []provider.ModelMessage, cut int) int {
 	if cut > 0 && cut < len(messages) && messages[cut].Role == "assistant" && len(messages[cut].ToolCalls) > 0 {
 		return cut
 	}
+	// Walk back through trailing tool results, but stop at the assistant that owns them.
 	for cut > 0 && messages[cut-1].Role == "tool" {
 		cut--
+	}
+	if cut > 0 && cut < len(messages) && messages[cut].Role == "assistant" && len(messages[cut].ToolCalls) > 0 {
+		return cut
 	}
 	return cut
 }
