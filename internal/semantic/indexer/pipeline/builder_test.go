@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -77,6 +78,43 @@ func TestPipeline_SyncFile(t *testing.T) {
 	}
 	if len(hits) == 0 {
 		t.Fatal("expected Beta after sync")
+	}
+}
+
+func TestPipeline_RunManyFilesNoDeadlock(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("f%d.go", i))
+		if err := os.WriteFile(name, []byte(fmt.Sprintf("package main\nfunc F%d() {}\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dbPath := filepath.Join(dir, ".minicode", "test.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	idx := semindex.NewStore(database)
+	leg := callgraph.NewStore(database)
+	p := NewPipeline(idx, leg)
+	p.Workers = 8
+	p.BatchSize = 100
+
+	done := make(chan error, 1)
+	go func() { _, err := p.Run(context.Background(), dir, true); done <- err }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("pipeline deadlocked with many files")
 	}
 }
 

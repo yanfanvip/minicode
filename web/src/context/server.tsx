@@ -12,6 +12,8 @@ interface ServerContextValue {
   ghInstalled: () => boolean;
   mode: () => 'build' | 'plan';
   connected: () => boolean;
+  /** Increments on every SSE reconnect (server.connected). */
+  connectionEpoch: () => number;
   memoryEnabled: () => boolean;
   memoryProvider: () => string;
   searchRunning: () => boolean;
@@ -39,6 +41,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const [ghInstalled, setGhInstalled] = createSignal(true);
   const [mode, setMode] = createSignal<'build' | 'plan'>('build');
   const [connected, setConnected] = createSignal(false);
+  const [connectionEpoch, setConnectionEpoch] = createSignal(0);
   const [memoryEnabled, setMemoryEnabled] = createSignal(false);
   const [memoryProvider, setMemoryProvider] = createSignal('');
   const [searchRunning, setSearchRunning] = createSignal(false);
@@ -89,6 +92,9 @@ export const ServerProvider: ParentComponent = (props) => {
   createSSE('/event', (event) => {
     if (event.type === 'server.connected') {
       setConnected(true);
+      setConnectionEpoch((n) => n + 1);
+    } else if (event.type === 'server.disconnected') {
+      setConnected(false);
     } else if (event.type === 'server.config') {
       setMemoryEnabled(!!event.properties?.memoryEnabled);
       setMemoryProvider(event.properties?.memoryProvider ?? '');
@@ -108,6 +114,7 @@ export const ServerProvider: ParentComponent = (props) => {
     ghInstalled,
     mode,
     connected,
+    connectionEpoch,
     memoryEnabled,
     memoryProvider,
     searchRunning,

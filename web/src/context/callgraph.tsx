@@ -34,10 +34,44 @@ export const CallGraphProvider: ParentComponent = (props) => {
   const [selectedNode, setSelectedNode] = createSignal<CallNode | null>(null);
 
   let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+  let buildPollTimer: ReturnType<typeof setInterval> | null = null;
 
   onCleanup(() => {
     if (refreshDebounce) clearTimeout(refreshDebounce);
+    stopBuildPolling();
   });
+
+  function stopBuildPolling() {
+    if (buildPollTimer !== null) {
+      clearInterval(buildPollTimer);
+      buildPollTimer = null;
+    }
+  }
+
+  function startBuildPolling() {
+    stopBuildPolling();
+    buildPollTimer = setInterval(() => {
+      void syncBuildStatus();
+    }, 1000);
+  }
+
+  async function syncBuildStatus() {
+    try {
+      const status = await getCallGraphBuildStatus();
+      if (status.running) {
+        setBuilding(true);
+        startBuildPolling();
+        return;
+      }
+      if (building()) {
+        setBuilding(false);
+        stopBuildPolling();
+        await refresh();
+      }
+    } catch (e) {
+      console.error('callgraph: build status check failed:', e);
+    }
+  }
 
   function scheduleRefresh(immediate = false) {
     if (refreshDebounce) {
@@ -78,24 +112,21 @@ export const CallGraphProvider: ParentComponent = (props) => {
 
   async function build(rebuild = false) {
     if (building()) return;
-    setBuilding(true);
     try {
       const result = await buildCallGraph(server.directory() || undefined, rebuild);
       if (result?.running) {
         setBuilding(true);
+        startBuildPolling();
+      } else {
+        setBuilding(false);
+        stopBuildPolling();
       }
     } catch (e) {
       console.error('start call graph build failed:', e);
-      try {
-        const status = await getCallGraphBuildStatus();
-        if (status.running) {
-          setBuilding(true);
-          return;
-        }
-      } catch {
-        // ignore secondary status check failure
+      await syncBuildStatus();
+      if (!building()) {
+        stopBuildPolling();
       }
-      setBuilding(false);
     }
   }
 
@@ -116,18 +147,9 @@ export const CallGraphProvider: ParentComponent = (props) => {
     void build(false);
   }));
 
-  createEffect(on(server.connected, (isConnected) => {
-    if (!isConnected) return;
+  createEffect(on(server.connectionEpoch, () => {
     refresh();
-    getCallGraphBuildStatus()
-      .then((status) => {
-        if (status.running) {
-          setBuilding(true);
-        } else {
-          setBuilding(false);
-        }
-      })
-      .catch((e) => console.error('callgraph: build status check failed:', e));
+    void syncBuildStatus();
   }, { defer: true }));
 
   createEffect(on(server.eventTick, () => {
@@ -138,6 +160,7 @@ export const CallGraphProvider: ParentComponent = (props) => {
 
     if (last.type === 'callgraph.built') {
       setBuilding(false);
+      stopBuildPolling();
       scheduleRefresh(true);
       return;
     }

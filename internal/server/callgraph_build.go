@@ -37,6 +37,7 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 }
 
 func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool) {
+	slog.Info("callgraph build started", "dir", dir, "rebuild", rebuild, "semantic", ws.Semantic != nil)
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("callgraph build panicked", "dir", dir, "recover", r)
@@ -53,20 +54,33 @@ func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool
 
 	if ws.Semantic != nil {
 		ws.Semantic.SetProgressHook(func(done, total, symbols, calls int, phase string) {
+			if phase == "extract" && (done == 0 || done%50 == 0 || done == total) {
+				slog.Info("callgraph build progress", "dir", dir, "phase", phase, "filesDone", done, "filesTotal", total, "symbols", symbols)
+			}
 			if s.bus != nil {
 				s.bus.Publish("callgraph.build.progress", map[string]string{
-					"directory": dir,
-					"filesDone": fmt.Sprintf("%d", done),
+					"directory":  dir,
+					"filesDone":  fmt.Sprintf("%d", done),
 					"filesTotal": fmt.Sprintf("%d", total),
-					"symbols":   fmt.Sprintf("%d", symbols),
-					"calls":     fmt.Sprintf("%d", calls),
-					"phase":     phase,
+					"symbols":    fmt.Sprintf("%d", symbols),
+					"calls":      fmt.Sprintf("%d", calls),
+					"phase":      phase,
 				})
 			}
 		})
-		_, err := ws.Semantic.Build(context.Background(), dir, rebuild)
+		progress, err := ws.Semantic.Build(context.Background(), dir, rebuild)
 		if err != nil {
-			slog.Error("semantic build failed", "dir", dir, "err", err)
+			slog.Error("callgraph build failed", "dir", dir, "err", err)
+			return
+		}
+		if progress != nil {
+			slog.Info("callgraph build finished",
+				"dir", dir,
+				"files", progress.FilesDone,
+				"symbols", progress.SymbolsWritten,
+				"calls", progress.CallsWritten,
+				"phase", progress.Phase,
+			)
 		}
 		return
 	}
@@ -110,19 +124,9 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 		slog.Warn("callgraph auto-build: workspace unavailable", "dir", dir, "err", err)
 		return
 	}
-	symbols := 0
-	if ws.Semantic != nil {
-		st, err := ws.Semantic.Stats(context.Background(), dir)
-		if err == nil && st != nil {
-			symbols = st.Symbols
-		}
-	} else {
-		n, _, err := ws.CallgraphStore.Stats(dir)
-		if err == nil {
-			symbols = n
-		}
-	}
-	if symbols > 0 {
+	// Match the UI: skip when legacy callgraph nodes already exist.
+	nodes, _, err := ws.CallgraphStore.Stats(dir)
+	if err == nil && nodes > 0 {
 		s.cgBuildMu.Lock()
 		if s.cgAutoQueued == nil {
 			s.cgAutoQueued = make(map[string]struct{})

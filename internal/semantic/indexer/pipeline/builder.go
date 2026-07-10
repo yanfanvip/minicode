@@ -81,11 +81,14 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, nil
 	}
 
+	// Buffer must hold all extract results while the consumer flushes large batches;
+	// a small buffer deadlocks when total > cap and workers block on send.
+	results := make(chan extractedItem, total)
+
 	p.report(0, total, 0, 0, "extract")
 
 	type job struct{ path string }
 	jobs := make(chan job, p.Workers*2)
-	results := make(chan extractedItem, p.Workers*2)
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	var doneFiles atomic.Int32

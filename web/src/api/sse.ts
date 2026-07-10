@@ -25,6 +25,7 @@ export function createSSE(url: string, onEvent: (event: SSEEvent) => void) {
   // using the retry interval sent by the server (200 ms). Closing here would
   // create a new EventSource and lose all registered handlers temporarily.
   es.onerror = () => {
+    onEvent({ type: 'server.disconnected' });
     // browser will reconnect on its own
   };
 

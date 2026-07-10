@@ -68,25 +68,50 @@ function kindIcon(kind: string): string {
   }
 }
 
-function kindRadius(kind: string): number {
-  switch (kind) {
-    case 'module':      return 12;
-    case 'type':        return 10;
-    case 'interface':   return 9;
-    case 'enum':        return 8;
-    case 'method':      return 7;
-    case 'constructor': return 7;
-    case 'function':    return 6;
-    case 'const':       return 5;
-    case 'variable':    return 5;
-    case 'macro':       return 5;
-    case 'init':        return 5;
-    default:            return 6;
-  }
-}
-
 function truncateLabel(s: string, max = 22): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+const NODE_HEIGHT = 40;
+const NODE_KIND_BADGE = 30;
+const NODE_PAD_X = 12;
+
+function nodeLabel(symbol: string): string {
+  return truncateLabel(symbol, 28);
+}
+
+function nodeWidth(symbol: string): number {
+  const label = nodeLabel(symbol);
+  return Math.max(140, Math.min(260, label.length * 7.4 + NODE_KIND_BADGE + NODE_PAD_X * 2 + 8));
+}
+
+function nodeHalfWidth(symbol: string): number {
+  return nodeWidth(symbol) / 2;
+}
+
+function nodeCollideRadius(symbol: string): number {
+  const w = nodeWidth(symbol);
+  return Math.hypot(w / 2, NODE_HEIGHT / 2) + 20;
+}
+
+function linkPath(d: SimLink): string {
+  const sx = (d.source as SimNode).x ?? 0;
+  const sy = (d.source as SimNode).y ?? 0;
+  const tx = (d.target as SimNode).x ?? 0;
+  const ty = (d.target as SimNode).y ?? 0;
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const dist = Math.hypot(dx, dy) || 1;
+  const srcHalf = nodeHalfWidth((d.source as SimNode).symbol);
+  const tgtHalf = nodeHalfWidth((d.target as SimNode).symbol);
+  const shrink = 0.08;
+  const x1 = sx + (dx / dist) * (srcHalf + 4);
+  const y1 = sy + (dy / dist) * (NODE_HEIGHT / 2 + 2);
+  const x2 = tx - (dx / dist) * (tgtHalf + 10);
+  const y2 = ty - (dy / dist) * (NODE_HEIGHT / 2 + 2);
+  const cx = (x1 + x2) / 2 + (-dy / dist) * dist * shrink;
+  const cy = (y1 + y2) / 2 + (dx / dist) * dist * shrink;
+  return `M${x1},${y1} Q${cx},${cy} ${x2},${y2}`;
 }
 
 // ─── Detail panel ───
@@ -416,31 +441,48 @@ export default function CallGraphExplorer() {
       defs.append('marker')
         .attr('id', `arrow-${ct}`)
         .attr('viewBox', '0 -5 10 10')
-        .attr('refX', 20)
+        .attr('refX', 8)
         .attr('refY', 0)
-        .attr('markerWidth', 6)
-        .attr('markerHeight', 6)
+        .attr('markerWidth', 8)
+        .attr('markerHeight', 8)
         .attr('orient', 'auto')
         .append('path')
         .attr('d', 'M0,-5L10,0L0,5')
-        .attr('fill', linkColors[ct] || '#52525b');
+        .attr('fill', linkColors[ct] || '#71717a');
     }
+
+    const shadow = defs.append('filter')
+      .attr('id', 'cg-node-shadow')
+      .attr('x', '-30%')
+      .attr('y', '-30%')
+      .attr('width', '160%')
+      .attr('height', '160%');
+    shadow.append('feDropShadow')
+      .attr('dx', 0)
+      .attr('dy', 2)
+      .attr('stdDeviation', 3)
+      .attr('flood-color', '#000000')
+      .attr('flood-opacity', 0.35);
 
     // Links
     const link = g.append('g')
-      .selectAll('line')
+      .attr('class', 'cg-links')
+      .selectAll('path')
       .data(simLinks)
-      .join('line')
-      .attr('stroke', (d: SimLink) => linkColors[d.callType] || '#52525b')
-      .attr('stroke-width', 1.2)
-      .attr('stroke-opacity', 0.5)
+      .join('path')
+      .attr('fill', 'none')
+      .attr('stroke', (d: SimLink) => linkColors[d.callType] || '#71717a')
+      .attr('stroke-width', 1.8)
+      .attr('stroke-opacity', 0.55)
       .attr('marker-end', (d: SimLink) => `url(#arrow-${d.callType})`);
 
-    // Node groups
+    // Node groups — card-style for readability
     const nodeGroup = g.append('g')
+      .attr('class', 'cg-nodes')
       .selectAll<SVGGElement, SimNode>('g')
       .data(simNodes, (d: SimNode) => `${d.id}`)
       .join('g')
+      .attr('class', 'cg-node')
       .attr('cursor', 'pointer')
       .call(d3.drag<SVGGElement, SimNode, SimNode>()
         .on('start', (event: D3.D3DragEvent<SVGGElement, SimNode, SimNode>) => {
@@ -459,50 +501,100 @@ export default function CallGraphExplorer() {
         })
       );
 
-    // Node circles
-    nodeGroup.append('circle')
-      .attr('r', (d: SimNode) => kindRadius(d.kind))
+    nodeGroup.append('rect')
+      .attr('class', 'node-bg')
+      .attr('x', (d: SimNode) => -nodeHalfWidth(d.symbol))
+      .attr('y', -NODE_HEIGHT / 2)
+      .attr('width', (d: SimNode) => nodeWidth(d.symbol))
+      .attr('height', NODE_HEIGHT)
+      .attr('rx', 10)
       .attr('fill', (d: SimNode) => pkgColor(d.pkg))
-      .attr('fill-opacity', 0.85)
+      .attr('fill-opacity', 0.28)
       .attr('stroke', (d: SimNode) => pkgColor(d.pkg))
-      .attr('stroke-width', 1.5)
-      .attr('stroke-opacity', 0.3);
+      .attr('stroke-width', 2)
+      .attr('stroke-opacity', 0.75)
+      .attr('filter', 'url(#cg-node-shadow)');
 
-    // Node labels
+    nodeGroup.append('rect')
+      .attr('class', 'node-kind')
+      .attr('x', (d: SimNode) => -nodeHalfWidth(d.symbol) + 6)
+      .attr('y', -NODE_HEIGHT / 2 + 6)
+      .attr('width', NODE_KIND_BADGE)
+      .attr('height', NODE_HEIGHT - 12)
+      .attr('rx', 7)
+      .attr('fill', (d: SimNode) => pkgColor(d.pkg))
+      .attr('fill-opacity', 0.95);
+
     nodeGroup.append('text')
-      .attr('dx', 10)
-      .attr('dy', 3)
-      .text((d: SimNode) => truncateLabel(d.symbol))
-      .attr('fill', '#a1a1aa')
-      .attr('font-size', '10px')
+      .attr('class', 'node-kind-text')
+      .attr('x', (d: SimNode) => -nodeHalfWidth(d.symbol) + 6 + NODE_KIND_BADGE / 2)
+      .attr('y', 5)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#ffffff')
+      .attr('font-size', '11px')
+      .attr('font-weight', '700')
       .attr('font-family', 'var(--font-mono)')
-      .attr('pointer-events', 'none');
+      .attr('pointer-events', 'none')
+      .text((d: SimNode) => kindIcon(d.kind).slice(0, 2));
+
+    nodeGroup.append('text')
+      .attr('class', 'node-label')
+      .attr('x', (d: SimNode) => -nodeHalfWidth(d.symbol) + NODE_KIND_BADGE + 14)
+      .attr('y', 5)
+      .attr('fill', '#f4f4f5')
+      .attr('font-size', '13px')
+      .attr('font-weight', '600')
+      .attr('font-family', 'var(--font-mono)')
+      .attr('pointer-events', 'none')
+      .text((d: SimNode) => nodeLabel(d.symbol));
+
+    const applyNodeDim = (connectedIds?: Set<number>, focusId?: number) => {
+      nodeGroup.select<SVGRectElement>('.node-bg')
+        .attr('fill-opacity', (nd: SimNode) => (!connectedIds || connectedIds.has(nd.id)) ? (nd.id === focusId ? 0.42 : 0.32) : 0.08)
+        .attr('stroke-opacity', (nd: SimNode) => (!connectedIds || connectedIds.has(nd.id)) ? (nd.id === focusId ? 1 : 0.8) : 0.12)
+        .attr('stroke-width', (nd: SimNode) => nd.id === focusId ? 3 : 2);
+      nodeGroup.select<SVGRectElement>('.node-kind')
+        .attr('fill-opacity', (nd: SimNode) => (!connectedIds || connectedIds.has(nd.id)) ? 0.95 : 0.25);
+      nodeGroup.select<SVGTextElement>('.node-label')
+        .attr('fill', (nd: SimNode) => (!connectedIds || connectedIds.has(nd.id)) ? '#f4f4f5' : '#52525b');
+      nodeGroup.select<SVGTextElement>('.node-kind-text')
+        .attr('fill-opacity', (nd: SimNode) => (!connectedIds || connectedIds.has(nd.id)) ? 1 : 0.4);
+    };
+
+    const applyLinkDim = (connectedIds?: Set<number>, focusId?: number) => {
+      link
+        .attr('stroke-opacity', (l: SimLink) => {
+          if (!connectedIds) return 0.55;
+          const s = l.source as SimNode | number;
+          const t = l.target as SimNode | number;
+          const srcId = typeof s === 'number' ? s : s.id;
+          const tgtId = typeof t === 'number' ? t : t.id;
+          return connectedIds.has(srcId) && connectedIds.has(tgtId) ? 0.85 : 0.08;
+        })
+        .attr('stroke-width', (l: SimLink) => {
+          if (focusId === undefined) return 1.8;
+          const s = l.source as SimNode | number;
+          const t = l.target as SimNode | number;
+          const srcId = typeof s === 'number' ? s : s.id;
+          const tgtId = typeof t === 'number' ? t : t.id;
+          return srcId === focusId || tgtId === focusId ? 2.6 : 1.8;
+        });
+    };
 
     // Click handler
     nodeGroup.on('click', (_event: MouseEvent, d: SimNode) => {
-      // Highlight on click
-      nodeGroup.selectAll('circle')
-        .attr('fill-opacity', 0.4)
-        .attr('stroke-opacity', 0.15);
-      d3.select(_event.currentTarget as SVGGElement).select('circle')
-        .attr('fill-opacity', 1)
-        .attr('stroke-opacity', 0.8)
-        .attr('stroke-width', 2.5);
-
-      // Highlight connected links
-      link.attr('stroke-opacity', 0.08)
-        .attr('stroke-width', 1);
-      link.filter((l: SimLink) => {
+      const connectedIds = new Set<number>([d.id]);
+      link.each((l: SimLink) => {
         const s = l.source as SimNode | number;
         const t = l.target as SimNode | number;
         const srcId = typeof s === 'number' ? s : s.id;
         const tgtId = typeof t === 'number' ? t : t.id;
-        return srcId === d.id || tgtId === d.id;
-      })
-        .attr('stroke-opacity', 0.7)
-        .attr('stroke-width', 2);
+        if (srcId === d.id) connectedIds.add(tgtId);
+        if (tgtId === d.id) connectedIds.add(srcId);
+      });
+      applyNodeDim(connectedIds, d.id);
+      applyLinkDim(connectedIds, d.id);
 
-      // Track selected node so mouseleave can preserve the highlight
       const found = callNodeMap.get(d.id);
       if (found) cg.setSelectedNode(found);
 
@@ -522,27 +614,15 @@ export default function CallGraphExplorer() {
         if (tgtId === d.id) connectedIds.add(srcId);
       });
 
-      nodeGroup.select('circle')
-        .attr('fill-opacity', (nd: SimNode) => connectedIds.has(nd.id) ? 1 : 0.2)
-        .attr('stroke-opacity', (nd: SimNode) => connectedIds.has(nd.id) ? 0.6 : 0.08);
-      nodeGroup.select('text')
-        .attr('fill', (nd: SimNode) => connectedIds.has(nd.id) ? '#e4e4e7' : '#3f3f46');
-      link.attr('stroke-opacity', (l: SimLink) => {
-        const s = l.source as SimNode | number;
-        const t = l.target as SimNode | number;
-        const srcId = typeof s === 'number' ? s : s.id;
-        const tgtId = typeof t === 'number' ? t : t.id;
-        return (srcId === d.id || tgtId === d.id) ? 0.7 : 0.06;
-      });
+      applyNodeDim(connectedIds, d.id);
+      applyLinkDim(connectedIds, d.id);
     });
 
     nodeGroup.on('mouseleave', () => {
-      // Only reset if no node is "selected"
       const selected = cg.selectedNode();
       if (!selected) {
-        nodeGroup.select('circle').attr('fill-opacity', 0.85).attr('stroke-opacity', 0.3);
-        nodeGroup.select('text').attr('fill', '#a1a1aa');
-        link.attr('stroke-opacity', 0.5).attr('stroke-width', 1.2);
+        applyNodeDim();
+        applyLinkDim();
       }
     });
 
@@ -550,29 +630,37 @@ export default function CallGraphExplorer() {
     simulation = d3.forceSimulation<SimNode>(simNodes)
       .force('link', d3.forceLink<SimNode, SimLink>(simLinks)
         .id((d: SimNode) => d.id)
-        .distance(80)
+        .distance(160)
+        .strength(0.6)
       )
-      .force('charge', d3.forceManyBody().strength(-200))
+      .force('charge', d3.forceManyBody().strength(-520))
       .force('center', d3.forceCenter(width / 2, height / 2))
-      .force('collision', d3.forceCollide().radius(12))
+      .force('collision', d3.forceCollide<SimNode>().radius((d) => nodeCollideRadius(d.symbol)))
+      .alpha(0.9)
+      .alphaDecay(0.025)
       .on('tick', () => {
-        link
-          .attr('x1', (d: SimLink) => (d.source as SimNode).x ?? 0)
-          .attr('y1', (d: SimLink) => (d.source as SimNode).y ?? 0)
-          .attr('x2', (d: SimLink) => (d.target as SimNode).x ?? 0)
-          .attr('y2', (d: SimLink) => (d.target as SimNode).y ?? 0);
-
+        link.attr('d', linkPath);
         nodeGroup.attr('transform', (d: SimNode) => `translate(${d.x ?? 0},${d.y ?? 0})`);
       });
 
-    // Initial zoom to fit
-    const padding = 60;
-    const svgEl = svgRef!;
-    const initialTransform = d3.zoomIdentity
-      .translate(width / 2, height / 2)
-      .scale(0.9)
-      .translate(-width / 2, -height / 2);
-    svg.call(zoomBehavior.transform, initialTransform);
+    const fitGraphToView = () => {
+      const bounds = (g.node() as SVGGElement | null)?.getBBox();
+      if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+      const pad = 80;
+      const scale = Math.min(
+        (width - pad * 2) / bounds.width,
+        (height - pad * 2) / bounds.height,
+        1.15,
+      );
+      const tx = width / 2 - scale * (bounds.x + bounds.width / 2);
+      const ty = height / 2 - scale * (bounds.y + bounds.height / 2);
+      svg.transition().duration(450).call(
+        zoomBehavior!.transform,
+        d3.zoomIdentity.translate(tx, ty).scale(scale),
+      );
+    };
+
+    simulation.on('end', fitGraphToView);
   };
 
   // Re-render graph when data changes
@@ -840,35 +928,27 @@ export default function CallGraphExplorer() {
 
             <svg
               ref={svgRef}
-              class="w-full h-full bg-grid"
+              class="callgraph-canvas w-full h-full bg-grid"
               style={{ 'background-color': 'var(--bg-base)' }}
             />
 
             {/* Legend */}
             <Show when={filteredNodes().length > 0}>
-              <div class="absolute bottom-3 left-3 flex items-center gap-3 bg-[color:var(--bg-surface)]/90 backdrop-blur border border-[color:var(--border-subtle)] rounded-lg px-3 py-2 text-[10px] text-zinc-500">
-                <span class="flex items-center gap-1">
-                  <svg class="w-3 h-3" viewBox="0 0 12 12">
-                    <circle cx="6" cy="6" r="4" fill="#52525b" />
-                  </svg>
+              <div class="absolute bottom-3 left-3 flex items-center gap-3 bg-[color:var(--bg-surface)]/95 backdrop-blur border border-[color:var(--border-subtle)] rounded-lg px-3 py-2.5 text-[11px] text-zinc-400 shadow-lg">
+                <span class="flex items-center gap-1.5">
+                  <span class="w-5 h-2.5 rounded-sm bg-zinc-600 border border-zinc-500" />
                   direct
                 </span>
-                <span class="flex items-center gap-1">
-                  <svg class="w-3 h-3" viewBox="0 0 12 12">
-                    <circle cx="6" cy="6" r="4" fill="#f97316" />
-                  </svg>
+                <span class="flex items-center gap-1.5">
+                  <span class="w-5 h-2.5 rounded-sm bg-orange-500/80 border border-orange-400/60" />
                   dynamic
                 </span>
-                <span class="flex items-center gap-1">
-                  <svg class="w-3 h-3" viewBox="0 0 12 12">
-                    <circle cx="6" cy="6" r="4" fill="#8b5cf6" />
-                  </svg>
+                <span class="flex items-center gap-1.5">
+                  <span class="w-5 h-2.5 rounded-sm bg-violet-500/80 border border-violet-400/60" />
                   interface
                 </span>
-                <span class="flex items-center gap-1">
-                  <svg class="w-3 h-3" viewBox="0 0 12 12">
-                    <circle cx="6" cy="6" r="4" fill="#14b8a6" />
-                  </svg>
+                <span class="flex items-center gap-1.5">
+                  <span class="w-5 h-2.5 rounded-sm bg-teal-500/80 border border-teal-400/60" />
                   callback
                 </span>
               </div>
