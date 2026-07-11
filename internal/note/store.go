@@ -17,6 +17,13 @@ type Store struct {
 	db *db.DB
 }
 
+type Page struct {
+	Items    []*Note `json:"items"`
+	Total    int     `json:"total"`
+	Page     int     `json:"page"`
+	PageSize int     `json:"pageSize"`
+}
+
 func NewStore(database *db.DB) *Store {
 	return &Store{db: database}
 }
@@ -85,6 +92,63 @@ func (s *Store) List(directory string) ([]*Note, error) {
 		notes = append(notes, n)
 	}
 	return notes, nil
+}
+
+func (s *Store) ListPage(directory, query string, page, pageSize int) (*Page, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	where := `directory = ?`
+	args := []any{directory}
+	query = strings.TrimSpace(query)
+	if query != "" {
+		where += ` AND (LOWER(title) LIKE ? OR LOWER(query) LIKE ?)`
+		pattern := "%" + strings.ToLower(query) + "%"
+		args = append(args, pattern, pattern)
+	}
+
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM note WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("count notes: %w", err)
+	}
+
+	offset := (page - 1) * pageSize
+	listArgs := append([]any{}, args...)
+	listArgs = append(listArgs, pageSize, offset)
+	rows, err := s.db.Query(
+		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		 FROM note WHERE `+where+` ORDER BY time_updated DESC LIMIT ? OFFSET ?`,
+		listArgs...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list note page: %w", err)
+	}
+	defer rows.Close()
+
+	var notes []*Note
+	for rows.Next() {
+		n, err := scanNoteRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	if notes == nil {
+		notes = []*Note{}
+	}
+	return &Page{
+		Items:    notes,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	}, rows.Err()
 }
 
 func (s *Store) UpdateContent(id, title, content, status string, version int) error {

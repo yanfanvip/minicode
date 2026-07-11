@@ -1,8 +1,9 @@
-import { createSignal, For, Show, onMount } from 'solid-js';
+import { createSignal, For, Show, onCleanup, onMount } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useNote } from '../context/note';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
+import Pagination from '../components/pagination';
 import type { Note } from '../api/client';
 
 function formatTime(ts: number): string {
@@ -103,17 +104,23 @@ export default function NotesPage() {
   const navigate = useNavigate();
   const [search, setSearch] = createSignal('');
   const [creatingManual, setCreatingManual] = createSignal(false);
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
+    setSearch(noteCtx.query());
     void noteCtx.refresh();
   });
 
-  const filtered = () => {
-    const q = search().trim().toLowerCase();
-    if (!q) return noteCtx.notes();
-    return noteCtx.notes().filter(
-      (n) => n.title.toLowerCase().includes(q) || n.query.toLowerCase().includes(q)
-    );
+  onCleanup(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+  });
+
+  const handleSearchInput = (value: string) => {
+    setSearch(value);
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      void noteCtx.setQuery(value.trim());
+    }, 300);
   };
 
   const handleDelete = async (e: MouseEvent, id: string) => {
@@ -162,7 +169,7 @@ export default function NotesPage() {
             <input
               type="text"
               value={search()}
-              onInput={(e) => setSearch(e.currentTarget.value)}
+              onInput={(e) => handleSearchInput(e.currentTarget.value)}
               placeholder="搜索笔记…"
               class="h-9 w-full pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-lg
                      text-[13px] text-zinc-200 placeholder-zinc-600
@@ -175,8 +182,8 @@ export default function NotesPage() {
           <div>
             <h1 class="text-[15px] font-semibold text-zinc-100">项目笔记</h1>
             <p class="text-[11px] text-zinc-500 mt-0.5">
-              {noteCtx.notes().length > 0
-                ? `${noteCtx.notes().length} 条笔记`
+              {noteCtx.total() > 0
+                ? `${noteCtx.total()} 条笔记`
                 : '手动撰写笔记，或从对话中保存'}
             </p>
           </div>
@@ -205,7 +212,7 @@ export default function NotesPage() {
               <input
                 type="text"
                 value={search()}
-                onInput={(e) => setSearch(e.currentTarget.value)}
+                onInput={(e) => handleSearchInput(e.currentTarget.value)}
                 placeholder="搜索笔记…"
                 class="h-8 w-48 pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md
                        text-[12px] text-zinc-200 placeholder-zinc-600
@@ -216,7 +223,7 @@ export default function NotesPage() {
         </div>
 
         <div class="flex-1 overflow-y-auto overflow-x-hidden px-4 md:px-6 py-5 min-w-0 w-full">
-          <Show when={filtered().length === 0}>
+          <Show when={noteCtx.notes().length === 0 && !noteCtx.loading()}>
             <div class="flex flex-col items-center justify-center h-64 text-center gap-3">
               <svg class="w-10 h-10 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
@@ -234,8 +241,15 @@ export default function NotesPage() {
             </div>
           </Show>
 
+          <Show when={noteCtx.loading() && noteCtx.notes().length === 0}>
+            <div class="flex flex-col items-center justify-center h-64 text-center gap-3">
+              <div class="w-6 h-6 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+              <p class="text-[12px] text-zinc-500">正在加载笔记…</p>
+            </div>
+          </Show>
+
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full min-w-0">
-            <For each={filtered()}>
+            <For each={noteCtx.notes()}>
               {(n) => (
                 <NoteCard
                   note={n}
@@ -245,6 +259,19 @@ export default function NotesPage() {
               )}
             </For>
           </div>
+
+          <Show when={noteCtx.total() > 0}>
+            <div class="mt-5">
+              <Pagination
+                page={noteCtx.page()}
+                pageSize={noteCtx.pageSize()}
+                total={noteCtx.total()}
+                loading={noteCtx.loading()}
+                onPageChange={(page) => void noteCtx.setPage(page)}
+                onPageSizeChange={(pageSize) => void noteCtx.setPageSize(pageSize)}
+              />
+            </div>
+          </Show>
         </div>
       </div>
     </div>

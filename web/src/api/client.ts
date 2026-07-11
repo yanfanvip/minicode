@@ -758,9 +758,26 @@ export interface NoteVersion {
   createdAt: number;
 }
 
-export function listNotes(directory?: string): Promise<Note[]> {
-  const dir = directory ? `?directory=${encodeURIComponent(directory)}` : '';
-  return fetchAPI(`/notes${dir}`);
+export interface NotePage {
+  items: Note[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export function listNotes(opts: {
+  directory?: string;
+  page?: number;
+  pageSize?: number;
+  q?: string;
+} = {}): Promise<NotePage> {
+  const params = new URLSearchParams();
+  if (opts.directory) params.set('directory', opts.directory);
+  if (opts.page !== undefined) params.set('page', String(opts.page));
+  if (opts.pageSize !== undefined) params.set('pageSize', String(opts.pageSize));
+  if (opts.q) params.set('q', opts.q);
+  const qs = params.toString();
+  return fetchAPI(`/notes${qs ? '?' + qs : ''}`);
 }
 
 export function createNote(query: string, directory?: string, model?: string, sessionId?: string, viewportWidth?: number, viewportHeight?: number, source?: string): Promise<Note> {

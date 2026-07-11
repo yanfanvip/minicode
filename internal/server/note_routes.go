@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,15 +22,27 @@ func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	notes, err := ws.NoteStore.List(ws.Dir)
+	page := parsePositiveQueryInt(r, "page", 1)
+	pageSize := parsePositiveQueryInt(r, "pageSize", 20)
+	query := r.URL.Query().Get("q")
+	result, err := ws.NoteStore.ListPage(ws.Dir, query, page, pageSize)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if notes == nil {
-		notes = []*note.Note{}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func parsePositiveQueryInt(r *http.Request, key string, fallback int) int {
+	value := r.URL.Query().Get(key)
+	if value == "" {
+		return fallback
 	}
-	writeJSON(w, http.StatusOK, notes)
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }
 
 func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
