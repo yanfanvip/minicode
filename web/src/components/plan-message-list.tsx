@@ -35,6 +35,8 @@ export default function PlanMessageList() {
       .filter((msg: any) => msg?.info?.sessionId === activeId)
       .filter((msg: any) => !isToolResultMessage(msg) && !isEmptyInProgress(msg));
   };
+  const visibleMessageIds = () => visibleMessages().map((msg: any) => msg.info.id);
+  const visibleMessageById = (id: string) => visibleMessages().find((msg: any) => msg.info.id === id);
 
   const checkNearBottom = () => {
     if (!scrollRef) return false;
@@ -104,8 +106,7 @@ export default function PlanMessageList() {
           if (p.updatedAt > tailMark) tailMark = p.updatedAt;
         }
       }
-      const loadingKey = plan.loading() ? '1' : '0';
-      return msgs.length + ':' + tailMark + ':' + loadingKey;
+      return `${msgs.length}:${tailMark}`;
     },
     (_curr, prev) => {
       if (!scrollRef) return;
@@ -114,7 +115,8 @@ export default function PlanMessageList() {
 
       if (stickToBottom()) {
         requestAnimationFrame(() => {
-          bottomAnchor?.scrollIntoView({ behavior: 'instant' });
+          if (!scrollRef || !stickToBottom() || plan.viewPinned() || plan.locating()) return;
+          scrollRef.scrollTop = scrollRef.scrollHeight;
         });
       } else {
         const count = visibleMessages().length;
@@ -216,28 +218,32 @@ export default function PlanMessageList() {
             </div>
           </Show>
 
-          <For each={visibleMessages()}>
-            {(msg) => (
-              <div class="px-3 sm:px-4">
-                <MessageItem
-                  msg={msg}
-                  onRetry={(id) => plan.retryMessage(id)}
-                  retryDisabled={() => plan.planning()}
-                />
-                <Show when={msg?.info?.role === 'assistant' && msg?.info?.error}>
-                  <div class="flex gap-3">
-                    <div class="w-7 h-7 shrink-0 rounded-lg bg-red-500/20 border border-red-500/30 flex items-center justify-center">
-                      <svg class="w-3.5 h-3.5 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M12 3a9 9 0 100 18A9 9 0 0012 3z" />
-                      </svg>
-                    </div>
-                    <div class="flex-1 min-w-0 py-1">
-                      <p class="text-[13px] text-red-400 font-medium">Agent 错误</p>
-                      <p class="text-[12px] text-red-400/70 mt-0.5 break-all">{msg?.info?.error}</p>
-                    </div>
+          <For each={visibleMessageIds()}>
+            {(id) => (
+              <Show when={visibleMessageById(id)}>
+                {(msg) => (
+                  <div class="px-3 sm:px-4">
+                    <MessageItem
+                      msg={msg()}
+                      onRetry={(id) => plan.retryMessage(id)}
+                      retryDisabled={() => plan.planning()}
+                    />
+                    <Show when={msg()?.info?.role === 'assistant' && msg()?.info?.error}>
+                      <div class="flex gap-3">
+                        <div class="w-7 h-7 shrink-0 rounded-lg bg-red-500/20 border border-red-500/30 flex items-center justify-center">
+                          <svg class="w-3.5 h-3.5 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M12 3a9 9 0 100 18A9 9 0 0012 3z" />
+                          </svg>
+                        </div>
+                        <div class="flex-1 min-w-0 py-1">
+                          <p class="text-[13px] text-red-400 font-medium">Agent 错误</p>
+                          <p class="text-[12px] text-red-400/70 mt-0.5 break-all">{msg()?.info?.error}</p>
+                        </div>
+                      </div>
+                    </Show>
                   </div>
-                </Show>
-              </div>
+                )}
+              </Show>
             )}
           </For>
 

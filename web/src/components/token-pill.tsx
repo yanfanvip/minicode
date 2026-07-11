@@ -29,21 +29,39 @@ function summaryToTotals(s: SessionCacheSummary): Totals {
   };
 }
 
+const summaryCache = new Map<string, SessionCacheSummary | null>();
+const summaryInflight = new Map<string, Promise<SessionCacheSummary | null>>();
+
+async function fetchCachedSummary(sessionId: string): Promise<SessionCacheSummary | null> {
+  const cached = summaryCache.get(sessionId);
+  if (cached !== undefined) return cached;
+  const inflight = summaryInflight.get(sessionId);
+  if (inflight) return inflight;
+
+  const next = getSessionCacheSummary(sessionId)
+    .then((summary) => {
+      summaryCache.set(sessionId, summary);
+      return summary;
+    })
+    .catch(() => {
+      summaryCache.set(sessionId, null);
+      return null;
+    })
+    .finally(() => {
+      summaryInflight.delete(sessionId);
+    });
+  summaryInflight.set(sessionId, next);
+  return next;
+}
+
 export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
 
-  // When no messages prop (session page): fetch from DB via API — consistent with cache monitoring page.
-  // Re-fetch when session changes or when message count changes (new message saved to DB).
+  // When no messages prop: fetch from DB via API, shared per session across instances.
+  // Session pages pass messages directly to avoid duplicate header requests/layout jitter.
   const [summary] = createResource(
-    () => ({ id: session.activeSession()?.id, len: props.messages ? 0 : session.messages().length }),
-    async ({ id }) => {
-      if (!id) return null;
-      try {
-        return await getSessionCacheSummary(id);
-      } catch {
-        return null;
-      }
-    }
+    () => props.messages ? null : (session.activeSession()?.id ?? ''),
+    async (id) => id ? fetchCachedSummary(id) : null,
   );
 
   const totals = createMemo<Totals>(() => {

@@ -102,7 +102,7 @@ function ChatContent() {
           title={session.activeSession()?.title || '新会话'}
           trailing={
             <div class="flex items-center gap-0.5">
-              <TokenPill />
+              <TokenPill messages={session.messages} />
               <button
                 type="button"
                 onClick={() => navigate('/settings', { state: { from: stripWebRoot(location.pathname) } })}
@@ -206,7 +206,7 @@ function ChatContent() {
                 记忆
               </span>
             </Show>
-            <TokenPill />
+            <TokenPill messages={session.messages} />
           </div>
 
           <div class="flex items-center gap-0.5 shrink-0 border-l border-[color:var(--border-subtle)] pl-2">

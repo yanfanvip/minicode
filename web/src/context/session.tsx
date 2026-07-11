@@ -226,6 +226,7 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   async function refreshCurrentMessageWindow(sessionId: string) {
+    // Mid-history: only probe whether newer messages exist — never replace the window.
     if (hasMoreNewer()) {
       const newestId = newestMessageId(messagesRaw(), sessionId);
       if (!newestId) return;
@@ -235,11 +236,25 @@ export const SessionProvider: ParentComponent = (props) => {
       return;
     }
 
+    // At tail: incremental pull after the newest id (+ refresh last message in place).
+    // Do NOT replace the whole window — that causes full-list flash during streaming.
+    const newestId = newestMessageId(messagesRaw(), sessionId);
+    if (newestId) {
+      const page = await getMessagesAfter(sessionId, newestId);
+      if (activeSession()?.id !== sessionId) return;
+      mergeNewMessages(page.items);
+      try {
+        const lastMsg = await getMessage(sessionId, newestId);
+        if (activeSession()?.id !== sessionId) return;
+        mergeSingleMessage(lastMsg);
+      } catch { /* ignore */ }
+      return;
+    }
+
+    // Empty window — one-shot full load.
     const page = await getMessages(sessionId);
     if (activeSession()?.id !== sessionId) return;
-    setMessages(page.items);
-    // A latest-page refresh while at the tail must preserve hasMoreOlder.
-    setHasMoreNewer(false);
+    replaceMessageWindow({ ...page, hasMoreNewer: false });
   }
 
   // Incremental merge: replace a single message in-place by ID, or append if new.
@@ -548,21 +563,28 @@ export const SessionProvider: ParentComponent = (props) => {
       setPendingMode(sessionTypeToMode(session.sessionType));
     }
 
-    // Stop any existing polling from previous session when switching
+    // Stop polling from previous session when switching. Do NOT clear messages to []
+    // here — that flashes a blank list; replace atomically when the new page arrives.
     if (switching) {
       stopPolling();
       setLoadingSessionId('');
       setCompacted(false);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
-      setMessagesRaw([]);
-      setHasMoreOlder(false);
-      setHasMoreNewer(false);
     }
-    // Re-entering the same session keeps cached messages and refreshes in place.
+
+    // Same session already on screen: keep the current window (incl. mid-history
+    // hasMoreNewer). Only incremental-sync + status — never full replace.
+    const alreadyShowing =
+      !switching &&
+      messagesRaw().length > 0 &&
+      messagesRaw().some((m) => m.info.sessionId === id);
+
     try {
-      const page = await getMessages(id);
-      if (activeSession()?.id !== id) return;
-      replaceMessageWindow({ ...page, hasMoreNewer: false });
+      if (!alreadyShowing) {
+        const page = await getMessages(id);
+        if (activeSession()?.id !== id) return;
+        replaceMessageWindow({ ...page, hasMoreNewer: false });
+      }
 
       // Fetch the authoritative session record so we have the real memoryTokensSaved,
       // not the potentially-stale cached value.
@@ -653,9 +675,16 @@ export const SessionProvider: ParentComponent = (props) => {
       const page = await getMessagesAround(sess.id, messageId);
       if (activeSession()?.id !== sess.id) return false;
       replaceMessageWindow(page);
-      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-      beginViewPin();
-      return scrollToMessage(messageId);
+      // Wait for Solid to paint the new window, then scroll — retry a few frames.
+      beginViewPin(4000);
+      for (let i = 0; i < 12; i++) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (scrollToMessage(messageId)) {
+          beginViewPin(4000);
+          return true;
+        }
+      }
+      return false;
     } catch (e) {
       console.error('locate message failed:', e);
       return false;

@@ -235,6 +235,7 @@ export const PlanProvider: ParentComponent = (props) => {
   async function refreshCurrentMessageWindow(planId: string) {
     const plan = activePlan();
     if (!plan || plan.id !== planId) return;
+    // Mid-history: probe only — never replace the window.
     if (hasMoreNewer()) {
       const newestId = newestMessageId(messagesRaw(), plan.sessionId);
       if (!newestId) return;
@@ -244,11 +245,23 @@ export const PlanProvider: ParentComponent = (props) => {
       return;
     }
 
+    // At tail: incremental pull — no full-window replace (avoids flash while streaming).
+    const newestId = newestMessageId(messagesRaw(), plan.sessionId);
+    if (newestId) {
+      const page = await getPlanMessagesAfter(planId, newestId);
+      if (activePlan()?.id !== planId) return;
+      mergeNewMessages(page.items);
+      try {
+        const lastMsg = await getPlanMessage(planId, newestId);
+        if (activePlan()?.id !== planId) return;
+        mergeSingleMessage(lastMsg);
+      } catch { /* ignore */ }
+      return;
+    }
+
     const page = await getPlanMessages(planId);
     if (activePlan()?.id !== planId) return;
-    setMessages(page.items);
-    // A latest-page refresh while at the tail must preserve hasMoreOlder.
-    setHasMoreNewer(false);
+    replaceMessageWindow({ ...page, hasMoreNewer: false });
   }
 
   // Incremental merge: replace a single message in-place by ID, or append if new.
@@ -549,17 +562,22 @@ export const PlanProvider: ParentComponent = (props) => {
       setPlanDocument(null);
       stopPolling();
       stopTitlePoll();
-      setMessagesRaw([]);
-      setHasMoreOlder(false);
-      setHasMoreNewer(false);
+      // Do not clear messages to [] — that flashes a blank list; replace atomically below.
     }
+
+    const alreadyShowing =
+      !switching &&
+      !promptInFlight &&
+      messagesRaw().length > 0;
 
     try {
       const p = await getPlan(id);
       setActivePlan(p);
-      const page = await getPlanMessages(id);
-      if (activePlan()?.id !== id) return;
-      if (!promptInFlight) {
+      if (alreadyShowing) {
+        await refreshCurrentMessageWindow(id);
+      } else if (!promptInFlight) {
+        const page = await getPlanMessages(id);
+        if (activePlan()?.id !== id) return;
         replaceMessageWindow({ ...page, hasMoreNewer: false });
       }
 
@@ -580,7 +598,8 @@ export const PlanProvider: ParentComponent = (props) => {
       if (p.status === 'locked') {
         startTaskPoll(id);
       }
-      if (isAgentLoopActive(page.items)) {
+      const msgs = messagesRaw();
+      if (isAgentLoopActive(msgs)) {
         setLoadingPlanId(id);
         startPolling(id);
       }
@@ -654,9 +673,15 @@ export const PlanProvider: ParentComponent = (props) => {
       const page = await getPlanMessagesAround(plan.id, messageId);
       if (activePlan()?.id !== plan.id) return false;
       replaceMessageWindow(page);
-      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-      beginViewPin();
-      return scrollToMessage(messageId);
+      beginViewPin(4000);
+      for (let i = 0; i < 12; i++) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (scrollToMessage(messageId)) {
+          beginViewPin(4000);
+          return true;
+        }
+      }
+      return false;
     } catch (e) {
       console.error('locate plan message failed:', e);
       return false;

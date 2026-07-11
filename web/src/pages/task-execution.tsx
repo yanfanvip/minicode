@@ -51,6 +51,17 @@ function TaskExecutionContent() {
   const navigate = useNavigate();
   const [taskData, setTaskData] = createSignal<any>(null);
   const [loading, setLoading] = createSignal(true);
+  let selectingSessionId = '';
+
+  const bindTaskSession = (targetSessionId?: string) => {
+    if (!targetSessionId) return;
+    if (session.activeSession()?.id === targetSessionId) return;
+    if (selectingSessionId === targetSessionId) return;
+    selectingSessionId = targetSessionId;
+    void session.selectSession(targetSessionId).finally(() => {
+      if (selectingSessionId === targetSessionId) selectingSessionId = '';
+    });
+  };
 
   // Merge incoming task data, preferring newer timestamps and preserving
   // non-empty values when the incoming data has empty/missing values.
@@ -59,8 +70,14 @@ function TaskExecutionContent() {
       if (!prev) return incoming;
       // Keep the version with the newer updatedAt
       if ((incoming.updatedAt || 0) < (prev.updatedAt || 0)) return prev;
-      // Merge: incoming overwrites prev, but preserve non-empty values
-      return { ...prev, ...incoming };
+      // Merge: incoming overwrites prev, but preserve non-empty identity fields.
+      // Some task push payloads are partial and may carry empty/undefined sessionId,
+      // which would otherwise flip MessageList in/out and look like full-page flashing.
+      const merged = { ...prev, ...incoming };
+      if (!incoming.sessionId && prev.sessionId) merged.sessionId = prev.sessionId;
+      if (!incoming.planId && prev.planId) merged.planId = prev.planId;
+      if (!incoming.title && prev.title) merged.title = prev.title;
+      return merged;
     });
   };
 
@@ -71,9 +88,7 @@ function TaskExecutionContent() {
     const fromContext = plan.tasks().find((t) => t.id === id);
     if (fromContext) {
       mergeTaskData(fromContext);
-      if (fromContext.sessionId) {
-        session.selectSession(fromContext.sessionId);
-      }
+      bindTaskSession(fromContext.sessionId);
     }
   });
 
@@ -93,9 +108,7 @@ function TaskExecutionContent() {
     if (updated?.id !== id) return;
 
     mergeTaskData(updated);
-    if (updated.sessionId) {
-      session.selectSession(updated.sessionId);
-    }
+    bindTaskSession(updated.sessionId);
   });
 
   // Initial load: find from plan context or fetch from API
@@ -105,17 +118,13 @@ function TaskExecutionContent() {
     if (fromContext) {
       mergeTaskData(fromContext);
       setLoading(false);
-      if (fromContext.sessionId) {
-        session.selectSession(fromContext.sessionId);
-      }
+      bindTaskSession(fromContext.sessionId);
     } else {
       try {
         const t = await getTask(id);
         mergeTaskData(t);
         setLoading(false);
-        if (t?.sessionId) {
-          session.selectSession(t.sessionId);
-        }
+        bindTaskSession(t?.sessionId);
       } catch (e) {
         console.error('fetch task failed:', e);
         setLoading(false);
@@ -137,9 +146,7 @@ function TaskExecutionContent() {
       try {
         const t = await getTask(id);
         mergeTaskData(t);
-        if (t?.sessionId) {
-          session.selectSession(t.sessionId);
-        }
+        bindTaskSession(t?.sessionId);
       } catch (e) {
         // ignore poll errors
       }

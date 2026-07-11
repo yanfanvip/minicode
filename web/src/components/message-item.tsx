@@ -1,4 +1,4 @@
-import { Index, Show, createEffect, createSignal, onMount } from 'solid-js';
+import { Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
@@ -31,8 +31,44 @@ function summarizeInput(tool: string, input: any): string | null {
   return null;
 }
 
-function TextPartDisplay(props: { data: TextPartData }) {
-  return <MarkdownContent text={props.data.text} />;
+function TextPartDisplay(props: { data: TextPartData; typewriter?: boolean }) {
+  const [displayText, setDisplayText] = createSignal(props.typewriter ? '' : props.data.text);
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  const stopTimer = () => {
+    if (timer) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+
+  createEffect(() => {
+    const target = props.data.text || '';
+    const enabled = !!props.typewriter;
+    const current = untrack(displayText);
+
+    stopTimer();
+    if (!enabled || target.length <= current.length || !target.startsWith(current)) {
+      setDisplayText(target);
+      return;
+    }
+
+    timer = setInterval(() => {
+      setDisplayText((prev) => {
+        if (prev.length >= target.length) {
+          stopTimer();
+          return target;
+        }
+        const remaining = target.length - prev.length;
+        const step = Math.max(1, Math.min(8, Math.ceil(remaining / 24)));
+        return target.slice(0, prev.length + step);
+      });
+    }, 16);
+  });
+
+  onCleanup(stopTimer);
+
+  return <MarkdownContent text={displayText()} />;
 }
 
 function ToolPartDisplay(props: { data: ToolPartData }) {
@@ -284,11 +320,11 @@ function safeStringify(obj: any): string {
   }
 }
 
-function PartDisplay(props: { part: Part }) {
+function PartDisplay(props: { part: Part; typewriter?: boolean }) {
   return (
     <>
       <Show when={props.part.type === 'text'}>
-        <TextPartDisplay data={parsePartData<TextPartData>(props.part.data)} />
+        <TextPartDisplay data={parsePartData<TextPartData>(props.part.data)} typewriter={props.typewriter} />
       </Show>
       <Show when={props.part.type === 'tool'}>
         <ToolPartDisplay data={parsePartData<ToolPartData>(props.part.data)} />
@@ -466,6 +502,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
       copyTimer = setTimeout(() => setCopied(false), 2000);
     }).catch(() => {});
   };
+  const isStreaming = () => !props.msg.info.finish && !props.msg.info.error;
 
   return (
     <div class="flex gap-3 animate-fade-in-left group">
@@ -486,7 +523,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
 
         <div class="space-y-1 min-w-0 overflow-hidden">
           <Index each={props.msg.parts}>
-            {(part) => <PartDisplay part={part()} />}
+            {(part) => <PartDisplay part={part()} typewriter={isStreaming()} />}
           </Index>
 
           <Show when={props.msg.parts.length === 0 && props.msg.info.finish && !props.msg.info.error}>

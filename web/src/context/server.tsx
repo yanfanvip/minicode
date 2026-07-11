@@ -13,7 +13,7 @@ interface ServerContextValue {
   ghInstalled: () => boolean;
   mode: () => 'build' | 'plan';
   connected: () => boolean;
-  /** Increments on every SSE/WS reconnect (server.connected). */
+  /** Increments when leaving fully-disconnected → connected (not per channel). */
   connectionEpoch: () => number;
   memoryEnabled: () => boolean;
   memoryProvider: () => string;
@@ -53,6 +53,8 @@ export const ServerProvider: ParentComponent = (props) => {
   const [wsUp, setWsUp] = createSignal(false);
 
   const markPush = () => setLastPushAt(Date.now());
+  let lastBizKey = '';
+  let lastBizAt = 0;
 
   const syncConnected = () => {
     setConnected(sseUp() || wsUp());
@@ -89,10 +91,13 @@ export const ServerProvider: ParentComponent = (props) => {
 
   const handlePushEvent = (event: SSEEvent, source: 'sse' | 'ws') => {
     if (event.type === 'server.connected') {
+      // Only bump epoch when leaving fully-disconnected → connected.
+      // SSE and WS both emit connected; bumping twice caused double full refreshes.
+      const wasDown = !sseUp() && !wsUp();
       if (source === 'sse') setSseUp(true);
       else setWsUp(true);
       syncConnected();
-      setConnectionEpoch((n) => n + 1);
+      if (wasDown) setConnectionEpoch((n) => n + 1);
       return;
     }
     if (event.type === 'server.disconnected') {
@@ -113,7 +118,15 @@ export const ServerProvider: ParentComponent = (props) => {
     if (event.type === 'server.heartbeat') {
       return;
     }
-    // Business events from either channel
+    // Deduplicate identical business events delivered on both SSE and WS.
+    const bizKey = `${event.type}:${event.properties?.id ?? ''}:${event.properties?.messageId ?? ''}:${event.properties?.partId ?? ''}:${event.properties?.sessionId ?? ''}`;
+    const now = Date.now();
+    if (bizKey === lastBizKey && now - lastBizAt < 100) {
+      markPush();
+      return;
+    }
+    lastBizKey = bizKey;
+    lastBizAt = now;
     markPush();
     setLastEvent(event);
     setEventTick((n) => n + 1);

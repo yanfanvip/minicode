@@ -35,6 +35,8 @@ export default function MessageList() {
       .filter((msg: any) => msg?.info?.sessionId === activeId)
       .filter((msg: any) => !isToolResultMessage(msg) && !isEmptyInProgress(msg));
   };
+  const visibleMessageIds = () => visibleMessages().map((msg: any) => msg.info.id);
+  const visibleMessageById = (id: string) => visibleMessages().find((msg: any) => msg.info.id === id);
 
   // Detect whether the user is near the bottom (within 80px threshold).
   const checkNearBottom = () => {
@@ -102,7 +104,9 @@ export default function MessageList() {
     },
   ));
 
-  // Auto-scroll when new content arrives during streaming.
+  // Stick-to-bottom on new messages / streaming growth.
+  // Use scrollTop (not scrollIntoView) to avoid layout thrash / full-page flash.
+  // Do NOT depend on loading()/hasRunningTools — those flip often during a run.
   createEffect(on(
     () => {
       const msgs = session.messages();
@@ -113,8 +117,7 @@ export default function MessageList() {
           if (p.updatedAt > tailMark) tailMark = p.updatedAt;
         }
       }
-      const loadingKey = session.loading() || session.hasRunningTools() ? '1' : '0';
-      return msgs.length + ':' + tailMark + ':' + loadingKey;
+      return `${msgs.length}:${tailMark}`;
     },
     (_curr, prev) => {
       if (!scrollRef) return;
@@ -124,7 +127,8 @@ export default function MessageList() {
 
       if (stickToBottom()) {
         requestAnimationFrame(() => {
-          bottomAnchor?.scrollIntoView({ behavior: 'instant' });
+          if (!scrollRef || !stickToBottom() || session.viewPinned() || session.locating()) return;
+          scrollRef.scrollTop = scrollRef.scrollHeight;
         });
       } else {
         const count = visibleMessages().length;
@@ -230,15 +234,19 @@ export default function MessageList() {
             </div>
           </Show>
 
-          <For each={visibleMessages()}>
-            {(msg) => (
-              <div class="px-4">
-                <MessageItem
-                  msg={msg}
-                  onRetry={(id) => session.retryMessage(id)}
-                  retryDisabled={() => session.loading() || session.hasRunningTools()}
-                />
-              </div>
+          <For each={visibleMessageIds()}>
+            {(id) => (
+              <Show when={visibleMessageById(id)}>
+                {(msg) => (
+                  <div class="px-4">
+                    <MessageItem
+                      msg={msg()}
+                      onRetry={(id) => session.retryMessage(id)}
+                      retryDisabled={() => session.loading() || session.hasRunningTools()}
+                    />
+                  </div>
+                )}
+              </Show>
             )}
           </For>
 

@@ -24,19 +24,29 @@ export default function TaskAgentPanel(props: TaskAgentPanelProps) {
   const plan = usePlan();
   const server = useServer();
   const [taskData, setTaskData] = createSignal<Task | null>(null);
+  let selectingSessionId = '';
 
   const mergeTask = (incoming: Task) => {
     setTaskData((prev) => {
       if (!prev) return incoming;
       if ((incoming.updatedAt || 0) < (prev.updatedAt || 0)) return prev;
-      return { ...prev, ...incoming };
+      const merged = { ...prev, ...incoming };
+      if (!incoming.sessionId && prev.sessionId) merged.sessionId = prev.sessionId;
+      if (!incoming.planId && prev.planId) merged.planId = prev.planId;
+      if (!incoming.title && prev.title) merged.title = prev.title;
+      return merged;
     });
   };
 
   const bindSession = (task: Task) => {
-    if (task.sessionId) {
-      void session.selectSession(task.sessionId);
-    }
+    const targetSessionId = task.sessionId;
+    if (!targetSessionId) return;
+    if (session.activeSession()?.id === targetSessionId) return;
+    if (selectingSessionId === targetSessionId) return;
+    selectingSessionId = targetSessionId;
+    void session.selectSession(targetSessionId).finally(() => {
+      if (selectingSessionId === targetSessionId) selectingSessionId = '';
+    });
   };
 
   createEffect(on(() => props.task, (task) => {

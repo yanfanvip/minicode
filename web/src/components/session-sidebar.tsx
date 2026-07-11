@@ -58,7 +58,10 @@ export default function SessionSidebar() {
   };
 
   const handleSelect = (id: string) => {
-    session.selectSession(id);
+    if (location.pathname === `/session/${id}`) {
+      closeIfMobile();
+      return;
+    }
     navTo(`/session/${id}`);
   };
 
