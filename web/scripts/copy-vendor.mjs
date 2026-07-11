@@ -130,12 +130,6 @@ const copyJobs = [
     to: join(vendorDir, 'mermaid.min.js'),
   },
   {
-    key: 'd3',
-    version: d3Ver,
-    from: join(nm, 'd3', 'dist', 'd3.min.js'),
-    to: join(vendorDir, 'd3.min.js'),
-  },
-  {
     key: 'katex-css',
     version: katexVer,
     from: join(nm, 'katex', 'dist', 'katex.min.css'),
@@ -165,6 +159,19 @@ const copyResults = await Promise.all(
   copyJobs.map(({ key, version, from, to }) => copyIfNeeded(manifest, key, version, from, to)),
 );
 copied += copyResults.filter(Boolean).length;
+
+if (
+  await buildIifeIfNeeded(
+    manifest,
+    'esbuild:d3',
+    join(root, 'scripts', 'd3-vendor-entry.mjs'),
+    join(vendorDir, 'd3.min.js'),
+    '', // side-effect entry sets globalThis.d3
+    d3Ver,
+  )
+) {
+  copied++;
+}
 
 if (
   await buildIifeIfNeeded(

@@ -171,21 +171,35 @@ export interface MessagePage {
   hasMoreNewer: boolean;
 }
 
+function normalizeMessage(message: MessageWithParts): MessageWithParts {
+  return {
+    ...message,
+    parts: Array.isArray(message.parts) ? message.parts : [],
+  };
+}
+
+function normalizeMessagePage(page: MessagePage): MessagePage {
+  return {
+    ...page,
+    items: Array.isArray(page.items) ? page.items.map(normalizeMessage) : [],
+  };
+}
+
 export function getMessages(sessionId: string, before?: string): Promise<MessagePage> {
   const params = before ? `?before=${encodeURIComponent(before)}` : '';
-  return fetchAPI(`/session/${sessionId}/message${params}`);
+  return fetchAPI<MessagePage>(`/session/${sessionId}/message${params}`).then(normalizeMessagePage);
 }
 
 export function getMessagesAfter(sessionId: string, after: string): Promise<MessagePage> {
-  return fetchAPI(`/session/${sessionId}/message?after=${encodeURIComponent(after)}`);
+  return fetchAPI<MessagePage>(`/session/${sessionId}/message?after=${encodeURIComponent(after)}`).then(normalizeMessagePage);
 }
 
 export function getMessagesAround(sessionId: string, around: string): Promise<MessagePage> {
-  return fetchAPI(`/session/${sessionId}/message?around=${encodeURIComponent(around)}`);
+  return fetchAPI<MessagePage>(`/session/${sessionId}/message?around=${encodeURIComponent(around)}`).then(normalizeMessagePage);
 }
 
 export function getMessage(sessionId: string, messageId: string): Promise<MessageWithParts> {
-  return fetchAPI(`/session/${sessionId}/message/${encodeURIComponent(messageId)}`);
+  return fetchAPI<MessageWithParts>(`/session/${sessionId}/message/${encodeURIComponent(messageId)}`).then(normalizeMessage);
 }
 
 export interface UserPrompt {
@@ -612,19 +626,19 @@ export function retryPlanPrompt(
 
 export function getPlanMessages(id: string, before?: string): Promise<MessagePage> {
   const params = before ? `?before=${encodeURIComponent(before)}` : '';
-  return fetchAPI(`/plans/${id}/message${params}`);
+  return fetchAPI<MessagePage>(`/plans/${id}/message${params}`).then(normalizeMessagePage);
 }
 
 export function getPlanMessagesAfter(id: string, after: string): Promise<MessagePage> {
-  return fetchAPI(`/plans/${id}/message?after=${encodeURIComponent(after)}`);
+  return fetchAPI<MessagePage>(`/plans/${id}/message?after=${encodeURIComponent(after)}`).then(normalizeMessagePage);
 }
 
 export function getPlanMessagesAround(id: string, around: string): Promise<MessagePage> {
-  return fetchAPI(`/plans/${id}/message?around=${encodeURIComponent(around)}`);
+  return fetchAPI<MessagePage>(`/plans/${id}/message?around=${encodeURIComponent(around)}`).then(normalizeMessagePage);
 }
 
 export function getPlanMessage(planId: string, messageId: string): Promise<MessageWithParts> {
-  return fetchAPI(`/plans/${planId}/message/${encodeURIComponent(messageId)}`);
+  return fetchAPI<MessageWithParts>(`/plans/${planId}/message/${encodeURIComponent(messageId)}`).then(normalizeMessage);
 }
 
 export function abortPlan(id: string): Promise<void> {
@@ -942,18 +956,22 @@ export function getCallGraphStats(directory?: string): Promise<CallGraphStats> {
   return fetchAPI(`/callgraph/stats${dir}`);
 }
 
-export function getCallGraphNodes(directory?: string, pkg?: string, kind?: string): Promise<CallNode[]> {
+export function getCallGraphNodes(directory?: string, pkg?: string, kind?: string, limit?: number): Promise<CallNode[]> {
   const params = new URLSearchParams();
   if (directory) params.set('directory', directory);
   if (pkg) params.set('package', pkg);
   if (kind) params.set('kind', kind);
+  if (limit !== undefined) params.set('limit', String(limit));
   const qs = params.toString();
   return fetchAPI(`/callgraph/nodes${qs ? '?' + qs : ''}`);
 }
 
-export function getCallGraphEdges(directory?: string): Promise<CallEdge[]> {
-  const dir = directory ? `?directory=${encodeURIComponent(directory)}` : '';
-  return fetchAPI(`/callgraph/edges${dir}`);
+export function getCallGraphEdges(directory?: string, limit?: number): Promise<CallEdge[]> {
+  const params = new URLSearchParams();
+  if (directory) params.set('directory', directory);
+  if (limit !== undefined) params.set('limit', String(limit));
+  const qs = params.toString();
+  return fetchAPI(`/callgraph/edges${qs ? '?' + qs : ''}`);
 }
 
 export function getCallGraphNodeDetail(nodeID: number): Promise<CallNodeDetail> {

@@ -139,8 +139,17 @@ func (s *Server) handleCallGraphNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	pkg := r.URL.Query().Get("package")
 	kind := r.URL.Query().Get("kind")
+	limit := parsePositiveInt(r.URL.Query().Get("limit"))
 
-	nodes, err := ws.CallgraphStore.ListNodesByDirectory(ws.Dir, pkg, callgraph.NodeKind(kind))
+	var (
+		nodes []callgraph.CallNode
+		err   error
+	)
+	if limit > 0 {
+		nodes, err = ws.CallgraphStore.ListKeyNodesByDirectory(ws.Dir, pkg, callgraph.NodeKind(kind), limit)
+	} else {
+		nodes, err = ws.CallgraphStore.ListNodesByDirectory(ws.Dir, pkg, callgraph.NodeKind(kind))
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -161,7 +170,16 @@ func (s *Server) handleCallGraphEdges(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rawEdges, err := ws.CallgraphStore.ListEdgesByDirectory(ws.Dir)
+	limit := parsePositiveInt(r.URL.Query().Get("limit"))
+	var (
+		rawEdges []callgraph.CallEdge
+		err      error
+	)
+	if limit > 0 {
+		rawEdges, err = ws.CallgraphStore.ListEdgesByDirectoryForKeyNodes(ws.Dir, limit)
+	} else {
+		rawEdges, err = ws.CallgraphStore.ListEdgesByDirectory(ws.Dir)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -269,6 +287,17 @@ func (s *Server) handleCallGraphSearch(w http.ResponseWriter, r *http.Request) {
 		result[i] = toNodeResponse(n)
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func parsePositiveInt(value string) int {
+	if value == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // ─── Response types ───

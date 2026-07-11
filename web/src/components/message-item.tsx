@@ -309,6 +309,10 @@ function parsePartData<T>(raw: unknown): T {
   return (raw ?? {}) as T;
 }
 
+function messageParts(msg: MessageWithParts): Part[] {
+  return Array.isArray(msg.parts) ? msg.parts : [];
+}
+
 const MAX_STRINGIFY_LEN = 10_000;
 
 function safeStringify(obj: any): string {
@@ -352,7 +356,7 @@ function UserMessage(props: {
   let contentRef: HTMLDivElement | undefined;
 
   const userText = () => {
-    for (const p of props.msg.parts) {
+    for (const p of messageParts(props.msg)) {
       if (p.type === 'text') {
         const d = parsePartData<TextPartData>(p.data);
         if (d.text) return d.text;
@@ -425,7 +429,7 @@ function UserMessage(props: {
             }}
             style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-elevated)', ...(!expanded() ? { 'max-height': `${CLAMP_HEIGHT}px` } : {}) }}
           >
-            <Index each={props.msg.parts}>
+            <Index each={messageParts(props.msg)}>
               {(part) => <PartDisplay part={part()} />}
             </Index>
           </div>
@@ -491,7 +495,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
   let copyTimer: ReturnType<typeof setTimeout>;
 
   const handleCopy = () => {
-    const text = props.msg.parts
+    const text = messageParts(props.msg)
       .filter((p) => p.type === 'text')
       .map((p) => parsePartData<TextPartData>(p.data).text || '')
       .join('\n\n');
@@ -522,11 +526,11 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
         </div>
 
         <div class="space-y-1 min-w-0 overflow-hidden">
-          <Index each={props.msg.parts}>
+          <Index each={messageParts(props.msg)}>
             {(part) => <PartDisplay part={part()} typewriter={isStreaming()} />}
           </Index>
 
-          <Show when={props.msg.parts.length === 0 && props.msg.info.finish && !props.msg.info.error}>
+          <Show when={messageParts(props.msg).length === 0 && props.msg.info.finish && !props.msg.info.error}>
             <div class="text-[13px] text-zinc-500 italic">无回复</div>
           </Show>
         </div>

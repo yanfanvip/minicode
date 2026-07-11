@@ -23,6 +23,7 @@ const CallGraphContext = createContext<CallGraphContextValue>();
 
 /** Debounce window for coalescing rapid callgraph.updated SSE events. */
 const CALLGRAPH_REFRESH_DEBOUNCE_MS = 300;
+const CALLGRAPH_DEFAULT_OVERVIEW_LIMIT = 300;
 
 export const CallGraphProvider: ParentComponent = (props) => {
   const server = useServer();
@@ -97,8 +98,8 @@ export const CallGraphProvider: ParentComponent = (props) => {
     try {
       const [s, n, e] = await Promise.all([
         getCallGraphStats(dir),
-        getCallGraphNodes(dir),
-        getCallGraphEdges(dir),
+        getCallGraphNodes(dir, undefined, undefined, CALLGRAPH_DEFAULT_OVERVIEW_LIMIT),
+        getCallGraphEdges(dir, CALLGRAPH_DEFAULT_OVERVIEW_LIMIT),
       ]);
       setStats(s);
       setNodes(n || []);
