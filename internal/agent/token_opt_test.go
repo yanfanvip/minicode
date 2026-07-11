@@ -137,3 +137,190 @@ func mustJSONStr(s string) []byte {
 	b, _ := json.Marshal(s)
 	return b
 }
+
+// --- New tests for smart tool compression ---
+
+func TestCompressToolResultsSmart_SkipsAlreadyCompressed(t *testing.T) {
+	compressed := "[较早的 read 结果已省略 — 共 1 行，首行: test]"
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "read", Content: mustJSONStr(compressed)},
+		{Role: "tool", Name: "read", Content: mustJSONStr(strings.Repeat("x", 500))},
+	}
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 1
+	out := compressToolResultsSmart(msgs, cfg)
+
+	// First message already compressed → unchanged.
+	var first string
+	_ = json.Unmarshal(out[0].Content, &first)
+	if first != compressed {
+		t.Fatalf("already-compressed result should not be re-compressed, got %q", first)
+	}
+}
+
+func TestCompressToolResultsSmart_WriteToolsGetStatusSummary(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "edit", Content: mustJSONStr("File modified successfully")},
+		{Role: "tool", Name: "write", Content: mustJSONStr("Error: permission denied")},
+	}
+	cfg := DefaultToolCompressionConfig()
+	out := compressToolResultsSmart(msgs, cfg)
+
+	var editResult, writeResult string
+	_ = json.Unmarshal(out[0].Content, &editResult)
+	_ = json.Unmarshal(out[1].Content, &writeResult)
+
+	if !strings.HasPrefix(editResult, "✅ edit:") {
+		t.Fatalf("edit should get success summary, got %q", editResult)
+	}
+	if !strings.HasPrefix(writeResult, "❌ write:") {
+		t.Fatalf("write with error should get error summary, got %q", writeResult)
+	}
+}
+
+func TestCompressToolResultsSmart_WriteToolsGetStatusSummary_WithOrientation(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "save_insight", Content: mustJSONStr("saved")},
+	}
+	cfg := DefaultToolCompressionConfig()
+	out := compressToolResultsSmart(msgs, cfg)
+
+	// save_insight is both write and orientation → orientation wins, skipped.
+	var result string
+	_ = json.Unmarshal(out[0].Content, &result)
+	if result != "saved" {
+		t.Fatalf("save_insight is orientation tool, should be preserved, got %q", result)
+	}
+}
+
+func TestCompressToolResultsSmart_ReadWindowPreservesRecent(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "read", Content: mustJSONStr("early result 1")},
+		{Role: "tool", Name: "read", Content: mustJSONStr("early result 2")},
+		{Role: "tool", Name: "read", Content: mustJSONStr("early result 3")},
+		{Role: "tool", Name: "read", Content: mustJSONStr("recent result")},
+	}
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 2
+	out := compressToolResultsSmart(msgs, cfg)
+
+	// First read tool should be compressed (outside window of 2).
+	var first string
+	_ = json.Unmarshal(out[0].Content, &first)
+	if !strings.Contains(first, "已省略") {
+		t.Fatalf("old read result should be compressed, got %q", first)
+	}
+
+	// Last read tool should be preserved (within window).
+	var last string
+	_ = json.Unmarshal(out[3].Content, &last)
+	if last != "recent result" {
+		t.Fatalf("recent read result should be preserved, got %q", last)
+	}
+}
+
+func TestCompressToolResultsSmart_LargeReadExceedsThreshold(t *testing.T) {
+	largeContent := strings.Repeat("x", 16*1024) // 16KB > 12KB default
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "read", Content: mustJSONStr(largeContent)},
+	}
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 10 // large window, but size threshold should trigger
+	out := compressToolResultsSmart(msgs, cfg)
+
+	var result string
+	_ = json.Unmarshal(out[0].Content, &result)
+	if !strings.Contains(result, "已省略") {
+		t.Fatalf("large read result should be compressed by size threshold, got len=%d", len(result))
+	}
+}
+
+func TestCompressToolResultsSmart_OrientationToolsSkipped(t *testing.T) {
+	orientationContent := "project overview content here"
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "project_overview", Content: mustJSONStr(orientationContent)},
+		{Role: "tool", Name: "doc_retrieve", Content: mustJSONStr("doc content")},
+	}
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 0 // would compress everything if not skipped
+	out := compressToolResultsSmart(msgs, cfg)
+
+	var result string
+	_ = json.Unmarshal(out[0].Content, &result)
+	if result != orientationContent {
+		t.Fatalf("orientation tool should not be compressed, got %q", result)
+	}
+}
+
+func TestCompressToolResultsSmart_MixedToolTypes(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Name: "edit", Content: mustJSONStr("modified")},
+		{Role: "tool", Name: "read", Content: mustJSONStr("file content")},
+		{Role: "tool", Name: "bash", Content: mustJSONStr("output")},
+		{Role: "tool", Name: "submit_plan", Content: mustJSONStr("plan submitted")},
+	}
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 10
+	out := compressToolResultsSmart(msgs, cfg)
+
+	// edit → compressed to status
+	var editResult string
+	_ = json.Unmarshal(out[0].Content, &editResult)
+	if !strings.HasPrefix(editResult, "✅ edit:") {
+		t.Fatalf("edit should be status summary, got %q", editResult)
+	}
+
+	// read → preserved (within window)
+	var readResult string
+	_ = json.Unmarshal(out[1].Content, &readResult)
+	if readResult != "file content" {
+		t.Fatalf("read should be preserved, got %q", readResult)
+	}
+
+	// bash → preserved (within window)
+	var bashResult string
+	_ = json.Unmarshal(out[2].Content, &bashResult)
+	if bashResult != "output" {
+		t.Fatalf("bash should be preserved, got %q", bashResult)
+	}
+
+	// submit_plan → compressed to status (write tool, not orientation)
+	var planResult string
+	_ = json.Unmarshal(out[3].Content, &planResult)
+	if !strings.HasPrefix(planResult, "✅ submit_plan:") {
+		t.Fatalf("submit_plan should be status summary, got %q", planResult)
+	}
+}
+
+func TestIsAlreadyCompressed(t *testing.T) {
+	if !isAlreadyCompressed("[较早的 read 结果已省略]") {
+		t.Fatal("should detect [较早的] prefix")
+	}
+	if !isAlreadyCompressed("[当前 tool 结果已压缩]") {
+		t.Fatal("should detect [当前] prefix")
+	}
+	if isAlreadyCompressed("normal content") {
+		t.Fatal("should not detect normal content as compressed")
+	}
+}
+
+func TestSummarizeWriteToolResult_Success(t *testing.T) {
+	summary := summarizeWriteToolResult("edit", "File saved successfully", 200)
+	if !strings.HasPrefix(summary, "✅ edit:") {
+		t.Fatalf("expected success prefix, got %q", summary)
+	}
+}
+
+func TestSummarizeWriteToolResult_Error(t *testing.T) {
+	summary := summarizeWriteToolResult("write", "Error: file not found", 200)
+	if !strings.HasPrefix(summary, "❌ write:") {
+		t.Fatalf("expected error prefix, got %q", summary)
+	}
+}
+
+func TestSummarizeWriteToolResult_Empty(t *testing.T) {
+	summary := summarizeWriteToolResult("bash", "", 200)
+	if !strings.Contains(summary, "已执行") {
+		t.Fatalf("expected 已执行 for empty content, got %q", summary)
+	}
+}

@@ -451,6 +451,10 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		return result
 	}
 
+	// Pre-compress stale tool results before compaction to reduce token overhead
+	// sent to the LLM for summarization.
+	preCompressed := compressToolResultsSmart(params.Messages, MemoryToolCompressionConfig())
+
 	sessionSummary := params.SessionSummary
 	overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
 	if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
@@ -469,7 +473,7 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		params.Ctx,
 		params.Provider,
 		params.ChatModelID,
-		params.Messages,
+		preCompressed,
 		strategy,
 		sessionSummary,
 		needCompact,

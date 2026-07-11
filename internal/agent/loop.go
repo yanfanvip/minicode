@@ -1945,7 +1945,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 			}
 		}
 	}
-	return compressStaleToolResults(result, opts.toolWindowKeep)
+	return compressStaleToolResults(result, opts.compressionConfig.ToolWindowKeep)
 }
 
 func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {

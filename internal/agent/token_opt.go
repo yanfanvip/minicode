@@ -18,10 +18,6 @@ const (
 	MaxSummarySections = 6
 	// TurnSummaryBatchTurns batches turn-end summaries to reduce L1 churn.
 	TurnSummaryBatchTurns = 2
-	// ToolResultWindowKeep is how many recent tool results stay at full size per turn.
-	ToolResultWindowKeep = 3
-	// ToolResultWindowKeepMemory keeps more tool results in memory mode within a turn.
-	ToolResultWindowKeepMemory = 8
 	// orientationToolNames are never compressed within a turn (KV/token friendly).
 	// MaxBreakdownDraftChars limits plan draft text in breakdown user prompt.
 	MaxBreakdownDraftChars = 24000
@@ -31,23 +27,63 @@ const (
 	MemoryWriteBatchSize = 3
 )
 
+// ToolCompressionConfig controls smart tool-result compression behavior.
+type ToolCompressionConfig struct {
+	// WriteToolCompress compresses write tool results to status-only summaries immediately.
+	WriteToolCompress bool
+	// ReadKeepWindow keeps the most recent N read tool results uncompressed.
+	ReadKeepWindow int
+	// MaxUncompressedReadBytes compresses read results exceeding this size.
+	MaxUncompressedReadBytes int
+	// TotalToolResultTokenBudget compresses oldest read results when total exceeds this token budget.
+	TotalToolResultTokenBudget int
+	// WriteToolSummaryMaxBytes is the max byte length of a write tool status summary.
+	WriteToolSummaryMaxBytes int
+	// ToolWindowKeep is the fallback keep count for backward compat (planContext path).
+	ToolWindowKeep int
+}
+
+// DefaultToolCompressionConfig returns production defaults for 128k context models.
+func DefaultToolCompressionConfig() ToolCompressionConfig {
+	return ToolCompressionConfig{
+		WriteToolCompress:          true,
+		ReadKeepWindow:             10,
+		MaxUncompressedReadBytes:   12 * 1024,
+		TotalToolResultTokenBudget: 80000,
+		WriteToolSummaryMaxBytes:   200,
+		ToolWindowKeep:             10,
+	}
+}
+
+// MemoryToolCompressionConfig returns config for memory/compaction path (keep more context).
+func MemoryToolCompressionConfig() ToolCompressionConfig {
+	return ToolCompressionConfig{
+		WriteToolCompress:          true,
+		ReadKeepWindow:             15,
+		MaxUncompressedReadBytes:   16 * 1024,
+		TotalToolResultTokenBudget: 100000,
+		WriteToolSummaryMaxBytes:   200,
+		ToolWindowKeep:             15,
+	}
+}
+
 // messageConvertOpts controls convertMessages behavior for KV and token savings.
 type messageConvertOpts struct {
-	injectDate     bool
-	toolWindowKeep int
+	injectDate        bool
+	compressionConfig ToolCompressionConfig
 }
 
 func convertOptsForTurn(all []*session.MessageWithParts, turnStartIdx int) messageConvertOpts {
 	return messageConvertOpts{
-		injectDate:     shouldInjectSessionDate(all, turnStartIdx),
-		toolWindowKeep: ToolResultWindowKeep,
+		injectDate:        shouldInjectSessionDate(all, turnStartIdx),
+		compressionConfig: DefaultToolCompressionConfig(),
 	}
 }
 
 func convertOptsForMemoryTurn(all []*session.MessageWithParts, turnStartIdx int) messageConvertOpts {
 	return messageConvertOpts{
-		injectDate:     shouldInjectSessionDate(all, turnStartIdx),
-		toolWindowKeep: ToolResultWindowKeepMemory,
+		injectDate:        shouldInjectSessionDate(all, turnStartIdx),
+		compressionConfig: MemoryToolCompressionConfig(),
 	}
 }
 
@@ -143,54 +179,241 @@ func shouldInjectSessionDate(messages []*session.MessageWithParts, turnStartIdx 
 }
 
 func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []provider.ModelMessage {
-	if keepFull <= 0 || len(msgs) == 0 {
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = keepFull
+	cfg.ToolWindowKeep = keepFull
+	return compressToolResultsSmart(msgs, cfg)
+}
+
+// compressToolResultsSmart implements smart tiered tool-result compression.
+// 1. Already compressed results are never re-compressed (fixes double-compression bug).
+// 2. Write tools are compressed to status-only summaries immediately.
+// 3. Read tools use a sliding window + size threshold + token budget.
+func compressToolResultsSmart(msgs []provider.ModelMessage, cfg ToolCompressionConfig) []provider.ModelMessage {
+	if len(msgs) == 0 {
 		return msgs
 	}
-	var toolIdxs []int
-	for i, m := range msgs {
-		if m.Role == "tool" {
-			toolIdxs = append(toolIdxs, i)
-		}
-	}
-	var compressible []int
-	for _, idx := range toolIdxs {
-		if isOrientationTool(tool.CanonicalName(msgs[idx].Name)) {
-			continue
-		}
-		compressible = append(compressible, idx)
-	}
-	if len(compressible) <= keepFull {
-		return msgs
-	}
-	truncate := len(compressible) - keepFull
-	truncateSet := make(map[int]bool, truncate)
-	for _, idx := range compressible[:truncate] {
-		truncateSet[idx] = true
-	}
+
 	out := make([]provider.ModelMessage, len(msgs))
 	copy(out, msgs)
+
+	// Phase 1: Classify tool messages.
+	type toolMsg struct {
+		idx        int
+		name       string
+		content    string
+		compressed bool // already compressed in a prior iteration
+		write      bool
+		read       bool
+	}
+	var toolMsgs []toolMsg
+
 	for i := range out {
-		if !truncateSet[i] {
+		if out[i].Role != "tool" {
 			continue
 		}
+		name := tool.CanonicalName(out[i].Name)
+
+		// Orientation tools: never compress.
+		if isOrientationTool(name) {
+			continue
+		}
+
 		var content string
 		if out[i].Content != nil {
 			_ = json.Unmarshal(out[i].Content, &content)
 		}
-		summary := summarizeStaleToolResult(out[i].Name, content)
-		out[i].Content, _ = json.Marshal(summary)
-		out[i].Images = nil
+
+		compressed := isAlreadyCompressed(content)
+		w := isWriteTool(name)
+		r := isReadTool(name)
+
+		toolMsgs = append(toolMsgs, toolMsg{
+			idx:        i,
+			name:       name,
+			content:    content,
+			compressed: compressed,
+			write:      w,
+			read:       r,
+		})
 	}
+
+	if len(toolMsgs) == 0 {
+		return out
+	}
+
+	// Phase 2: Compress write tools immediately (skip already compressed).
+	if cfg.WriteToolCompress {
+		for _, tm := range toolMsgs {
+			if tm.compressed || !tm.write {
+				continue
+			}
+			summary := summarizeWriteToolResult(tm.name, tm.content, cfg.WriteToolSummaryMaxBytes)
+			out[tm.idx].Content, _ = json.Marshal(summary)
+			out[tm.idx].Images = nil
+		}
+	}
+
+	// Phase 3: Collect compressible read tools (skip already compressed).
+	type readMsg struct {
+		idx   int
+		name  string
+		content string
+		bytes int
+	}
+	var reads []readMsg
+	for _, tm := range toolMsgs {
+		if tm.compressed || !tm.read {
+			continue
+		}
+		reads = append(reads, readMsg{
+			idx:     tm.idx,
+			name:    tm.name,
+			content: tm.content,
+			bytes:   len(tm.content),
+		})
+	}
+
+	// Phase 3a: Mark reads exceeding MaxUncompressedReadBytes for compression.
+	compressSet := make(map[int]bool)
+	for _, r := range reads {
+		if r.bytes > cfg.MaxUncompressedReadBytes {
+			compressSet[r.idx] = true
+		}
+	}
+
+	// Phase 3b: Enforce ReadKeepWindow — compress oldest reads beyond window.
+	uncompressedCount := 0
+	for _, r := range reads {
+		if !compressSet[r.idx] {
+			uncompressedCount++
+		}
+	}
+	if uncompressedCount > cfg.ReadKeepWindow {
+		excess := uncompressedCount - cfg.ReadKeepWindow
+		for _, r := range reads {
+			if excess <= 0 {
+				break
+			}
+			if !compressSet[r.idx] {
+				compressSet[r.idx] = true
+				excess--
+			}
+		}
+	}
+
+	// Phase 3c: Token budget enforcement.
+	if cfg.TotalToolResultTokenBudget > 0 {
+		// Estimate total uncompressed read tokens (rough: 1 token ≈ 4 bytes).
+		totalReadTokens := 0
+		for _, r := range reads {
+			if !compressSet[r.idx] {
+				totalReadTokens += r.bytes / 4
+			}
+		}
+		// Compress oldest uncompressed reads until within budget.
+		for _, r := range reads {
+			if totalReadTokens <= cfg.TotalToolResultTokenBudget {
+				break
+			}
+			if !compressSet[r.idx] {
+				compressSet[r.idx] = true
+				totalReadTokens -= r.bytes / 4
+			}
+		}
+	}
+
+	// Phase 4: Apply read compressions.
+	for _, r := range reads {
+		if !compressSet[r.idx] {
+			continue
+		}
+		summary := summarizeStaleToolResult(r.name, r.content)
+		out[r.idx].Content, _ = json.Marshal(summary)
+		out[r.idx].Images = nil
+	}
+
+	// Phase 5: Also compress remaining non-read non-write tool results (fallback).
+	for _, tm := range toolMsgs {
+		if tm.compressed || tm.write || tm.read {
+			continue
+		}
+		summary := summarizeStaleToolResult(tm.name, tm.content)
+		out[tm.idx].Content, _ = json.Marshal(summary)
+		out[tm.idx].Images = nil
+	}
+
 	return out
 }
 
-func isOrientationTool(name string) bool {
+// isAlreadyCompressed detects tool results that were compressed in a prior iteration.
+func isAlreadyCompressed(content string) bool {
+	return strings.HasPrefix(content, "[较早的") || strings.HasPrefix(content, "[当前 ")
+}
+
+// isWriteTool returns true for tools that mutate state; their results can be
+// reduced to a short status summary after the turn.
+func isWriteTool(name string) bool {
 	switch name {
-	case "project_overview", "doc_search", "doc_retrieve", "save_insight", "codebase_map", "callgraph", "memory_recall":
+	case "edit", "write", "save_insight", "submit_plan", "edit_plan",
+		"submit_task_breakdown", "submit_doc_index", "callgraph_sync",
+		"clear":
 		return true
 	default:
 		return false
 	}
+}
+
+// isReadTool returns true for tools whose results carry information the agent
+// may reference again; they are kept uncompressed within the sliding window.
+func isReadTool(name string) bool {
+	switch name {
+	case "read", "grep", "glob", "bash", "web_search",
+		"callgraph", "doc_retrieve", "doc_search", "codebase_map",
+		"project_overview", "memory_recall", "dir_tree", "read_plan",
+		"ls", "find":
+		return true
+	default:
+		return false
+	}
+}
+
+// isOrientationTool returns true for tools whose results are part of the fixed
+// system prompt / orientation context and should never be compressed.
+func isOrientationTool(name string) bool {
+	switch name {
+	case "project_overview", "doc_search", "doc_retrieve", "save_insight",
+		"codebase_map", "callgraph", "memory_recall":
+		return true
+	default:
+		return false
+	}
+}
+
+// summarizeWriteToolResult compresses a write-tool result to a status-only summary.
+func summarizeWriteToolResult(toolName, content string, maxBytes int) string {
+	name := tool.CanonicalName(toolName)
+	content = strings.TrimSpace(content)
+
+	if content == "" {
+		return fmt.Sprintf("✅ %s: 已执行", name)
+	}
+
+	// Try to extract success/error status.
+	lower := strings.ToLower(content)
+	if strings.Contains(lower, "error") || strings.Contains(lower, "failed") || strings.Contains(lower, "失败") {
+		summary := content
+		if len(summary) > maxBytes {
+			summary = summary[:maxBytes] + "..."
+		}
+		return fmt.Sprintf("❌ %s: %s", name, summary)
+	}
+
+	// Success with truncated content.
+	if len(content) > maxBytes {
+		content = content[:maxBytes] + "..."
+	}
+	return fmt.Sprintf("✅ %s: %s", name, content)
 }
 
 func summarizeStaleToolResult(toolName, content string) string {
@@ -215,6 +438,10 @@ func summarizeStaleToolResult(toolName, content string) string {
 		return fmt.Sprintf("[较早的 doc_retrieve 结果已省略 — %d 字节]", len(content))
 	case "doc_search":
 		return fmt.Sprintf("[较早的 doc_search 结果已省略 — %d 字节]", len(content))
+	case "web_search":
+		return fmt.Sprintf("[较早的 web_search 结果已省略 — %d 字节。如需结果请重新搜索]", len(content))
+	case "callgraph":
+		return fmt.Sprintf("[较早的 callgraph 结果已省略 — %d 字节。如需查询请重新 callgraph]", len(content))
 	default:
 		return fmt.Sprintf("[较早的 %s 结果已省略 — %d 字节]", name, len(content))
 	}
