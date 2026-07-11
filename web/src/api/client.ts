@@ -1126,6 +1126,13 @@ export function getFileContent(
   return fetchAPI(`/files/content?${params.toString()}`);
 }
 
+export function saveFileContent(path: string, content: string): Promise<FileStat> {
+  return fetchAPI('/files/content', {
+    method: 'PUT',
+    body: JSON.stringify({ path, content }),
+  });
+}
+
 export function searchFiles(q: string, limit?: number): Promise<FileEntry[]> {
   const params = new URLSearchParams({ q });
   if (limit !== undefined) params.set('limit', String(limit));

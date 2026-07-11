@@ -30,11 +30,22 @@ function LockIcon() {
   );
 }
 
+function DirtyIndicator() {
+  return (
+    <span
+      class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.75)] shrink-0"
+      title="文件已修改"
+      aria-label="文件已修改"
+    />
+  );
+}
+
 function TreeNode(props: { entry: FileEntry; depth: number; sidebarMode?: boolean }) {
   const explorer = useFileExplorer();
   const path = () => props.entry.path;
   const isExpanded = () => explorer.expandedPaths().has(path());
   const isSelected = () => explorer.selectedPath() === path();
+  const isDirty = () => explorer.dirtyPaths().has(path());
   const children = () => explorer.entriesCache().get(path()) || [];
 
   const handleClick = () => {
@@ -70,6 +81,9 @@ function TreeNode(props: { entry: FileEntry; depth: number; sidebarMode?: boolea
             </Show>
           </span>
           <DirIcon />
+        </Show>
+        <Show when={!props.entry.isDir && isDirty()}>
+          <DirtyIndicator />
         </Show>
         <span class="truncate flex-1">{props.entry.name}</span>
         <Show when={isProtectedPath(path())}>
@@ -203,6 +217,9 @@ export default function FileTree(props: FileTreeProps) {
                   `}
                 >
                   <FileIcon />
+                  <Show when={explorer.dirtyPaths().has(entry.path)}>
+                    <DirtyIndicator />
+                  </Show>
                   <span class="truncate font-mono">{entry.path}</span>
                 </button>
               )}

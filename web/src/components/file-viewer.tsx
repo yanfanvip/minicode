@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, onCleanup, onMount } from 'solid-js';
 import { useFileExplorer } from '../context/file-explorer';
 import MonacoViewer from './monaco-viewer';
 
@@ -21,6 +21,17 @@ export default function FileViewer(props: FileViewerProps) {
   const c = () => explorer.content();
   const path = () => explorer.selectedPath();
 
+  onMount(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+      if (!explorer.isDirty()) return;
+      event.preventDefault();
+      void explorer.saveContent();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
+  });
+
   return (
     <div class="flex flex-col h-full min-h-0 bg-[color:var(--bg-base)]">
       <Show
@@ -33,6 +44,13 @@ export default function FileViewer(props: FileViewerProps) {
       >
         <header class="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
           <div class="flex items-center gap-2 min-w-0 flex-1">
+            <Show when={explorer.isDirty()}>
+              <span
+                class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)] shrink-0"
+                title="文件已修改"
+                aria-label="文件已修改"
+              />
+            </Show>
             <span class="text-[12px] font-mono text-zinc-300 truncate" title={path()!}>
               {path()}
             </span>
@@ -43,6 +61,27 @@ export default function FileViewer(props: FileViewerProps) {
             </Show>
           </div>
           <div class="flex items-center gap-0.5 shrink-0">
+            <Show when={explorer.isDirty()}>
+              <button
+                type="button"
+                onClick={() => void explorer.saveContent()}
+                disabled={explorer.savingContent()}
+                title="保存 (Ctrl+S)"
+                aria-label="保存"
+                class="w-7 h-7 flex items-center justify-center rounded-md text-amber-300 hover:text-amber-200 hover:bg-amber-400/10 transition disabled:opacity-50"
+              >
+                <svg
+                  class={`w-4 h-4 ${explorer.savingContent() ? 'animate-pulse' : ''}`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 4.5h12l3 3v12h-15v-15z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 4.5v5h8v-5M8 19.5v-6h8v6" />
+                </svg>
+              </button>
+            </Show>
             <button
               type="button"
               onClick={() => void explorer.refreshContent()}
@@ -113,12 +152,15 @@ export default function FileViewer(props: FileViewerProps) {
           </div>
         </Show>
 
-        <Show when={c() && !c()!.binary && !c()!.tooLarge && !c()!.needsConfirm && c()!.content}>
+        <Show when={c() && !c()!.binary && !c()!.tooLarge && !c()!.needsConfirm}>
           <div class="flex-1 min-h-0 flex flex-col">
             <MonacoViewer
-              value={c()!.content}
+              value={explorer.editorValue()}
               language={c()!.language}
               path={c()!.path}
+              readOnly={false}
+              onChange={explorer.updateDraft}
+              onSave={() => void explorer.saveContent()}
             />
           </div>
         </Show>

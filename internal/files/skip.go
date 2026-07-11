@@ -3,7 +3,6 @@ package files
 // NonExpandableDirNames are large or irrelevant dirs — listed but not recursed into.
 var NonExpandableDirNames = map[string]struct{}{
 	".git":         {},
-	".minicode":    {},
 	"node_modules": {},
 	"vendor":       {},
 	"dist":         {},

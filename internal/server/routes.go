@@ -163,11 +163,12 @@ func (s *Server) routesHandler() http.Handler {
 		// Cache monitoring
 		r.Get("/cache-stats/overall", s.handleGetOverallCacheStats)
 
-		// File explorer (read-only)
+		// File explorer
 		r.Route("/files", func(r chi.Router) {
 			r.Get("/entries", s.handleListFileEntries)
 			r.Get("/stat", s.handleGetFileStat)
 			r.Get("/content", s.handleGetFileContent)
+			r.Put("/content", s.handleSaveFileContent)
 			r.Get("/search", s.handleSearchFiles)
 		})
 

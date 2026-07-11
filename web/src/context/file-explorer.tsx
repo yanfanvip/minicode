@@ -6,6 +6,7 @@ import {
   listFileEntries,
   getFileContent,
   getFileStat,
+  saveFileContent,
   searchFiles,
 } from '../api/client';
 import { useServer } from './server';
@@ -23,12 +24,18 @@ interface FileExplorerContextValue {
   searchResults: () => FileEntry[] | null;
   previewPanelOpen: () => boolean;
   contentStale: () => boolean;
+  editorValue: () => string;
+  dirtyPaths: () => Set<string>;
+  isDirty: () => boolean;
+  savingContent: () => boolean;
   selectPath: (path: string | null) => void;
   selectPathForPreview: (path: string) => void;
   openPreviewPanel: () => void;
   closePreviewPanel: () => void;
   closeAllPanels: () => void;
   confirmPreview: () => Promise<void>;
+  updateDraft: (value: string) => void;
+  saveContent: () => Promise<void>;
   toggleExpand: (path: string) => Promise<void>;
   loadRoot: () => Promise<void>;
   loadContent: (path: string, confirmed?: boolean) => Promise<void>;
@@ -54,6 +61,15 @@ export const FileExplorerProvider: ParentComponent = (props) => {
   const [confirmedLargePaths, setConfirmedLargePaths] = createSignal<Set<string>>(new Set());
   const [contentStale, setContentStale] = createSignal(false);
   const [loadingEntries, setLoadingEntries] = createSignal(false);
+  const [editorValue, setEditorValue] = createSignal('');
+  const [draftsByPath, setDraftsByPath] = createSignal<Map<string, string>>(new Map());
+  const [dirtyPaths, setDirtyPaths] = createSignal<Set<string>>(new Set());
+  const [savingContent, setSavingContent] = createSignal(false);
+
+  const isDirty = () => {
+    const path = selectedPath();
+    return !!path && dirtyPaths().has(path);
+  };
 
   const reset = () => {
     setSelectedPath(null);
@@ -61,6 +77,9 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     setExpandedPaths(new Set<string>(['']));
     setEntriesCache(new Map());
     setContent(null);
+    setEditorValue('');
+    setDraftsByPath(new Map());
+    setDirtyPaths(new Set<string>());
     setError(null);
     setSearchResults(null);
     setConfirmedLargePaths(new Set<string>());
@@ -126,6 +145,11 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     try {
       const c = await getFileContent(path, undefined, undefined, useConfirm);
       setContent(c);
+      if (dirtyPaths().has(path)) {
+        setEditorValue(draftsByPath().get(path) ?? c.content ?? '');
+      } else {
+        setEditorValue(c.content || '');
+      }
       setContentStale(false);
       if (c.content && c.needsConfirm === false) {
         // no-op
@@ -157,7 +181,98 @@ export const FileExplorerProvider: ParentComponent = (props) => {
   async function refreshContent() {
     const path = selectedPath();
     if (!path) return;
+    setDirtyPaths((prev) => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    setDraftsByPath((prev) => {
+      const next = new Map(prev);
+      next.delete(path);
+      return next;
+    });
     await loadContent(path, isConfirmedForPath(path));
+  }
+
+  function updateDraft(value: string) {
+    const path = selectedPath();
+    const c = content();
+    setEditorValue(value);
+    if (!path || !c || c.path !== path) return;
+
+    setDraftsByPath((prev) => {
+      const next = new Map(prev);
+      if (value !== c.content) {
+        next.set(path, value);
+      } else {
+        next.delete(path);
+      }
+      return next;
+    });
+    setDirtyPaths((prev) => {
+      const next = new Set(prev);
+      if (value !== c.content) {
+        next.add(path);
+      } else {
+        next.delete(path);
+      }
+      return next;
+    });
+  }
+
+  function updateEntrySize(path: string, size: number) {
+    const parts = path.split('/');
+    parts.pop();
+    const parent = parts.join('/');
+    setEntriesCache((prev) => {
+      const entries = prev.get(parent);
+      if (!entries) return prev;
+      const next = new Map(prev);
+      next.set(parent, entries.map((entry) => (
+        entry.path === path ? { ...entry, size } : entry
+      )));
+      return next;
+    });
+  }
+
+  async function saveContent() {
+    const path = selectedPath();
+    const c = content();
+    if (!path || !c || !isDirty() || savingContent()) return;
+
+    setSavingContent(true);
+    setError(null);
+    try {
+      const draft = editorValue();
+      const stat = await saveFileContent(path, draft);
+      setContent({
+        ...c,
+        content: draft,
+        size: stat.size,
+        modTime: stat.modTime,
+        totalLines: draft.length === 0 ? 1 : draft.split('\n').length,
+        binary: false,
+        tooLarge: false,
+        needsConfirm: false,
+      });
+      setDirtyPaths((prev) => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+      setDraftsByPath((prev) => {
+        const next = new Map(prev);
+        next.delete(path);
+        return next;
+      });
+      updateEntrySize(path, stat.size);
+      setContentStale(false);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+    } finally {
+      setSavingContent(false);
+    }
   }
 
   function selectPath(path: string | null) {
@@ -168,6 +283,7 @@ export const FileExplorerProvider: ParentComponent = (props) => {
       void loadContent(path);
     } else {
       setContent(null);
+      setEditorValue('');
       setPreviewPanelOpen(false);
     }
   }
@@ -235,6 +351,11 @@ export const FileExplorerProvider: ParentComponent = (props) => {
           lastSize = stat.size;
 
           const c = content();
+          if (dirtyPaths().has(path)) {
+            setContentStale(true);
+            return;
+          }
+
           const canReload =
             !stat.binary &&
             !stat.tooLarge &&
@@ -267,12 +388,18 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     searchResults,
     previewPanelOpen,
     contentStale,
+    editorValue,
+    dirtyPaths,
+    isDirty,
+    savingContent,
     selectPath,
     selectPathForPreview,
     openPreviewPanel,
     closePreviewPanel,
     closeAllPanels,
     confirmPreview,
+    updateDraft,
+    saveContent,
     toggleExpand,
     loadRoot,
     loadContent,

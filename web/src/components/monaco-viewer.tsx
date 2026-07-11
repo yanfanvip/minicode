@@ -7,6 +7,9 @@ interface MonacoViewerProps {
   value: string;
   language?: string;
   path?: string;
+  readOnly?: boolean;
+  onChange?: (value: string) => void;
+  onSave?: () => void;
 }
 
 function fileUri(monaco: typeof Monaco, path: string): Monaco.Uri {
@@ -28,6 +31,7 @@ export default function MonacoViewer(props: MonacoViewerProps) {
   let editor: Monaco.editor.IStandaloneCodeEditor | undefined;
   let model: Monaco.editor.ITextModel | undefined;
   let monaco: typeof Monaco | undefined;
+  let applyingExternalValue = false;
   const inmemoryUri = `inmemory://viewer/${Math.random().toString(36).slice(2, 11)}`;
   const [ready, setReady] = createSignal(false);
 
@@ -44,7 +48,7 @@ export default function MonacoViewer(props: MonacoViewerProps) {
 
     editor = monaco.editor.create(container, {
       theme: 'minicode-dark',
-      readOnly: true,
+      readOnly: props.readOnly ?? true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       fontSize: 12,
@@ -61,6 +65,14 @@ export default function MonacoViewer(props: MonacoViewerProps) {
         horizontalScrollbarSize: 8,
       },
     });
+    const contentChangeDisposable = editor.onDidChangeModelContent(() => {
+      if (!editor || applyingExternalValue) return;
+      props.onChange?.(editor.getValue());
+    });
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+      props.onSave?.();
+    });
+    onCleanup(() => contentChangeDisposable.dispose());
     setReady(true);
   });
 
@@ -73,7 +85,9 @@ export default function MonacoViewer(props: MonacoViewerProps) {
 
     let nextModel = monaco.editor.getModel(uri);
     if (nextModel) {
+      applyingExternalValue = true;
       applyModelContent(nextModel, value, lang, monaco);
+      applyingExternalValue = false;
     } else {
       nextModel = monaco.editor.createModel(value, lang, uri);
     }
@@ -83,6 +97,11 @@ export default function MonacoViewer(props: MonacoViewerProps) {
     }
 
     model = nextModel;
+  });
+
+  createEffect(() => {
+    if (!ready() || !editor) return;
+    editor.updateOptions({ readOnly: props.readOnly ?? true });
   });
 
   onCleanup(() => {
