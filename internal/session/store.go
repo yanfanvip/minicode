@@ -265,6 +265,76 @@ func (s *Store) GetMessagesAfter(sessionID SessionID, after MessageID, limit int
 	return result, nil
 }
 
+// GetMessagePage returns a cursor page for UI.
+// - before=="" && after=="" → latest `limit` messages; HasMoreNewer=false
+// - before!="" → id < before; sets HasMoreOlder via limit+1
+// - after!="" → id > after; sets HasMoreNewer
+func (s *Store) GetMessagePage(sessionID SessionID, before, after MessageID, limit int) (*MessagePage, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	fetch := limit + 1
+	page := &MessagePage{Items: []*MessageWithParts{}}
+
+	if after != "" {
+		rows, err := s.GetMessagesAfter(sessionID, after, fetch)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) > limit {
+			page.HasMoreNewer = true
+			rows = rows[:limit]
+		}
+		page.Items = rows
+		return page, nil
+	}
+
+	rows, err := s.GetMessages(sessionID, before, fetch)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		page.HasMoreOlder = true
+		// Extra row is the oldest in the ASC set — drop index 0
+		rows = rows[1:]
+	}
+	page.Items = rows
+	if before == "" {
+		page.HasMoreNewer = false
+	}
+	return page, nil
+}
+
+func (s *Store) GetMessagesAround(sessionID SessionID, around MessageID, limit int) (*MessagePage, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	target, err := s.GetMessage(around)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil || target.Info.SessionID != sessionID {
+		return nil, nil // handler → 404
+	}
+	older, err := s.GetMessagePage(sessionID, around, "", limit)
+	if err != nil {
+		return nil, err
+	}
+	newer, err := s.GetMessagePage(sessionID, "", around, limit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]*MessageWithParts, 0, len(older.Items)+1+len(newer.Items))
+	items = append(items, older.Items...)
+	items = append(items, target)
+	items = append(items, newer.Items...)
+	return &MessagePage{
+		Items:        items,
+		HasMoreOlder: older.HasMoreOlder,
+		HasMoreNewer: newer.HasMoreNewer,
+	}, nil
+}
+
 func (s *Store) GetMessage(messageID MessageID) (*MessageWithParts, error) {
 	row := s.db.QueryRow(
 		`SELECT id, session_id, data, time_created FROM message WHERE id = ?`, messageID,
