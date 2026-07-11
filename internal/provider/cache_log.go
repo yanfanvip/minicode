@@ -11,8 +11,14 @@ func DescribeKVCacheStatus(req StreamRequest, presetType, providerID string) str
 	case presetType == WireOllama || presetType == WireAnthropicCompat || providerID == "ollama":
 		return "skipped (provider unsupported)"
 	case providerID == "openai":
+		if req.CacheControl != nil && req.CacheControl.BreakpointMessages {
+			return "enabled (system+messages+tools)"
+		}
 		return "enabled (system+tools)"
 	default:
+		if req.CacheControl != nil && req.CacheControl.BreakpointMessages {
+			return fmt.Sprintf("enabled (%s, system+messages+tools)", providerID)
+		}
 		return fmt.Sprintf("enabled (%s, system+tools)", providerID)
 	}
 }

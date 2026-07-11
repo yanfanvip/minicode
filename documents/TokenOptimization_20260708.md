@@ -9,7 +9,7 @@
 |----|------|
 | 日期仅 session 首条 | `shouldInjectSessionDate` + `convertMessages` |
 | L1 硬顶 | `MaxSessionSummaryChars` + `capCompactionSummaryText` |
-| 同 turn 工具滑动窗口 | 保留最近 3 条完整 tool result |
+| 同 turn 工具滑动窗口 | turn 结束落盘压缩；默认保留最近 5 条（`MINICODE_TOOL_READ_KEEP_WINDOW` 可配）；同 turn 内不改写历史 |
 | Agent 工具裁剪 | `filterProviderTools` 排除无关工具 + 紧凑 description |
 | 分级 tool output cap | read/grep/glob 6KB、bash 6KB、codebase_map 8KB |
 | grep 条数 | `GrepMaxMatches = 30` |

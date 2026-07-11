@@ -545,6 +545,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
 	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled &&
+		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -576,7 +578,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		msg := oaiMessage{Role: m.Role}
 
-		// cache_control on conversation messages is not used; stable prefix is in BaseSystem.
 		if m.ToolCallID != "" {
 			// Tool result message: role=tool, content=output, tool_call_id, name
 			msg.ToolCallID = m.ToolCallID
@@ -635,6 +636,11 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 	// Flush any images from a trailing run of tool results (e.g. the current turn).
 	flushImages()
+
+	// Prefix-accumulation: mark the last assembled message (after image flush).
+	if cacheEnabled && req.CacheControl != nil && req.CacheControl.BreakpointMessages && len(messages) > 0 {
+		messages[len(messages)-1].CacheControl = &oaiCacheControl{Type: "ephemeral"}
+	}
 
 	tools := make([]oaiTool, 0, len(req.Tools))
 	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled &&

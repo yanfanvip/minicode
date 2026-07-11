@@ -156,9 +156,20 @@ function CacheMonitoringContent() {
                 </div>
               </div>
 
-              {/* Cache Hit Rate */}
+              {/* Cache Read absolute */}
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
-                <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">平均缓存命中率</div>
+                <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">缓存读取 (API)</div>
+                <div class="text-xl sm:text-3xl font-bold text-blue-600 dark:text-blue-400">
+                  {formatTokens(stats()!.totalCacheRead)}
+                </div>
+                <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
+                  输入: {formatTokens(stats()!.totalInputTokens)}
+                </div>
+              </div>
+
+              {/* Cache Hit Rate (weighted) */}
+              <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
+                <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">加权命中率</div>
                 <div class={`text-xl sm:text-3xl font-bold ${
                   stats()!.avgCacheHitRate >= 0.7 
                     ? 'text-green-600 dark:text-green-400' 
@@ -169,7 +180,7 @@ function CacheMonitoringContent() {
                   {formatPercent(stats()!.avgCacheHitRate)}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  目标: ≥70%
+                  ΣcacheRead / Σinput
                 </div>
               </div>
 
@@ -181,17 +192,6 @@ function CacheMonitoringContent() {
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
                   输入: {formatTokens(stats()!.totalInputTokens)} | 输出: {formatTokens(stats()!.totalOutputTokens)}
-                </div>
-              </div>
-
-              {/* Total Cost */}
-              <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
-                <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">总成本</div>
-                <div class="text-xl sm:text-3xl font-bold text-[color:var(--fg-default)]">
-                  {formatCost(stats()!.totalCost)}
-                </div>
-                <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  缓存节省: {formatCost(stats()!.totalCost * stats()!.avgCacheHitRate * 0.5)}
                 </div>
               </div>
 

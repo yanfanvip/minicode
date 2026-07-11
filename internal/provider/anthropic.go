@@ -328,7 +328,8 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		}
 	}
 
-	// Build system blocks: stable base (cached) + dynamic session summary (not cached).
+	// Build system blocks: stable base (cached). L1 SessionSummary is injected into
+	// the first user message by the agent loop — not emitted as a system block.
 	var systemBlocks any
 	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled
 	if req.BaseSystem != "" || req.SessionSummary != "" || len(req.System) > 0 {
@@ -346,13 +347,31 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 			}
 			blocks = append(blocks, block)
 		}
-		// L1 (SessionSummary) is dynamic — intentionally not cached.
+		// Legacy fallback: if SessionSummary is still set, append without cache_control.
 		if req.SessionSummary != "" {
 			blocks = append(blocks, anthropicSystemBlock{Type: "text", Text: req.SessionSummary})
 		}
 		systemBlocks = blocks
 	} else {
 		systemBlocks = ""
+	}
+
+	// Prefix-accumulation: mark last content block of last message.
+	if cacheEnabled && req.CacheControl != nil && req.CacheControl.BreakpointMessages && len(messages) > 0 {
+		last := &messages[len(messages)-1]
+		switch c := last.Content.(type) {
+		case []map[string]any:
+			if len(c) > 0 {
+				c[len(c)-1]["cache_control"] = map[string]string{"type": "ephemeral"}
+				last.Content = c
+			}
+		case string:
+			last.Content = []map[string]any{{
+				"type":          "text",
+				"text":          c,
+				"cache_control": map[string]string{"type": "ephemeral"},
+			}}
+		}
 	}
 
 	tools := make([]anthropicTool, 0, len(req.Tools))

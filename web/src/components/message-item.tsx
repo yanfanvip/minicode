@@ -40,8 +40,10 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
   const status = () => props.data.state?.status ?? 'pending';
   const title = () => props.data.state?.title || props.data.tool;
   const summary = () => summarizeInput(props.data.tool, props.data.state?.input);
-  const hasOutput = () => !!props.data.state?.output;
-  const outputLineCount = () => (props.data.state?.output || '').split('\n').length;
+  const hasOutput = () => !!props.data.state?.output || !!props.data.state?.originalOutput;
+  const displayOutput = () => props.data.state?.originalOutput || props.data.state?.output || '';
+  const outputLineCount = () => displayOutput().split('\n').length;
+  const wasCompressed = () => !!props.data.state?.originalOutput;
 
   // Auto-collapse when tool finishes (running/completed -> completed/error)
   createEffect(() => {
@@ -133,8 +135,15 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
           <Show when={props.data.state?.input && Object.keys(props.data.state.input).length > 0}>
             <CodeBlock label="输入" maxHeight={160} text={safeStringify(props.data.state!.input)} />
           </Show>
-          <Show when={props.data.state?.output}>
-            <CodeBlock label="输出" maxHeight={280} text={props.data.state!.output || ''} />
+          <Show when={displayOutput()}>
+            <CodeBlock
+              label={wasCompressed() ? '输出（原文）' : '输出'}
+              maxHeight={280}
+              text={displayOutput()}
+            />
+          </Show>
+          <Show when={wasCompressed() && props.data.state?.output}>
+            <CodeBlock label="发送摘要" maxHeight={120} text={props.data.state!.output || ''} />
           </Show>
           <Show when={props.data.state?.error}>
             <CodeBlock label="错误" maxHeight={160} text={props.data.state!.error || ''} />

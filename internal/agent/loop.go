@@ -295,6 +295,44 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		cachedBaseSystem += "\n\n" + orientLite
 	}
 
+	// Resolve tools once per loop for L0 schema + stable tools[] (KV cache).
+	var toolsRegBoot *tool.Registry
+	if toolsRegBoot = lr.toolsOf(ctx); toolsRegBoot == nil {
+		toolsRegBoot = lr.Tools
+	}
+	agentToolsBoot := tool.ForAgentFromRegistries(agent.Tools, toolsRegBoot, lr.Tools)
+	cachedProviderTools := make([]provider.ToolDefinition, 0, len(agentToolsBoot))
+	for _, t := range agentToolsBoot {
+		cachedProviderTools = append(cachedProviderTools, provider.ToolDefinition{
+			Name:        t.ID(),
+			Description: t.Description(),
+			Parameters:  t.Parameters(),
+		})
+	}
+	if activeMCP != nil {
+		mcpToolMap := cachedMCP
+		if mcpToolMap == nil {
+			mcpToolMap = activeMCP.Tools()
+		}
+		mcpNames := make([]string, 0, len(mcpToolMap))
+		for name := range mcpToolMap {
+			mcpNames = append(mcpNames, name)
+		}
+		sort.Strings(mcpNames)
+		for _, name := range mcpNames {
+			td := mcpToolMap[name]
+			cachedProviderTools = append(cachedProviderTools, provider.ToolDefinition{
+				Name:        name,
+				Description: td.Description,
+				Parameters:  td.InputSchema,
+			})
+		}
+	}
+	cachedProviderTools = sortProviderToolsByName(filterProviderTools(agent.ID, cachedProviderTools))
+	if schema := formatToolSchemaForL0(cachedProviderTools); schema != "" {
+		cachedBaseSystem += "\n\n" + schema
+	}
+
 	flushMemory := func(force bool) {
 		if !memoryEnabled {
 			return
@@ -346,6 +384,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if last.Info.Finish != nil {
 				finish = *last.Info.Finish
 			}
+			// Turn-end: persist tool-result compression so next turn history is stable & smaller.
+			cfg := DefaultToolCompressionConfig()
+			if memoryEnabled {
+				cfg = MemoryToolCompressionConfig()
+			}
+			lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
 			if !memoryEnabled && finish == "stop" {
 				turnStartIdx := findLastTextUserMessageIndex(messages)
 				if turnStartIdx >= 0 {
@@ -415,53 +459,25 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			return fmt.Errorf("create assistant message: %w", err)
 		}
 
-		// Resolve tools for this agent (workspace registry + global extras like web_search)
+		// Reuse loop-cached tool list (stable order + L0 schema alignment).
+		providerTools := cachedProviderTools
 		var toolsReg *tool.Registry
 		if toolsReg = lr.toolsOf(ctx); toolsReg == nil {
 			toolsReg = lr.Tools
 		}
-		agentTools := tool.ForAgentFromRegistries(agent.Tools, toolsReg, lr.Tools)
-		providerTools := make([]provider.ToolDefinition, 0, len(agentTools))
-		for _, t := range agentTools {
-			providerTools = append(providerTools, provider.ToolDefinition{
-				Name:        t.ID(),
-				Description: t.Description(),
-				Parameters:  t.Parameters(),
-			})
-		}
-
-		// Add MCP tools if available (sorted for KV Cache stability)
-		if activeMCP != nil {
-			mcpToolMap := activeMCP.Tools()
-			mcpNames := make([]string, 0, len(mcpToolMap))
-			for name := range mcpToolMap {
-				mcpNames = append(mcpNames, name)
-			}
-			sort.Strings(mcpNames)
-			for _, name := range mcpNames {
-				td := mcpToolMap[name]
-				providerTools = append(providerTools, provider.ToolDefinition{
-					Name:        name,
-					Description: td.Description,
-					Parameters:  td.InputSchema,
-				})
-			}
-		}
 		slog.Debug("resolved tools", "count", len(providerTools))
-
-		providerTools = sortProviderToolsByName(filterProviderTools(agent.ID, providerTools))
 
 		system := cachedBaseSystem
 
 		turnStartIdx := findLastTextUserMessageIndex(messages)
 		var modelMessages []provider.ModelMessage
 		if memoryEnabled {
-			// Memory mode: current turn messages only; memory context lives in L1 (SessionSummary).
+			// Memory mode: current turn messages only; L1 injected into first user message.
 			memOpts := convertOptsForMemoryTurn(messages, turnStartIdx)
 			modelMessages = toProviderMessages(messages, true, messages, turnStartIdx, memOpts)
 		} else {
 			opts := convertOptsForTurn(messages, turnStartIdx)
-			// Compaction path: current user turn messages; earlier turns live in SessionSummary (L1).
+			// Current user turn messages; earlier turns live in L1 (injected into user, not system).
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
 				modelMessages = toProviderMessages(messages[turnStartIdx:], false, messages, turnStartIdx, opts)
 			} else {
@@ -495,6 +511,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					slog.Error("persist compaction summary", "err", err)
 				}
 			}
+			// Persist tool compression alongside compaction so DB history matches what we send.
+			cfg := DefaultToolCompressionConfig()
+			if memoryEnabled {
+				cfg = MemoryToolCompressionConfig()
+			}
+			lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
 			lr.recordCompactionEvent(ctx, sessionID, planResult.Reason,
 				planResult.TokensBefore, planResult.TokensAfter,
 				len(modelMessages), len(planResult.Messages))
@@ -513,17 +535,23 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			})
 		}
 
+		// L1 goes into the first user message (not a separate system block) for longer stable prefixes.
+		streamMessages := injectSessionContextIntoFirstUser(planResult.Messages, planResult.SessionSummary)
+
 		streamReq := provider.StreamRequest{
-			Model:           modelID,
-			BaseSystem:      system,
-			SessionSummary:  planResult.SessionSummary,
-			Messages:        planResult.Messages,
-			Tools:           providerTools,
-			Abort:           ctx,
-			SessionID:       string(sessionID),
-			CacheControl:    &provider.CacheControl{Enabled: true},
-			ReasoningMode:   effectiveReasoningMode,
-			MaxTokens:       provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
+			Model:          modelID,
+			BaseSystem:     system,
+			SessionSummary: "", // intentionally empty — L1 is in user message
+			Messages:       streamMessages,
+			Tools:          providerTools,
+			Abort:          ctx,
+			SessionID:      string(sessionID),
+			CacheControl: &provider.CacheControl{
+				Enabled:            true,
+				BreakpointMessages: true,
+			},
+			ReasoningMode:    effectiveReasoningMode,
+			MaxTokens:        provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
 			FrequencyPenalty: 0.2,
 			PresencePenalty:  0.2,
 		}
@@ -579,19 +607,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if compactionCount < maxCompactions && isContextLengthError(streamErr) {
 				before := len(streamReq.Messages)
 				slog.Debug("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
+				reactiveL1 := compactionSummary
+				if memoryEnabled {
+					reactiveL1 = composeL1Summary(memoryText, compactionSummary)
+				}
 				reactive := lr.PlanContext(PlanContextParams{
 					Ctx:            ctx,
 					Provider:       p,
 					ChatModelID:    modelID,
 					Profile:        profile,
 					BaseSystem:     system,
-					SessionSummary: streamReq.SessionSummary,
+					SessionSummary: reactiveL1,
 					Messages:       streamReq.Messages,
 					Tools:          providerTools,
 					Force:          true,
 				})
-				streamReq.SessionSummary = reactive.SessionSummary
-				streamReq.Messages = reactive.Messages
 				persistSummary := reactive.SessionSummary
 				if memoryEnabled {
 					_, persistSummary = stripMemoryFromL1(reactive.SessionSummary)
@@ -602,6 +632,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						slog.Error("persist compaction summary", "err", err)
 					}
 				}
+				cfg := DefaultToolCompressionConfig()
+				if memoryEnabled {
+					cfg = MemoryToolCompressionConfig()
+				}
+				lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
+				streamReq.SessionSummary = ""
+				streamReq.Messages = injectSessionContextIntoFirstUser(reactive.Messages, reactive.SessionSummary)
 				compactionCount++
 				slog.Debug("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
 				reason := "context-length-" + reactive.Reason
@@ -1837,6 +1874,24 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryMode bool, a
 	return convertMessages(messages, opts)
 }
 
+func (lr *LoopRunner) persistToolResultCompression(ctx context.Context, sessionID session.SessionID, messages []*session.MessageWithParts, cfg ToolCompressionConfig) {
+	updated := ApplyToolResultCompression(messages, cfg)
+	for _, part := range updated {
+		if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
+			slog.Warn("persist tool result compression", "session", sessionID, "part", part.ID, "err", err)
+			continue
+		}
+		lr.Bus.Publish("message.part.updated", map[string]string{
+			"messageId": string(part.MessageID),
+			"sessionId": string(sessionID),
+			"partId":    string(part.ID),
+		})
+	}
+	if len(updated) > 0 {
+		slog.Debug("persisted tool result compression", "session", sessionID, "parts", len(updated))
+	}
+}
+
 func convertMessages(messages []*session.MessageWithParts, opts messageConvertOpts) []provider.ModelMessage {
 	var result []provider.ModelMessage
 	dateInjected := false
@@ -1945,7 +2000,10 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 			}
 		}
 	}
-	return compressStaleToolResults(result, opts.compressionConfig.ToolWindowKeep)
+	// Do not ephemerally rewrite tool results here — history must stay byte-stable
+	// for KV cache. Compression is persisted at turn end / compaction instead.
+	_ = opts.compressionConfig
+	return result
 }
 
 func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {

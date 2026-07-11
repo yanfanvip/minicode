@@ -38,7 +38,7 @@ func TestCompressStaleToolResults(t *testing.T) {
 	}
 	var first string
 	_ = json.Unmarshal(out[0].Content, &first)
-	if !strings.Contains(first, "已省略") {
+	if !strings.Contains(first, "omitted") {
 		t.Fatalf("expected truncated first tool result, got %q", first)
 	}
 	var last string
@@ -141,7 +141,7 @@ func mustJSONStr(s string) []byte {
 // --- New tests for smart tool compression ---
 
 func TestCompressToolResultsSmart_SkipsAlreadyCompressed(t *testing.T) {
-	compressed := "[较早的 read 结果已省略 — 共 1 行，首行: test]"
+	compressed := "[read: omitted — re-call to refresh]"
 	msgs := []provider.ModelMessage{
 		{Role: "tool", Name: "read", Content: mustJSONStr(compressed)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(strings.Repeat("x", 500))},
@@ -207,7 +207,7 @@ func TestCompressToolResultsSmart_ReadWindowPreservesRecent(t *testing.T) {
 	// First read tool should be compressed (outside window of 2).
 	var first string
 	_ = json.Unmarshal(out[0].Content, &first)
-	if !strings.Contains(first, "已省略") {
+	if !strings.Contains(first, "omitted") {
 		t.Fatalf("old read result should be compressed, got %q", first)
 	}
 
@@ -230,7 +230,7 @@ func TestCompressToolResultsSmart_LargeReadExceedsThreshold(t *testing.T) {
 
 	var result string
 	_ = json.Unmarshal(out[0].Content, &result)
-	if !strings.Contains(result, "已省略") {
+	if !strings.Contains(result, "omitted") {
 		t.Fatalf("large read result should be compressed by size threshold, got len=%d", len(result))
 	}
 }
@@ -299,6 +299,12 @@ func TestIsAlreadyCompressed(t *testing.T) {
 	if !isAlreadyCompressed("[当前 tool 结果已压缩]") {
 		t.Fatal("should detect [当前] prefix")
 	}
+	if !isAlreadyCompressed("[read: omitted — re-call to refresh]") {
+		t.Fatal("should detect omitted template")
+	}
+	if !isAlreadyCompressed("✅ edit: ok") {
+		t.Fatal("should detect write success summary")
+	}
 	if isAlreadyCompressed("normal content") {
 		t.Fatal("should not detect normal content as compressed")
 	}
@@ -306,8 +312,8 @@ func TestIsAlreadyCompressed(t *testing.T) {
 
 func TestSummarizeWriteToolResult_Success(t *testing.T) {
 	summary := summarizeWriteToolResult("edit", "File saved successfully", 200)
-	if !strings.HasPrefix(summary, "✅ edit:") {
-		t.Fatalf("expected success prefix, got %q", summary)
+	if summary != "✅ edit: ok" {
+		t.Fatalf("expected ✅ edit: ok, got %q", summary)
 	}
 }
 
@@ -319,8 +325,74 @@ func TestSummarizeWriteToolResult_Error(t *testing.T) {
 }
 
 func TestSummarizeWriteToolResult_Empty(t *testing.T) {
-	summary := summarizeWriteToolResult("bash", "", 200)
-	if !strings.Contains(summary, "已执行") {
-		t.Fatalf("expected 已执行 for empty content, got %q", summary)
+	summary := summarizeWriteToolResult("edit", "", 200)
+	if summary != "✅ edit: ok" {
+		t.Fatalf("expected ✅ edit: ok for empty content, got %q", summary)
+	}
+}
+
+func TestInjectSessionContextIntoFirstUser(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSONStr("hello")},
+		{Role: "assistant", Content: mustJSONStr("hi")},
+	}
+	out := injectSessionContextIntoFirstUser(msgs, "prior summary")
+	var text string
+	_ = json.Unmarshal(out[0].Content, &text)
+	if !strings.Contains(text, sessionContextHeader) || !strings.Contains(text, "prior summary") {
+		t.Fatalf("expected session context in user message, got %q", text)
+	}
+	// Idempotent
+	out2 := injectSessionContextIntoFirstUser(out, "other")
+	var text2 string
+	_ = json.Unmarshal(out2[0].Content, &text2)
+	if strings.Contains(text2, "other") {
+		t.Fatalf("should not re-inject when header present, got %q", text2)
+	}
+}
+
+func TestApplyToolResultCompression_PersistsOriginal(t *testing.T) {
+	out := "full file contents here"
+	data, _ := json.Marshal(session.ToolPartData{
+		Tool:   "read",
+		CallID: "c1",
+		State: session.ToolState{
+			Status: session.ToolCompleted,
+			Output: &out,
+		},
+	})
+	msgs := []*session.MessageWithParts{{
+		Info: session.MessageInfo{Role: session.RoleUser},
+		Parts: []session.Part{{
+			ID:   "p1",
+			Type: session.PartTool,
+			Data: data,
+		}},
+	}}
+	// Force compress via window=0
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 0
+	updated := ApplyToolResultCompression(msgs, cfg)
+	if len(updated) != 1 {
+		t.Fatalf("expected 1 updated part, got %d", len(updated))
+	}
+	var td session.ToolPartData
+	_ = json.Unmarshal(updated[0].Data, &td)
+	if td.State.OriginalOutput == nil || *td.State.OriginalOutput != out {
+		t.Fatalf("OriginalOutput not preserved: %+v", td.State.OriginalOutput)
+	}
+	if td.State.Output == nil || !strings.Contains(*td.State.Output, "omitted") {
+		t.Fatalf("Output should be compressed, got %v", td.State.Output)
+	}
+}
+
+func TestFormatToolSchemaForL0(t *testing.T) {
+	tools := []provider.ToolDefinition{
+		{Name: "read", Description: "long desc"},
+		{Name: "bash", Description: "long bash"},
+	}
+	s := formatToolSchemaForL0(tools)
+	if !strings.Contains(s, "## Available Tools") || !strings.Contains(s, "- bash:") || !strings.Contains(s, "- read:") {
+		t.Fatalf("unexpected schema block: %q", s)
 	}
 }

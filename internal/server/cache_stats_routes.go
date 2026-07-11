@@ -219,7 +219,10 @@ func (s *Server) handleGetSessionCacheSummary(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	if hitRateCount > 0 {
+	// Prefer weighted hit rate from API totals (ΣcacheRead / Σinput).
+	if summary.TotalInputTokens > 0 {
+		summary.AvgCacheHitRate = float64(summary.TotalCacheRead) / float64(summary.TotalInputTokens)
+	} else if hitRateCount > 0 {
 		summary.AvgCacheHitRate = totalHitRates / float64(hitRateCount)
 	}
 
@@ -350,18 +353,23 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 
 		if hasData {
 			overall.TotalSessions++
-			if sessHitRateCount > 0 {
+			if sessUsage.TotalInputTokens > 0 {
+				sessUsage.AvgCacheHitRate = float64(sessUsage.TotalCacheRead) / float64(sessUsage.TotalInputTokens)
+			} else if sessHitRateCount > 0 {
 				sessUsage.AvgCacheHitRate = sessHitRates / float64(sessHitRateCount)
 			}
 			overall.Sessions = append(overall.Sessions, sessUsage)
 		}
 	}
 
-	if overall.TotalRequests > 0 {
+	if overall.TotalInputTokens > 0 {
+		overall.AvgCacheHitRate = float64(overall.TotalCacheRead) / float64(overall.TotalInputTokens)
+	} else if overall.TotalRequests > 0 {
 		overall.AvgCacheHitRate = totalHitRates / float64(overall.TotalRequests)
 	}
 
-	// 转换模型统计
+	// 转换模型统计 — CacheHitRate for models stays as mean of per-request rates
+	// unless we track totals; keep existing mean for model cards.
 	for _, ms := range modelStats {
 		if ms.RequestCount > 0 {
 			ms.CacheHitRate = ms.CacheHitRate / float64(ms.RequestCount)

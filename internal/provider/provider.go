@@ -105,7 +105,9 @@ type StreamRequest struct {
 // CacheControl P1新增: 缓存控制配置
 type CacheControl struct {
 	Enabled bool `json:"enabled"` // 是否启用缓存
-	// 未来可扩展: 添加更多缓存策略参数
+	// BreakpointMessages puts cache_control on the last message (stable prefix accumulation).
+	// Default false in zero value; agent loop sets true when Enabled.
+	BreakpointMessages bool `json:"breakpointMessages,omitempty"`
 }
 
 type ModelInfo struct {

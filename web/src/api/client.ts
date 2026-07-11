@@ -150,6 +150,7 @@ export interface ToolState {
   status: 'pending' | 'running' | 'completed' | 'error';
   input: any;
   output?: string;
+  originalOutput?: string;
   error?: string;
   title?: string;
   metadata?: any;
