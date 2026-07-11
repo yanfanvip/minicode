@@ -85,6 +85,16 @@ export default function PlanMessageList() {
   ));
 
   createEffect(on(
+    () => plan.viewPinned() || plan.locating(),
+    (pinned) => {
+      if (pinned) {
+        setStickToBottom(false);
+        setIsScrolledUp(true);
+      }
+    },
+  ));
+
+  createEffect(on(
     () => {
       const msgs = plan.messages();
       const last = msgs[msgs.length - 1];
@@ -100,6 +110,7 @@ export default function PlanMessageList() {
     (_curr, prev) => {
       if (!scrollRef) return;
       if (prev === undefined && !restored) return;
+      if (plan.viewPinned() || plan.locating()) return;
 
       if (stickToBottom()) {
         requestAnimationFrame(() => {

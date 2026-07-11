@@ -102,6 +102,8 @@ interface SessionContextValue {
   loadMoreNewerMessages: () => Promise<void>;
   jumpToLatestMessages: () => Promise<void>;
   locateMessage: (messageId: string) => Promise<boolean>;
+  /** True while History locate is pinning the viewport (suppress auto stick-to-bottom). */
+  viewPinned: () => boolean;
   /** True when new messages exist below the current window (user scrolled into history). */
   hasPendingNewer: () => boolean;
 }
@@ -120,6 +122,18 @@ export const SessionProvider: ParentComponent = (props) => {
   const [loadingOlder, setLoadingOlder] = createSignal(false);
   const [loadingNewer, setLoadingNewer] = createSignal(false);
   const [locating, setLocating] = createSignal(false);
+  const [viewPinned, setViewPinned] = createSignal(false);
+  let viewPinTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function beginViewPin(ms = 2500) {
+    setViewPinned(true);
+    if (viewPinTimer) clearTimeout(viewPinTimer);
+    viewPinTimer = setTimeout(() => {
+      setViewPinned(false);
+      viewPinTimer = null;
+    }, ms);
+  }
+
   // Version counter: incremented on each session selection.
   // SSE handler ignores any event whose version doesn't match — this prevents
   // a race where an SSE event from a previous selection arrives after the new
@@ -628,7 +642,10 @@ export const SessionProvider: ParentComponent = (props) => {
   async function locateMessage(messageId: string): Promise<boolean> {
     const sess = activeSession();
     if (!sess) return false;
+    // Pin before any window/DOM change so message-list auto-stick cannot fight scrollToMessage.
+    beginViewPin();
     if (messagesRaw().some((m) => m.info.id === messageId)) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
       return scrollToMessage(messageId);
     }
     setLocating(true);
@@ -636,7 +653,9 @@ export const SessionProvider: ParentComponent = (props) => {
       const page = await getMessagesAround(sess.id, messageId);
       if (activeSession()?.id !== sess.id) return false;
       replaceMessageWindow(page);
-      await Promise.resolve();
+      // Wait two frames so <For> commits [data-message-id] nodes before querying.
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      beginViewPin(); // refresh pin window after async gap
       return scrollToMessage(messageId);
     } catch (e) {
       console.error('locate message failed:', e);
@@ -1070,6 +1089,7 @@ export const SessionProvider: ParentComponent = (props) => {
     loadingOlder,
     loadingNewer,
     locating,
+    viewPinned,
     loadMoreMessages: loadMoreOlderMessages,
     loadMoreNewerMessages,
     jumpToLatestMessages,

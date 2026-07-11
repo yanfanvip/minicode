@@ -91,6 +91,17 @@ export default function MessageList() {
     },
   ));
 
+  // When History locate pins the viewport, drop stick-to-bottom so auto-scroll cannot fight.
+  createEffect(on(
+    () => session.viewPinned() || session.locating(),
+    (pinned) => {
+      if (pinned) {
+        setStickToBottom(false);
+        setIsScrolledUp(true);
+      }
+    },
+  ));
+
   // Auto-scroll when new content arrives during streaming.
   createEffect(on(
     () => {
@@ -108,6 +119,8 @@ export default function MessageList() {
     (_curr, prev) => {
       if (!scrollRef) return;
       if (prev === undefined && !restored) return;
+      // Locate / History pin must win over stick-to-bottom.
+      if (session.viewPinned() || session.locating()) return;
 
       if (stickToBottom()) {
         requestAnimationFrame(() => {

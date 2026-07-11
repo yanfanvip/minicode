@@ -129,6 +129,8 @@ interface PlanContextValue {
   loadMoreNewerMessages: () => Promise<void>;
   jumpToLatestMessages: () => Promise<void>;
   locateMessage: (messageId: string) => Promise<boolean>;
+  /** True while History locate is pinning the viewport (suppress auto stick-to-bottom). */
+  viewPinned: () => boolean;
 }
 
 const PlanContext = createContext<PlanContextValue>();
@@ -145,6 +147,17 @@ export const PlanProvider: ParentComponent = (props) => {
   const [loadingOlder, setLoadingOlder] = createSignal(false);
   const [loadingNewer, setLoadingNewer] = createSignal(false);
   const [locating, setLocating] = createSignal(false);
+  const [viewPinned, setViewPinned] = createSignal(false);
+  let viewPinTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function beginViewPin(ms = 2500) {
+    setViewPinned(true);
+    if (viewPinTimer) clearTimeout(viewPinTimer);
+    viewPinTimer = setTimeout(() => {
+      setViewPinned(false);
+      viewPinTimer = null;
+    }, ms);
+  }
 
   // Merge incoming messages with existing state, preserving object references
   // for unchanged entries and keeping older messages loaded by the user via scroll-up.
@@ -632,7 +645,9 @@ export const PlanProvider: ParentComponent = (props) => {
   async function locateMessage(messageId: string): Promise<boolean> {
     const plan = activePlan();
     if (!plan) return false;
+    beginViewPin();
     if (messagesRaw().some((m) => m.info.id === messageId)) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
       return scrollToMessage(messageId);
     }
     setLocating(true);
@@ -640,7 +655,8 @@ export const PlanProvider: ParentComponent = (props) => {
       const page = await getPlanMessagesAround(plan.id, messageId);
       if (activePlan()?.id !== plan.id) return false;
       replaceMessageWindow(page);
-      await Promise.resolve();
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      beginViewPin();
       return scrollToMessage(messageId);
     } catch (e) {
       console.error('locate plan message failed:', e);
@@ -1355,6 +1371,7 @@ export const PlanProvider: ParentComponent = (props) => {
     loadingOlder,
     loadingNewer,
     locating,
+    viewPinned,
     loadMoreMessages: loadMoreOlderMessages,
     loadMoreNewerMessages,
     jumpToLatestMessages,
