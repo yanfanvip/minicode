@@ -285,23 +285,41 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	before := session.MessageID(r.URL.Query().Get("before"))
 	after := session.MessageID(r.URL.Query().Get("after"))
-	limit := 50
-
-	var messages []*session.MessageWithParts
-	var err error
+	around := session.MessageID(r.URL.Query().Get("around"))
+	cursorCount := 0
+	if before != "" {
+		cursorCount++
+	}
 	if after != "" {
-		messages, err = ws.Store.GetMessagesAfter(sessionID, after, limit)
+		cursorCount++
+	}
+	if around != "" {
+		cursorCount++
+	}
+	if cursorCount > 1 {
+		http.Error(w, "before, after, and around are mutually exclusive", http.StatusBadRequest)
+		return
+	}
+
+	var page *session.MessagePage
+	var err error
+	if around != "" {
+		page, err = ws.Store.GetMessagesAround(sessionID, around, 50)
 	} else {
-		messages, err = ws.Store.GetMessages(sessionID, before, limit)
+		page, err = ws.Store.GetMessagePage(sessionID, before, after, 50)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if messages == nil {
-		messages = []*session.MessageWithParts{}
+	if page == nil {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return
 	}
-	writeJSON(w, http.StatusOK, messages)
+	if page.Items == nil {
+		page.Items = []*session.MessageWithParts{}
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
