@@ -11,16 +11,16 @@ import (
 
 // CacheStats 缓存统计数据
 type CacheStats struct {
-	SessionID      string  `json:"sessionId"`
-	Model          string  `json:"model"`
-	Timestamp      int64   `json:"timestamp"`
-	InputTokens    int     `json:"inputTokens"`
-	OutputTokens   int     `json:"outputTokens"`
-	CacheRead      int     `json:"cacheRead"`
-	CacheWrite     int     `json:"cacheWrite"`
-	CacheHitRate   float64 `json:"cacheHitRate"` // 缓存命中率 = cacheRead / inputTokens
-	TotalCost      float64 `json:"totalCost"`
-	Duration       int64   `json:"duration"` // 请求耗时(毫秒)
+	SessionID    string  `json:"sessionId"`
+	Model        string  `json:"model"`
+	Timestamp    int64   `json:"timestamp"`
+	InputTokens  int     `json:"inputTokens"`
+	OutputTokens int     `json:"outputTokens"`
+	CacheRead    int     `json:"cacheRead"`
+	CacheWrite   int     `json:"cacheWrite"`
+	CacheHitRate float64 `json:"cacheHitRate"` // 缓存命中率 = cacheRead / inputTokens
+	TotalCost    float64 `json:"totalCost"`
+	Duration     int64   `json:"duration"` // 请求耗时(毫秒)
 }
 
 // SessionCacheSummary 会话缓存汇总
@@ -61,20 +61,20 @@ type SessionUsage struct {
 
 // OverallCacheStats 整体统计
 type OverallCacheStats struct {
-	TotalSessions        int     `json:"totalSessions"`
-	TotalRequests        int     `json:"totalRequests"`
-	TotalInputTokens     int     `json:"totalInputTokens"`
-	TotalOutputTokens    int     `json:"totalOutputTokens"`
-	TotalReasoningTokens int     `json:"totalReasoningTokens"`
-	TotalCacheRead       int     `json:"totalCacheRead"`
-	TotalCacheWrite      int     `json:"totalCacheWrite"`
-	AvgCacheHitRate      float64 `json:"avgCacheHitRate"`
-	TotalCost            float64 `json:"totalCost"`
-	TimeRange            string  `json:"timeRange"` // "today", "week", "month", "all"
-	TopModels          []ModelUsage `json:"topModels"`
-	Sessions           []SessionUsage `json:"sessions"`
-	TotalCompactions   int                      `json:"totalCompactions"`
-	CompactionSessions []SessionCompactionUsage `json:"compactionSessions"`
+	TotalSessions        int                      `json:"totalSessions"`
+	TotalRequests        int                      `json:"totalRequests"`
+	TotalInputTokens     int                      `json:"totalInputTokens"`
+	TotalOutputTokens    int                      `json:"totalOutputTokens"`
+	TotalReasoningTokens int                      `json:"totalReasoningTokens"`
+	TotalCacheRead       int                      `json:"totalCacheRead"`
+	TotalCacheWrite      int                      `json:"totalCacheWrite"`
+	AvgCacheHitRate      float64                  `json:"avgCacheHitRate"`
+	TotalCost            float64                  `json:"totalCost"`
+	TimeRange            string                   `json:"timeRange"` // "today", "week", "month", "all"
+	TopModels            []ModelUsage             `json:"topModels"`
+	Sessions             []SessionUsage           `json:"sessions"`
+	TotalCompactions     int                      `json:"totalCompactions"`
+	CompactionSessions   []SessionCompactionUsage `json:"compactionSessions"`
 }
 
 type ModelUsage struct {
@@ -114,7 +114,6 @@ type SessionCompactionUsage struct {
 	SummaryLength    int                     `json:"summaryLength"`
 	RecentEvents     []CompactionEventRecord `json:"recentEvents"`
 }
-
 
 // handleGetSessionCacheStats 获取单个会话的缓存统计
 func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Request) {
@@ -433,11 +432,11 @@ func (s *Server) buildCompactionStats(ws *WorkspaceHandle, sessions []*session.S
 				summaryLen = len(meta.CompactionSummary)
 			}
 			a = &agg{usage: SessionCompactionUsage{
-				SessionID:   sid,
-				Title:       title,
-				SessionType: sessionType,
-				Model:       model,
-				HasSummary:  hasSummary,
+				SessionID:     sid,
+				Title:         title,
+				SessionType:   sessionType,
+				Model:         model,
+				HasSummary:    hasSummary,
 				SummaryLength: summaryLen,
 			}}
 			bySession[sid] = a

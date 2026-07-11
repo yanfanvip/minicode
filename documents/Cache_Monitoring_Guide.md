@@ -15,8 +15,6 @@ KV Cache监控系统提供实时的缓存命中率跟踪和Token用量统计,帮
 | **总请求数** | 选定时间范围内的API请求总数 | - |
 | **平均缓存命中率** | 所有请求的平均cache hit rate | `Σ(cacheRead/inputTokens) / 请求数` |
 | **总Token用量** | 输入+输出的Token总数 | `totalInputTokens + totalOutputTokens` |
-| **总成本** | 累计的API调用成本 | 从message.cost累加 |
-| **缓存节省** | 通过缓存预估节省的成本 | `totalCost × avgCacheHitRate × 0.5` |
 
 ### 2. 缓存详细统计
 
@@ -28,8 +26,11 @@ KV Cache监控系统提供实时的缓存命中率跟踪和Token用量统计,帮
 
 按模型维度统计:
 - 请求次数
+- 输入 Token
+- 输出 Token
+- 缓存读取 Token
+- 思考 Token
 - 平均缓存命中率
-- 总成本
 
 ### 4. 小时分布图
 
@@ -58,17 +59,21 @@ GET /api/cache-stats/overall?range={timeRange}
   "totalRequests": 234,
   "totalInputTokens": 1250000,
   "totalOutputTokens": 890000,
+  "totalReasoningTokens": 45000,
   "totalCacheRead": 875000,
   "totalCacheWrite": 125000,
   "avgCacheHitRate": 0.7,
-  "totalCost": 12.45,
   "timeRange": "week",
   "topModels": [
     {
       "model": "gpt-4o",
       "requestCount": 120,
-      "cacheHitRate": 0.75,
-      "totalCost": 8.50
+      "totalInputTokens": 640000,
+      "totalOutputTokens": 310000,
+      "totalReasoningTokens": 45000,
+      "totalCacheRead": 380000,
+      "totalCacheWrite": 60000,
+      "cacheHitRate": 0.75
     }
   ],
   "hourlyDistribution": [
@@ -101,10 +106,10 @@ GET /api/session/{sessionId}/cache-summary
   "totalRequests": 25,
   "totalInputTokens": 150000,
   "totalOutputTokens": 95000,
+  "totalReasoningTokens": 12000,
   "totalCacheRead": 105000,
   "totalCacheWrite": 15000,
   "avgCacheHitRate": 0.7,
-  "totalCost": 2.35,
   "totalDuration": 0,
   "firstRequestAt": 1719820800000,
   "lastRequestAt": 1719907200000
@@ -130,7 +135,7 @@ GET /api/session/{sessionId}/cache-summary
 1. **时间范围选择器**: 快速切换今天/最近7天/最近30天/全部时间
 2. **概览卡片**: 显示4个核心指标的实时数据
 3. **缓存详情**: 展示Cache Read/Write/Miss的详细分布
-4. **模型排行榜**: 按性能排序的模型使用情况
+4. **模型排行榜**: 展示请求数、输入、输出、缓存、思考与命中率
 5. **小时分布图**: 交互式柱状图,鼠标悬停查看详细信息
 
 ---
@@ -154,19 +159,19 @@ GET /api/session/{sessionId}/cache-summary
 
 **实施P0修复后预期变化:**
 - 缓存命中率从 <10% 提升到 70-85%
-- 总成本降低 50-70%
+- 重复输入 Token 与未命中输入比例下降
 - 响应时间减少 40-60%
 
 **验证方法:**
 1. 记录修复前的基准数据(一周平均值)
 2. 部署修复后持续监控7天
-3. 对比两个周期的avgCacheHitRate和totalCost
+3. 对比两个周期的avgCacheHitRate、totalInputTokens、totalCacheRead
 
 ### 3. 模型选型优化
 
 通过"模型使用排行"发现:
 - 哪些模型的缓存命中率最高
-- 哪些模型性价比最优
+- 哪些模型的输入、输出、缓存与思考 Token 占比异常
 - 是否需要调整默认模型配置
 
 ---
@@ -222,7 +227,7 @@ sqlite3 data/minicode.db "SELECT COUNT(*) FROM messages WHERE tokens IS NOT NULL
 ### P2优先级
 - [ ] 对比不同工作空间的缓存效果
 - [ ] 添加Token用量预测功能
-- [ ] 集成成本预算管理
+- [ ] 添加异常 Token 消耗告警
 
 ### P3优先级
 - [ ] 机器学习驱动的缓存优化建议

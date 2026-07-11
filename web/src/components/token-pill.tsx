@@ -1,4 +1,4 @@
-import { createResource, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
 import { useSession } from '../context/session';
 import { getSessionCacheSummary, type SessionCacheSummary, type MessageWithParts } from '../api/client';
 
@@ -29,53 +29,65 @@ function summaryToTotals(s: SessionCacheSummary): Totals {
   };
 }
 
-const summaryCache = new Map<string, SessionCacheSummary | null>();
+const SUMMARY_REFRESH_MS = 5000;
+const summaryCache = new Map<string, { summary: SessionCacheSummary; fetchedAt: number }>();
 const summaryInflight = new Map<string, Promise<SessionCacheSummary | null>>();
 
-async function fetchCachedSummary(sessionId: string, cacheKey: string): Promise<SessionCacheSummary | null> {
-  const cached = summaryCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-  const inflight = summaryInflight.get(cacheKey);
+async function fetchCachedSummary(sessionId: string, force = false): Promise<SessionCacheSummary | null> {
+  const cached = summaryCache.get(sessionId);
+  if (!force && cached && Date.now() - cached.fetchedAt < SUMMARY_REFRESH_MS) {
+    return cached.summary;
+  }
+
+  const inflight = summaryInflight.get(sessionId);
   if (inflight) return inflight;
 
   const next = getSessionCacheSummary(sessionId)
     .then((summary) => {
-      summaryCache.set(cacheKey, summary);
+      summaryCache.set(sessionId, { summary, fetchedAt: Date.now() });
       return summary;
     })
     .catch(() => {
-      summaryCache.set(cacheKey, null);
       return null;
     })
     .finally(() => {
-      summaryInflight.delete(cacheKey);
+      summaryInflight.delete(sessionId);
     });
-  summaryInflight.set(cacheKey, next);
+  summaryInflight.set(sessionId, next);
   return next;
 }
 
 export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
-  const [refreshTick, setRefreshTick] = createSignal(0);
+  const [summary, setSummary] = createSignal<SessionCacheSummary | null>(null);
+
+  const refreshSummary = async (sessionId: string, force = false) => {
+    const next = await fetchCachedSummary(sessionId, force);
+    if (!next || session.activeSession()?.id !== sessionId) return;
+    setSummary(next);
+  };
+
+  createEffect(on(
+    () => props.messages ? '' : (session.activeSession()?.id ?? ''),
+    (id) => {
+      if (!id) {
+        setSummary(null);
+        return;
+      }
+      const cached = summaryCache.get(id);
+      setSummary(cached?.summary ?? null);
+      void refreshSummary(id);
+    },
+  ));
 
   onMount(() => {
     if (props.messages) return;
-    const timer = setInterval(() => setRefreshTick((n) => n + 1), 5000);
+    const timer = setInterval(() => {
+      const id = session.activeSession()?.id;
+      if (id) void refreshSummary(id, true);
+    }, SUMMARY_REFRESH_MS);
     onCleanup(() => clearInterval(timer));
   });
-
-  // When no messages prop: fetch full-session DB summary via API.
-  // The key is shared across component instances and refreshes every 5s, so
-  // mobile/desktop headers do not issue duplicate cache-summary requests.
-  const [summary] = createResource(
-    () => {
-      if (props.messages) return null;
-      const id = session.activeSession()?.id ?? '';
-      if (!id) return null;
-      return { id, key: `${id}:${refreshTick()}` };
-    },
-    async (source) => source ? fetchCachedSummary(source.id, source.key) : null,
-  );
 
   const totals = createMemo<Totals>(() => {
     // When messages prop is provided (e.g. plan-detail), compute from frontend messages.

@@ -170,6 +170,7 @@ Plan 会话复用同一 Store/API 契约与窗口状态机。
 
 - `hasMoreNewer` 时显示「加载更新消息」，或复用已有「跳到最新」浮钮
 - 「跳到最新」= 重新拉最新页、贴底、重置窗口（`hasMoreNewer=false`）
+- 初始进入会话 / Plan 时默认展示最新页并贴底，不再恢复旧的顶部 scrollTop；History 定位和 load-more 仍由各自 pin/补偿逻辑保持位置。
 
 **重试 / 保存到笔记**
 
@@ -215,3 +216,4 @@ Plan 会话复用同一 Store/API 契约与窗口状态机。
 - 2026-07-11 初稿：窗口双游标 + History 替换窗 + 按钮可见性统一
 - 2026-07-11 修订：后端 limit+1 / around 权威 hasMore；`(session_id,id)` 索引；禁止前端长度猜边界
 - 2026-07-11 关联：实时推送见 `Realtime_Push_Poll_Design_20260711.md`（SSE+WS、2s 条件轮询、权威 running）
+- 2026-07-11 修订：会话 / Plan 首屏改为最新页贴底；发送与推送继续走 `after=newest` 增量合并，不因历史滚动缓存回到头部。
