@@ -1,6 +1,6 @@
-import { createMemo, Show } from 'solid-js';
+import { createResource, createMemo, Show } from 'solid-js';
 import { useSession } from '../context/session';
-import type { MessageWithParts } from '../api/client';
+import { getSessionCacheSummary, type SessionCacheSummary, type MessageWithParts } from '../api/client';
 
 interface Totals {
   input: number;
@@ -18,26 +18,56 @@ function formatTokens(n: number): string {
   return (n / 1_000_000).toFixed(2).replace(/\.?0+$/, '') + 'M';
 }
 
+function summaryToTotals(s: SessionCacheSummary): Totals {
+  return {
+    input: s.totalInputTokens,
+    output: s.totalOutputTokens,
+    reasoning: s.totalReasoningTokens,
+    cacheRead: s.totalCacheRead,
+    cacheWrite: s.totalCacheWrite,
+    total: s.totalInputTokens + s.totalCacheRead + s.totalCacheWrite + s.totalOutputTokens,
+  };
+}
+
 export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
-  const getMessages = () => props.messages ? props.messages() : session.messages();
+
+  // When no messages prop (session page): fetch from DB via API — consistent with cache monitoring page.
+  // Re-fetch when session changes or when message count changes (new message saved to DB).
+  const [summary] = createResource(
+    () => ({ id: session.activeSession()?.id, len: props.messages ? 0 : session.messages().length }),
+    async ({ id }) => {
+      if (!id) return null;
+      try {
+        return await getSessionCacheSummary(id);
+      } catch {
+        return null;
+      }
+    }
+  );
 
   const totals = createMemo<Totals>(() => {
-    const out: Totals = {
-      input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0,
-    };
-    for (const m of getMessages()) {
-      const t = m.info.tokens;
-      if (!t) continue;
-      out.input      += t.input ?? 0;
-      out.output     += t.output ?? 0;
-      out.reasoning  += t.reasoning ?? 0;
-      out.cacheRead  += t.cacheRead ?? 0;
-      out.cacheWrite += t.cacheWrite ?? 0;
+    // When messages prop is provided (e.g. plan-detail), compute from frontend messages.
+    if (props.messages) {
+      const out: Totals = {
+        input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0,
+      };
+      for (const m of props.messages()) {
+        const t = m.info.tokens;
+        if (!t) continue;
+        out.input      += t.input ?? 0;
+        out.output     += t.output ?? 0;
+        out.reasoning  += t.reasoning ?? 0;
+        out.cacheRead  += t.cacheRead ?? 0;
+        out.cacheWrite += t.cacheWrite ?? 0;
+      }
+      out.total = out.input + out.cacheRead + out.cacheWrite + out.output;
+      return out;
     }
-    // Include cache variants so total reflects all tokens consumed, not just uncached input.
-    out.total = out.input + out.cacheRead + out.cacheWrite + out.output;
-    return out;
+    // Otherwise use DB statistics from API.
+    const s = summary();
+    if (s) return summaryToTotals(s);
+    return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
   });
 
   const hasData = () => totals().total > 0;

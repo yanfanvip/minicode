@@ -25,49 +25,52 @@ type CacheStats struct {
 
 // SessionCacheSummary 会话缓存汇总
 type SessionCacheSummary struct {
-	SessionID        string  `json:"sessionId"`
-	Title            string  `json:"title"`
-	Model            string  `json:"model"`
-	TotalRequests    int     `json:"totalRequests"`
-	TotalInputTokens int     `json:"totalInputTokens"`
-	TotalOutputTokens int    `json:"totalOutputTokens"`
-	TotalCacheRead   int     `json:"totalCacheRead"`
-	TotalCacheWrite  int     `json:"totalCacheWrite"`
-	AvgCacheHitRate  float64 `json:"avgCacheHitRate"`
-	TotalCost        float64 `json:"totalCost"`
-	TotalDuration    int64   `json:"totalDuration"`
-	FirstRequestAt   int64   `json:"firstRequestAt"`
-	LastRequestAt    int64   `json:"lastRequestAt"`
+	SessionID            string  `json:"sessionId"`
+	Title                string  `json:"title"`
+	Model                string  `json:"model"`
+	TotalRequests        int     `json:"totalRequests"`
+	TotalInputTokens     int     `json:"totalInputTokens"`
+	TotalOutputTokens    int     `json:"totalOutputTokens"`
+	TotalReasoningTokens int     `json:"totalReasoningTokens"`
+	TotalCacheRead       int     `json:"totalCacheRead"`
+	TotalCacheWrite      int     `json:"totalCacheWrite"`
+	AvgCacheHitRate      float64 `json:"avgCacheHitRate"`
+	TotalCost            float64 `json:"totalCost"`
+	TotalDuration        int64   `json:"totalDuration"`
+	FirstRequestAt       int64   `json:"firstRequestAt"`
+	LastRequestAt        int64   `json:"lastRequestAt"`
 }
 
 // SessionUsage 单个会话的消耗统计
 type SessionUsage struct {
-	SessionID        string  `json:"sessionId"`
-	Title            string  `json:"title"`
-	Model            string  `json:"model"`
-	SessionType      string  `json:"sessionType"` // "coding", "plan", etc.
-	TotalRequests    int     `json:"totalRequests"`
-	TotalInputTokens int     `json:"totalInputTokens"`
-	TotalOutputTokens int    `json:"totalOutputTokens"`
-	TotalCacheRead   int     `json:"totalCacheRead"`
-	TotalCacheWrite  int     `json:"totalCacheWrite"`
-	AvgCacheHitRate  float64 `json:"avgCacheHitRate"`
-	TotalCost        float64 `json:"totalCost"`
-	FirstRequestAt   int64   `json:"firstRequestAt"`
-	LastRequestAt    int64   `json:"lastRequestAt"`
+	SessionID            string  `json:"sessionId"`
+	Title                string  `json:"title"`
+	Model                string  `json:"model"`
+	SessionType          string  `json:"sessionType"` // "coding", "plan", etc.
+	TotalRequests        int     `json:"totalRequests"`
+	TotalInputTokens     int     `json:"totalInputTokens"`
+	TotalOutputTokens    int     `json:"totalOutputTokens"`
+	TotalReasoningTokens int     `json:"totalReasoningTokens"`
+	TotalCacheRead       int     `json:"totalCacheRead"`
+	TotalCacheWrite      int     `json:"totalCacheWrite"`
+	AvgCacheHitRate      float64 `json:"avgCacheHitRate"`
+	TotalCost            float64 `json:"totalCost"`
+	FirstRequestAt       int64   `json:"firstRequestAt"`
+	LastRequestAt        int64   `json:"lastRequestAt"`
 }
 
 // OverallCacheStats 整体统计
 type OverallCacheStats struct {
-	TotalSessions      int     `json:"totalSessions"`
-	TotalRequests      int     `json:"totalRequests"`
-	TotalInputTokens   int     `json:"totalInputTokens"`
-	TotalOutputTokens  int     `json:"totalOutputTokens"`
-	TotalCacheRead     int     `json:"totalCacheRead"`
-	TotalCacheWrite    int     `json:"totalCacheWrite"`
-	AvgCacheHitRate    float64 `json:"avgCacheHitRate"`
-	TotalCost          float64 `json:"totalCost"`
-	TimeRange          string  `json:"timeRange"` // "today", "week", "month", "all"
+	TotalSessions        int     `json:"totalSessions"`
+	TotalRequests        int     `json:"totalRequests"`
+	TotalInputTokens     int     `json:"totalInputTokens"`
+	TotalOutputTokens    int     `json:"totalOutputTokens"`
+	TotalReasoningTokens int     `json:"totalReasoningTokens"`
+	TotalCacheRead       int     `json:"totalCacheRead"`
+	TotalCacheWrite      int     `json:"totalCacheWrite"`
+	AvgCacheHitRate      float64 `json:"avgCacheHitRate"`
+	TotalCost            float64 `json:"totalCost"`
+	TimeRange            string  `json:"timeRange"` // "today", "week", "month", "all"
 	TopModels          []ModelUsage `json:"topModels"`
 	Sessions           []SessionUsage `json:"sessions"`
 	TotalCompactions   int                      `json:"totalCompactions"`
@@ -197,6 +200,7 @@ func (s *Server) handleGetSessionCacheSummary(w http.ResponseWriter, r *http.Req
 		summary.TotalRequests++
 		summary.TotalInputTokens += tokens.Input
 		summary.TotalOutputTokens += tokens.Output
+		summary.TotalReasoningTokens += tokens.Reasoning
 		summary.TotalCacheRead += tokens.CacheRead
 		summary.TotalCacheWrite += tokens.CacheWrite
 		summary.TotalCost += msg.Info.Cost
@@ -302,6 +306,7 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 			overall.TotalRequests++
 			overall.TotalInputTokens += tokens.Input
 			overall.TotalOutputTokens += tokens.Output
+			overall.TotalReasoningTokens += tokens.Reasoning
 			overall.TotalCacheRead += tokens.CacheRead
 			overall.TotalCacheWrite += tokens.CacheWrite
 			overall.TotalCost += msg.Info.Cost
@@ -317,6 +322,7 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 			sessUsage.TotalRequests++
 			sessUsage.TotalInputTokens += tokens.Input
 			sessUsage.TotalOutputTokens += tokens.Output
+			sessUsage.TotalReasoningTokens += tokens.Reasoning
 			sessUsage.TotalCacheRead += tokens.CacheRead
 			sessUsage.TotalCacheWrite += tokens.CacheWrite
 			sessUsage.TotalCost += msg.Info.Cost

@@ -1129,6 +1129,7 @@ export interface SessionCacheSummary {
   totalRequests: number;
   totalInputTokens: number;
   totalOutputTokens: number;
+  totalReasoningTokens: number;
   totalCacheRead: number;
   totalCacheWrite: number;
   avgCacheHitRate: number;
@@ -1153,6 +1154,7 @@ export interface SessionUsage {
   totalRequests: number;
   totalInputTokens: number;
   totalOutputTokens: number;
+  totalReasoningTokens: number;
   totalCacheRead: number;
   totalCacheWrite: number;
   avgCacheHitRate: number;
@@ -1190,6 +1192,7 @@ export interface OverallCacheStats {
   totalRequests: number;
   totalInputTokens: number;
   totalOutputTokens: number;
+  totalReasoningTokens: number;
   totalCacheRead: number;
   totalCacheWrite: number;
   avgCacheHitRate: number;
