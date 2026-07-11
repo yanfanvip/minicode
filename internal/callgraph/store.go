@@ -100,6 +100,58 @@ func (s *Store) ListNodesByDirectory(directory string, pkgFilter string, kindFil
 	return nodes, rows.Err()
 }
 
+// ListKeyNodesByDirectory returns the highest-degree call nodes for a directory.
+// Degree is the sum of incoming and outgoing edges, making highly connected
+// symbols more useful for an initial graph overview than alphabetical order.
+func (s *Store) ListKeyNodesByDirectory(directory string, pkgFilter string, kindFilter NodeKind, limit int) ([]CallNode, error) {
+	if limit <= 0 {
+		return s.ListNodesByDirectory(directory, pkgFilter, kindFilter)
+	}
+
+	query := `
+		WITH degree AS (
+			SELECT n.id, COUNT(e.id) AS degree
+			FROM call_node n
+			LEFT JOIN call_edge e
+			  ON e.directory = n.directory
+			 AND (e.caller_id = n.id OR e.callee_id = n.id)
+			WHERE n.directory = ?`
+	args := []any{directory}
+	if pkgFilter != "" {
+		query += ` AND n.package = ?`
+		args = append(args, pkgFilter)
+	}
+	if kindFilter != "" {
+		query += ` AND n.kind = ?`
+		args = append(args, string(kindFilter))
+	}
+	query += `
+			GROUP BY n.id
+		)
+		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
+		FROM call_node n
+		JOIN degree d ON d.id = n.id
+		ORDER BY d.degree DESC, n.package, n.symbol
+		LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list key call nodes: %w", err)
+	}
+	defer rows.Close()
+
+	var nodes []CallNode
+	for rows.Next() {
+		n, err := scanNodeRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, *n)
+	}
+	return nodes, rows.Err()
+}
+
 // DeleteNode removes a call node by ID and its associated edges.
 func (s *Store) DeleteNode(id int64) error {
 	// Edges are cascade-deleted via foreign key, but we delete explicitly
@@ -388,6 +440,48 @@ func (s *Store) ListEdgesByDirectory(directory string) ([]CallEdge, error) {
 	`, directory)
 	if err != nil {
 		return nil, fmt.Errorf("list call edges: %w", err)
+	}
+	defer rows.Close()
+
+	var edges []CallEdge
+	for rows.Next() {
+		e, err := scanEdgeRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		edges = append(edges, e)
+	}
+	return edges, rows.Err()
+}
+
+// ListEdgesByDirectoryForKeyNodes returns edges whose endpoints are both in the
+// top key-node set selected by ListKeyNodesByDirectory.
+func (s *Store) ListEdgesByDirectoryForKeyNodes(directory string, limit int) ([]CallEdge, error) {
+	if limit <= 0 {
+		return s.ListEdgesByDirectory(directory)
+	}
+
+	rows, err := s.db.Query(`
+		WITH top_nodes AS (
+			SELECT n.id
+			FROM call_node n
+			LEFT JOIN call_edge degree_edge
+			  ON degree_edge.directory = n.directory
+			 AND (degree_edge.caller_id = n.id OR degree_edge.callee_id = n.id)
+			WHERE n.directory = ?
+			GROUP BY n.id
+			ORDER BY COUNT(degree_edge.id) DESC, n.package, n.symbol
+			LIMIT ?
+		)
+		SELECT e.id, e.directory, e.caller_id, e.callee_id, e.call_type, e.created_at
+		FROM call_edge e
+		JOIN top_nodes caller ON caller.id = e.caller_id
+		JOIN top_nodes callee ON callee.id = e.callee_id
+		WHERE e.directory = ?
+		ORDER BY e.caller_id, e.callee_id
+	`, directory, limit, directory)
+	if err != nil {
+		return nil, fmt.Errorf("list key call edges: %w", err)
 	}
 	defer rows.Close()
 

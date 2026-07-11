@@ -754,6 +754,11 @@ export default function CallGraphExplorer() {
               {cg.stats()!.nodes} 个节点 · {cg.stats()!.edges} 条边
             </span>
           </Show>
+          <Show when={cg.stats() && cg.nodes().length < (cg.stats()?.nodes ?? 0)}>
+            <span class="text-[11px] text-amber-300/80 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
+              当前显示前 {cg.nodes().length} 个关键节点
+            </span>
+          </Show>
 
           <div class="flex-1" />
 
