@@ -129,6 +129,7 @@ interface PlanContextValue {
   loadMoreNewerMessages: () => Promise<void>;
   jumpToLatestMessages: () => Promise<void>;
   locateMessage: (messageId: string) => Promise<boolean>;
+  pinView: (ms?: number) => void;
   /** True while History locate is pinning the viewport (suppress auto stick-to-bottom). */
   viewPinned: () => boolean;
 }
@@ -158,6 +159,8 @@ export const PlanProvider: ParentComponent = (props) => {
       viewPinTimer = null;
     }, ms);
   }
+
+  const pinView = (ms?: number) => beginViewPin(ms ?? 2500);
 
   // Merge incoming messages with existing state, preserving object references
   // for unchanged entries and keeping older messages loaded by the user via scroll-up.
@@ -646,10 +649,6 @@ export const PlanProvider: ParentComponent = (props) => {
     const plan = activePlan();
     if (!plan) return false;
     beginViewPin();
-    if (messagesRaw().some((m) => m.info.id === messageId)) {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
-      return scrollToMessage(messageId);
-    }
     setLocating(true);
     try {
       const page = await getPlanMessagesAround(plan.id, messageId);
@@ -1372,6 +1371,7 @@ export const PlanProvider: ParentComponent = (props) => {
     loadingNewer,
     locating,
     viewPinned,
+    pinView,
     loadMoreMessages: loadMoreOlderMessages,
     loadMoreNewerMessages,
     jumpToLatestMessages,

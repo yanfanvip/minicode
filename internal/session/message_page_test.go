@@ -116,18 +116,21 @@ func TestGetMessagesAround(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []MessageID{ids[3], ids[4], ids[5], ids[6], ids[7]}
+	want := []MessageID{ids[5], ids[6], ids[7]}
 	got := idsOf(page)
-	if len(got) != 5 {
-		t.Fatalf("got %v", got)
+	if len(got) != 3 {
+		t.Fatalf("got %v want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("i=%d want %s got %s", i, want[i], got[i])
 		}
 	}
-	if !page.HasMoreOlder || !page.HasMoreNewer {
-		t.Fatal("both sides should have more")
+	if !page.HasMoreOlder {
+		t.Fatal("ids before target remain → hasMoreOlder")
+	}
+	if !page.HasMoreNewer {
+		t.Fatal("ids after newer page remain → hasMoreNewer")
 	}
 }
 
@@ -146,6 +149,9 @@ func TestGetMessagesAround_Oldest(t *testing.T) {
 	}
 	if page.Items[0].Info.ID != ids[0] {
 		t.Fatal("must include target as first")
+	}
+	if len(page.Items) != 3 || page.Items[1].Info.ID != ids[1] || page.Items[2].Info.ID != ids[2] {
+		t.Fatalf("expected target+2 newer, got %+v", idsOf(page))
 	}
 }
 

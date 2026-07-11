@@ -316,7 +316,9 @@ func (s *Store) GetMessagesAround(sessionID SessionID, around MessageID, limit i
 	if target == nil || target.Info.SessionID != sessionID {
 		return nil, nil // handler → 404
 	}
-	older, err := s.GetMessagePage(sessionID, around, "", limit)
+	// Probe older side for hasMoreOlder only — window starts AT the target message
+	// so History locate shows "from this message downward".
+	olderProbe, err := s.GetMessagePage(sessionID, around, "", 1)
 	if err != nil {
 		return nil, err
 	}
@@ -324,13 +326,12 @@ func (s *Store) GetMessagesAround(sessionID SessionID, around MessageID, limit i
 	if err != nil {
 		return nil, err
 	}
-	items := make([]*MessageWithParts, 0, len(older.Items)+1+len(newer.Items))
-	items = append(items, older.Items...)
+	items := make([]*MessageWithParts, 0, 1+len(newer.Items))
 	items = append(items, target)
 	items = append(items, newer.Items...)
 	return &MessagePage{
 		Items:        items,
-		HasMoreOlder: older.HasMoreOlder,
+		HasMoreOlder: olderProbe.HasMoreOlder || len(olderProbe.Items) > 0,
 		HasMoreNewer: newer.HasMoreNewer,
 	}, nil
 }

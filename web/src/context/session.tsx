@@ -102,6 +102,8 @@ interface SessionContextValue {
   loadMoreNewerMessages: () => Promise<void>;
   jumpToLatestMessages: () => Promise<void>;
   locateMessage: (messageId: string) => Promise<boolean>;
+  /** Pin viewport to suppress stick-to-bottom (History locate / load-more). */
+  pinView: (ms?: number) => void;
   /** True while History locate is pinning the viewport (suppress auto stick-to-bottom). */
   viewPinned: () => boolean;
   /** True when new messages exist below the current window (user scrolled into history). */
@@ -133,6 +135,8 @@ export const SessionProvider: ParentComponent = (props) => {
       viewPinTimer = null;
     }, ms);
   }
+
+  const pinView = (ms?: number) => beginViewPin(ms ?? 2500);
 
   // Version counter: incremented on each session selection.
   // SSE handler ignores any event whose version doesn't match — this prevents
@@ -642,20 +646,15 @@ export const SessionProvider: ParentComponent = (props) => {
   async function locateMessage(messageId: string): Promise<boolean> {
     const sess = activeSession();
     if (!sess) return false;
-    // Pin before any window/DOM change so message-list auto-stick cannot fight scrollToMessage.
+    // Always rebuild window starting at the target so History "从当条开始展示".
     beginViewPin();
-    if (messagesRaw().some((m) => m.info.id === messageId)) {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
-      return scrollToMessage(messageId);
-    }
     setLocating(true);
     try {
       const page = await getMessagesAround(sess.id, messageId);
       if (activeSession()?.id !== sess.id) return false;
       replaceMessageWindow(page);
-      // Wait two frames so <For> commits [data-message-id] nodes before querying.
       await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-      beginViewPin(); // refresh pin window after async gap
+      beginViewPin();
       return scrollToMessage(messageId);
     } catch (e) {
       console.error('locate message failed:', e);
@@ -1090,6 +1089,7 @@ export const SessionProvider: ParentComponent = (props) => {
     loadingNewer,
     locating,
     viewPinned,
+    pinView,
     loadMoreMessages: loadMoreOlderMessages,
     loadMoreNewerMessages,
     jumpToLatestMessages,
