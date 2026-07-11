@@ -214,3 +214,4 @@ Plan 会话复用同一 Store/API 契约与窗口状态机。
 
 - 2026-07-11 初稿：窗口双游标 + History 替换窗 + 按钮可见性统一
 - 2026-07-11 修订：后端 limit+1 / around 权威 hasMore；`(session_id,id)` 索引；禁止前端长度猜边界
+- 2026-07-11 关联：实时推送见 `Realtime_Push_Poll_Design_20260711.md`（SSE+WS、2s 条件轮询、权威 running）

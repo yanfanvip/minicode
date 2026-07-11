@@ -5,6 +5,7 @@ import {
   type PlanDocument,
   type Task,
   type MessageWithParts,
+  type MessagePage,
   listPlans,
   createPlan,
   getPlan,
@@ -17,6 +18,7 @@ import {
   retryPlanPrompt,
   getPlanMessages,
   getPlanMessagesAfter,
+  getPlanMessagesAround,
   getPlanMessage,
   abortPlan as abortPlanAPI,
   listTasks,
@@ -26,6 +28,7 @@ import {
   retryChainMerge,
   failTask,
   retryTask,
+  getSessionStatus,
   rerunTask,
   getTask,
   getModels,
@@ -39,12 +42,12 @@ import {
   writeStoredModelId,
 } from '../lib/model-selection';
 import {
-  MESSAGE_PAGE_SIZE,
-  hasMoreFromLatestFetch,
+  newestMessageId,
   oldestMessageId,
 } from '../lib/message-pagination';
 import { reasoningUI, type ReasoningMode, DEFAULT_REASONING_MODE } from '../lib/reasoning-mode';
 import type { ModelInfo } from '../api/client';
+import { scrollToMessage } from '../lib/scroll-to-message';
 
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
@@ -116,8 +119,16 @@ interface PlanContextValue {
   startAllTasks: () => Promise<void>;
   deletePlan: (id: string) => Promise<void>;
   hasMoreMessages: () => boolean;
+  hasMoreOlderMessages: () => boolean;
+  hasMoreNewerMessages: () => boolean;
   loadingMore: () => boolean;
+  loadingOlder: () => boolean;
+  loadingNewer: () => boolean;
+  locating: () => boolean;
   loadMoreMessages: () => Promise<void>;
+  loadMoreNewerMessages: () => Promise<void>;
+  jumpToLatestMessages: () => Promise<void>;
+  locateMessage: (messageId: string) => Promise<boolean>;
 }
 
 const PlanContext = createContext<PlanContextValue>();
@@ -129,15 +140,11 @@ export const PlanProvider: ParentComponent = (props) => {
   const [tasks, setTasks] = createSignal<Task[]>([]);
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
   const messages = messagesRaw;
-  // Pagination: track whether there are more (older) messages to load.
-  const [hasMore, setHasMore] = createSignal(true);
-  const [loadingMore, setLoadingMore] = createSignal(false);
-
-  function syncHasMoreFromLatestFetch(msgs: MessageWithParts[]) {
-    const sessionId = activePlan()?.sessionId;
-    if (!sessionId) return;
-    setHasMore(hasMoreFromLatestFetch(messagesRaw(), msgs, sessionId));
-  }
+  const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
+  const [hasMoreNewer, setHasMoreNewer] = createSignal(false);
+  const [loadingOlder, setLoadingOlder] = createSignal(false);
+  const [loadingNewer, setLoadingNewer] = createSignal(false);
+  const [locating, setLocating] = createSignal(false);
 
   // Merge incoming messages with existing state, preserving object references
   // for unchanged entries and keeping older messages loaded by the user via scroll-up.
@@ -203,6 +210,31 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   };
 
+  function replaceMessageWindow(page: MessagePage) {
+    setMessagesRaw(page.items);
+    setHasMoreOlder(page.hasMoreOlder);
+    setHasMoreNewer(page.hasMoreNewer);
+  }
+
+  async function refreshCurrentMessageWindow(planId: string) {
+    const plan = activePlan();
+    if (!plan || plan.id !== planId) return;
+    if (hasMoreNewer()) {
+      const newestId = newestMessageId(messagesRaw(), plan.sessionId);
+      if (!newestId) return;
+      const page = await getPlanMessagesAfter(planId, newestId);
+      if (activePlan()?.id !== planId) return;
+      if (page.items.length > 0) setHasMoreNewer(true);
+      return;
+    }
+
+    const page = await getPlanMessages(planId);
+    if (activePlan()?.id !== planId) return;
+    setMessages(page.items);
+    // A latest-page refresh while at the tail must preserve hasMoreOlder.
+    setHasMoreNewer(false);
+  }
+
   // Incremental merge: replace a single message in-place by ID, or append if new.
   const mergeSingleMessage = (updated: MessageWithParts) => {
     setMessagesRaw((prev) => {
@@ -211,6 +243,9 @@ export const PlanProvider: ParentComponent = (props) => {
         const next = [...prev];
         next[idx] = updated;
         return next;
+      }
+      if (hasMoreNewer()) {
+        return prev;
       }
       return [...prev, updated];
     });
@@ -366,16 +401,20 @@ export const PlanProvider: ParentComponent = (props) => {
         return;
       }
       try {
-        const currentMsgs = messagesRaw();
-        const lastId = currentMsgs.at(-1)?.info.id;
-        if (lastId) {
-          const newMsgs = await getPlanMessagesAfter(planId, lastId);
+        const newestId = newestMessageId(messagesRaw(), plan.sessionId);
+        if (newestId) {
+          const page = await getPlanMessagesAfter(planId, newestId);
           if (activePlan()?.id !== planId) return;
-          mergeNewMessages(newMsgs);
+          if (hasMoreNewer()) {
+            if (page.items.length > 0) setHasMoreNewer(true);
+          } else {
+            mergeNewMessages(page.items);
+            setHasMoreNewer(page.hasMoreNewer);
+          }
         } else {
-          const msgs = await getPlanMessages(planId);
+          const page = await getPlanMessages(planId);
           if (activePlan()?.id !== planId) return;
-          setMessages(msgs);
+          replaceMessageWindow({ ...page, hasMoreNewer: false });
         }
       } catch (_e) {
         // background — ignore
@@ -410,39 +449,45 @@ export const PlanProvider: ParentComponent = (props) => {
           stopFastPoll();
           return;
         }
-        if (Date.now() - lastSSEUpdate < 2000) return;
+        const lastPush = Math.max(server.lastPushAt?.() ?? 0, lastSSEUpdate);
+        if (Date.now() - lastPush < 2000) return;
 
-        const currentMsgs = messagesRaw();
-        const lastId = currentMsgs.at(-1)?.info.id;
+        const lastId = newestMessageId(messagesRaw(), plan.sessionId);
 
         if (lastId) {
-          const newMsgs = await getPlanMessagesAfter(planId, lastId);
+          const page = await getPlanMessagesAfter(planId, lastId);
           if (activePlan()?.id !== planId) return;
-          mergeNewMessages(newMsgs);
+          if (hasMoreNewer()) {
+            if (page.items.length > 0) setHasMoreNewer(true);
+          } else {
+            mergeNewMessages(page.items);
+            setHasMoreNewer(page.hasMoreNewer);
+          }
           try {
             const lastMsg = await getPlanMessage(planId, lastId);
             if (activePlan()?.id !== planId) return;
             mergeSingleMessage(lastMsg);
           } catch { /* message may not exist yet */ }
-        } else {
-          const msgs = await getPlanMessages(planId);
-          if (activePlan()?.id !== planId) return;
-          setMessages(msgs);
         }
 
-        if (!isAgentLoopActive(messagesRaw())) {
-          setLoadingPlanId('');
-          stopFastPoll();
-          refreshPlanDocument(planId);
-        } else {
-          if (loadingPlanId() !== planId) {
-            setLoadingPlanId(planId);
+        // Authoritative running status via session status API
+        try {
+          const st = await getSessionStatus(plan.sessionId);
+          if (activePlan()?.id !== planId) return;
+          if (!st.running) {
+            setLoadingPlanId('');
+            stopFastPoll();
+            refreshPlanDocument(planId);
+            return;
           }
+          if (loadingPlanId() !== planId) setLoadingPlanId(planId);
+        } catch {
+          // keep polling on status failure
         }
       } catch (e) {
         console.error('poll plan messages failed:', e);
       }
-    }, 3000);
+    }, 2000);
   }
 
   function startTaskPoll(planId: string) {
@@ -489,16 +534,17 @@ export const PlanProvider: ParentComponent = (props) => {
       stopPolling();
       stopTitlePoll();
       setMessagesRaw([]);
-      setHasMore(true);
+      setHasMoreOlder(false);
+      setHasMoreNewer(false);
     }
 
     try {
       const p = await getPlan(id);
       setActivePlan(p);
-      const msgs = await getPlanMessages(id);
+      const page = await getPlanMessages(id);
+      if (activePlan()?.id !== id) return;
       if (!promptInFlight) {
-        setMessages(msgs);
-        syncHasMoreFromLatestFetch(msgs);
+        replaceMessageWindow({ ...page, hasMoreNewer: false });
       }
 
       // Restore persisted token savings for this plan's session.
@@ -518,7 +564,7 @@ export const PlanProvider: ParentComponent = (props) => {
       if (p.status === 'locked') {
         startTaskPoll(id);
       }
-      if (isAgentLoopActive(msgs)) {
+      if (isAgentLoopActive(page.items)) {
         setLoadingPlanId(id);
         startPolling(id);
       }
@@ -531,38 +577,76 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
-  async function loadMoreMessages() {
+  async function loadMoreOlderMessages() {
     const plan = activePlan();
-    if (!plan?.sessionId || loadingMore() || !hasMore()) return;
+    if (!plan?.sessionId || loadingOlder() || !hasMoreOlder()) return;
     const oldestId = oldestMessageId(messagesRaw(), plan.sessionId);
-    if (!oldestId) return;
-    setLoadingMore(true);
+    if (!oldestId) {
+      setHasMoreOlder(false);
+      return;
+    }
+    setLoadingOlder(true);
     try {
-      const older = await getPlanMessages(plan.id, oldestId);
+      const page = await getPlanMessages(plan.id, oldestId);
       if (activePlan()?.id !== plan.id) return;
-      if (older.length === 0) {
-        setHasMore(false);
-        return;
-      }
-      let appended = 0;
       setMessagesRaw((prev) => {
         const existingIds = new Set(prev.map((m) => m.info.id));
-        const deduped = older.filter((m) => !existingIds.has(m.info.id));
-        appended = deduped.length;
+        const deduped = page.items.filter((m) => !existingIds.has(m.info.id));
         if (deduped.length === 0) return prev;
         return [...deduped, ...prev];
       });
-      if (appended === 0) {
-        setHasMore(false);
-        return;
-      }
-      if (older.length < MESSAGE_PAGE_SIZE) {
-        setHasMore(false);
-      }
+      setHasMoreOlder(page.hasMoreOlder);
     } catch (e) {
       console.error('load more plan messages failed:', e);
     } finally {
-      setLoadingMore(false);
+      setLoadingOlder(false);
+    }
+  }
+
+  async function loadMoreNewerMessages() {
+    const plan = activePlan();
+    if (!plan?.sessionId || loadingNewer() || !hasMoreNewer()) return;
+    const newestId = newestMessageId(messagesRaw(), plan.sessionId);
+    if (!newestId) return;
+    setLoadingNewer(true);
+    try {
+      const page = await getPlanMessagesAfter(plan.id, newestId);
+      if (activePlan()?.id !== plan.id) return;
+      mergeNewMessages(page.items);
+      setHasMoreNewer(page.hasMoreNewer);
+    } catch (e) {
+      console.error('load newer plan messages failed:', e);
+    } finally {
+      setLoadingNewer(false);
+    }
+  }
+
+  async function jumpToLatestMessages() {
+    const plan = activePlan();
+    if (!plan) return;
+    const page = await getPlanMessages(plan.id);
+    if (activePlan()?.id !== plan.id) return;
+    replaceMessageWindow({ ...page, hasMoreNewer: false });
+  }
+
+  async function locateMessage(messageId: string): Promise<boolean> {
+    const plan = activePlan();
+    if (!plan) return false;
+    if (messagesRaw().some((m) => m.info.id === messageId)) {
+      return scrollToMessage(messageId);
+    }
+    setLocating(true);
+    try {
+      const page = await getPlanMessagesAround(plan.id, messageId);
+      if (activePlan()?.id !== plan.id) return false;
+      replaceMessageWindow(page);
+      await Promise.resolve();
+      return scrollToMessage(messageId);
+    } catch (e) {
+      console.error('locate plan message failed:', e);
+      return false;
+    } finally {
+      setLocating(false);
     }
   }
 
@@ -571,6 +655,8 @@ export const PlanProvider: ParentComponent = (props) => {
     setPlans((prev) => prev.find((p) => p.id === plan.id) ? prev : [plan, ...prev]);
     setActivePlan(plan);
     setMessagesRaw([]);
+    setHasMoreOlder(false);
+    setHasMoreNewer(false);
     setTasks([]);
     setPlanDocument(null);
     setLockError('');
@@ -608,9 +694,7 @@ export const PlanProvider: ParentComponent = (props) => {
     }
 
     try {
-      const msgs = await getPlanMessages(plan.id);
-      setMessages(msgs);
-      syncHasMoreFromLatestFetch(msgs);
+      await refreshCurrentMessageWindow(plan.id);
     } catch (e) {
       console.error('refresh after abort failed:', e);
     }
@@ -788,6 +872,8 @@ export const PlanProvider: ParentComponent = (props) => {
   function clearPlanSessionState() {
     setActivePlan(null);
     setMessagesRaw([]);
+    setHasMoreOlder(false);
+    setHasMoreNewer(false);
     setTasks([]);
     setPlanDocument(null);
     setLoadingPlanId('');
@@ -844,15 +930,25 @@ export const PlanProvider: ParentComponent = (props) => {
     const last = server.lastEvent();
     if (!last) return;
 
-    // Handle loop.done for the plan's session
+    // Handle loop.started / loop.done for the plan's session
+    if (last.type === 'loop.started') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === plan.sessionId) {
+        setLoadingPlanId(plan.id);
+        startPolling(plan.id);
+        lastSSEUpdate = Date.now();
+        server.markPush?.();
+      }
+      return;
+    }
+
     if (last.type === 'loop.done') {
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === plan.sessionId) {
-        getPlanMessages(plan.id).then((msgs) => {
+        refreshCurrentMessageWindow(plan.id).then(() => {
           if (activePlan()?.id !== plan.id) return;
-          setMessages(msgs);
-          syncHasMoreFromLatestFetch(msgs);
           lastSSEUpdate = Date.now();
+          server.markPush?.();
           setLoadingPlanId('');
           stopFastPoll();
           refreshPlanDocument(plan.id);
@@ -1047,10 +1143,7 @@ export const PlanProvider: ParentComponent = (props) => {
               } catch { /* skip */ }
             }
           } else {
-            const msgs = await getPlanMessages(targetPlanId);
-            if (activePlan()?.id !== targetPlanId) return;
-            setMessages(msgs);
-            syncHasMoreFromLatestFetch(msgs);
+            await refreshCurrentMessageWindow(targetPlanId);
           }
         }
         lastSSEUpdate = Date.now();
@@ -1138,9 +1231,17 @@ export const PlanProvider: ParentComponent = (props) => {
       getPlanMessages(plan.id),
       getPlan(plan.id),
       listTasks(plan.id),
-    ]).then(([msgs, updatedPlan, updatedTasks]) => {
+    ]).then(([page, updatedPlan, updatedTasks]) => {
       if (activePlan()?.id !== plan.id) return;
-      setMessages(msgs);
+      if (hasMoreNewer()) {
+        const newestId = newestMessageId(messagesRaw(), plan.sessionId);
+        if (newestId && page.items.some((m) => m.info.id > newestId)) {
+          setHasMoreNewer(true);
+        }
+      } else {
+        setMessages(page.items);
+        setHasMoreNewer(false);
+      }
       setActivePlan((prev) => prev ? { ...prev, ...updatedPlan, title: updatedPlan.title || prev.title } : prev);
       setPlans((prev) => prev.map((p) => (p.id === updatedPlan.id ? { ...p, ...updatedPlan, title: updatedPlan.title || p.title } : p)));
       setTasks(updatedTasks || []);
@@ -1201,9 +1302,10 @@ export const PlanProvider: ParentComponent = (props) => {
 
       try {
         await sendPlanPrompt(plan.id, content, selectedModel(), window.innerWidth, window.innerHeight, reasoningModeParam());
-        const msgs = await getPlanMessages(plan.id);
-        setMessages(msgs);
-        syncHasMoreFromLatestFetch(msgs);
+        if (hasMoreNewer()) {
+          setMessagesRaw((prev) => prev.filter((m) => !m.info.id.startsWith('temp-')));
+        }
+        await refreshCurrentMessageWindow(plan.id);
         startBgPoll(plan.id);
         startPolling(plan.id);
         // autoNamePlan runs async on the backend — poll until a title appears.
@@ -1224,9 +1326,7 @@ export const PlanProvider: ParentComponent = (props) => {
           viewportHeight: window.innerHeight,
           reasoningMode: reasoningModeParam(),
         });
-        const msgs = await getPlanMessages(plan.id);
-        setMessages(msgs);
-        syncHasMoreFromLatestFetch(msgs);
+        await refreshCurrentMessageWindow(plan.id);
         startBgPoll(plan.id);
         startPolling(plan.id);
       } catch (e) {
@@ -1248,9 +1348,17 @@ export const PlanProvider: ParentComponent = (props) => {
     rerunTaskById,
     startAllTasks,
     deletePlan,
-    hasMoreMessages: hasMore,
-    loadingMore,
-    loadMoreMessages,
+    hasMoreMessages: hasMoreOlder,
+    hasMoreOlderMessages: hasMoreOlder,
+    hasMoreNewerMessages: hasMoreNewer,
+    loadingMore: loadingOlder,
+    loadingOlder,
+    loadingNewer,
+    locating,
+    loadMoreMessages: loadMoreOlderMessages,
+    loadMoreNewerMessages,
+    jumpToLatestMessages,
+    locateMessage,
   };
 
   return (

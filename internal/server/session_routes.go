@@ -201,6 +201,22 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleSessionStatus reports whether an agent loop is currently running for the session.
+// Frontend uses this as the authoritative busy signal (not message finish heuristics).
+func (s *Server) handleSessionStatus(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	if _, ok := s.requestWorkspaceForSession(w, r, sessionID); !ok {
+		return
+	}
+	s.mu.Lock()
+	_, running := s.running[sessionID]
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessionId": string(sessionID),
+		"running":   running,
+	})
+}
+
 func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
@@ -564,6 +580,10 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	s.running[sessionID] = cancel
 	s.runningToken[sessionID] = token
 	s.mu.Unlock()
+
+	s.bus.Publish("loop.started", map[string]string{
+		"sessionId": string(sessionID),
+	})
 
 	go func() {
 		defer func() {

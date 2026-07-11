@@ -165,13 +165,23 @@ export interface MessageWithParts {
   parts: Part[];
 }
 
-export function getMessages(sessionId: string, before?: string): Promise<MessageWithParts[]> {
+export interface MessagePage {
+  items: MessageWithParts[];
+  hasMoreOlder: boolean;
+  hasMoreNewer: boolean;
+}
+
+export function getMessages(sessionId: string, before?: string): Promise<MessagePage> {
   const params = before ? `?before=${encodeURIComponent(before)}` : '';
   return fetchAPI(`/session/${sessionId}/message${params}`);
 }
 
-export function getMessagesAfter(sessionId: string, after: string): Promise<MessageWithParts[]> {
+export function getMessagesAfter(sessionId: string, after: string): Promise<MessagePage> {
   return fetchAPI(`/session/${sessionId}/message?after=${encodeURIComponent(after)}`);
+}
+
+export function getMessagesAround(sessionId: string, around: string): Promise<MessagePage> {
+  return fetchAPI(`/session/${sessionId}/message?around=${encodeURIComponent(around)}`);
 }
 
 export function getMessage(sessionId: string, messageId: string): Promise<MessageWithParts> {
@@ -241,6 +251,15 @@ export function replyPermission(sessionId: string, permissionId: string, respons
 
 export function abortSession(sessionId: string): Promise<void> {
   return fetchAPI(`/session/${sessionId}/abort`, { method: 'POST' });
+}
+
+export interface SessionStatus {
+  sessionId: string;
+  running: boolean;
+}
+
+export function getSessionStatus(sessionId: string): Promise<SessionStatus> {
+  return fetchAPI(`/session/${sessionId}/status`);
 }
 
 // Config API
@@ -591,13 +610,17 @@ export function retryPlanPrompt(
   });
 }
 
-export function getPlanMessages(id: string, before?: string): Promise<MessageWithParts[]> {
+export function getPlanMessages(id: string, before?: string): Promise<MessagePage> {
   const params = before ? `?before=${encodeURIComponent(before)}` : '';
   return fetchAPI(`/plans/${id}/message${params}`);
 }
 
-export function getPlanMessagesAfter(id: string, after: string): Promise<MessageWithParts[]> {
+export function getPlanMessagesAfter(id: string, after: string): Promise<MessagePage> {
   return fetchAPI(`/plans/${id}/message?after=${encodeURIComponent(after)}`);
+}
+
+export function getPlanMessagesAround(id: string, around: string): Promise<MessagePage> {
+  return fetchAPI(`/plans/${id}/message?around=${encodeURIComponent(around)}`);
 }
 
 export function getPlanMessage(planId: string, messageId: string): Promise<MessageWithParts> {

@@ -18,19 +18,10 @@ export function oldestMessageId(
   return filterSessionMessages(msgs, sessionId)[0]?.info.id;
 }
 
-/** Infer whether older messages may exist after a latest-page fetch. */
-export function hasMoreFromLatestFetch(
-  prev: MessageWithParts[],
-  incoming: MessageWithParts[],
+export function newestMessageId(
+  msgs: MessageWithParts[],
   sessionId: string,
-): boolean {
-  if (incoming.length < MESSAGE_PAGE_SIZE) return false;
-  const prevFiltered = filterSessionMessages(prev, sessionId);
-  if (prevFiltered.length === 0) return true;
-  const oldestLoaded = prevFiltered[0].info.id;
-  const oldestIncoming = incoming[0]?.info.id;
-  if (oldestIncoming && oldestLoaded < oldestIncoming) {
-    return false;
-  }
-  return true;
+): string | undefined {
+  const filtered = filterSessionMessages(msgs, sessionId);
+  return filtered[filtered.length - 1]?.info.id;
 }

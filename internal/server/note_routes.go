@@ -176,6 +176,10 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		s.runningToken[sess.ID] = token
 		s.mu.Unlock()
 
+		s.bus.Publish("loop.started", map[string]string{
+			"sessionId": string(sess.ID),
+		})
+
 		defer func() {
 			s.mu.Lock()
 			if s.runningToken[sess.ID] == token {

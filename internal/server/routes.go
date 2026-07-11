@@ -38,6 +38,7 @@ func (s *Server) routesHandler() http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/event", s.handleEvent)
+		r.Get("/event/ws", s.handleEventWS)
 		r.Get("/terminal/ws", s.handleTerminalWS)
 		r.Get("/path", s.handlePath)
 		r.Get("/agent", s.handleAgents)
@@ -83,6 +84,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Patch("/", s.handleUpdateSession)
 				r.Delete("/", s.handleDeleteSession)
 				r.Post("/abort", s.handleAbortSession)
+				r.Get("/status", s.handleSessionStatus)
 				r.Post("/prompt", s.handlePrompt)
 				r.Post("/retry", s.handleRetryPrompt)
 				r.Get("/message", s.handleGetMessages)

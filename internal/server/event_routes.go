@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/prasenjeet-symon/minicode/internal/bus"
 )
 
 func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
@@ -68,4 +72,81 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// handleEventWS mirrors /api/event over WebSocket for clients where SSE is unreliable.
+func (s *Server) handleEventWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		slog.Warn("event websocket accept failed", "err", err)
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "closed")
+
+	ctx := r.Context()
+	writeJSON := func(v any) error {
+		data, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		return conn.Write(ctx, websocket.MessageText, data)
+	}
+
+	if err := writeJSON(map[string]any{"type": "server.connected"}); err != nil {
+		return
+	}
+	if err := writeJSON(map[string]any{
+		"type":       "server.config",
+		"properties": s.configPayload(),
+	}); err != nil {
+		return
+	}
+
+	ch := s.bus.SubscribeAll()
+	defer s.bus.Unsubscribe(ch)
+
+	heartbeat := time.NewTicker(5 * time.Second)
+	defer heartbeat.Stop()
+
+	// Read loop: discard client frames so half-close is detected promptly.
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-readDone:
+			return
+		case evt, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := writeBusEvent(ctx, conn, evt); err != nil {
+				return
+			}
+		case <-heartbeat.C:
+			if err := writeJSON(map[string]any{"type": "server.heartbeat"}); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func writeBusEvent(ctx context.Context, conn *websocket.Conn, evt bus.Event) error {
+	data, err := json.Marshal(evt)
+	if err != nil {
+		slog.Error("marshal event", "err", err)
+		return nil
+	}
+	return conn.Write(ctx, websocket.MessageText, data)
 }

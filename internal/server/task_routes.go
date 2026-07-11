@@ -410,6 +410,10 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 	s.runningToken[sess.ID] = token
 	s.mu.Unlock()
 
+	s.bus.Publish("loop.started", map[string]string{
+		"sessionId": string(sess.ID),
+	})
+
 	taskSnapshot := *t
 	go func() {
 		defer func() {

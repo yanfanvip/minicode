@@ -237,17 +237,25 @@ export default function MessageList() {
         {/* Bottom anchor for auto-scroll */}
         <div ref={bottomAnchor} />
 
-        {/* Jump to latest button */}
-        <Show when={isScrolledUp()}>
+        {/* Jump to latest / pending newer */}
+        <Show when={isScrolledUp() || session.hasMoreNewerMessages() || session.hasPendingNewer()}>
           <button
-            onClick={scrollToBottom}
+            onClick={() => {
+              if (session.hasMoreNewerMessages() || session.hasPendingNewer()) {
+                void session.jumpToLatestMessages();
+              } else {
+                scrollToBottom();
+              }
+            }}
             class="fixed bottom-[180px] left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-lg bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] text-sm font-medium shadow-lg transition-all animate-fade-in"
             title="跳转到最新消息"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
             </svg>
-            跳到最新
+            <Show when={session.hasMoreNewerMessages() || session.hasPendingNewer()} fallback={<>跳到最新</>}>
+              有新消息 · 跳到最新
+            </Show>
             <Show when={unreadCount() > 0}>
               <span class="ml-1 px-2 py-0.5 bg-red-500 rounded-full text-xs font-bold">
                 {unreadCount()}

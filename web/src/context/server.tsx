@@ -2,6 +2,7 @@ import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal } from 'solid-js';
 import { getPath, getConfig, getVCS, getMode } from '../api/client';
 import { createSSE, type SSEEvent } from '../api/sse';
+import { createEventWS } from '../api/event-ws';
 import { getActiveWorkspace, setPersistedWorkspace } from '../lib/workspace';
 
 interface ServerContextValue {
@@ -12,27 +13,27 @@ interface ServerContextValue {
   ghInstalled: () => boolean;
   mode: () => 'build' | 'plan';
   connected: () => boolean;
-  /** Increments on every SSE reconnect (server.connected). */
+  /** Increments on every SSE/WS reconnect (server.connected). */
   connectionEpoch: () => number;
   memoryEnabled: () => boolean;
   memoryProvider: () => string;
   searchRunning: () => boolean;
-  // Monotonically increasing counter that ticks on every relevant SSE event.
-  // Consumers use this as a reactive dependency to know when to re-fetch.
+  // Monotonically increasing counter that ticks on every relevant push event.
   eventTick: () => number;
   lastEvent: () => SSEEvent | null;
+  /** Timestamp (ms) of last business push from SSE or WebSocket. */
+  lastPushAt: () => number;
+  /** Mark that a push was received (also used by session after applying updates). */
+  markPush: () => void;
 }
 
 const ServerContext = createContext<ServerContextValue>();
 
-// Read workspace from URL query parameter. Works with both Windows and Linux paths.
 function getWorkspaceFromURL(): string {
   return getActiveWorkspace();
 }
 
 export const ServerProvider: ParentComponent = (props) => {
-  // If workspace is set via URL, use it immediately as the directory.
-  // Otherwise, fall back to the server's default directory from /api/path.
   const urlWorkspace = getWorkspaceFromURL();
   const [directory, setDirectory] = createSignal(urlWorkspace);
   const [branch, setBranch] = createSignal('');
@@ -47,29 +48,28 @@ export const ServerProvider: ParentComponent = (props) => {
   const [searchRunning, setSearchRunning] = createSignal(false);
   const [eventTick, setEventTick] = createSignal(0);
   const [lastEvent, setLastEvent] = createSignal<SSEEvent | null>(null);
+  const [lastPushAt, setLastPushAt] = createSignal(0);
+  const [sseUp, setSseUp] = createSignal(false);
+  const [wsUp, setWsUp] = createSignal(false);
 
-  // Load server info — only fetch from /api/path if no workspace was provided via URL.
-  // When workspace is in the URL, the /api/path endpoint will also return it,
-  // but we already have it so we just validate/use it.
+  const markPush = () => setLastPushAt(Date.now());
+
+  const syncConnected = () => {
+    setConnected(sseUp() || wsUp());
+  };
+
   if (!urlWorkspace) {
     getPath().then((info) => {
       setDirectory(info.directory);
       setPersistedWorkspace(info.directory);
     }).catch(() => { /* ignore */ });
   } else {
-    // Validate the URL-provided workspace by fetching /api/path with it.
-    // If the server returns a different directory, use the server's response
-    // (which means the workspace was resolved successfully).
     getPath().then((info) => {
       setDirectory(info.directory);
       setPersistedWorkspace(info.directory);
-    }).catch(() => {
-      // If the path endpoint fails, keep using the URL-provided workspace.
-      // The individual API calls will fail if the directory doesn't exist.
-    });
+    }).catch(() => { /* keep URL workspace */ });
   }
 
-  // Load VCS info
   getVCS().then((info) => {
     if (info.branch) setBranch(info.branch);
     setIsGitRepo(info.isGitRepo ?? true);
@@ -77,7 +77,6 @@ export const ServerProvider: ParentComponent = (props) => {
     setGhInstalled(info.ghInstalled ?? true);
   }).catch(() => { /* ignore */ });
 
-  // Load server mode
   getMode().then((info) => {
     if (info.mode) setMode(info.mode as 'build' | 'plan');
   }).catch(() => { /* ignore */ });
@@ -88,23 +87,40 @@ export const ServerProvider: ParentComponent = (props) => {
     setSearchRunning((config as any).searchRunning ?? false);
   }).catch(() => { /* ignore */ });
 
-  // Connect to SSE
-  createSSE('/event', (event) => {
+  const handlePushEvent = (event: SSEEvent, source: 'sse' | 'ws') => {
     if (event.type === 'server.connected') {
-      setConnected(true);
+      if (source === 'sse') setSseUp(true);
+      else setWsUp(true);
+      syncConnected();
       setConnectionEpoch((n) => n + 1);
-    } else if (event.type === 'server.disconnected') {
-      setConnected(false);
-    } else if (event.type === 'server.config') {
+      return;
+    }
+    if (event.type === 'server.disconnected') {
+      if (source === 'sse') setSseUp(false);
+      syncConnected();
+      return;
+    }
+    if (event.type === 'server.ws.disconnected') {
+      setWsUp(false);
+      syncConnected();
+      return;
+    }
+    if (event.type === 'server.config') {
       setMemoryEnabled(!!event.properties?.memoryEnabled);
       setMemoryProvider(event.properties?.memoryProvider ?? '');
-    } else if (event.type === 'server.heartbeat') {
-      // keep alive
-    } else {
-      setLastEvent(event);
-      setEventTick((n) => n + 1);
+      return;
     }
-  });
+    if (event.type === 'server.heartbeat') {
+      return;
+    }
+    // Business events from either channel
+    markPush();
+    setLastEvent(event);
+    setEventTick((n) => n + 1);
+  };
+
+  createSSE('/event', (event) => handlePushEvent(event, 'sse'));
+  createEventWS((event) => handlePushEvent(event, 'ws'));
 
   const value: ServerContextValue = {
     directory,
@@ -120,6 +136,8 @@ export const ServerProvider: ParentComponent = (props) => {
     searchRunning,
     eventTick,
     lastEvent,
+    lastPushAt,
+    markPush,
   };
 
   return (
