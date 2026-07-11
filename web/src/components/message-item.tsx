@@ -356,7 +356,7 @@ function UserMessage(props: {
     }
   };
 
-  const actionBtnClass = `p-1.5 rounded-md transition opacity-0 group-hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed
+  const actionBtnClass = `p-1.5 rounded-md transition opacity-0 group-hover:opacity-100 disabled:pointer-events-none disabled:cursor-not-allowed
     text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]`;
 
   // Clamp height for ~4 lines of text
@@ -427,7 +427,7 @@ function UserMessage(props: {
             <button
               type="button"
               onClick={handleSendToNotes}
-              disabled={sendingToNote()}
+              disabled={sendingToNote() || props.retryDisabled?.()}
               title={noteSaved() ? '已保存' : sendingToNote() ? '保存中…' : '保存到笔记'}
               class={`${actionBtnClass} ${noteSaved() ? 'text-emerald-400 bg-emerald-500/10 opacity-100' : ''} ${sendingToNote() ? 'opacity-60' : ''}`}
             >

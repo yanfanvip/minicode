@@ -140,35 +140,42 @@ export default function PlanMessageList() {
         {/* Load-more button at the top */}
         <Show when={visibleMessages().length > 0}>
           <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pt-4">
-            <Show
-              when={plan.hasMoreMessages()}
-              fallback={
-                <Show when={visibleMessages().length > 5}>
-                  <p class="text-center text-[11px] text-zinc-600 py-2">已是最早的消息</p>
-                </Show>
-              }
-            >
-              <button
-                type="button"
-                onClick={handleLoadMore}
-                disabled={plan.loadingMore()}
-                class="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg
-                       border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]
-                       text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]
-                       transition-colors duration-150 disabled:opacity-50"
+            <Show when={plan.locating()} fallback={
+              <Show
+                when={plan.hasMoreMessages()}
+                fallback={
+                  <Show when={visibleMessages().length > 5}>
+                    <p class="text-center text-[11px] text-zinc-600 py-2">已是最早的消息</p>
+                  </Show>
+                }
               >
-                <Show
-                  when={plan.loadingMore()}
-                  fallback={
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 14l7-7 7 7" />
-                    </svg>
-                  }
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  disabled={plan.loadingMore()}
+                  class="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg
+                         border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]
+                         text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]
+                         transition-colors duration-150 disabled:opacity-50"
                 >
-                  <div class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
-                </Show>
-                {plan.loadingMore() ? '加载中...' : '加载更早消息'}
-              </button>
+                  <Show
+                    when={plan.loadingMore()}
+                    fallback={
+                      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 14l7-7 7 7" />
+                      </svg>
+                    }
+                  >
+                    <div class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
+                  </Show>
+                  {plan.loadingMore() ? '加载中...' : '加载更早消息'}
+                </button>
+              </Show>
+            }>
+              <p class="flex items-center justify-center gap-2 py-2.5 text-[12px] text-[color:var(--accent)]">
+                <span class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
+                正在定位…
+              </p>
             </Show>
           </div>
         </Show>
@@ -236,17 +243,25 @@ export default function PlanMessageList() {
 
         <div ref={bottomAnchor} />
 
-        {/* Jump to latest button */}
-        <Show when={isScrolledUp()}>
+        {/* Jump to latest / pending newer */}
+        <Show when={isScrolledUp() || plan.hasMoreNewerMessages()}>
           <button
-            onClick={scrollToBottom}
+            onClick={() => {
+              if (plan.hasMoreNewerMessages()) {
+                void plan.jumpToLatestMessages();
+              } else {
+                scrollToBottom();
+              }
+            }}
             class="fixed bottom-[180px] left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-lg bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] text-sm font-medium shadow-lg transition-all animate-fade-in"
             title="跳转到最新消息"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
             </svg>
-            跳到最新
+            <Show when={plan.hasMoreNewerMessages()} fallback={<>跳到最新</>}>
+              有新消息 · 跳到最新
+            </Show>
             <Show when={unreadCount() > 0}>
               <span class="ml-1 px-2 py-0.5 bg-red-500 rounded-full text-xs font-bold">
                 {unreadCount()}

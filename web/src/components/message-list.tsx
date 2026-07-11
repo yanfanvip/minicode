@@ -153,35 +153,42 @@ export default function MessageList() {
         {/* Load-more button at the top */}
         <Show when={visibleMessages().length > 0}>
           <div class="max-w-3xl mx-auto px-4 md:px-6 pt-4">
-            <Show
-              when={session.hasMoreMessages()}
-              fallback={
-                <Show when={visibleMessages().length > 5}>
-                  <p class="text-center text-[11px] text-zinc-600 py-2">已是最早的消息</p>
-                </Show>
-              }
-            >
-              <button
-                type="button"
-                onClick={handleLoadMore}
-                disabled={session.loadingMore()}
-                class="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg
-                       border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]
-                       text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]
-                       transition-colors duration-150 disabled:opacity-50"
+            <Show when={session.locating()} fallback={
+              <Show
+                when={session.hasMoreMessages()}
+                fallback={
+                  <Show when={visibleMessages().length > 5}>
+                    <p class="text-center text-[11px] text-zinc-600 py-2">已是最早的消息</p>
+                  </Show>
+                }
               >
-                <Show
-                  when={session.loadingMore()}
-                  fallback={
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 14l7-7 7 7" />
-                    </svg>
-                  }
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  disabled={session.loadingMore()}
+                  class="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg
+                         border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]
+                         text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]
+                         transition-colors duration-150 disabled:opacity-50"
                 >
-                  <div class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
-                </Show>
-                {session.loadingMore() ? '加载中...' : '加载更早消息'}
-              </button>
+                  <Show
+                    when={session.loadingMore()}
+                    fallback={
+                      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 14l7-7 7 7" />
+                      </svg>
+                    }
+                  >
+                    <div class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
+                  </Show>
+                  {session.loadingMore() ? '加载中...' : '加载更早消息'}
+                </button>
+              </Show>
+            }>
+              <p class="flex items-center justify-center gap-2 py-2.5 text-[12px] text-[color:var(--accent)]">
+                <span class="w-3.5 h-3.5 border-[1.5px] border-current border-t-transparent rounded-full animate-spin" />
+                正在定位…
+              </p>
             </Show>
           </div>
         </Show>

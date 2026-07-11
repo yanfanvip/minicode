@@ -1,6 +1,6 @@
 import { For, Show, createSignal, createEffect, on } from 'solid-js';
 import { getUserPrompts, type UserPrompt } from '../api/client';
-import { scrollToMessage } from '../lib/scroll-to-message';
+import { useSession } from '../context/session';
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -25,6 +25,7 @@ interface PromptHistorySidebarProps {
 }
 
 export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
+  const session = useSession();
   const [prompts, setPrompts] = createSignal<UserPrompt[]>([]);
   const [loading, setLoading] = createSignal(false);
 
@@ -41,8 +42,9 @@ export default function PromptHistorySidebar(props: PromptHistorySidebarProps) {
     },
   ));
 
-  const handleSelect = (messageId: string) => {
-    scrollToMessage(messageId);
+  const handleSelect = async (messageId: string) => {
+    const ok = await session.locateMessage(messageId);
+    if (!ok) console.warn('failed to locate message', messageId);
     props.onClose();
   };
 
