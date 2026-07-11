@@ -54,21 +54,27 @@ async function copyIfNeeded(manifest, key, version, from, to) {
 
 async function buildIifeIfNeeded(manifest, key, entry, outfile, globalName, versionSalt = '') {
   const entrySrc = await readFile(entry, 'utf8');
-  const fingerprint = hashText(entrySrc + versionSalt + esbuild.version);
+  const fingerprint = hashText(entrySrc + String(globalName ?? '') + versionSalt + esbuild.version);
   if (!force && manifest[key] === fingerprint && (await pathExists(outfile))) {
     return false;
   }
   await mkdir(dirname(outfile), { recursive: true });
-  await esbuild.build({
+  /** @type {import('esbuild').BuildOptions} */
+  const opts = {
     entryPoints: [entry],
     bundle: true,
     format: 'iife',
-    globalName,
     outfile,
     minify: true,
     platform: 'browser',
     logLevel: 'silent',
-  });
+  };
+  // Side-effect entries set globalThis themselves. Passing globalName would wrap
+  // exports as `{ default: Ctor }` and overwrite the real constructor global.
+  if (globalName) {
+    opts.globalName = globalName;
+  }
+  await esbuild.build(opts);
   manifest[key] = fingerprint;
   return true;
 }
@@ -192,7 +198,7 @@ if (
     'esbuild:xterm',
     join(root, 'scripts', 'xterm-vendor-entry.mjs'),
     join(vendorDir, 'xterm', 'xterm.min.js'),
-    'Terminal',
+    '', // side-effect entry sets globalThis.Terminal
     xtermVer,
   )
 ) {
@@ -205,7 +211,7 @@ if (
     'esbuild:xterm-fit',
     join(root, 'scripts', 'xterm-fit-vendor-entry.mjs'),
     join(vendorDir, 'xterm', 'addon-fit.min.js'),
-    'FitAddon',
+    '', // side-effect entry sets globalThis.FitAddon
     xtermFitVer,
   )
 ) {

@@ -12,12 +12,25 @@ async function loadXterm() {
     loadScript(vendorUrl('xterm/xterm.min.js')),
     loadScript(vendorUrl('xterm/addon-fit.min.js')),
   ]);
-  const Terminal = window.Terminal;
-  const FitAddon = window.FitAddon;
+  const TerminalRaw = window.Terminal as unknown;
+  const FitAddonRaw = window.FitAddon as unknown;
+  const Terminal = resolveVendorCtor(TerminalRaw, 'Terminal');
+  const FitAddon = resolveVendorCtor(FitAddonRaw, 'FitAddon');
   if (!Terminal || !FitAddon) {
     throw new Error('xterm vendor scripts did not expose Terminal / FitAddon');
   }
   return { Terminal, FitAddon };
+}
+
+/** esbuild IIFE may expose `{ default: Ctor }` instead of the constructor itself. */
+function resolveVendorCtor(mod: unknown, name: string): (new (...args: never[]) => unknown) | null {
+  if (typeof mod === 'function') return mod as new (...args: never[]) => unknown;
+  if (mod && typeof mod === 'object') {
+    const o = mod as Record<string, unknown>;
+    if (typeof o.default === 'function') return o.default as new (...args: never[]) => unknown;
+    if (typeof o[name] === 'function') return o[name] as new (...args: never[]) => unknown;
+  }
+  return null;
 }
 
 export default function TerminalPanel() {
@@ -96,7 +109,10 @@ export default function TerminalPanel() {
         conn.close();
         term.dispose();
       };
-    })();
+    })().catch((err) => {
+      console.error('terminal init failed:', err);
+      setStatus('终端初始化失败');
+    });
 
     onCleanup(() => {
       disposed = true;
