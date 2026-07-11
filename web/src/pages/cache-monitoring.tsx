@@ -10,12 +10,6 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-function formatCost(cost: number): string {
-  if (cost < 0.01) return `$${cost.toFixed(4)}`;
-  if (cost < 1) return `$${cost.toFixed(3)}`;
-  return `$${cost.toFixed(2)}`;
-}
-
 function formatPercent(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
@@ -245,13 +239,16 @@ function CacheMonitoringContent() {
             <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
               <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">模型使用排行</h2>
               <div class="overflow-x-auto">
-                <table class="w-full min-w-[400px]">
+                <table class="w-full min-w-[720px]">
                   <thead>
                     <tr class="border-b border-[color:var(--border-default)]">
                       <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">模型</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">请求数</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输入</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输出</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">缓存</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">思考</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">缓存命中率</th>
-                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">总成本</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -263,6 +260,18 @@ function CacheMonitoringContent() {
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
                           {formatTokens(model.requestCount)}
                         </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(model.totalInputTokens)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(model.totalOutputTokens)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(model.totalCacheRead)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(model.totalReasoningTokens)}
+                        </td>
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right">
                           <span class={`font-medium ${
                             model.cacheHitRate >= 0.7 
@@ -273,9 +282,6 @@ function CacheMonitoringContent() {
                           }`}>
                             {formatPercent(model.cacheHitRate)}
                           </span>
-                        </td>
-                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
-                          {formatCost(model.totalCost)}
                         </td>
                       </tr>
                     ))}
@@ -362,7 +368,7 @@ function CacheMonitoringContent() {
             <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
               <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">会话消耗明细</h2>
               <div class="overflow-x-auto">
-                <table class="w-full min-w-[640px]">
+                <table class="w-full min-w-[760px]">
                   <thead>
                     <tr class="border-b border-[color:var(--border-default)]">
                       <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">会话</th>
@@ -371,8 +377,9 @@ function CacheMonitoringContent() {
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">请求数</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输入</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输出</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">缓存</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">思考</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">缓存命中率</th>
-                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">总成本</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -402,6 +409,12 @@ function CacheMonitoringContent() {
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
                           {formatTokens(sess.totalOutputTokens)}
                         </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(sess.totalCacheRead)}
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          {formatTokens(sess.totalReasoningTokens)}
+                        </td>
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right">
                           <span class={`font-medium ${
                             sess.avgCacheHitRate >= 0.7
@@ -412,9 +425,6 @@ function CacheMonitoringContent() {
                           }`}>
                             {formatPercent(sess.avgCacheHitRate)}
                           </span>
-                        </td>
-                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
-                          {formatCost(sess.totalCost)}
                         </td>
                       </tr>
                     ))}

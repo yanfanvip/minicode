@@ -78,10 +78,15 @@ type OverallCacheStats struct {
 }
 
 type ModelUsage struct {
-	Model         string  `json:"model"`
-	RequestCount  int     `json:"requestCount"`
-	CacheHitRate  float64 `json:"cacheHitRate"`
-	TotalCost     float64 `json:"totalCost"`
+	Model                string  `json:"model"`
+	RequestCount         int     `json:"requestCount"`
+	TotalInputTokens     int     `json:"totalInputTokens"`
+	TotalOutputTokens    int     `json:"totalOutputTokens"`
+	TotalReasoningTokens int     `json:"totalReasoningTokens"`
+	TotalCacheRead       int     `json:"totalCacheRead"`
+	TotalCacheWrite      int     `json:"totalCacheWrite"`
+	CacheHitRate         float64 `json:"cacheHitRate"`
+	TotalCost            float64 `json:"totalCost"`
 }
 
 // CompactionEventRecord is one persisted context compaction event.
@@ -345,6 +350,11 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 			}
 			ms := modelStats[sess.Model]
 			ms.RequestCount++
+			ms.TotalInputTokens += tokens.Input
+			ms.TotalOutputTokens += tokens.Output
+			ms.TotalReasoningTokens += tokens.Reasoning
+			ms.TotalCacheRead += tokens.CacheRead
+			ms.TotalCacheWrite += tokens.CacheWrite
 			if tokens.Input > 0 {
 				ms.CacheHitRate += float64(tokens.CacheRead) / float64(tokens.Input)
 			}

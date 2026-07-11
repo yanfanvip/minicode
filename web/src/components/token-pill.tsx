@@ -1,4 +1,4 @@
-import { createResource, createMemo, Show } from 'solid-js';
+import { createResource, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { useSession } from '../context/session';
 import { getSessionCacheSummary, type SessionCacheSummary, type MessageWithParts } from '../api/client';
 
@@ -25,43 +25,56 @@ function summaryToTotals(s: SessionCacheSummary): Totals {
     reasoning: s.totalReasoningTokens,
     cacheRead: s.totalCacheRead,
     cacheWrite: s.totalCacheWrite,
-    total: s.totalInputTokens + s.totalCacheRead + s.totalCacheWrite + s.totalOutputTokens,
+    total: s.totalInputTokens + s.totalOutputTokens,
   };
 }
 
 const summaryCache = new Map<string, SessionCacheSummary | null>();
 const summaryInflight = new Map<string, Promise<SessionCacheSummary | null>>();
 
-async function fetchCachedSummary(sessionId: string): Promise<SessionCacheSummary | null> {
-  const cached = summaryCache.get(sessionId);
+async function fetchCachedSummary(sessionId: string, cacheKey: string): Promise<SessionCacheSummary | null> {
+  const cached = summaryCache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const inflight = summaryInflight.get(sessionId);
+  const inflight = summaryInflight.get(cacheKey);
   if (inflight) return inflight;
 
   const next = getSessionCacheSummary(sessionId)
     .then((summary) => {
-      summaryCache.set(sessionId, summary);
+      summaryCache.set(cacheKey, summary);
       return summary;
     })
     .catch(() => {
-      summaryCache.set(sessionId, null);
+      summaryCache.set(cacheKey, null);
       return null;
     })
     .finally(() => {
-      summaryInflight.delete(sessionId);
+      summaryInflight.delete(cacheKey);
     });
-  summaryInflight.set(sessionId, next);
+  summaryInflight.set(cacheKey, next);
   return next;
 }
 
 export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
+  const [refreshTick, setRefreshTick] = createSignal(0);
 
-  // When no messages prop: fetch from DB via API, shared per session across instances.
-  // Session pages pass messages directly to avoid duplicate header requests/layout jitter.
+  onMount(() => {
+    if (props.messages) return;
+    const timer = setInterval(() => setRefreshTick((n) => n + 1), 5000);
+    onCleanup(() => clearInterval(timer));
+  });
+
+  // When no messages prop: fetch full-session DB summary via API.
+  // The key is shared across component instances and refreshes every 5s, so
+  // mobile/desktop headers do not issue duplicate cache-summary requests.
   const [summary] = createResource(
-    () => props.messages ? null : (session.activeSession()?.id ?? ''),
-    async (id) => id ? fetchCachedSummary(id) : null,
+    () => {
+      if (props.messages) return null;
+      const id = session.activeSession()?.id ?? '';
+      if (!id) return null;
+      return { id, key: `${id}:${refreshTick()}` };
+    },
+    async (source) => source ? fetchCachedSummary(source.id, source.key) : null,
   );
 
   const totals = createMemo<Totals>(() => {
@@ -79,7 +92,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[]; 
         out.cacheRead  += t.cacheRead ?? 0;
         out.cacheWrite += t.cacheWrite ?? 0;
       }
-      out.total = out.input + out.cacheRead + out.cacheWrite + out.output;
+      out.total = out.input + out.output;
       return out;
     }
     // Otherwise use DB statistics from API.

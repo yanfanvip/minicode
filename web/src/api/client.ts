@@ -1166,6 +1166,11 @@ export interface SessionCacheSummary {
 export interface ModelUsage {
   model: string;
   requestCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCacheRead: number;
+  totalCacheWrite: number;
   cacheHitRate: number;
   totalCost: number;
 }

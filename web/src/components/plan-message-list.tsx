@@ -1,7 +1,7 @@
 import { Show, For, createEffect, on, onMount, onCleanup, createSignal } from 'solid-js';
 import { usePlan } from '../context/plan';
 import MessageItem from './message-item';
-import { saveScroll, getScroll } from '../lib/scroll-memory';
+import { saveScroll } from '../lib/scroll-memory';
 
 function isToolResultMessage(msg: any): boolean {
   if (msg?.info?.role !== 'user') return false;
@@ -62,15 +62,9 @@ export default function PlanMessageList() {
     () => visibleMessages().length,
     (count) => {
       if (restored || !scrollRef || count === 0) return;
-      const key = scrollKey();
-      const saved = key ? getScroll(key) : 0;
       requestAnimationFrame(() => {
         if (!scrollRef) return;
-        if (saved > 0) {
-          scrollRef.scrollTop = saved;
-        } else {
-          bottomAnchor?.scrollIntoView({ behavior: 'instant' });
-        }
+        scrollRef.scrollTop = scrollRef.scrollHeight;
         restored = true;
       });
     },
