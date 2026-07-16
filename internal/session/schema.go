@@ -15,13 +15,14 @@ func NewPartID() PartID         { return id.NewPartID() }
 func NewPermissionID() PermissionID { return id.NewPermissionID() }
 
 type ModelPreference struct {
-	ID          string `json:"id"`
-	Enabled     bool   `json:"enabled"`
-	ProviderID  string `json:"providerId"`
-	DisplayName string `json:"displayName"`
-	IsCustom    bool   `json:"isCustom"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	ID            string         `json:"id"`
+	Enabled       bool           `json:"enabled"`
+	ProviderID    string         `json:"providerId"`
+	DisplayName   string         `json:"displayName"`
+	IsCustom      bool           `json:"isCustom"`
+	RequestParams map[string]any `json:"requestParams,omitempty"`
+	CreatedAt     int64          `json:"createdAt"`
+	UpdatedAt     int64          `json:"updatedAt"`
 }
 
 // ModelCapability is a probed/known capability record for a model, persisted so

@@ -100,6 +100,10 @@ type StreamRequest struct {
 	// PresencePenalty penalizes tokens based on whether they appear in the text so far.
 	// Range: -2.0 to 2.0. Higher values encourage topic diversity. Only for OpenAI-compatible providers.
 	PresencePenalty float64 `json:"presencePenalty,omitempty"`
+
+	// RequestParams are per-model user overrides (wire-level keys) merged into the
+	// provider JSON body after typed fields are marshaled. Reserved core keys are ignored.
+	RequestParams map[string]any `json:"requestParams,omitempty"`
 }
 
 // CacheControl P1新增: 缓存控制配置

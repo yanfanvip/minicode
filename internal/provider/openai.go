@@ -685,9 +685,19 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
 	}
 
+	ApplyBuiltinSamplingToRequest(&req)
+	// Re-apply typed sampling after ApplyBuiltinSamplingToRequest may have updated req.
+	body.Temperature = req.Temperature
+	body.FrequencyPenalty = req.FrequencyPenalty
+	body.PresencePenalty = req.PresencePenalty
+
 	jsonBody, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+	jsonBody, err = MergeRequestBody(jsonBody, req.RequestParams)
+	if err != nil {
+		return nil, fmt.Errorf("merge request params: %w", err)
 	}
 
 	url := strings.TrimRight(p.baseURL, "/") + "/chat/completions"

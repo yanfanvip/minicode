@@ -1,12 +1,13 @@
-import { For, Show, createSignal, createMemo, onMount, createEffect } from 'solid-js';
+import { For, Show, createSignal, createMemo, onMount, createEffect, Index } from 'solid-js';
 import { useSession } from '../../context/session';
-import type { ModelInfo, ProviderConfig } from '../../api/client';
+import type { ModelInfo, ProviderConfig, RequestParamValue } from '../../api/client';
 import {
   getProviderConfigs,
   setProviderConfig,
   createCustomProvider,
   deleteProviderConfig,
   refreshModels,
+  setModelPreference,
 } from '../../api/client';
 import { PROVIDER_DEFS, providerDefsFromConfigs, type ProviderDef } from '../../lib/providers';
 import { PROVIDER_PRESETS, isPresetType, presetById, presetUrlOptions, endpointIdForBaseUrl } from '../../lib/provider-presets';
@@ -800,10 +801,75 @@ function ProviderCredForm(props: {
   );
 }
 
+const PREFILL_PARAM_KEYS = ['temperature', 'top_p', 'min_p', 'frequency_penalty', 'presence_penalty'] as const;
+const RESERVED_PARAM_KEYS = new Set([
+  'model', 'messages', 'tools', 'stream', 'stream_options', 'system', 'metadata', 'input',
+  'max_tokens', 'max_completion_tokens', 'reasoning', 'reasoning_effort', 'thinking',
+  'enable_thinking', 'cache_control',
+]);
+const PARAM_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+type ParamValueType = 'string' | 'number' | 'string[]';
+
+interface ParamRow {
+  key: string;
+  type: ParamValueType;
+  stringValue: string;
+  numberValue: string;
+  arrayValues: string[];
+}
+
+function detectParamType(v: RequestParamValue): ParamValueType {
+  if (Array.isArray(v)) return 'string[]';
+  if (typeof v === 'number') return 'number';
+  return 'string';
+}
+
+function buildParamRows(params?: Record<string, RequestParamValue>): ParamRow[] {
+  const rows: ParamRow[] = [];
+  const used = new Set<string>();
+  for (const key of PREFILL_PARAM_KEYS) {
+    const existing = params?.[key];
+    used.add(key);
+    if (existing === undefined) {
+      rows.push({ key, type: 'number', stringValue: '', numberValue: '', arrayValues: [] });
+      continue;
+    }
+    const type = detectParamType(existing);
+    rows.push({
+      key,
+      type,
+      stringValue: type === 'string' ? String(existing) : '',
+      numberValue: type === 'number' ? String(existing) : '',
+      arrayValues: type === 'string[]' ? [...(existing as string[])] : [],
+    });
+  }
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (used.has(key)) continue;
+      const type = detectParamType(value);
+      rows.push({
+        key,
+        type,
+        stringValue: type === 'string' ? String(value) : '',
+        numberValue: type === 'number' ? String(value) : '',
+        arrayValues: type === 'string[]' ? [...(value as string[])] : [],
+      });
+    }
+  }
+  return rows;
+}
+
+function emptyParamRow(): ParamRow {
+  return { key: '', type: 'string', stringValue: '', numberValue: '', arrayValues: [] };
+}
+
 function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () => void }) {
   const session = useSession();
+  const [paramsOpen, setParamsOpen] = createSignal(false);
   const hasPrice = () => props.model.inputPricePerM > 0 || props.model.outputPricePerM > 0;
   const isUserDefault = () => props.model.id === session.selectedModel();
+  const hasParams = () => Object.keys(props.model.requestParams || {}).length > 0;
 
   const handleSetDefault = async () => {
     if (isUserDefault()) return;
@@ -812,29 +878,289 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
   };
 
   return (
-    <div class={`group px-4 py-3 flex items-center gap-3 transition ${props.model.enabled ? '' : 'opacity-60'}`}>
-      <div class="flex-1 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-[13px] text-zinc-100 font-medium">{props.model.name}</span>
-          <Show when={isUserDefault()}><Badge tone="blue">默认</Badge></Show>
-          <Show when={props.model.isCustom}><Badge tone="violet">自定义</Badge></Show>
-          <Show when={hasPrice()}><Badge tone="zinc">${fmtPrice(props.model.inputPricePerM)} / ${fmtPrice(props.model.outputPricePerM)}</Badge></Show>
+    <>
+      <div class={`group px-4 py-3 flex items-center gap-3 transition ${props.model.enabled ? '' : 'opacity-60'}`}>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[13px] text-zinc-100 font-medium">{props.model.name}</span>
+            <Show when={isUserDefault()}><Badge tone="blue">默认</Badge></Show>
+            <Show when={props.model.isCustom}><Badge tone="violet">自定义</Badge></Show>
+            <Show when={hasPrice()}><Badge tone="zinc">${fmtPrice(props.model.inputPricePerM)} / ${fmtPrice(props.model.outputPricePerM)}</Badge></Show>
+          </div>
+          <Show when={props.model.id !== props.model.name}>
+            <div class="text-[11px] text-zinc-500 font-mono truncate mt-0.5">{props.model.id}</div>
+          </Show>
         </div>
-        <Show when={props.model.id !== props.model.name}>
-          <div class="text-[11px] text-zinc-500 font-mono truncate mt-0.5">{props.model.id}</div>
+        <button
+          type="button"
+          onClick={() => setParamsOpen(true)}
+          class={`relative h-8 px-2.5 rounded-md text-[11.5px] font-medium text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition shrink-0 ${hasParams() ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          title="配置请求参数"
+        >
+          配置
+          <Show when={hasParams()}>
+            <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[color:var(--accent)]" />
+          </Show>
+        </button>
+        <Show when={props.model.enabled && !isUserDefault()}>
+          <button type="button" onClick={handleSetDefault} class="h-8 px-2.5 rounded-md text-[11.5px] font-medium text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition shrink-0">
+            设为默认
+          </button>
         </Show>
+        <Show when={props.model.isCustom}>
+          <button type="button" onClick={props.onRemove} class="w-8 h-8 flex items-center justify-center rounded-md text-zinc-500 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" title="移除">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+          </button>
+        </Show>
+        <Toggle on={props.model.enabled} onClick={props.onToggle} />
       </div>
-      <Show when={props.model.enabled && !isUserDefault()}>
-        <button type="button" onClick={handleSetDefault} class="h-8 px-2.5 rounded-md text-[11.5px] font-medium text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition shrink-0">
-          设为默认
-        </button>
+      <Show when={paramsOpen()}>
+        <ModelParamsModal
+          model={props.model}
+          onClose={() => setParamsOpen(false)}
+          onSaved={async () => {
+            await session.refreshModels();
+            setParamsOpen(false);
+          }}
+        />
       </Show>
-      <Show when={props.model.isCustom}>
-        <button type="button" onClick={props.onRemove} class="w-8 h-8 flex items-center justify-center rounded-md text-zinc-500 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" title="移除">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-        </button>
-      </Show>
-      <Toggle on={props.model.enabled} onClick={props.onToggle} />
+    </>
+  );
+}
+
+function ModelParamsModal(props: {
+  model: ModelInfo;
+  onClose: () => void;
+  onSaved: () => void | Promise<void>;
+}) {
+  const [rows, setRows] = createSignal<ParamRow[]>(buildParamRows(props.model.requestParams));
+  const [error, setError] = createSignal('');
+  const [saving, setSaving] = createSignal(false);
+
+  const updateRow = (idx: number, patch: Partial<ParamRow>) => {
+    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  };
+
+  const changeType = (idx: number, type: ParamValueType) => {
+    updateRow(idx, { type, stringValue: '', numberValue: '', arrayValues: type === 'string[]' ? [''] : [] });
+  };
+
+  const buildPayload = (): Record<string, RequestParamValue> | null => {
+    setError('');
+    const out: Record<string, RequestParamValue> = {};
+    const seen = new Set<string>();
+    for (const row of rows()) {
+      const key = row.key.trim();
+      const hasValue =
+        row.type === 'string' ? row.stringValue.trim() !== ''
+          : row.type === 'number' ? row.numberValue.trim() !== ''
+            : row.arrayValues.some((v) => v.trim() !== '');
+      if (!key && !hasValue) continue;
+      if (!key) {
+        setError('存在未填写 key 的字段');
+        return null;
+      }
+      if (!PARAM_KEY_RE.test(key)) {
+        setError(`无效的 key：${key}`);
+        return null;
+      }
+      if (RESERVED_PARAM_KEYS.has(key)) {
+        setError(`保留字段不可配置：${key}`);
+        return null;
+      }
+      if (seen.has(key)) {
+        setError(`重复的 key：${key}`);
+        return null;
+      }
+      seen.add(key);
+      if (!hasValue) continue;
+      if (row.type === 'string') {
+        out[key] = row.stringValue;
+      } else if (row.type === 'number') {
+        const raw = row.numberValue.trim();
+        if (raw === '' || raw === '-' || raw === '.' || raw === '-.') {
+          setError(`${key} 的数字无效`);
+          return null;
+        }
+        const n = Number(raw);
+        if (!Number.isFinite(n)) {
+          setError(`${key} 的数字无效`);
+          return null;
+        }
+        out[key] = n;
+      } else {
+        const arr = row.arrayValues.map((v) => v.trim()).filter(Boolean);
+        if (arr.length === 0) continue;
+        out[key] = arr;
+      }
+    }
+    return out;
+  };
+
+  const handleSave = async () => {
+    const payload = buildPayload();
+    if (payload === null) return;
+    setSaving(true);
+    try {
+      await setModelPreference({
+        id: props.model.id,
+        providerId: props.model.providerId,
+        displayName: props.model.name,
+        enabled: props.model.enabled,
+        isCustom: props.model.isCustom,
+        requestParams: payload,
+      });
+      await props.onSaved();
+    } catch (e: any) {
+      setError(e?.message || '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
+    >
+      <div class="w-full max-w-[720px] max-h-[min(90vh,720px)] bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden">
+        <div class="px-6 pt-6 pb-4 border-b border-[color:var(--border-subtle)] shrink-0">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h2 class="text-[15px] font-semibold text-zinc-100">模型参数 · {props.model.name}</h2>
+              <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
+                按提供商 API 线级字段名填写（如 top_p）。空行不会保存；清空全部并保存可恢复默认。
+              </p>
+            </div>
+            <button type="button" onClick={props.onClose} class="w-8 h-8 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition" aria-label="关闭">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-3">
+          <div class="grid grid-cols-[1fr_110px_1fr_36px] gap-2 text-[11px] text-zinc-500 font-medium px-1">
+            <div>Key</div>
+            <div>类型</div>
+            <div>Value</div>
+            <div />
+          </div>
+          <Index each={rows()}>
+            {(row, idx) => (
+              <div class="grid grid-cols-[1fr_110px_1fr_36px] gap-2 items-start">
+                <input
+                  class="h-9 px-2.5 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-100 font-mono outline-none focus:border-[color:var(--accent)]"
+                  value={row().key}
+                  placeholder="top_p"
+                  onInput={(e) => updateRow(idx, { key: e.currentTarget.value })}
+                />
+                <select
+                  class="h-9 px-2 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-200 outline-none focus:border-[color:var(--accent)]"
+                  value={row().type}
+                  onChange={(e) => changeType(idx, e.currentTarget.value as ParamValueType)}
+                >
+                  <option value="string">字符串</option>
+                  <option value="number">数字</option>
+                  <option value="string[]">字符串数组</option>
+                </select>
+                <div class="min-w-0">
+                  <Show when={row().type === 'string'}>
+                    <input
+                      class="w-full h-9 px-2.5 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-100 outline-none focus:border-[color:var(--accent)]"
+                      value={row().stringValue}
+                      onInput={(e) => updateRow(idx, { stringValue: e.currentTarget.value })}
+                    />
+                  </Show>
+                  <Show when={row().type === 'number'}>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0.01"
+                      class="w-full h-9 px-2.5 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-100 outline-none focus:border-[color:var(--accent)]"
+                      value={row().numberValue}
+                      onInput={(e) => {
+                        const v = e.currentTarget.value.trimStart();
+                        // Allow intermediate decimals while typing: "", "-", "0.", "0.01"
+                        if (v === '' || /^-?\d*\.?\d*$/.test(v)) {
+                          updateRow(idx, { numberValue: v });
+                        }
+                      }}
+                    />
+                  </Show>
+                  <Show when={row().type === 'string[]'}>
+                    <div class="space-y-1.5">
+                      <Index each={row().arrayValues}>
+                        {(item, j) => (
+                          <div class="flex gap-1.5">
+                            <input
+                              class="flex-1 h-8 px-2.5 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-100 outline-none focus:border-[color:var(--accent)]"
+                              value={item()}
+                              onInput={(e) => {
+                                const next = [...row().arrayValues];
+                                next[j] = e.currentTarget.value;
+                                updateRow(idx, { arrayValues: next });
+                              }}
+                            />
+                            <button
+                              type="button"
+                              class="w-8 h-8 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10"
+                              onClick={() => {
+                                const next = row().arrayValues.filter((_, k) => k !== j);
+                                updateRow(idx, { arrayValues: next.length ? next : [''] });
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                      </Index>
+                      <button
+                        type="button"
+                        class="text-[11px] text-[color:var(--accent)] hover:underline"
+                        onClick={() => updateRow(idx, { arrayValues: [...row().arrayValues, ''] })}
+                      >
+                        + 添加 value
+                      </button>
+                    </div>
+                  </Show>
+                </div>
+                <button
+                  type="button"
+                  class="w-9 h-9 flex items-center justify-center rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10"
+                  onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+                  title="删除行"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </Index>
+          <button
+            type="button"
+            class="h-9 px-3 rounded-md text-[12px] font-medium text-zinc-300 border border-dashed border-zinc-600 hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition"
+            onClick={() => setRows((prev) => [...prev, emptyParamRow()])}
+          >
+            + 添加字段
+          </button>
+          <Show when={error()}>
+            <div class="text-[12px] text-red-400">{error()}</div>
+          </Show>
+        </div>
+
+        <div class="px-6 py-4 border-t border-[color:var(--border-subtle)] flex justify-end gap-2 shrink-0">
+          <button type="button" onClick={props.onClose} class="h-9 px-3 rounded-md text-[12px] text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition">
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={saving()}
+            onClick={handleSave}
+            class="h-9 px-4 rounded-md text-[12px] font-medium text-white bg-[color:var(--accent)] hover:opacity-90 disabled:opacity-50 transition"
+          >
+            {saving() ? '保存中…' : '保存'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

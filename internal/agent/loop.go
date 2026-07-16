@@ -13,6 +13,7 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/id"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
@@ -50,6 +51,8 @@ type LoopRunner struct {
 	DocindexStoreFor  func(directory string) *docindex.Store
 	NoteStore         *note.Store
 	CallGraphEnabled  bool
+	// GlobalDB is the process-wide DB (model preferences, provider config). Optional.
+	GlobalDB *db.DB
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -550,10 +553,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				Enabled:            true,
 				BreakpointMessages: true,
 			},
-			ReasoningMode:    effectiveReasoningMode,
-			MaxTokens:        provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
-			FrequencyPenalty: 0.2,
-			PresencePenalty:  0.2,
+			ReasoningMode: effectiveReasoningMode,
+			MaxTokens:     provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
+			RequestParams: lr.modelRequestParams(modelID),
 		}
 
 		compactionCount := 0
@@ -2289,4 +2291,21 @@ func downgradeReasoningMode(mode string) string {
 	default:
 		return "off"
 	}
+}
+
+// modelRequestParams loads per-model request overrides from global preferences.
+func (lr *LoopRunner) modelRequestParams(modelID string) map[string]any {
+	if lr == nil || lr.GlobalDB == nil || modelID == "" {
+		return nil
+	}
+	pref, ok, err := session.GetModelPreference(lr.GlobalDB, modelID)
+	if err != nil || !ok || len(pref.RequestParams) == 0 {
+		return nil
+	}
+	// Shallow copy so provider merge cannot mutate the cached preference map.
+	out := make(map[string]any, len(pref.RequestParams))
+	for k, v := range pref.RequestParams {
+		out[k] = v
+	}
+	return out
 }

@@ -404,9 +404,16 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		applyAnthropicReasoning(&body, p.presetType, req.ReasoningMode)
 	}
 
+	ApplyBuiltinSamplingToRequest(&req)
+	body.Temperature = req.Temperature
+
 	jsonBody, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+	jsonBody, err = MergeRequestBody(jsonBody, req.RequestParams)
+	if err != nil {
+		return nil, fmt.Errorf("merge request params: %w", err)
 	}
 
 	slog.Debug("anthropic stream request",

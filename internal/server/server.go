@@ -211,6 +211,7 @@ func (s *Server) Start() error {
 		Tools:            toolRegistry,
 		Dir:              s.dir,
 		Memory:           mem,
+		GlobalDB:         globalDatabase,
 		StoreFor:         s.storeForDir,
 		NoteStoreFor:     s.noteStoreForDir,
 		MemoryFor:        s.memoryForDir,

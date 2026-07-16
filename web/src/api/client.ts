@@ -414,6 +414,8 @@ export function getVCS(): Promise<VCSInfo> {
 }
 
 // Models API
+export type RequestParamValue = string | number | string[];
+
 export interface ModelInfo {
   id: string;
   name: string;
@@ -425,6 +427,8 @@ export interface ModelInfo {
   inputPricePerM: number;
   outputPricePerM: number;
   providerAvailable?: boolean;
+  /** Wire-level LLM request overrides (e.g. top_p, temperature). */
+  requestParams?: Record<string, RequestParamValue>;
 }
 
 export function getModels(): Promise<ModelInfo[]> {
@@ -441,6 +445,8 @@ export interface ModelPreference {
   displayName: string;
   enabled: boolean;
   isCustom: boolean;
+  /** Omit to preserve existing; `{}` clears. */
+  requestParams?: Record<string, RequestParamValue>;
 }
 
 export function setModelPreference(pref: ModelPreference): Promise<ModelInfo[]> {

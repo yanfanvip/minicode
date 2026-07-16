@@ -6,16 +6,18 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		ID          string `json:"id"`
-		ProviderID  string `json:"providerId"`
-		DisplayName string `json:"displayName"`
-		Enabled     bool   `json:"enabled"`
-		IsCustom    bool   `json:"isCustom"`
+		ID            string           `json:"id"`
+		ProviderID    string           `json:"providerId"`
+		DisplayName   string           `json:"displayName"`
+		Enabled       bool             `json:"enabled"`
+		IsCustom      bool             `json:"isCustom"`
+		RequestParams *json.RawMessage `json:"requestParams"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -40,6 +42,13 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 		slog.Info("registered custom model", "id", input.ID, "provider", input.ProviderID)
 	}
 
+	existing, found, err := session.GetModelPreference(s.globalDB, input.ID)
+	if err != nil {
+		slog.Error("get model preference", "err", err)
+		http.Error(w, "failed to load preference", http.StatusInternalServerError)
+		return
+	}
+
 	now := session.Now()
 	pref := &session.ModelPreference{
 		ID:          input.ID,
@@ -50,6 +59,36 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
+	if found {
+		pref.CreatedAt = existing.CreatedAt
+		pref.RequestParams = existing.RequestParams
+		if pref.ProviderID == "" {
+			pref.ProviderID = existing.ProviderID
+		}
+		if pref.DisplayName == "" {
+			pref.DisplayName = existing.DisplayName
+		}
+	}
+
+	if input.RequestParams != nil {
+		raw := *input.RequestParams
+		if len(raw) == 0 || string(raw) == "null" {
+			pref.RequestParams = map[string]any{}
+		} else {
+			var params map[string]any
+			if err := json.Unmarshal(raw, &params); err != nil {
+				http.Error(w, "invalid requestParams", http.StatusBadRequest)
+				return
+			}
+			normalized, err := provider.NormalizeRequestParams(params)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			pref.RequestParams = normalized
+		}
+	}
+
 	if err := session.SetModelPreference(s.globalDB, pref); err != nil {
 		slog.Error("set model preference", "err", err)
 		http.Error(w, "failed to save preference", http.StatusInternalServerError)

@@ -63,17 +63,18 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type ModelEntry struct {
-		ID                string  `json:"id"`
-		Name              string  `json:"name"`
-		ProviderID        string  `json:"providerId"`
-		ProviderType      string  `json:"providerType,omitempty"`
-		Default           bool    `json:"default"`
-		Enabled           bool    `json:"enabled"`
-		IsCustom          bool    `json:"isCustom"`
-		InputPricePerM    float64 `json:"inputPricePerM"`
-		OutputPricePerM   float64 `json:"outputPricePerM"`
-		SupportsImages    bool    `json:"supportsImages"`
-		ProviderAvailable bool    `json:"providerAvailable"`
+		ID                string         `json:"id"`
+		Name              string         `json:"name"`
+		ProviderID        string         `json:"providerId"`
+		ProviderType      string         `json:"providerType,omitempty"`
+		Default           bool           `json:"default"`
+		Enabled           bool           `json:"enabled"`
+		IsCustom          bool           `json:"isCustom"`
+		InputPricePerM    float64        `json:"inputPricePerM"`
+		OutputPricePerM   float64        `json:"outputPricePerM"`
+		SupportsImages    bool           `json:"supportsImages"`
+		ProviderAvailable bool           `json:"providerAvailable"`
+		RequestParams     map[string]any `json:"requestParams,omitempty"`
 	}
 
 	byID := make(map[string]ModelEntry)
@@ -90,7 +91,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if cap, ok, err := session.GetModelCapability(s.globalDB, m.ID); err == nil && ok {
 			supportsImages = cap.SupportsImages
 		}
-		byID[m.ID] = ModelEntry{
+		entry := ModelEntry{
 			ID:                m.ID,
 			Name:              m.Name,
 			ProviderID:        m.ProviderID,
@@ -103,6 +104,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			SupportsImages:    supportsImages,
 			ProviderAvailable: availableProviders[m.ProviderID],
 		}
+		if pref, ok := prefMap[m.ID]; ok && len(pref.RequestParams) > 0 {
+			entry.RequestParams = pref.RequestParams
+		}
+		byID[m.ID] = entry
 	}
 
 	// Live models from registered custom providers (dynamic lists).
@@ -117,7 +122,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if !availableProviders[p.ProviderID] && !p.Enabled {
 			continue
 		}
-		byID[p.ID] = ModelEntry{
+		entry := ModelEntry{
 			ID:                p.ID,
 			Name:              p.DisplayName,
 			ProviderID:        p.ProviderID,
@@ -127,6 +132,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			IsCustom:          true,
 			ProviderAvailable: availableProviders[p.ProviderID],
 		}
+		if len(p.RequestParams) > 0 {
+			entry.RequestParams = p.RequestParams
+		}
+		byID[p.ID] = entry
 	}
 
 	result := make([]ModelEntry, 0, len(byID))

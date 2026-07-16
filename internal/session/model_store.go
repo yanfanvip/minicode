@@ -15,7 +15,7 @@ type ModelPreferenceStore struct{}
 // GetModelPreferences returns all model preference overrides from the database.
 func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 	rows, err := database.Query(
-		`SELECT id, enabled, provider_id, display_name, is_custom, time_created, time_updated
+		`SELECT id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated
 		 FROM model_preference ORDER BY time_created ASC`,
 	)
 	if err != nil {
@@ -25,20 +25,56 @@ func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 
 	var prefs []*ModelPreference
 	for rows.Next() {
-		var p ModelPreference
-		var enabled int
-		var isCustom int
-		if err := rows.Scan(&p.ID, &enabled, &p.ProviderID, &p.DisplayName, &isCustom, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanModelPreference(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.Enabled = enabled == 1
-		p.IsCustom = isCustom == 1
-		prefs = append(prefs, &p)
+		prefs = append(prefs, p)
 	}
 	return prefs, nil
 }
 
+// GetModelPreference returns a single preference by model id.
+func GetModelPreference(database *db.DB, id string) (*ModelPreference, bool, error) {
+	row := database.QueryRow(
+		`SELECT id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated
+		 FROM model_preference WHERE id = ?`,
+		id,
+	)
+	p, err := scanModelPreference(row)
+	if err == sql.ErrNoRows {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return p, true, nil
+}
+
+type preferenceScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanModelPreference(row preferenceScanner) (*ModelPreference, error) {
+	var p ModelPreference
+	var enabled int
+	var isCustom int
+	var requestParams string
+	if err := row.Scan(&p.ID, &enabled, &p.ProviderID, &p.DisplayName, &isCustom, &requestParams, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		return nil, err
+	}
+	p.Enabled = enabled == 1
+	p.IsCustom = isCustom == 1
+	params, err := ParseRequestParamsJSON(requestParams)
+	if err != nil {
+		return nil, err
+	}
+	p.RequestParams = params
+	return &p, nil
+}
+
 // SetModelPreference upserts a model preference into the database.
+// RequestParams is always written (nil/empty clears the column).
 func SetModelPreference(database *db.DB, p *ModelPreference) error {
 	enabled := 0
 	if p.Enabled {
@@ -48,10 +84,14 @@ func SetModelPreference(database *db.DB, p *ModelPreference) error {
 	if p.IsCustom {
 		isCustom = 1
 	}
-	_, err := database.Exec(
-		`INSERT OR REPLACE INTO model_preference (id, enabled, provider_id, display_name, is_custom, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, enabled, p.ProviderID, p.DisplayName, isCustom, p.CreatedAt, p.UpdatedAt,
+	raw, err := MarshalRequestParamsJSON(p.RequestParams)
+	if err != nil {
+		return err
+	}
+	_, err = database.Exec(
+		`INSERT OR REPLACE INTO model_preference (id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, enabled, p.ProviderID, p.DisplayName, isCustom, raw, p.CreatedAt, p.UpdatedAt,
 	)
 	return err
 }
