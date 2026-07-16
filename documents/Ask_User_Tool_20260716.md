@@ -26,3 +26,7 @@ Agent（build / plan）在多方案互斥时调用 `ask_user`：
 ## 前端
 
 运行中的 `ask_user` tool part 展示选项面板与倒计时。
+
+## 事件
+
+SSE/Bus：`ask_user.waiting` **仅**在 `ask_user` 工具的 Metadata（进入 waiting）时发布；其它工具的 `message.part.updated` 不会附带该事件。

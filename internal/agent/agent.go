@@ -7,6 +7,10 @@ type Agent struct {
 	Description string
 	Tools       []string
 	System      string
+	// AllowMCP exposes workspace MCP tools to the model and permits executing them.
+	// Chat/breakdown/index/callgraph keep this false so "restricted" agents cannot
+	// reach arbitrary MCP side effects.
+	AllowMCP bool
 }
 
 // ChatAgent is a conversational assistant with read-only codebase access.
@@ -14,8 +18,10 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search"},
+	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search"},
+	AllowMCP:    false,
 	System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
+无 bash/write/edit；用 read/glob/grep 查阅代码。勿尝试改文件。
 
 ` + projectIndexPrompt("chat") + `
 
@@ -30,6 +36,7 @@ var BuildAgent = Agent{
 	Name:        "Build",
 	Description: "完全访问的编码代理",
 	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "ask_user"},
+	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
 多方案需用户拍板时调用 ask_user（最多 5 选项、单选）；勿用聊天空问代替。
@@ -47,6 +54,7 @@ var PlanAgent = Agent{
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
 	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
+	AllowMCP:    true,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
 规划中出现互斥方案时用 ask_user 请用户决断。
@@ -66,6 +74,7 @@ var BreakdownAgent = Agent{
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
 	Tools:       []string{"bash", "read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "save_insight", "submit_task_breakdown"},
+	AllowMCP:    false,
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
 
 ` + projectIndexPrompt("breakdown") + `
@@ -82,6 +91,7 @@ var NoteAgent = Agent{
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
 	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "project_overview", "doc_retrieve", "codebase_map", "callgraph"},
+	AllowMCP:    true,
 	System: `笔记代理。工作流见 AGENT.md「Note 模式」。输出完整 markdown（从 # 标题开始，无前言）。
 
 ` + projectIndexPrompt("note") + `
@@ -96,6 +106,7 @@ var IndexAgent = Agent{
 	Name:        "Index",
 	Description: "分析页面关键词语料库并生成语义主题标签",
 	Tools:       []string{"submit_doc_index"},
+	AllowMCP:    false,
 	System: `文档索引代理。分析每页关键词，为每页生成 4-8 个具体标签（含命名实体）。每文档调用一次 submit_doc_index 提交全部页面。`,
 }
 
@@ -105,6 +116,7 @@ var SearchAgent = Agent{
 	Name:        "Search",
 	Description: "研究代理——每条用户消息执行一次网络搜索（20 条结果，抓取前 3 个页面）",
 	Tools:       []string{"web_search", "read", "grep"},
+	AllowMCP:    true,
 	System: `研究代理。每条用户消息调用 web_search 一次；综合结果输出 markdown（H1/H2 + 底部参考来源）。
 
 ` + parallelToolCallsPrompt(),

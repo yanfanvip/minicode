@@ -291,8 +291,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	turnsSinceSummary := 0
 
 	// Cache L0 system prompt once per loop for KV cache stability (avoid per-step rebuild).
+	// MCP tools are only offered when the agent explicitly allows them.
 	var cachedMCP map[string]mcp.ToolDef
-	if activeMCP != nil {
+	if activeMCP != nil && agent.AllowMCP {
 		cachedMCP = activeMCP.Tools()
 	}
 	vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
@@ -315,7 +316,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			Parameters:  t.Parameters(),
 		})
 	}
-	if activeMCP != nil {
+	if activeMCP != nil && agent.AllowMCP {
 		mcpToolMap := cachedMCP
 		if mcpToolMap == nil {
 			mcpToolMap = activeMCP.Tools()
@@ -1421,10 +1422,10 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 
 	// Reject tools not in the agent's allowed list — guards against prompt injection
 	// or a misbehaving model calling tools it was never offered.
-	// MCP tools are registered dynamically per workspace and are not in the static agent list.
-	if !isMCPTool && !a.HasTool(toolName) {
-		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name, "canonical", toolName)
-		return tool.Result{Output: fmt.Sprintf("tool %q is not available to the %s agent", tc.Name, a.ID)}, nil
+	// MCP tools are dynamic; they require Agent.AllowMCP (not the static Tools list).
+	if err := authorizeToolCall(a, toolName, isMCPTool); err != nil {
+		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name, "canonical", toolName, "mcp", isMCPTool)
+		return tool.Result{Output: err.Error()}, nil
 	}
 
 	// Try built-in tools first (workspace registry, then global extras like web_search)
@@ -1487,11 +1488,13 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 					"sessionId": string(sessID),
 					"partId":    string(part.ID),
 				})
-				lr.Bus.Publish("ask_user.waiting", map[string]string{
-					"sessionId": string(sessID),
-					"callId":    tc.CallID,
-					"partId":    string(part.ID),
-				})
+				if shouldPublishAskUserWaiting(toolName) {
+					lr.Bus.Publish("ask_user.waiting", map[string]string{
+						"sessionId": string(sessID),
+						"callId":    tc.CallID,
+						"partId":    string(part.ID),
+					})
+				}
 			}
 			return nil
 		}

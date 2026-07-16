@@ -8,7 +8,7 @@ export interface SessionModeInfo {
 }
 
 export const SESSION_MODES: SessionModeInfo[] = [
-  { id: 'chat', label: 'Chat', description: '对话问答，可读代码库，不可写入' },
+  { id: 'chat', label: 'Chat', description: '对话问答，只读查阅代码（无 bash/写入）' },
   { id: 'build', label: 'Agent', description: '完整编码 Agent，可读写代码库' },
 ];
 

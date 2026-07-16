@@ -662,7 +662,7 @@ func shouldSkipTurnSummary(turnMessages []provider.ModelMessage) bool {
 
 var agentExcludedTools = map[string][]string{
 	"build":     {"read_plan", "edit_plan", "submit_plan"},
-	"chat":      {"write", "edit"},
+	"chat":      {"bash", "write", "edit"},
 	"breakdown": {"web_search"},
 	"note":      {"write", "edit"},
 	"index":     {"write", "edit", "web_search"},
