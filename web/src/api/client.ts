@@ -323,12 +323,15 @@ export function replyPermission(sessionId: string, permissionId: string, respons
 
 export function replyAskUser(
   sessionId: string,
-  callId: string,
+  callId: string | undefined,
   body: { optionId?: string; customText?: string },
 ): Promise<void> {
+  const payload: Record<string, string> = { ...body } as Record<string, string>;
+  const id = (callId || '').trim();
+  if (id) payload.callId = id;
   return fetchAPI(`/session/${sessionId}/ask-user`, {
     method: 'POST',
-    body: JSON.stringify({ callId, ...body }),
+    body: JSON.stringify(payload),
   });
 }
 

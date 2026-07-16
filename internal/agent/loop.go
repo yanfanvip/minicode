@@ -803,8 +803,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 
 			case provider.EventToolCallStart:
+				callID := strings.TrimSpace(evt.ToolCallID)
+				if callID == "" {
+					// Some OpenAI-compatible providers omit tool_call id on the first chunk.
+					callID = "call_" + string(id.NewPartID())
+				}
 				tc := pendingToolCall{
-					CallID: evt.ToolCallID,
+					CallID: callID,
 					Name:   tool.CanonicalName(evt.ToolName),
 					Input:  evt.ToolInput,
 				}
@@ -817,7 +822,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 				toolData, _ := json.Marshal(session.ToolPartData{
 					Tool:   tc.Name,
-					CallID: evt.ToolCallID,
+					CallID: callID,
 					State: session.ToolState{
 						Status: session.ToolPending,
 						Input:  toolInput,

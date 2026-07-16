@@ -30,18 +30,27 @@ func (s *Server) handleAskUserReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Prefer body callId; fall back to path param for older clients.
+	// Prefer body callId; fall back to path param; then sole pending ask for session.
 	callID := strings.TrimSpace(input.CallID)
 	if callID == "" {
 		callID = strings.TrimSpace(chi.URLParam(r, "callID"))
 	}
-	if callID == "" {
-		http.Error(w, "callId is required", http.StatusBadRequest)
-		return
-	}
 
-	pending, ok := s.askUser.Get(string(sessionID), callID)
-	if !ok {
+	var pending *askuser.Pending
+	var ok bool
+	if callID != "" {
+		pending, ok = s.askUser.Get(string(sessionID), callID)
+	} else {
+		pending, ok = s.askUser.GetSolePending(string(sessionID))
+		if ok {
+			callID = pending.Request.CallID
+		}
+	}
+	if !ok || pending == nil {
+		if callID == "" {
+			http.Error(w, "callId is required (no sole pending ask_user)", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "no pending ask_user for this call", http.StatusNotFound)
 		return
 	}

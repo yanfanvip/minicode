@@ -80,6 +80,8 @@ function parseAskUserMeta(raw: unknown): {
   allow_custom?: boolean;
   deadline?: number;
   status?: string;
+  call_id?: string;
+  callId?: string;
 } | null {
   if (!raw) return null;
   try {
@@ -87,6 +89,16 @@ function parseAskUserMeta(raw: unknown): {
     if (obj && obj.ask_user) return obj;
   } catch { /* ignore */ }
   return null;
+}
+
+function resolveAskUserCallId(data: ToolPartData): string {
+  const meta = parseAskUserMeta(data.state?.metadata);
+  return (
+    (data.callId || '').trim() ||
+    (meta?.call_id || '').trim() ||
+    (meta?.callId || '').trim() ||
+    ''
+  );
 }
 
 function AskUserPanel(props: {
@@ -344,7 +356,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
       <Show when={waitingChoice() && askMeta() && session.activeSession()?.id}>
         <AskUserPanel
           sessionId={session.activeSession()!.id}
-          callId={props.data.callId}
+          callId={resolveAskUserCallId(props.data)}
           meta={askMeta()!}
         />
       </Show>

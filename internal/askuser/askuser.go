@@ -84,6 +84,27 @@ func (m *Manager) Get(sessionID, callID string) (*Pending, bool) {
 	return p, ok
 }
 
+// GetSolePending returns the only pending ask for a session, if exactly one exists.
+// Used when the client omits callId (or part.callId was empty).
+func (m *Manager) GetSolePending(sessionID string) (*Pending, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found *Pending
+	for _, p := range m.pending {
+		if p.Request.SessionID != sessionID {
+			continue
+		}
+		if found != nil {
+			return nil, false
+		}
+		found = p
+	}
+	if found == nil {
+		return nil, false
+	}
+	return found, true
+}
+
 // Reply delivers a user response. Returns false if nothing pending.
 func (m *Manager) Reply(sessionID, callID string, reply Reply) bool {
 	m.mu.Lock()

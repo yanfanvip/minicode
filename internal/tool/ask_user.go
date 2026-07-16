@@ -156,6 +156,7 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 		"allow_custom": allowCustom,
 		"deadline":     deadlineMs,
 		"timeout_ms":   timeout.Milliseconds(),
+		"call_id":      tctx.CallID, // mirrored for UI reply (part.callId can be missing in some streams)
 	}
 	title := "等待用户选择"
 	if tctx.Metadata != nil {
