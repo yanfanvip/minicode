@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prasenjeet-symon/minicode/internal/askuser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -53,6 +54,8 @@ type LoopRunner struct {
 	CallGraphEnabled  bool
 	// GlobalDB is the process-wide DB (model preferences, provider config). Optional.
 	GlobalDB *db.DB
+	// AskUser manages mid-loop user decisions for the ask_user tool.
+	AskUser *askuser.Manager
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -1437,6 +1440,55 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			ProjectDir:          dataDir,
 			ModelSupportsImages: modelSupportsImages,
 			Model:               model,
+		}
+		partID := tc.PartID
+		assistantMsgID := messageID
+		sessID := sessionID
+		tctx.Metadata = func(meta tool.MetadataUpdate) error {
+			store := lr.storeOf(ctx)
+			if store == nil {
+				return fmt.Errorf("store unavailable")
+			}
+			part, err := store.GetPart(partID)
+			if err != nil || part == nil {
+				return fmt.Errorf("tool part not found")
+			}
+			var toolData session.ToolPartData
+			if err := json.Unmarshal(part.Data, &toolData); err != nil {
+				return err
+			}
+			title := meta.Title
+			if title == "" && toolData.State.Title != nil {
+				title = *toolData.State.Title
+			}
+			if title == "" {
+				title = tc.Name
+			}
+			metaJSON, _ := json.Marshal(meta.Metadata)
+			toolData.State.Status = session.ToolRunning
+			toolData.State.Title = &title
+			if len(meta.Metadata) > 0 {
+				toolData.State.Metadata = metaJSON
+			}
+			updated, _ := json.Marshal(toolData)
+			part.Data = updated
+			part.UpdatedAt = session.Now()
+			if err := store.UpdatePart(part); err != nil {
+				return err
+			}
+			if lr.Bus != nil {
+				lr.Bus.Publish("message.part.updated", map[string]string{
+					"messageId": string(assistantMsgID),
+					"sessionId": string(sessID),
+					"partId":    string(part.ID),
+				})
+				lr.Bus.Publish("ask_user.waiting", map[string]string{
+					"sessionId": string(sessID),
+					"callId":    tc.CallID,
+					"partId":    string(part.ID),
+				})
+			}
+			return nil
 		}
 		if sem := lr.semanticFor(ctx, dataDir); sem != nil {
 			dir := workDir

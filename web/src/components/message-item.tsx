@@ -1,5 +1,6 @@
-import { Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { For, Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData } from '../api/client';
+import { replyAskUser } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
 import { useSession } from '../context/session';
@@ -71,19 +72,193 @@ function TextPartDisplay(props: { data: TextPartData; typewriter?: boolean }) {
   return <MarkdownContent text={displayText()} />;
 }
 
+function parseAskUserMeta(raw: unknown): {
+  ask_user?: boolean;
+  question?: string;
+  options?: Array<{ id: string; label: string; description?: string }>;
+  recommended?: string;
+  allow_custom?: boolean;
+  deadline?: number;
+  status?: string;
+} | null {
+  if (!raw) return null;
+  try {
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (obj && obj.ask_user) return obj;
+  } catch { /* ignore */ }
+  return null;
+}
+
+function AskUserPanel(props: {
+  sessionId: string;
+  callId: string;
+  meta: NonNullable<ReturnType<typeof parseAskUserMeta>>;
+}) {
+  const [selected, setSelected] = createSignal(props.meta.recommended || '');
+  const [customMode, setCustomMode] = createSignal(false);
+  const [customText, setCustomText] = createSignal('');
+  const [submitting, setSubmitting] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const [now, setNow] = createSignal(Date.now());
+
+  onMount(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
+  });
+
+  const remainSec = () => {
+    const d = props.meta.deadline || 0;
+    if (!d) return null;
+    return Math.max(0, Math.floor((d - now()) / 1000));
+  };
+
+  const formatRemain = () => {
+    const s = remainSec();
+    if (s == null) return '';
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  };
+
+  const submit = async () => {
+    if (submitting()) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      if (customMode()) {
+        const text = customText().trim();
+        if (!text) {
+          setError('请填写自定义方案');
+          setSubmitting(false);
+          return;
+        }
+        await replyAskUser(props.sessionId, props.callId, { customText: text });
+      } else {
+        const id = selected();
+        if (!id) {
+          setError('请选择一个方案');
+          setSubmitting(false);
+          return;
+        }
+        await replyAskUser(props.sessionId, props.callId, { optionId: id });
+      }
+    } catch (e: any) {
+      setError(e?.message || '提交失败');
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div class="mt-2 rounded-xl border border-[color:var(--accent-ring)] bg-[color:var(--accent-soft)]/30 p-3 space-y-3">
+      <div class="flex items-start justify-between gap-2">
+        <div class="text-[13px] text-zinc-100 font-medium leading-snug">{props.meta.question}</div>
+        <Show when={remainSec() != null}>
+          <span class="text-[11px] text-zinc-500 tabular-nums shrink-0">剩余 {formatRemain()}</span>
+        </Show>
+      </div>
+      <div class="space-y-1.5">
+        <For each={props.meta.options || []}>
+          {(opt) => {
+            const active = () => !customMode() && selected() === opt.id;
+            return (
+              <button
+                type="button"
+                disabled={submitting()}
+                onClick={() => { setCustomMode(false); setSelected(opt.id); }}
+                class={`w-full text-left rounded-lg border px-3 py-2 transition ${
+                  active()
+                    ? 'border-[color:var(--accent)] bg-[color:var(--accent-soft)]'
+                    : 'border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] hover:border-zinc-500'
+                }`}
+              >
+                <div class="flex items-center gap-2">
+                  <span class={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${active() ? 'border-[color:var(--accent)]' : 'border-zinc-600'}`}>
+                    <Show when={active()}><span class="w-2 h-2 rounded-full bg-[color:var(--accent)]" /></Show>
+                  </span>
+                  <span class="text-[13px] text-zinc-100 font-medium">{opt.label}</span>
+                  <Show when={opt.id === props.meta.recommended}>
+                    <span class="text-[10px] text-[color:var(--accent)] bg-[color:var(--accent-soft)] px-1.5 py-0.5 rounded">推荐</span>
+                  </Show>
+                </div>
+                <Show when={opt.description}>
+                  <div class="mt-1 ml-5.5 pl-[22px] text-[11.5px] text-zinc-500 leading-relaxed">{opt.description}</div>
+                </Show>
+              </button>
+            );
+          }}
+        </For>
+        <Show when={props.meta.allow_custom !== false}>
+          <button
+            type="button"
+            disabled={submitting()}
+            onClick={() => setCustomMode(true)}
+            class={`w-full text-left rounded-lg border px-3 py-2 transition ${
+              customMode()
+                ? 'border-[color:var(--accent)] bg-[color:var(--accent-soft)]'
+                : 'border-dashed border-zinc-600 bg-transparent hover:border-zinc-500'
+            }`}
+          >
+            <div class="flex items-center gap-2">
+              <span class={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${customMode() ? 'border-[color:var(--accent)]' : 'border-zinc-600'}`}>
+                <Show when={customMode()}><span class="w-2 h-2 rounded-full bg-[color:var(--accent)]" /></Show>
+              </span>
+              <span class="text-[13px] text-zinc-300 font-medium">自定义方案</span>
+            </div>
+          </button>
+          <Show when={customMode()}>
+            <textarea
+              class="w-full mt-1 rounded-lg bg-zinc-900/70 border border-[color:var(--border-subtle)] px-3 py-2 text-[12.5px] text-zinc-100 outline-none focus:border-[color:var(--accent)] min-h-[72px] resize-y"
+              placeholder="描述你的方案…"
+              value={customText()}
+              onInput={(e) => setCustomText(e.currentTarget.value)}
+              disabled={submitting()}
+            />
+          </Show>
+        </Show>
+      </div>
+      <Show when={error()}><div class="text-[12px] text-red-400">{error()}</div></Show>
+      <div class="flex justify-end">
+        <button
+          type="button"
+          disabled={submitting()}
+          onClick={submit}
+          class="h-8 px-3 rounded-md text-[12px] font-medium text-white bg-[color:var(--accent)] hover:opacity-90 disabled:opacity-50"
+        >
+          {submitting() ? '提交中…' : '确认选择'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ToolPartDisplay(props: { data: ToolPartData }) {
+  const session = useSession();
+  const askMeta = () => parseAskUserMeta(props.data.state?.metadata);
+  const isAskUser = () => props.data.tool === 'ask_user' || !!askMeta()?.ask_user;
+  const waitingChoice = () => isAskUser() && status() === 'running' && !!askMeta();
+
   const [expanded, setExpanded] = createSignal(props.data.state?.status === 'running');
   const status = () => props.data.state?.status ?? 'pending';
   const title = () => props.data.state?.title || props.data.tool;
-  const summary = () => summarizeInput(props.data.tool, props.data.state?.input);
+  const summary = () => {
+    if (isAskUser()) {
+      const q = askMeta()?.question || props.data.state?.input?.question;
+      return q ? String(q) : null;
+    }
+    return summarizeInput(props.data.tool, props.data.state?.input);
+  };
   const hasOutput = () => !!props.data.state?.output || !!props.data.state?.originalOutput;
   const displayOutput = () => props.data.state?.originalOutput || props.data.state?.output || '';
   const outputLineCount = () => displayOutput().split('\n').length;
   const wasCompressed = () => !!props.data.state?.originalOutput;
 
-  // Auto-collapse when tool finishes (running/completed -> completed/error)
+  // Auto-collapse when tool finishes; keep ask_user expanded while waiting.
   createEffect(() => {
     const s = status();
+    if (waitingChoice()) {
+      setExpanded(true);
+      return;
+    }
     if (s === 'completed' || s === 'error') {
       setExpanded(false);
     }
@@ -166,9 +341,17 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
         </svg>
       </button>
 
-      <Show when={expanded()}>
+      <Show when={waitingChoice() && askMeta() && session.activeSession()?.id}>
+        <AskUserPanel
+          sessionId={session.activeSession()!.id}
+          callId={props.data.callId}
+          meta={askMeta()!}
+        />
+      </Show>
+
+      <Show when={expanded() && !waitingChoice()}>
         <div class="mt-1.5 ml-2 space-y-1.5 min-w-0 overflow-hidden">
-          <Show when={props.data.state?.input && Object.keys(props.data.state.input).length > 0}>
+          <Show when={props.data.state?.input && Object.keys(props.data.state.input).length > 0 && !isAskUser()}>
             <CodeBlock label="输入" maxHeight={160} text={safeStringify(props.data.state!.input)} />
           </Show>
           <Show when={displayOutput()}>

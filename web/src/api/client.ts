@@ -321,6 +321,17 @@ export function replyPermission(sessionId: string, permissionId: string, respons
   });
 }
 
+export function replyAskUser(
+  sessionId: string,
+  callId: string,
+  body: { optionId?: string; customText?: string },
+): Promise<void> {
+  return fetchAPI(`/session/${sessionId}/ask-user`, {
+    method: 'POST',
+    body: JSON.stringify({ callId, ...body }),
+  });
+}
+
 export function abortSession(sessionId: string): Promise<void> {
   return fetchAPI(`/session/${sessionId}/abort`, { method: 'POST' });
 }

@@ -95,6 +95,8 @@ func (s *Server) routesHandler() http.Handler {
 				r.Get("/message/user-prompts", s.handleGetUserPrompts)
 				r.Get("/message/{messageID}", s.handleGetMessage)
 				r.Post("/permission/{permissionID}", s.handlePermissionReply)
+				// callId is in JSON body (tool call ids may contain '/' which breaks path params).
+				r.Post("/ask-user", s.handleAskUserReply)
 				// Cache monitoring routes
 				r.Get("/cache-stats", s.handleGetSessionCacheStats)
 				r.Get("/cache-summary", s.handleGetSessionCacheSummary)

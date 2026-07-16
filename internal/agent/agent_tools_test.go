@@ -29,6 +29,7 @@ var allRegisteredToolIDs = map[string]string{
 	"submit_plan":           "SubmitPlanTool",
 	"submit_task_breakdown": "BreakdownTool",
 	"submit_doc_index":      "SubmitDocIndexTool",
+	"ask_user":              "AskUserTool",
 }
 
 // allAgents returns all defined agents for testing.

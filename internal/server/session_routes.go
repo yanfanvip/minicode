@@ -236,6 +236,9 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		slog.Info("aborted session", "session", sessionID)
 	}
+	if s.askUser != nil {
+		s.askUser.CancelSession(string(sessionID))
+	}
 
 	// Mark the last unfinished assistant message as aborted and cancel all in-progress tool calls
 	messages, err := ws.Store.GetMessages(sessionID, "", 100)

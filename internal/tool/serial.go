@@ -19,6 +19,7 @@ var serialTools = map[string]bool{
 	"edit_plan":             true,
 	"submit_doc_index":      true,
 	"submit_task_breakdown": true,
+	"ask_user":              true,
 }
 
 var callgraphMutatingActions = map[string]bool{

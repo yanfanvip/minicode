@@ -29,8 +29,10 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "ask_user"},
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
+
+多方案需用户拍板时调用 ask_user（最多 5 选项、单选）；勿用聊天空问代替。
 
 ` + projectIndexPrompt("build") + `
 
@@ -44,8 +46,10 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan"},
+	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
+
+规划中出现互斥方案时用 ask_user 请用户决断。
 
 ` + projectIndexPrompt("plan") + `
 
