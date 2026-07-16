@@ -442,44 +442,10 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Auto-generate session title from first message content
-	// Only generate if the title is still the default — don't overwrite a user-set title
-	if sess.Title == "新会话" && strings.TrimSpace(input.Content) != "" {
-		go s.generateTitle(ws.Dir, sessionID, input.Content, input.Model)
-	}
-
-	// Create user message
-	userMsg := &session.MessageInfo{
-		ID:        session.NewMessageID(),
-		SessionID: sessionID,
-		Role:      session.RoleUser,
-		Agent:     agentName,
-		CreatedAt: session.Now(),
-	}
-	if err := ws.Store.CreateMessage(userMsg); err != nil {
+	if err := s.submitUserPrompt(ws, sessionID, input.Content, agentName, input.Model, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	// Create text part for user message
-	textData, _ := json.Marshal(session.TextPartData{Text: input.Content})
-	userPart := &session.Part{
-		ID:        session.NewPartID(),
-		MessageID: userMsg.ID,
-		SessionID: sessionID,
-		Type:      session.PartText,
-		Data:      textData,
-		CreatedAt: session.Now(),
-		UpdatedAt: session.Now(),
-	}
-	if err := ws.Store.CreatePart(userPart); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	s.bus.Publish("message.updated", userMsg)
-
-	s.startSessionLoop(ws, sessionID, agentName, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, nil)
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -586,18 +552,26 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	})
 
 	go func() {
-		defer func() {
-			s.mu.Lock()
-			if s.runningToken[sessionID] == token {
-				delete(s.running, sessionID)
-				delete(s.runningToken, sessionID)
-			}
-			s.mu.Unlock()
-		}()
-		if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode); err != nil {
-			slog.Error("agent loop error", "session", sessionID, "err", err)
+		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode)
+		if loopErr != nil {
+			slog.Error("agent loop error", "session", sessionID, "err", loopErr)
 		} else if onSuccess != nil {
 			onSuccess()
+		}
+
+		// Clear running state, then optionally drain the prompt queue.
+		// Abort deletes the token before cancel — so aborted loops do not drain.
+		// A replaced loop also fails the token check.
+		s.mu.Lock()
+		stillCurrent := s.runningToken[sessionID] == token
+		if stillCurrent {
+			delete(s.running, sessionID)
+			delete(s.runningToken, sessionID)
+		}
+		s.mu.Unlock()
+
+		if stillCurrent && loopErr == nil && agentName == "build" {
+			s.drainPromptQueueAfterLoop(ws, sessionID)
 		}
 	}()
 }

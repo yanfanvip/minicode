@@ -19,6 +19,11 @@ import {
   getSessionStatus,
   setModelPreference,
   deleteModelPreference,
+  getPromptQueue,
+  enqueuePrompt,
+  updatePromptQueueItem,
+  deletePromptQueueItem,
+  type PromptQueueItem,
 } from '../api/client';
 import { useServer } from './server';
 import {
@@ -83,6 +88,10 @@ interface SessionContextValue {
   selectSession: (id: string) => Promise<void>;
   newSession: (model?: string, sessionType?: string) => Promise<Session>;
   prompt: (content: string) => Promise<void>;
+  promptQueue: () => PromptQueueItem[];
+  refreshPromptQueue: () => Promise<void>;
+  updateQueuedPrompt: (itemId: string, content: string) => Promise<void>;
+  removeQueuedPrompt: (itemId: string) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   abort: () => Promise<void>;
   refreshModels: () => Promise<void>;
@@ -116,6 +125,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const server = useServer();
   const [sessions, setSessions] = createSignal<Session[]>([]);
   const [activeSession, setActiveSession] = createSignal<Session | null>(null);
+  const [promptQueue, setPromptQueue] = createSignal<PromptQueueItem[]>([]);
   const [memorySavedTokens, setMemorySavedTokens] = createSignal(0);
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
   const messages = messagesRaw;
@@ -569,6 +579,7 @@ export const SessionProvider: ParentComponent = (props) => {
       stopPolling();
       setLoadingSessionId('');
       setCompacted(false);
+      setPromptQueue([]);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
     }
 
@@ -604,9 +615,43 @@ export const SessionProvider: ParentComponent = (props) => {
         startBgPoll(id);
         startPolling(id);
       }
+      await refreshPromptQueueFor(id);
     } catch (e) {
       console.error('load messages failed:', e);
     }
+  }
+
+  async function refreshPromptQueueFor(sessionId: string) {
+    try {
+      const items = await getPromptQueue(sessionId);
+      if (activeSession()?.id !== sessionId) return;
+      setPromptQueue(items || []);
+    } catch (e) {
+      console.error('load prompt queue failed:', e);
+    }
+  }
+
+  async function refreshPromptQueue() {
+    const sess = activeSession();
+    if (!sess) {
+      setPromptQueue([]);
+      return;
+    }
+    await refreshPromptQueueFor(sess.id);
+  }
+
+  async function updateQueuedPrompt(itemId: string, content: string) {
+    const sess = activeSession();
+    if (!sess) return;
+    const updated = await updatePromptQueueItem(sess.id, itemId, content);
+    setPromptQueue((prev) => prev.map((p) => (p.id === itemId ? updated : p)));
+  }
+
+  async function removeQueuedPrompt(itemId: string) {
+    const sess = activeSession();
+    if (!sess) return;
+    await deletePromptQueueItem(sess.id, itemId);
+    setPromptQueue((prev) => prev.filter((p) => p.id !== itemId));
   }
 
   async function loadMoreOlderMessages() {
@@ -859,6 +904,37 @@ export const SessionProvider: ParentComponent = (props) => {
   async function prompt(content: string) {
     const session = activeSession();
     if (!session) return;
+    const agent = modeToAgent(sessionMode());
+    const running = loading() || hasRunningTools();
+
+    // Agent mode while busy: enqueue instead of interrupting the current loop.
+    if (agent === 'build' && running) {
+      try {
+        const result = await enqueuePrompt(session.id, content, {
+          model: selectedModel(),
+          agent: 'build',
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          reasoningMode: reasoningModeParam(),
+        });
+        if (activeSession()?.id !== session.id) return;
+        if (result.queued) {
+          setPromptQueue(result.items || []);
+          return;
+        }
+        // Race: server became idle and already started the loop via queue API.
+        setPromptQueue(result.items || []);
+        setLoadingSessionId(session.id);
+        startBgPoll(session.id);
+        startPolling(session.id);
+        await refreshCurrentMessageWindow(session.id);
+        return;
+      } catch (e) {
+        console.error('enqueue prompt failed:', e);
+        return;
+      }
+    }
+
     const wasAwayFromTail = hasMoreNewer();
     setLoadingSessionId(session.id);
 
@@ -889,7 +965,7 @@ export const SessionProvider: ParentComponent = (props) => {
         selectedModel(),
         window.innerWidth,
         window.innerHeight,
-        modeToAgent(sessionMode()),
+        agent,
         reasoningModeParam(),
       );
       // Immediately fetch to get the real user message + start seeing assistant
@@ -985,15 +1061,34 @@ export const SessionProvider: ParentComponent = (props) => {
         refreshCurrentMessageWindow(sess.id).then(() => {
           if (activeSession()?.id !== sess.id) return;
           notePushApplied();
-          setLoadingSessionId('');
-          stopFastPoll();
-          stopBgPoll();
+          // Keep loading if backend drained another queued prompt (loop.started may follow).
+          void syncRunningStatus(sess.id).then((stillRunning) => {
+            if (activeSession()?.id !== sess.id) return;
+            if (!stillRunning) {
+              setLoadingSessionId('');
+              stopFastPoll();
+              stopBgPoll();
+            } else {
+              setLoadingSessionId(sess.id);
+              startBgPoll(sess.id);
+              startPolling(sess.id);
+            }
+          });
+          void refreshPromptQueueFor(sess.id);
         }).catch((e) => {
           console.error('loop.done refresh failed:', e);
           setLoadingSessionId('');
           stopFastPoll();
           stopBgPoll();
         });
+      }
+      return;
+    }
+
+    if (last.type === 'prompt_queue.updated') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === sess.id) {
+        void refreshPromptQueueFor(sess.id);
       }
       return;
     }
@@ -1102,6 +1197,10 @@ export const SessionProvider: ParentComponent = (props) => {
     selectSession,
     newSession,
     prompt,
+    promptQueue,
+    refreshPromptQueue,
+    updateQueuedPrompt,
+    removeQueuedPrompt,
     retryMessage,
     abort,
     refreshModels,

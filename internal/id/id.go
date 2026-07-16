@@ -20,6 +20,7 @@ type PermissionID string
 type PlanID string
 type TaskID string
 type CompactionEventID string
+type PromptQueueID string
 
 func NewSessionID() SessionID {
 	return SessionID("ses_" + newULID())
@@ -47,6 +48,10 @@ func NewTaskID() TaskID {
 
 func NewCompactionEventID() CompactionEventID {
 	return CompactionEventID("cmp_" + newULID())
+}
+
+func NewPromptQueueID() PromptQueueID {
+	return PromptQueueID("pqi_" + newULID())
 }
 
 func NewNoteID() string {

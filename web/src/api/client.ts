@@ -233,6 +233,64 @@ export function sendPrompt(
   });
 }
 
+export interface PromptQueueItem {
+  id: string;
+  sessionId: string;
+  content: string;
+  agent: string;
+  model?: string;
+  reasoningMode?: string;
+  viewportWidth?: number;
+  viewportHeight?: number;
+  position: number;
+  createdAt: number;
+}
+
+export interface EnqueuePromptResult {
+  queued: boolean;
+  item?: PromptQueueItem;
+  items: PromptQueueItem[];
+}
+
+export function getPromptQueue(sessionId: string): Promise<PromptQueueItem[]> {
+  return fetchAPI(`/session/${sessionId}/prompt-queue`);
+}
+
+export function enqueuePrompt(
+  sessionId: string,
+  content: string,
+  opts?: {
+    model?: string;
+    agent?: string;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    reasoningMode?: string;
+  },
+): Promise<EnqueuePromptResult> {
+  const body: Record<string, unknown> = { content, agent: opts?.agent || 'build' };
+  if (opts?.model) body.model = opts.model;
+  if (opts?.viewportWidth) body.viewportWidth = opts.viewportWidth;
+  if (opts?.viewportHeight) body.viewportHeight = opts.viewportHeight;
+  if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  return fetchAPI(`/session/${sessionId}/prompt-queue`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function updatePromptQueueItem(sessionId: string, itemId: string, content: string): Promise<PromptQueueItem> {
+  return fetchAPI(`/session/${sessionId}/prompt-queue/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export function deletePromptQueueItem(sessionId: string, itemId: string): Promise<void> {
+  return fetchAPI(`/session/${sessionId}/prompt-queue/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export function retryPrompt(
   sessionId: string,
   messageId: string,
