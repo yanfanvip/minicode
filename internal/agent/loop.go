@@ -2049,7 +2049,9 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				content := strings.Join(textParts, "")
 
 				if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
-					currentDate := time.Now().Format("2006-01-02")
+					// Freeze to the message's CreatedAt so re-converts (and midnight
+					// crossings) never rewrite history prefixes for KV cache.
+					currentDate := sessionDateForMessage(m.Info.CreatedAt)
 					content = fmt.Sprintf("[Current date: %s]\n\n%s", currentDate, content)
 					dateInjected = true
 				}

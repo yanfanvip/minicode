@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -206,6 +207,16 @@ func shouldInjectSessionDate(messages []*session.MessageWithParts, turnStartIdx 
 		}
 	}
 	return true
+}
+
+// sessionDateForMessage returns a stable calendar date for date injection.
+// Uses the user message CreatedAt so history prefixes never change after midnight.
+// CreatedAt<=0 falls back to local today (new/unsaved messages only).
+func sessionDateForMessage(createdAtMs int64) string {
+	if createdAtMs > 0 {
+		return time.UnixMilli(createdAtMs).In(time.Local).Format("2006-01-02")
+	}
+	return time.Now().In(time.Local).Format("2006-01-02")
 }
 
 func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []provider.ModelMessage {

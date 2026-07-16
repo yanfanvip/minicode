@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -21,6 +22,33 @@ func TestShouldInjectSessionDate(t *testing.T) {
 	}
 	if shouldInjectSessionDate(msgs, 2) {
 		t.Fatal("second turn should not inject date")
+	}
+}
+
+func TestConvertMessages_DateFromMessageCreatedAtStable(t *testing.T) {
+	// Fixed historical CreatedAt — must not follow wall clock when converting.
+	created := time.Date(2024, 3, 15, 18, 30, 0, 0, time.Local).UnixMilli()
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{Role: session.RoleUser, CreatedAt: created},
+			Parts: []session.Part{{Type: session.PartText, Data: jsonTextPart("hello")}},
+		},
+	}
+	opts := messageConvertOpts{injectDate: true}
+	out1 := convertMessages(msgs, opts)
+	out2 := convertMessages(msgs, opts)
+	if len(out1) != 1 || len(out2) != 1 {
+		t.Fatalf("expected 1 message, got %d / %d", len(out1), len(out2))
+	}
+	var text1, text2 string
+	_ = json.Unmarshal(out1[0].Content, &text1)
+	_ = json.Unmarshal(out2[0].Content, &text2)
+	wantPrefix := "[Current date: 2024-03-15]\n\nhello"
+	if text1 != wantPrefix {
+		t.Fatalf("date must come from CreatedAt, got %q", text1)
+	}
+	if text1 != text2 {
+		t.Fatalf("re-convert must be byte-stable:\n%s\nvs\n%s", text1, text2)
 	}
 }
 
