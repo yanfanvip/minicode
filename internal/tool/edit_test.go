@@ -350,6 +350,67 @@ func TestEditTool_LineRangeMode(t *testing.T) {
 	}
 }
 
+func TestEditTool_OldStringPreferredOverLineRange(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.txt")
+	// old_string matches "target"; line range 1-2 would replace something else if preferred wrongly.
+	os.WriteFile(path, []byte("keep\ntarget\nkeep2\n"), 0o644)
+	args, _ := json.Marshal(map[string]interface{}{
+		"path": "test.txt", "old_string": "target", "new_string": "FOUND",
+		"start_line": 1, "end_line": 2,
+	})
+	result, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("should prefer old_string, got error: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := "keep\nFOUND\nkeep2\n"; string(data) != want {
+		t.Errorf("got %q, want %q (old_string priority)", string(data), want)
+	}
+	if strings.Contains(result.Output, "回退") {
+		t.Fatalf("should not fall back to line range when old_string matches: %q", result.Output)
+	}
+}
+
+func TestEditTool_FallbackToLineRangeWhenOldStringMissing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.txt")
+	os.WriteFile(path, []byte("line1\nline2\nline3\n"), 0o644)
+	args, _ := json.Marshal(map[string]interface{}{
+		"path": "test.txt", "old_string": "no-such-text", "new_string": "REPLACED\n",
+		"start_line": 2, "end_line": 2,
+	})
+	result, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("should fall back to line range, got error: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := "line1\nREPLACED\nline3\n"; string(data) != want {
+		t.Errorf("got %q, want %q", string(data), want)
+	}
+	if !strings.Contains(result.Output, "行") {
+		t.Fatalf("output should mention line fallback, got %q", result.Output)
+	}
+}
+
+func TestEditTool_FallbackToLineRangeWhenOldStringAmbiguous(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.txt")
+	os.WriteFile(path, []byte("x\ndup\ny\ndup\nz\n"), 0o644)
+	args, _ := json.Marshal(map[string]interface{}{
+		"path": "test.txt", "old_string": "dup", "new_string": "ONLY\n",
+		"start_line": 4, "end_line": 4,
+	})
+	_, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("ambiguous old_string should fall back to line range: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := "x\ndup\ny\nONLY\nz\n"; string(data) != want {
+		t.Errorf("got %q, want %q", string(data), want)
+	}
+}
+
 func TestEditTool_CombinedFuzzy_TrailingAndLeading(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.txt")

@@ -12,7 +12,7 @@ import (
 // EditTool replaces a unique substring in a file with new content.
 type EditTool struct{}
 
-func (EditTool) ID() string          { return "edit" }
+func (EditTool) ID() string            { return "edit" }
 func (EditTool) PermitsParallel() bool { return false }
 
 func (EditTool) Description() string {
@@ -21,10 +21,11 @@ old_string 必须在文件中精确匹配一次。
 匹配到的文本在文件中必须唯一——如果 old_string 出现多次，操作会失败。
 对于多行匹配，使用与文件完全相同的缩进。
 
-支持三种匹配模式：
+支持三种匹配模式（可同时提供 old_string 与 start_line）：
 1. 默认模式：精确匹配（带智能容错，自动处理缩进/空白差异）
 2. 正则模式：设置 use_regex=true，将 old_string 作为正则表达式
-3. 行范围模式：设置 start_line/end_line，按行号范围替换（忽略 old_string）`
+3. 行范围模式：设置 start_line/end_line，按行号范围替换
+优先级：若同时提供 old_string 与 start_line，先尝试 old_string（或正则）；无唯一匹配时再回退到行范围。`
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -37,7 +38,7 @@ func (EditTool) Parameters() json.RawMessage {
 			},
 			"old_string": {
 				"type": "string",
-				"description": "要替换的文本。默认精确匹配；use_regex=true 时作为正则表达式"
+				"description": "要替换的文本。默认精确匹配；use_regex=true 时作为正则表达式。可与 start_line 同时提供（优先匹配 old_string）"
 			},
 			"new_string": {
 				"type": "string",
@@ -49,7 +50,7 @@ func (EditTool) Parameters() json.RawMessage {
 			},
 			"start_line": {
 				"type": "integer",
-				"description": "替换起始行号（1-based，含）。设置后进入行范围模式，忽略 old_string"
+				"description": "替换起始行号（1-based，含）。可与 old_string 同时提供：old_string 无唯一匹配时回退到行范围"
 			},
 			"end_line": {
 				"type": "integer",
@@ -85,13 +86,10 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 	if input.NewString == "" {
 		return Result{}, fmt.Errorf("new_string 是必需的")
 	}
-	if input.StartLine > 0 && input.UseRegex {
-		return Result{}, fmt.Errorf("start_line 和 use_regex 不能同时使用")
+	if input.UseRegex && input.OldString == "" {
+		return Result{}, fmt.Errorf("use_regex=true 时 old_string 是必需的")
 	}
-	if input.StartLine > 0 && input.OldString != "" {
-		return Result{}, fmt.Errorf("行范围模式下不需要 old_string")
-	}
-	if input.StartLine <= 0 && input.OldString == "" && !input.UseRegex {
+	if input.StartLine <= 0 && input.OldString == "" {
 		return Result{}, fmt.Errorf("old_string 是必需的（或使用 start_line 行范围模式）")
 	}
 	if input.EndLine > 0 && input.StartLine <= 0 {
@@ -110,48 +108,58 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 
 	var newContent string
 	var output string
+	applied := false
+	hasLineRange := input.StartLine > 0
 
-	switch {
-	// ---- 行范围模式 ----
-	case input.StartLine > 0:
+	// Priority: old_string / regex first; fall back to line range when provided.
+	if input.OldString != "" {
+		if input.UseRegex {
+			newContent, err = replaceByRegex(content, input.OldString, input.NewString)
+			if err == nil {
+				output = "已替换正则匹配到的内容。"
+				applied = true
+			} else if !hasLineRange {
+				return Result{}, err
+			}
+		} else {
+			match, strategiesTried, ok := fuzzyFind(content, input.OldString)
+			if ok {
+				matchedText := content[match.Start:match.End]
+				count := strings.Count(content, matchedText)
+				if count == 1 {
+					newContent = content[:match.Start] + input.NewString + content[match.End:]
+					if match.Strategy != "" {
+						output = fmt.Sprintf("已替换（通过 %q 模式匹配成功）。", match.Strategy)
+					} else {
+						output = "已替换。"
+					}
+					applied = true
+				} else if !hasLineRange {
+					return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文或使用行范围模式（start_line）", count)
+				}
+			} else if !hasLineRange {
+				return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
+			}
+		}
+	}
+
+	if !applied && hasLineRange {
 		newContent, err = replaceByLineRange(content, input.StartLine, input.EndLine, input.NewString)
 		if err != nil {
 			return Result{}, err
 		}
-		output = fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
-
-	// ---- 正则模式 ----
-	case input.UseRegex:
-		newContent, err = replaceByRegex(content, input.OldString, input.NewString)
-		if err != nil {
-			return Result{}, err
-		}
-		output = "已替换正则匹配到的内容。"
-
-	// ---- 默认模式（精确 + 模糊匹配）----
-	default:
-		match, strategiesTried, ok := fuzzyFind(content, input.OldString)
-		if !ok {
-			return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
-		}
-
-		matchedText := content[match.Start:match.End]
-		count := strings.Count(content, matchedText)
-		if count > 1 {
-			return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文或使用行范围模式（start_line）", count)
-		}
-
-		newContent = content[:match.Start] + input.NewString + content[match.End:]
-		if match.Strategy != "" {
-			output = fmt.Sprintf("已替换（通过 %q 模式匹配成功）。", match.Strategy)
+		if input.OldString != "" {
+			output = fmt.Sprintf("old_string 未唯一匹配，已回退并替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
 		} else {
-			output = "已替换。"
+			output = fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
 		}
+		applied = true
 	}
 
-	if newContent == content {
-		return Result{}, fmt.Errorf("文件未变化——替换内容与原内容相同")
+	if !applied {
+		return Result{}, fmt.Errorf("未能完成替换")
 	}
+
 	if err := writeFile(path, newContent); err != nil {
 		return Result{}, err
 	}
