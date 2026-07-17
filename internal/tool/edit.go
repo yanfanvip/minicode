@@ -262,6 +262,26 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 	normNeedle := strings.ReplaceAll(needle, "\r\n", "\n")
 	crlfNormalized := normHaystack != haystack || normNeedle != needle
 
+	// 1b. Strip ReadTool / citation line-number prefixes from needle.
+	// Models often paste "     7\t    body {" from read output into old_string.
+	if strippedNeedle, stripped := stripLineNumberPrefixes(normNeedle); stripped {
+		tried = append(tried, "strip-line-numbers")
+		if idx := strings.Index(normHaystack, strippedNeedle); idx >= 0 {
+			start, end := mapRange(haystack, normHaystack, idx, idx+len(strippedNeedle))
+			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers"}, tried, true
+		}
+		// Combine with leading-ws-per-line on the stripped needle.
+		lwHay := trimLeadingSpacePerLine(normHaystack)
+		lwNeedle := trimLeadingSpacePerLine(strippedNeedle)
+		if idx := strings.Index(lwHay, lwNeedle); idx >= 0 {
+			tried = append(tried, "strip-line-numbers+leading-ws-per-line")
+			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHay, idx)
+			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHay, idx+len(lwNeedle))
+			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
+			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers+leading-ws-per-line"}, tried, true
+		}
+	}
+
 	// 2. CRLF → LF normalization (only if different from exact)
 	if crlfNormalized {
 		tried = append(tried, "crlf-normalized")
@@ -589,6 +609,41 @@ func trimLeadingSpacePerLine(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// lineNumberPrefix matches ReadTool ("%6d\t%s") and common citation prefixes
+// like "12|" or "12: " at the start of a line.
+var lineNumberPrefix = regexp.MustCompile(`^[ \t]*\d+[ \t]*(?:\t|\||:\s)`)
+
+// stripLineNumberPrefixes removes editor/read line-number prefixes from each line
+// when a majority of non-empty lines look numbered. Returns (result, changed).
+func stripLineNumberPrefixes(s string) (string, bool) {
+	lines := strings.Split(s, "\n")
+	nonEmpty, stripped := 0, 0
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			out[i] = line
+			continue
+		}
+		nonEmpty++
+		loc := lineNumberPrefix.FindStringIndex(line)
+		if loc != nil && loc[0] == 0 {
+			out[i] = line[loc[1]:]
+			stripped++
+		} else {
+			out[i] = line
+		}
+	}
+	// Require majority so we don't strip legitimate lines that happen to start with "1\t".
+	if nonEmpty == 0 || stripped*2 < nonEmpty {
+		return s, false
+	}
+	joined := strings.Join(out, "\n")
+	if joined == s {
+		return s, false
+	}
+	return joined, true
+}
+
 // ---------------------------------------------------------------------------
 // Error helpers
 // ---------------------------------------------------------------------------
@@ -610,6 +665,9 @@ func buildNotFoundError(path, oldString, content string, strategiesTried []strin
 	fmt.Fprintf(&b, "\n  1. 检查缩进和空白字符是否与文件一致")
 	fmt.Fprintf(&b, "\n  2. 使用 start_line/end_line 按行号范围替换")
 	fmt.Fprintf(&b, "\n  3. 将 old_string 拆分为更小的片段分步替换")
+	if _, ok := stripLineNumberPrefixes(oldString); ok {
+		fmt.Fprintf(&b, "\n  4. old_string 似乎含有 read 工具的行号前缀——请去掉行号后再试（或同时传 start_line）")
+	}
 
 	// Show a hint about where to look
 	needleLines := strings.Split(oldString, "\n")

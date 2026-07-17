@@ -411,6 +411,60 @@ func TestEditTool_FallbackToLineRangeWhenOldStringAmbiguous(t *testing.T) {
 	}
 }
 
+func TestEditTool_OldStringWithReadToolLineNumbers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "clock.html")
+	content := `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>时钟</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+</html>
+`
+	os.WriteFile(path, []byte(content), 0o644)
+
+	// Mimic ReadTool output format: "%6d\t%s" — models often paste this into old_string.
+	old := "     7\t    body {\n     8\t      margin: 0;\n     9\t      padding: 0;\n    10\t      min-height: 100vh;\n    11\t      display: flex;\n    12\t      align-items: center;"
+	args, _ := json.Marshal(map[string]interface{}{
+		"path": "clock.html", "old_string": old,
+		"new_string": "    body {\n      margin: 0;\n      padding: 8px;\n      min-height: 100vh;\n      display: flex;\n      align-items: center;",
+	})
+	result, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("should match after stripping read-tool line numbers, got: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "padding: 8px;") {
+		t.Fatalf("edit did not apply, output=%q file=%q", result.Output, string(data))
+	}
+}
+
+func TestFuzzyFind_StripReadToolLineNumbers(t *testing.T) {
+	haystack := "    body {\n      margin: 0;\n      padding: 0;\n"
+	needle := "     1\t    body {\n     2\t      margin: 0;\n     3\t      padding: 0;\n"
+	match, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("expected match, tried=%v", tried)
+	}
+	if match.Start != 0 || match.End != len(haystack) {
+		got := haystack[match.Start:match.End]
+		if !strings.Contains(got, "body {") || !strings.Contains(got, "padding: 0;") {
+			t.Fatalf("unexpected range %q strategy=%s tried=%v", got, match.Strategy, tried)
+		}
+	}
+}
+
 func TestEditTool_CombinedFuzzy_TrailingAndLeading(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.txt")
