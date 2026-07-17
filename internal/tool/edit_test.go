@@ -162,8 +162,148 @@ func TestFuzzyFind_TabToSpaces(t *testing.T) {
 	if !ok {
 		t.Fatal("expected match with tab normalization")
 	}
-	if match.Strategy != "tab-normalized" {
-		t.Errorf("expected tab-normalized, got %q", match.Strategy)
+	if match.Strategy != "tab-normalized" && match.Strategy != "space-runs" {
+		t.Errorf("unexpected strategy %q", match.Strategy)
+	}
+}
+
+func TestFuzzyFind_InteriorSpaceCount(t *testing.T) {
+	haystack := "    margin: 0;\n    padding:  8px;\n"
+	needle := "margin:  0;\npadding: 8px;"
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("interior space count should match, tried=%v", tried)
+	}
+	got := haystack[m.Start:m.End]
+	if !strings.Contains(got, "margin: 0;") || !strings.Contains(got, "padding:  8px;") {
+		t.Fatalf("wrong span %q strategy=%s", got, m.Strategy)
+	}
+}
+
+func TestFuzzyFind_TabVsSpacesInterior(t *testing.T) {
+	haystack := "foo\t=\tbar\n"
+	needle := "foo = bar\n"
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("tab vs spaces should match, tried=%v", tried)
+	}
+	if haystack[m.Start:m.End] != "foo\t=\tbar\n" {
+		t.Fatalf("got %q strategy=%s", haystack[m.Start:m.End], m.Strategy)
+	}
+}
+
+func TestFuzzyFind_NBSP(t *testing.T) {
+	haystack := "hello\u00a0world\n"
+	needle := "hello world\n"
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("NBSP should match regular space, tried=%v", tried)
+	}
+	if !strings.Contains(haystack[m.Start:m.End], "hello") {
+		t.Fatalf("bad span %q", haystack[m.Start:m.End])
+	}
+}
+
+func TestFuzzyFind_SpaceRunsAmbiguousSkipped(t *testing.T) {
+	// Two regions collapse to the same key — must not silently pick the wrong one.
+	haystack := "a  b\nx\na b\n"
+	needle := "a   b"
+	_, _, ok := fuzzyFind(haystack, needle)
+	// Either no match, or exact unique if somehow only one — both regions are "a b" collapsed.
+	// Ambiguous → strategy should refuse; no unique exact either.
+	if ok {
+		// If it matches, must be unique exact in original — "a   b" isn't in file.
+		t.Fatal("ambiguous collapsed whitespace should not match")
+	}
+}
+
+func TestEditTool_InteriorWhitespaceMismatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.css")
+	os.WriteFile(path, []byte("body {\n  margin: 0;\n  padding: 0;\n}\n"), 0o644)
+	args, _ := json.Marshal(map[string]string{
+		"path":       "x.css",
+		"old_string": "body {\n  margin:  0;\n  padding:  0;\n}",
+		"new_string": "body {\n  margin: 8px;\n  padding: 8px;\n}",
+	})
+	_, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("expected fuzzy interior-ws match: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "margin: 8px;") {
+		t.Fatalf("not applied: %s", data)
+	}
+}
+
+func TestFuzzyFind_TrailingNewlineFlexible(t *testing.T) {
+	// Needle longer by a trailing newline than file block.
+	haystack := "alpha\nbeta\ngamma"
+	needle := "alpha\nbeta\ngamma\n"
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("trailing newline flexibility failed, tried=%v", tried)
+	}
+	if haystack[m.Start:m.End] != "alpha\nbeta\ngamma" {
+		t.Fatalf("bad span %q tried=%v", haystack[m.Start:m.End], tried)
+	}
+}
+
+func TestFuzzyFind_CurlyQuotes(t *testing.T) {
+	haystack := "say \"hello\"\n"
+	needle := "say \u201chello\u201d\n" // curly double quotes
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("curly quotes should match, tried=%v", tried)
+	}
+	if haystack[m.Start:m.End] != "say \"hello\"\n" {
+		t.Fatalf("got %q strategy=%s", haystack[m.Start:m.End], m.Strategy)
+	}
+}
+
+func TestFuzzyFind_SimilarityTypo(t *testing.T) {
+	haystack := "function greetUser() {\n  return 'hi';\n}\n"
+	// one-char typo in identifier + different quotes already covered; use small typo in string
+	needle := "function greetUser() {\n  return 'hii';\n}"
+	m, tried, ok := fuzzyFind(haystack, needle)
+	if !ok {
+		t.Fatalf("high similarity should match minor typo, tried=%v", tried)
+	}
+	got := haystack[m.Start:m.End]
+	if !strings.Contains(got, "greetUser") || !strings.Contains(got, "return 'hi';") {
+		t.Fatalf("wrong span %q strategy=%s", got, m.Strategy)
+	}
+}
+
+func TestFuzzyFind_SimilarityTooLowRejected(t *testing.T) {
+	haystack := "function greetUser() {\n  return 'hi';\n}\n"
+	needle := "class CompletelyDifferent {\n  void run() {}\n}"
+	_, _, ok := fuzzyFind(haystack, needle)
+	if ok {
+		t.Fatal("low similarity must not match")
+	}
+}
+
+func TestEditTool_AutoLineFallback(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	os.WriteFile(path, []byte("keep\nline-AAA\nline-BBB\nline-CCC\nkeep2\n"), 0o644)
+	// old_string is close to lines 2-4 but not exact (extra words) — force similarity/line fallback
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "a.txt",
+		"old_string": "line-AAA X\nline-BBB Y\nline-CCC Z",
+		"new_string": "REPLACED\n",
+	})
+	result, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("expected auto line fallback: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := "keep\nREPLACED\nkeep2\n"; string(data) != want {
+		t.Fatalf("got %q want %q output=%q", string(data), want, result.Output)
+	}
+	if !strings.Contains(result.Output, "回退") && !strings.Contains(result.Output, "similarity") && !strings.Contains(result.Output, "行") {
+		t.Fatalf("output should mention fallback/similarity: %q", result.Output)
 	}
 }
 

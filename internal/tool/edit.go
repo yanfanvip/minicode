@@ -7,6 +7,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // EditTool replaces a unique substring in a file with new content.
@@ -17,15 +19,14 @@ func (EditTool) PermitsParallel() bool { return false }
 
 func (EditTool) Description() string {
 	return `对文件应用单次搜索并替换编辑。
-old_string 必须在文件中精确匹配一次。
-匹配到的文本在文件中必须唯一——如果 old_string 出现多次，操作会失败。
-对于多行匹配，使用与文件完全相同的缩进。
+old_string 需唯一匹配；空白/引号/换行不完全一致时会自动容错，并可用字符相似度匹配。
+匹配失败且未提供 start_line 时，若相似度足够高会自动按行号范围回退替换。
 
 支持三种匹配模式（可同时提供 old_string 与 start_line）：
-1. 默认模式：精确匹配（带智能容错，自动处理缩进/空白差异）
-2. 正则模式：设置 use_regex=true，将 old_string 作为正则表达式
-3. 行范围模式：设置 start_line/end_line，按行号范围替换
-优先级：若同时提供 old_string 与 start_line，先尝试 old_string（或正则）；无唯一匹配时再回退到行范围。`
+1. 默认模式：精确 + 空白/Tab/引号/换行容错 + 相似度匹配
+2. 正则模式：use_regex=true
+3. 行范围模式：start_line/end_line
+优先级：old_string（或正则）→ 显式行范围 → 自动行号回退。`
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -111,14 +112,24 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 	applied := false
 	hasLineRange := input.StartLine > 0
 
-	// Priority: old_string / regex first; fall back to line range when provided.
+	// Priority: old_string / regex first; fall back to line range when provided
+	// or auto-inferred from similarity when not provided.
 	if input.OldString != "" {
 		if input.UseRegex {
 			newContent, err = replaceByRegex(content, input.OldString, input.NewString)
 			if err == nil {
 				output = "已替换正则匹配到的内容。"
 				applied = true
-			} else if !hasLineRange {
+			} else if hasLineRange {
+				// fall through to explicit line range
+			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+				newContent, err = replaceByLineRange(content, sl, el, input.NewString)
+				if err != nil {
+					return Result{}, err
+				}
+				output = fmt.Sprintf("正则未匹配，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
+				applied = true
+			} else {
 				return Result{}, err
 			}
 		} else {
@@ -134,10 +145,28 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 						output = "已替换。"
 					}
 					applied = true
-				} else if !hasLineRange {
+				} else if hasLineRange {
+					// fall through
+				} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+					newContent, err = replaceByLineRange(content, sl, el, input.NewString)
+					if err != nil {
+						return Result{}, err
+					}
+					output = fmt.Sprintf("old_string 匹配不唯一，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
+					applied = true
+				} else {
 					return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文或使用行范围模式（start_line）", count)
 				}
-			} else if !hasLineRange {
+			} else if hasLineRange {
+				// fall through
+			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+				newContent, err = replaceByLineRange(content, sl, el, input.NewString)
+				if err != nil {
+					return Result{}, err
+				}
+				output = fmt.Sprintf("old_string 未精确匹配，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
+				applied = true
+			} else {
 				return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
 			}
 		}
@@ -160,6 +189,9 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 		return Result{}, fmt.Errorf("未能完成替换")
 	}
 
+	if newContent == content {
+		return Result{}, fmt.Errorf("文件未变化——替换内容与原内容相同")
+	}
 	if err := writeFile(path, newContent); err != nil {
 		return Result{}, err
 	}
@@ -280,6 +312,11 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
 			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers+leading-ws-per-line"}, tried, true
 		}
+		if start, end, ok := matchSpaceRuns(normHaystack, strippedNeedle); ok {
+			tried = append(tried, "strip-line-numbers+space-runs")
+			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
+			return matchResult{Start: oStart, End: oEnd, Strategy: "strip-line-numbers+space-runs"}, tried, true
+		}
 	}
 
 	// 2. CRLF → LF normalization (only if different from exact)
@@ -386,6 +423,60 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			return matchResult{Start: start, End: end, Strategy: "full-normalization"}, tried, true
 		}
 	}
+
+	// 10. Flexible horizontal whitespace: tab/NBSP → space, collapse space runs.
+	//     Also trim leading/trailing spaces per line. Handles "margin:  0" vs "margin: 0".
+	if start, end, ok := matchSpaceRuns(normHaystack, normNeedle); ok {
+		tried = append(tried, "space-runs")
+		oStart, oEnd := mapRange(haystack, normHaystack, start, end)
+		return matchResult{Start: oStart, End: oEnd, Strategy: "space-runs"}, tried, true
+	}
+	tried = append(tried, "space-runs")
+
+	// 11. Trailing newline flexibility (needle has extra/missing final \n).
+	for _, variant := range trailingNewlineVariants(normNeedle) {
+		if variant == normNeedle {
+			continue
+		}
+		if idx := strings.Index(normHaystack, variant); idx >= 0 {
+			tried = append(tried, "trailing-newline")
+			start, end := mapRange(haystack, normHaystack, idx, idx+len(variant))
+			return matchResult{Start: start, End: end, Strategy: "trailing-newline"}, tried, true
+		}
+		if start, end, ok := matchSpaceRuns(normHaystack, variant); ok {
+			tried = append(tried, "trailing-newline+space-runs")
+			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
+			return matchResult{Start: oStart, End: oEnd, Strategy: "trailing-newline+space-runs"}, tried, true
+		}
+	}
+
+	// 12. Quote normalization (curly → straight) + space-runs.
+	qHaystack := normalizeQuotes(normHaystack)
+	qNeedle := normalizeQuotes(normNeedle)
+	if qHaystack != normHaystack || qNeedle != normNeedle {
+		tried = append(tried, "quote-normalized")
+		if idx := strings.Index(qHaystack, qNeedle); idx >= 0 {
+			// Map via quote-normalized → need map that treats curly/straight as aligned.
+			start, end := mapQuoteNormalizedRange(normHaystack, qHaystack, idx, idx+len(qNeedle))
+			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
+			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized"}, tried, true
+		}
+		if start, end, ok := matchSpaceRuns(qHaystack, qNeedle); ok {
+			tried = append(tried, "quote-normalized+space-runs")
+			// start/end are in qHaystack; map to normHaystack then original.
+			nStart, nEnd := mapQuoteNormalizedRange(normHaystack, qHaystack, start, end)
+			oStart, oEnd := mapRange(haystack, normHaystack, nStart, nEnd)
+			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized+space-runs"}, tried, true
+		}
+	}
+
+	// 13. Character similarity over same line-count windows.
+	if m, score, ok := matchBySimilarity(normHaystack, normNeedle); ok {
+		tried = append(tried, fmt.Sprintf("similarity(%.0f%%)", score*100))
+		oStart, oEnd := mapRange(haystack, normHaystack, m.Start, m.End)
+		return matchResult{Start: oStart, End: oEnd, Strategy: fmt.Sprintf("similarity(%.0f%%)", score*100)}, tried, true
+	}
+	tried = append(tried, "similarity")
 
 	return matchResult{}, tried, false
 }
@@ -642,6 +733,361 @@ func stripLineNumberPrefixes(s string) (string, bool) {
 		return s, false
 	}
 	return joined, true
+}
+
+// isHorizontalWS reports whether r is horizontal whitespace (space, tab, NBSP, etc.).
+func isHorizontalWS(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\u00a0', '\u2007', '\u202f':
+		return true
+	default:
+		return unicode.Is(unicode.Zs, r)
+	}
+}
+
+// normalizeSpaceRunsWithMap collapses horizontal whitespace runs to a single space,
+// maps tab/NBSP to space, and trims leading/trailing spaces on each line.
+// toOrig[i] is the byte offset in s of norm[i]; toOrig[len(norm)] is len(s).
+func normalizeSpaceRunsWithMap(s string) (norm string, toOrig []int) {
+	type piece struct {
+		b byte
+		o int
+	}
+	pieces := make([]piece, 0, len(s))
+	prevSpace := false
+	lineStart := true
+
+	dropTrailingSpace := func() {
+		if prevSpace && len(pieces) > 0 && pieces[len(pieces)-1].b == ' ' {
+			pieces = pieces[:len(pieces)-1]
+		}
+		prevSpace = false
+	}
+
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == '\r' {
+			if i+size < len(s) && s[i+size] == '\n' {
+				i += size
+				continue
+			}
+			dropTrailingSpace()
+			lineStart = true
+			pieces = append(pieces, piece{'\n', i})
+			i += size
+			continue
+		}
+		if r == '\n' {
+			dropTrailingSpace()
+			lineStart = true
+			pieces = append(pieces, piece{'\n', i})
+			i += size
+			continue
+		}
+		if isHorizontalWS(r) {
+			if !lineStart && !prevSpace {
+				pieces = append(pieces, piece{' ', i})
+				prevSpace = true
+			}
+			i += size
+			continue
+		}
+		prevSpace = false
+		lineStart = false
+		for k := 0; k < size; k++ {
+			pieces = append(pieces, piece{s[i+k], i + k})
+		}
+		i += size
+	}
+	dropTrailingSpace()
+
+	var b strings.Builder
+	b.Grow(len(pieces))
+	toOrig = make([]int, 0, len(pieces)+1)
+	for _, p := range pieces {
+		b.WriteByte(p.b)
+		toOrig = append(toOrig, p.o)
+	}
+	toOrig = append(toOrig, len(s))
+	return b.String(), toOrig
+}
+
+// matchSpaceRuns finds needle in haystack under flexible horizontal whitespace rules.
+// Returns offsets into the CRLF-normalized strings. Ambiguous matches are rejected.
+func matchSpaceRuns(haystack, needle string) (start, end int, ok bool) {
+	normH, mapH := normalizeSpaceRunsWithMap(haystack)
+	normN, _ := normalizeSpaceRunsWithMap(needle)
+	if normN == "" {
+		return 0, 0, false
+	}
+	if strings.Count(normH, normN) != 1 {
+		return 0, 0, false
+	}
+	idx := strings.Index(normH, normN)
+	if idx < 0 {
+		return 0, 0, false
+	}
+	endIdx := idx + len(normN)
+	if endIdx > len(mapH)-1 {
+		endIdx = len(mapH) - 1
+	}
+	return mapH[idx], mapH[endIdx], true
+}
+
+func trailingNewlineVariants(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	out := []string{s}
+	trimmed := strings.TrimRight(s, "\n")
+	if trimmed != s {
+		out = append(out, trimmed)
+	}
+	if !strings.HasSuffix(s, "\n") {
+		out = append(out, s+"\n")
+	}
+	return out
+}
+
+func normalizeQuotes(s string) string {
+	return strings.NewReplacer(
+		"\u201c", "\"", "\u201d", "\"",
+		"\u2018", "'", "\u2019", "'",
+		"\u00ab", "\"", "\u00bb", "\"",
+		"\u2039", "'", "\u203a", "'",
+	).Replace(s)
+}
+
+// normalizeQuotesWithMap replaces curly quotes with ASCII and records byte mapping.
+func normalizeQuotesWithMap(s string) (norm string, toOrig []int) {
+	var b strings.Builder
+	toOrig = make([]int, 0, len(s)+1)
+	i := 0
+	for i < len(s) {
+		// Multi-byte curly quotes
+		if i+2 < len(s) {
+			tri := s[i : i+3]
+			switch tri {
+			case "\u201c", "\u201d", "\u00ab", "\u00bb":
+				b.WriteByte('"')
+				toOrig = append(toOrig, i)
+				i += 3
+				continue
+			case "\u2018", "\u2019", "\u2039", "\u203a":
+				b.WriteByte('\'')
+				toOrig = append(toOrig, i)
+				i += 3
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		b.WriteString(s[i : i+size])
+		for k := 0; k < size; k++ {
+			toOrig = append(toOrig, i+k)
+		}
+		_ = r
+		i += size
+	}
+	toOrig = append(toOrig, len(s))
+	return b.String(), toOrig
+}
+
+func mapQuoteNormalizedRange(original, _ string, start, end int) (int, int) {
+	// Recompute map from original (ignore passed quotedNorm length drift).
+	_, toOrig := normalizeQuotesWithMap(original)
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		end = start
+	}
+	if start > len(toOrig)-1 {
+		start = len(toOrig) - 1
+	}
+	if end > len(toOrig)-1 {
+		end = len(toOrig) - 1
+	}
+	return toOrig[start], toOrig[end]
+}
+
+const (
+	similarityAcceptScore = 0.88
+	similarityUniqueGap   = 0.05
+	autoLineAcceptScore   = 0.78
+)
+
+func similarityRatio(a, b string) float64 {
+	na, _ := normalizeSpaceRunsWithMap(normalizeQuotes(a))
+	nb, _ := normalizeSpaceRunsWithMap(normalizeQuotes(b))
+	if na == nb {
+		return 1
+	}
+	ra := []rune(na)
+	rb := []rune(nb)
+	if len(ra) == 0 && len(rb) == 0 {
+		return 1
+	}
+	dist := levenshteinRunes(ra, rb)
+	den := len(ra)
+	if len(rb) > den {
+		den = len(rb)
+	}
+	if den == 0 {
+		return 1
+	}
+	score := 1 - float64(dist)/float64(den)
+	if score < 0 {
+		return 0
+	}
+	return score
+}
+
+func levenshteinRunes(a, b []rune) int {
+	if len(a) == 0 {
+		return len(b)
+	}
+	if len(b) == 0 {
+		return len(a)
+	}
+	// Two-row DP
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := 0; j <= len(b); j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			del := prev[j] + 1
+			ins := cur[j-1] + 1
+			sub := prev[j-1] + cost
+			cur[j] = del
+			if ins < cur[j] {
+				cur[j] = ins
+			}
+			if sub < cur[j] {
+				cur[j] = sub
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+// lineRangeBytes converts 1-based inclusive line numbers to byte offsets in content (LF-normalized preferred).
+func lineRangeBytes(content string, startLine, endLine int) (start, end int, ok bool) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(content, "\n")
+	if startLine < 1 || startLine > len(lines) {
+		return 0, 0, false
+	}
+	if endLine < startLine {
+		endLine = startLine
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	start = 0
+	for i := 0; i < startLine-1; i++ {
+		start += len(lines[i]) + 1
+	}
+	end = start
+	for i := startLine - 1; i < endLine; i++ {
+		end += len(lines[i]) + 1
+	}
+	if end > len(content) {
+		end = len(content)
+	}
+	// If block is not at EOF and we included a trailing \n past last line content,
+	// keep it (matches replaceByLineRange behavior).
+	return start, end, true
+}
+
+func matchBySimilarity(haystack, needle string) (matchResult, float64, bool) {
+	haystack = strings.ReplaceAll(haystack, "\r\n", "\n")
+	needle = strings.ReplaceAll(needle, "\r\n", "\n")
+	if stripped, ok := stripLineNumberPrefixes(needle); ok {
+		needle = stripped
+	}
+	needle = strings.TrimRight(needle, "\n")
+	nLines := strings.Split(needle, "\n")
+	nCount := len(nLines)
+	if nCount == 0 || strings.TrimSpace(needle) == "" {
+		return matchResult{}, 0, false
+	}
+	hLines := strings.Split(haystack, "\n")
+	if nCount > len(hLines) {
+		return matchResult{}, 0, false
+	}
+
+	bestScore, secondScore := -1.0, -1.0
+	bestI := -1
+	for i := 0; i+nCount <= len(hLines); i++ {
+		window := strings.Join(hLines[i:i+nCount], "\n")
+		sc := similarityRatio(window, needle)
+		if sc > bestScore {
+			secondScore = bestScore
+			bestScore = sc
+			bestI = i
+		} else if sc > secondScore {
+			secondScore = sc
+		}
+	}
+	if bestI < 0 || bestScore < similarityAcceptScore {
+		return matchResult{}, bestScore, false
+	}
+	if secondScore >= 0 && bestScore-secondScore < similarityUniqueGap {
+		return matchResult{}, bestScore, false
+	}
+	start, end, ok := lineRangeBytes(haystack, bestI+1, bestI+nCount)
+	if !ok {
+		return matchResult{}, bestScore, false
+	}
+	// Prefer not including a final orphan newline beyond needle if haystack window
+	// joined without trailing file newline nuance — lineRangeBytes includes \n after each line.
+	return matchResult{Start: start, End: end, Strategy: "similarity"}, bestScore, true
+}
+
+// findAutoLineRange suggests a 1-based line range when old_string fails hard matching.
+func findAutoLineRange(content, oldString string) (startLine, endLine int, score float64, ok bool) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	oldString = strings.ReplaceAll(oldString, "\r\n", "\n")
+	if stripped, strippedOK := stripLineNumberPrefixes(oldString); strippedOK {
+		oldString = stripped
+	}
+	oldString = strings.TrimRight(oldString, "\n")
+	nLines := strings.Split(oldString, "\n")
+	nCount := len(nLines)
+	if nCount == 0 {
+		return 0, 0, 0, false
+	}
+	hLines := strings.Split(content, "\n")
+	if nCount > len(hLines) {
+		return 0, 0, 0, false
+	}
+	bestScore, secondScore := -1.0, -1.0
+	bestI := -1
+	for i := 0; i+nCount <= len(hLines); i++ {
+		window := strings.Join(hLines[i:i+nCount], "\n")
+		sc := similarityRatio(window, oldString)
+		if sc > bestScore {
+			secondScore = bestScore
+			bestScore = sc
+			bestI = i
+		} else if sc > secondScore {
+			secondScore = sc
+		}
+	}
+	if bestI < 0 || bestScore < autoLineAcceptScore {
+		return 0, 0, bestScore, false
+	}
+	if secondScore >= 0 && bestScore-secondScore < similarityUniqueGap {
+		return 0, 0, bestScore, false
+	}
+	return bestI + 1, bestI + nCount, bestScore, true
 }
 
 // ---------------------------------------------------------------------------
