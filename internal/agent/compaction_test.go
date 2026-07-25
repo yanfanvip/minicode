@@ -714,6 +714,43 @@ func TestCompaction_NoOpNotRecorded(t *testing.T) {
 	}
 }
 
+func TestPlanContext_TokenOnlyCompression_ReasonLabel(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := ResolveContextProfile(nil, "gpt-4o", nil)
+	// Create messages with large tool results: tool-compression reduces tokens
+	// via compressToolResultsSmart but message count stays the same.
+	bigContent := strings.Repeat("line of output data\n", 8000)
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("read file")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"tc1","type":"function","function":{"name":"read","arguments":"{}"}}]`)},
+		{Role: "tool", Name: "read", Content: mustJSON(bigContent), ToolCallID: "tc1"},
+		{Role: "user", Content: mustJSON("do something else")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"tc2","type":"function","function":{"name":"bash","arguments":"{}"}}]`)},
+		{Role: "tool", Name: "bash", Content: mustJSON(bigContent), ToolCallID: "tc2"},
+		{Role: "user", Content: mustJSON("more actions")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"tc3","type":"function","function":{"name":"read","arguments":"{}"}}]`)},
+		{Role: "tool", Name: "read", Content: mustJSON(bigContent), ToolCallID: "tc3"},
+		{Role: "user", Content: mustJSON("final action")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"tc4","type":"function","function":{"name":"bash","arguments":"{}"}}]`)},
+		{Role: "tool", Name: "bash", Content: mustJSON(bigContent), ToolCallID: "tc4"},
+	}
+	result := lr.PlanContext(PlanContextParams{
+		Profile:    profile,
+		Messages:   msgs,
+		BaseSystem: "short",
+		Tools:      makeTestTools(),
+	})
+	if !result.DidCompact {
+		t.Skip("did not trigger compaction — payload may be too small for this profile")
+	}
+	if len(result.Messages) == len(msgs) {
+		// Message count unchanged → reason should be tool-compression, not truncate.
+		if result.Reason != "tool-compression" {
+			t.Fatalf("expected reason 'tool-compression' when message count unchanged, got %q", result.Reason)
+		}
+	}
+}
+
 func TestCompactMessagesTruncate_IdempotentAnnotation(t *testing.T) {
 	msgs := makeTestMessages(10, 400)
 	strategy := CompactionStrategy{RecentBudgetTokens: 1500}

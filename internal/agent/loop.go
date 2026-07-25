@@ -647,14 +647,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				streamReq.Messages = injectSessionContextIntoFirstUser(reactive.Messages, reactive.SessionSummary)
 				compactionCount++
 				slog.Debug("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
-				reason := "context-length-" + reactive.Reason
-				lr.recordCompactionEvent(ctx, sessionID, reason,
-					reactive.TokensBefore, reactive.TokensAfter,
-					before, len(reactive.Messages))
-				lr.Bus.Publish("loop.compacted", map[string]string{
-					"sessionId": string(sessionID),
-					"reason":    reason,
-				})
+				if reactive.DidCompact {
+					reason := "context-length-" + reactive.Reason
+					lr.recordCompactionEvent(ctx, sessionID, reason,
+						reactive.TokensBefore, reactive.TokensAfter,
+						before, len(reactive.Messages))
+					lr.Bus.Publish("loop.compacted", map[string]string{
+						"sessionId": string(sessionID),
+						"reason":    reason,
+					})
+				}
 				attempt--
 				continue
 			}

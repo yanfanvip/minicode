@@ -515,6 +515,12 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		if result.Reason == "" {
 			result.Reason = compactionReasonTruncate
 		}
+		// When DidCompact is true only because of token savings (e.g. tool-result
+		// compression) but the message count did not actually drop, mark the reason
+		// as tool-compression so callers can distinguish it from real truncation.
+		if len(result.Messages) == len(params.Messages) {
+			result.Reason = "tool-compression"
+		}
 	}
 
 	// Aggressive fallback: split + summarize dropped tail when primary path had no savings.

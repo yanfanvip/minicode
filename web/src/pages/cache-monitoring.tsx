@@ -45,11 +45,13 @@ function compactionReasonLabel(reason: string): string {
     const sub = reason.slice('context-length-'.length);
     if (sub === 'soft-limit-llm') return '上下文超限 · LLM 摘要';
     if (sub === 'hard-limit-truncate') return '上下文超限 · 截断';
+    if (sub === 'tool-compression') return '上下文超限 · 工具输出压缩';
     return `上下文超限 · ${sub}`;
   }
   if (reason === 'soft-limit-llm') return '软限制 · LLM 摘要';
   if (reason === 'soft-limit-truncate') return '软限制 · 截断保留';
   if (reason === 'hard-limit-truncate') return '硬限制 · 截断';
+  if (reason === 'tool-compression') return '工具输出压缩';
   return reason;
 }
 
