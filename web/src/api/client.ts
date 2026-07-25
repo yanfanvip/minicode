@@ -9,9 +9,15 @@ function apiPath(): string {
 }
 
 function workspaceHeaders(): Record<string, string> {
-  const ws = getActiveWorkspace();
-  if (!ws) return {};
-  return { 'X-MiniCode-Directory': ws };
+  // NOTE: We intentionally do NOT put the workspace path into an HTTP
+  // header.  HTTP header values must be ISO-8859-1, so paths containing
+  // characters outside that range (e.g. Chinese) cause fetch() to throw
+  // "String contains non ISO-8859-1 code point".
+  //
+  // The workspace directory is already sent as a query parameter via
+  // withWorkspaceQuery() (properly URI-encoded), which the server
+  // resolves in resolveDir().  No header is needed.
+  return {};
 }
 
 // Get the active workspace directory (URL param, sessionStorage, or server default).
