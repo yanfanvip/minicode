@@ -15,20 +15,24 @@ func NewPartID() PartID         { return id.NewPartID() }
 func NewPermissionID() PermissionID { return id.NewPermissionID() }
 
 type ModelPreference struct {
-	ID            string         `json:"id"`
-	Enabled       bool           `json:"enabled"`
-	ProviderID    string         `json:"providerId"`
-	DisplayName   string         `json:"displayName"`
-	IsCustom      bool           `json:"isCustom"`
-	RequestParams map[string]any `json:"requestParams,omitempty"`
-	CreatedAt     int64          `json:"createdAt"`
-	UpdatedAt     int64          `json:"updatedAt"`
+	ID                   string         `json:"id"`
+	Enabled              bool           `json:"enabled"`
+	ProviderID           string         `json:"providerId"`
+	DisplayName          string         `json:"displayName"`
+	IsCustom             bool           `json:"isCustom"`
+	RequestParams        map[string]any `json:"requestParams,omitempty"`
+	ContextWindowTokens  int            `json:"contextWindowTokens,omitempty"`
+	CreatedAt            int64          `json:"createdAt"`
+	UpdatedAt            int64          `json:"updatedAt"`
 }
 
 // ModelCapability is a probed/known capability record for a model, persisted so
 // the image-support probe runs at most once per model (until manually refreshed).
 type ModelCapability struct {
-	ModelID        string `json:"modelId"`
-	SupportsImages bool   `json:"supportsImages"`
-	ProbedAt       int64  `json:"probedAt"`
+	ModelID                 string `json:"modelId"`
+	SupportsImages          bool   `json:"supportsImages"`
+	ProbedAt                int64  `json:"probedAt"`
+	ContextWindowTokens     int    `json:"contextWindowTokens,omitempty"`
+	ContextWindowSource     string `json:"contextWindowSource,omitempty"`
+	ContextWindowProbedAt   int64  `json:"contextWindowProbedAt,omitempty"`
 }

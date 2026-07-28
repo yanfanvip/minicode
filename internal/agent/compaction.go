@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
 const summarySectionHeader = "## 已压缩的对话历史（AI 生成的摘要）"
@@ -16,9 +17,12 @@ const compactionNotePrefix = "[上下文已自动压缩：早期对话已省略�
 
 // Compaction method labels persisted in compaction_event.reason.
 const (
-	compactionReasonLLM       = "soft-limit-llm"
-	compactionReasonTruncate  = "soft-limit-truncate"
-	compactionReasonHardTrunc = "hard-limit-truncate"
+	compactionReasonLLM               = "soft-limit-llm"
+	compactionReasonTruncate          = "soft-limit-truncate"
+	compactionReasonHardTrunc         = "hard-limit-truncate"
+	compactionReasonToolPrune         = "tool-pruning"
+	compactionReasonToolCompress      = "tool-compression"
+	compactionReasonTargetUnreachable = "hard-limit-target-unreachable"
 )
 
 // MinCompactionTokenSavings is the minimum estimated token drop to count as effective compaction.
@@ -29,15 +33,15 @@ const MinCompactionMessageDrop = 2
 
 // PlanContextParams inputs for model-aware, cache-friendly context planning.
 type PlanContextParams struct {
-	Ctx              context.Context
-	Provider         provider.Provider
-	ChatModelID      string
-	Profile          *ModelContextProfile
-	BaseSystem       string
-	SessionSummary   string
-	Messages         []provider.ModelMessage
-	Tools            []provider.ToolDefinition
-	Force            bool // force compaction even below soft limit
+	Ctx            context.Context
+	Provider       provider.Provider
+	ChatModelID    string
+	Profile        *ModelContextProfile
+	BaseSystem     string
+	SessionSummary string
+	Messages       []provider.ModelMessage
+	Tools          []provider.ToolDefinition
+	Force          bool // force compaction even below soft limit
 }
 
 // PlanContextResult is the planned request payload after optional compaction.
@@ -48,6 +52,8 @@ type PlanContextResult struct {
 	Reason         string
 	TokensBefore   int
 	TokensAfter    int
+	Tier           int  // 0..3
+	CacheReset     bool // true for Summary / Force large compaction
 }
 
 // mergeCompactionSummary appends a new summary section without discarding prior sections.
@@ -187,6 +193,431 @@ func compactToolArgsForSummary(toolName, argsJSON string) string {
 		return argsJSON
 	}
 	return argsJSON[:120] + "..."
+}
+
+type removableToolExchange struct {
+	start    int
+	end      int
+	keepText bool
+}
+
+// pruneStaleToolExchanges removes complete, old read/search tool exchanges as
+// protocol-safe units. Incomplete calls, write calls, images, and the newest N
+// eligible exchanges are preserved.
+func pruneStaleToolExchanges(messages []provider.ModelMessage, keepRecent int) []provider.ModelMessage {
+	if len(messages) == 0 || keepRecent < 0 {
+		return messages
+	}
+	var exchanges []removableToolExchange
+	for i := 0; i < len(messages); i++ {
+		m := messages[i]
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		callIDs, allReadOnly := readOnlyToolCallIDs(m.ToolCalls)
+		if len(callIDs) == 0 || !allReadOnly {
+			continue
+		}
+		matched := make(map[string]bool, len(callIDs))
+		end := i + 1
+		hasImages := false
+		for end < len(messages) && messages[end].Role == "tool" {
+			tm := messages[end]
+			if len(tm.Images) > 0 {
+				hasImages = true
+			}
+			if _, ok := callIDs[tm.ToolCallID]; ok {
+				matched[tm.ToolCallID] = true
+			}
+			end++
+		}
+		if hasImages || len(matched) != len(callIDs) {
+			continue
+		}
+		exchanges = append(exchanges, removableToolExchange{
+			start:    i,
+			end:      end,
+			keepText: modelMessageHasText(m),
+		})
+		i = end - 1
+	}
+	removeCount := len(exchanges) - keepRecent
+	if removeCount <= 0 {
+		return messages
+	}
+	removeAt := make(map[int]removableToolExchange, removeCount)
+	for _, ex := range exchanges[:removeCount] {
+		removeAt[ex.start] = ex
+	}
+	out := make([]provider.ModelMessage, 0, len(messages)-removeCount*2)
+	for i := 0; i < len(messages); {
+		ex, ok := removeAt[i]
+		if !ok {
+			out = append(out, messages[i])
+			i++
+			continue
+		}
+		if ex.keepText {
+			assistantText := messages[i]
+			assistantText.ToolCalls = nil
+			out = append(out, assistantText)
+		}
+		i = ex.end
+	}
+	return out
+}
+
+func readOnlyToolCallIDs(raw json.RawMessage) (map[string]struct{}, bool) {
+	type functionCall struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	var calls []functionCall
+	if err := json.Unmarshal(raw, &calls); err != nil || len(calls) == 0 {
+		return nil, false
+	}
+	ids := make(map[string]struct{}, len(calls))
+	for _, call := range calls {
+		name := tool.CanonicalName(strings.TrimSpace(call.Function.Name))
+		if call.ID == "" || name == "" || (!isReadTool(name) && !isOrientationTool(name)) {
+			return nil, false
+		}
+		ids[call.ID] = struct{}{}
+	}
+	return ids, true
+}
+
+func modelMessageHasText(m provider.ModelMessage) bool {
+	if len(m.Content) == 0 {
+		return false
+	}
+	var text string
+	if json.Unmarshal(m.Content, &text) == nil {
+		return strings.TrimSpace(text) != ""
+	}
+	raw := strings.TrimSpace(string(m.Content))
+	return raw != "" && raw != "null" && raw != `""`
+}
+
+func toolKeepWindowForContext(window int) int {
+	switch {
+	case window > 1_000_000:
+		return 12
+	case window >= 1_000_000:
+		return 8
+	case window >= 512_000:
+		return 6
+	case window >= 256_000:
+		return 5
+	case window >= 128_000:
+		return 4
+	default:
+		return 3
+	}
+}
+
+// pruneToolOutputsOpenCodeStyle shortens older completed tool outputs while
+// keeping message structure and IDs. Protects the newest ProtectRecentUserTurns
+// and PruneProtectToolTokens of tool output; only runs when reclaimable tokens
+// exceed PruneMinimumReclaimTokens (OpenCode-inspired dual threshold).
+func pruneToolOutputsOpenCodeStyle(messages []provider.ModelMessage, strategy CompactionStrategy) []provider.ModelMessage {
+	if len(messages) == 0 {
+		return messages
+	}
+	protectTurns := strategy.ProtectRecentUserTurns
+	if protectTurns <= 0 {
+		protectTurns = 2
+	}
+	protectTokens := strategy.PruneProtectToolTokens
+	if protectTokens <= 0 {
+		protectTokens = 40_000
+	}
+	minReclaim := strategy.PruneMinimumReclaimTokens
+	if minReclaim <= 0 {
+		minReclaim = 20_000
+	}
+
+	userTurns := 0
+	protectFrom := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" && messages[i].ToolCallID == "" {
+			userTurns++
+			if userTurns >= protectTurns {
+				protectFrom = i
+				break
+			}
+		}
+	}
+
+	type candidate struct {
+		idx    int
+		tokens int
+	}
+	var candidates []candidate
+	protectedBudget := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Role != "tool" {
+			continue
+		}
+		name := tool.CanonicalName(m.Name)
+		if isOrientationTool(name) || isWriteTool(name) {
+			continue
+		}
+		if len(m.Images) > 0 {
+			continue
+		}
+		var content string
+		if m.Content != nil {
+			_ = json.Unmarshal(m.Content, &content)
+		}
+		if isAlreadyCompressed(content) {
+			continue
+		}
+		tok := estimateTextTokens(content)
+		if i >= protectFrom {
+			protectedBudget += tok
+			if protectedBudget <= protectTokens {
+				continue
+			}
+		}
+		candidates = append(candidates, candidate{idx: i, tokens: tok})
+	}
+
+	reclaimable := 0
+	for _, c := range candidates {
+		reclaimable += c.tokens
+	}
+	if reclaimable < minReclaim {
+		return messages
+	}
+
+	out := make([]provider.ModelMessage, len(messages))
+	copy(out, messages)
+	for _, c := range candidates {
+		var content string
+		if out[c.idx].Content != nil {
+			_ = json.Unmarshal(out[c.idx].Content, &content)
+		}
+		summary := summarizeStaleToolResult(out[c.idx].Name, content)
+		out[c.idx].Content, _ = json.Marshal(summary)
+		out[c.idx].Images = nil
+	}
+	return out
+}
+
+func applySmallCompaction(messages []provider.ModelMessage, strategy CompactionStrategy, profile *ModelContextProfile) []provider.ModelMessage {
+	cfg := ToolCompressionConfigForProfile(profile)
+	// Prefer OpenCode-style output prune (structure-preserving) first.
+	pruned := pruneToolOutputsOpenCodeStyle(messages, strategy)
+	// Then apply write-result status compression / oversized read caps.
+	return compressToolResultsSmart(pruned, cfg)
+}
+
+func trimOversizedSummary(sessionSummary string, softLimit int) string {
+	if softLimit <= 0 || len(sessionSummary) <= MaxSessionSummaryChars/2 {
+		return sessionSummary
+	}
+	overheadHint := estimateTextTokens(sessionSummary)
+	if overheadHint <= softLimit/2 {
+		return sessionSummary
+	}
+	if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
+		trimmed := capCompactionSummaryText(compPart)
+		if memPart != "" {
+			return recomposeL1Summary(memPart, trimmed)
+		}
+		return trimmed
+	}
+	return sessionSummary
+}
+
+func (lr *LoopRunner) runSummaryCompaction(
+	params PlanContextParams,
+	strategy CompactionStrategy,
+	messages []provider.ModelMessage,
+	forceTarget int,
+) PlanContextResult {
+	tokensBefore := estimateRequestTokens(buildStreamRequestForEstimate(
+		params.BaseSystem, params.SessionSummary, params.Messages, params.Tools,
+	))
+	result := PlanContextResult{
+		SessionSummary: params.SessionSummary,
+		Messages:       params.Messages,
+		TokensBefore:   tokensBefore,
+		TokensAfter:    tokensBefore,
+		CacheReset:     true,
+	}
+
+	sessionSummary := trimOversizedSummary(params.SessionSummary, params.Profile.SoftLimitTokens)
+	forceStrategy := strategy
+	if forceTarget > 0 {
+		overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
+		forceStrategy.RecentBudgetTokens = forceTarget - overhead
+		if forceStrategy.RecentBudgetTokens < 1024 {
+			forceStrategy.RecentBudgetTokens = 1024
+		}
+	}
+
+	mergedSummary, compacted, ok, method := lr.compactMessages(
+		params.Ctx,
+		params.Provider,
+		params.ChatModelID,
+		messages,
+		forceStrategy,
+		sessionSummary,
+		true,
+	)
+	if !ok {
+		compacted = compactMessagesTruncate(messages, forceStrategy, true)
+		method = compactionReasonHardTrunc
+	}
+
+	result.SessionSummary = mergedSummary
+	result.Messages = compacted
+	result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+		params.BaseSystem, mergedSummary, compacted, params.Tools,
+	))
+	result.Reason = method
+	if result.Reason == "" {
+		result.Reason = compactionReasonTruncate
+	}
+
+	target := forceTarget
+	if target <= 0 {
+		target = strategy.ForceCompressTargetTokens
+	}
+	for pass := 0; pass < 8 && result.TokensAfter > target && len(result.Messages) > 2; pass++ {
+		overhead := estimateFixedOverhead(params.BaseSystem, result.SessionSummary, params.Tools)
+		messageBudget := target - overhead
+		if messageBudget < 1024 {
+			messageBudget = 1024
+		}
+		_, next := forceSplitOldRecent(result.Messages, messageBudget)
+		next = ensureStartsWithUser(next)
+		if len(next) == 0 || len(next) >= len(result.Messages) {
+			break
+		}
+		result.Messages = next
+		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, result.SessionSummary, result.Messages, params.Tools,
+		))
+		result.Reason = compactionReasonHardTrunc
+	}
+
+	if result.TokensAfter > target &&
+		estimateFixedOverhead(params.BaseSystem, result.SessionSummary, params.Tools) >= target {
+		result.Reason = compactionReasonTargetUnreachable
+	}
+
+	// Large summary must reduce request message count when possible.
+	result.DidCompact = compactionWasEffective(
+		tokensBefore, result.TokensAfter, len(params.Messages), len(result.Messages),
+	) && (len(result.Messages) < len(params.Messages) || result.Reason == compactionReasonTargetUnreachable)
+	if !result.DidCompact {
+		result.SessionSummary = params.SessionSummary
+		result.Messages = params.Messages
+		result.TokensAfter = tokensBefore
+		result.Reason = ""
+		result.CacheReset = false
+	}
+	return result
+}
+
+// PlanContext compacts messages when over the model-aware token budget.
+func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
+	req := buildStreamRequestForEstimate(params.BaseSystem, params.SessionSummary, params.Messages, params.Tools)
+	tokensBefore := estimateRequestTokens(req)
+	result := PlanContextResult{
+		SessionSummary: params.SessionSummary,
+		Messages:       params.Messages,
+		TokensBefore:   tokensBefore,
+		TokensAfter:    tokensBefore,
+	}
+
+	if params.Profile == nil {
+		return result
+	}
+
+	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, params.SessionSummary, params.Tools)
+	tier := DetectCompactionTier(tokensBefore, strategy)
+	if params.Force {
+		tier = 3
+	}
+	result.Tier = tier
+
+	switch tier {
+	case 0:
+		return result
+
+	case 1:
+		// Small compaction: structure-preserving tool output prune. No summary epoch change.
+		compacted := applySmallCompaction(params.Messages, strategy, params.Profile)
+		result.Messages = compacted
+		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, params.SessionSummary, compacted, params.Tools,
+		))
+		// Small compaction may keep message count unchanged.
+		result.DidCompact = result.TokensAfter+MinCompactionTokenSavings <= tokensBefore ||
+			len(result.Messages)+MinCompactionMessageDrop <= len(params.Messages)
+		if result.DidCompact {
+			if len(result.Messages) < len(params.Messages) {
+				result.Reason = compactionReasonToolPrune
+			} else {
+				result.Reason = compactionReasonToolCompress
+			}
+		} else {
+			result.Messages = params.Messages
+			result.TokensAfter = tokensBefore
+		}
+		return result
+
+	case 2:
+		// Summary large compaction: small prune first, then summarize/drop old turns.
+		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
+		afterSmall := estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, params.SessionSummary, pre, params.Tools,
+		))
+		if afterSmall < strategy.TierSummaryTokens {
+			result.Messages = pre
+			result.TokensAfter = afterSmall
+			result.DidCompact = afterSmall+MinCompactionTokenSavings <= tokensBefore
+			if result.DidCompact {
+				result.Reason = compactionReasonToolCompress
+			}
+			return result
+		}
+		out := lr.runSummaryCompaction(params, strategy, pre, 0)
+		out.Tier = 2
+		return out
+
+	default:
+		// Tier 3 / Force: same summary path, converge toward 20% W.
+		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
+		out := lr.runSummaryCompaction(params, strategy, pre, strategy.ForceCompressTargetTokens)
+		out.Tier = 3
+		return out
+	}
+}
+
+// SummarizeTurn is retained for compatibility but no longer used for automatic
+// per-turn L1 updates. Summary checkpoints are created only by Tier 2/3/Force.
+func (lr *LoopRunner) SummarizeTurn(
+	ctx context.Context,
+	p provider.Provider,
+	chatModelID string,
+	profile *ModelContextProfile,
+	turnMessages []provider.ModelMessage,
+	existingSummary string,
+) (string, bool) {
+	_ = ctx
+	_ = p
+	_ = chatModelID
+	_ = profile
+	_ = turnMessages
+	return existingSummary, false
 }
 
 func splitMessagesByTokenBudget(messages []provider.ModelMessage, recentBudget int) (old, recent []provider.ModelMessage) {
@@ -426,266 +857,4 @@ func (lr *LoopRunner) compactMessages(
 	}
 
 	return existingSummary, recent, true, compactionReasonTruncate
-}
-
-// PlanContext compacts messages when over the model-aware token budget.
-func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
-	req := buildStreamRequestForEstimate(params.BaseSystem, params.SessionSummary, params.Messages, params.Tools)
-	tokensBefore := estimateRequestTokens(req)
-	result := PlanContextResult{
-		SessionSummary: params.SessionSummary,
-		Messages:       params.Messages,
-		TokensBefore:   tokensBefore,
-		TokensAfter:    tokensBefore,
-	}
-
-	if params.Profile == nil {
-		return result
-	}
-
-	// Pre-compress stale tool results early so the trigger decision uses the
-	// actual token count the model will see, not the uncompressed original.
-	preCompressed := compressToolResultsSmart(params.Messages, MemoryToolCompressionConfig())
-
-	tokensAfterPreCompress := estimateRequestTokens(buildStreamRequestForEstimate(
-		params.BaseSystem, params.SessionSummary, preCompressed, params.Tools,
-	))
-
-	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, params.SessionSummary, params.Tools)
-
-	// ── Force compaction bypasses tier system ────────────────────────────────
-	if params.Force {
-		// Use the old soft/hard limit logic for forced compaction
-		needCompact := true
-		if tokensAfterPreCompress <= strategy.RecentBudgetTokens && len(params.Messages) <= 2 {
-			result.Messages = preCompressed
-			result.TokensAfter = tokensAfterPreCompress
-			return result
-		}
-
-		sessionSummary := params.SessionSummary
-		overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
-		if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
-			if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
-				trimmed := capCompactionSummaryText(compPart)
-				if memPart != "" {
-					sessionSummary = recomposeL1Summary(memPart, trimmed)
-				} else {
-					sessionSummary = trimmed
-				}
-			}
-		}
-
-		mergedSummary, compacted, ok, method := lr.compactMessages(
-			params.Ctx,
-			params.Provider,
-			params.ChatModelID,
-			preCompressed,
-			strategy,
-			sessionSummary,
-			needCompact,
-		)
-		if !ok {
-			compacted = compactMessagesTruncate(preCompressed, strategy, true)
-			method = compactionReasonHardTrunc
-		}
-
-		result.SessionSummary = mergedSummary
-		result.Messages = compacted
-		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, mergedSummary, compacted, params.Tools,
-		))
-
-		result.DidCompact = compactionWasEffective(
-			tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
-		)
-		if !result.DidCompact {
-			result.SessionSummary = params.SessionSummary
-			result.Messages = preCompressed
-			result.TokensAfter = tokensAfterPreCompress
-			result.Reason = ""
-		} else {
-			result.Reason = method
-			if result.Reason == "" {
-				result.Reason = compactionReasonTruncate
-			}
-			if len(result.Messages) == len(params.Messages) {
-				result.Reason = "tool-compression"
-			}
-		}
-		return result
-	}
-
-	// ── Tiered compression logic ────────────────────────────────────────────
-	// Use adjusted tier thresholds (overhead already subtracted) so comparison
-	// is against message-only token count.
-	tierTool := strategy.TierToolCompressTokens
-	tierSummary := strategy.TierSummaryTokens
-	tierForce := strategy.TierForceCompressTokens
-	forceTarget := strategy.ForceCompressTargetTokens
-
-	switch {
-	case tokensAfterPreCompress <= tierTool:
-		// ── Below 300K: do nothing ──────────────────────────────────────────
-		result.Messages = preCompressed
-		result.TokensAfter = tokensAfterPreCompress
-		return result
-
-	case tokensAfterPreCompress <= tierSummary:
-		// ── 300K~500K: tool compression only (already done above) ───────────
-		result.Messages = preCompressed
-		result.TokensAfter = tokensAfterPreCompress
-		return result
-
-	case tokensAfterPreCompress <= tierForce:
-		// ── 500K~700K: tool compression + LLM summary + history truncation ──
-		// Same as the original soft-limit path: summarize dropped messages,
-		// fall back to truncation if LLM summary fails.
-		sessionSummary := params.SessionSummary
-		overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
-		if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
-			if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
-				trimmed := capCompactionSummaryText(compPart)
-				if memPart != "" {
-					sessionSummary = recomposeL1Summary(memPart, trimmed)
-				} else {
-					sessionSummary = trimmed
-				}
-			}
-		}
-
-		mergedSummary, compacted, ok, method := lr.compactMessages(
-			params.Ctx,
-			params.Provider,
-			params.ChatModelID,
-			preCompressed,
-			strategy,
-			sessionSummary,
-			true,
-		)
-		if !ok {
-			compacted = compactMessagesTruncate(preCompressed, strategy, true)
-			method = compactionReasonHardTrunc
-		}
-
-		result.SessionSummary = mergedSummary
-		result.Messages = compacted
-		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, mergedSummary, compacted, params.Tools,
-		))
-
-		// Secondary truncation if still over hard limit
-		if result.TokensAfter > params.Profile.HardLimitTokens && len(result.Messages) > 2 {
-			result.Messages = compactMessagesTruncate(result.Messages, strategy, true)
-			result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-				params.BaseSystem, mergedSummary, result.Messages, params.Tools,
-			))
-			method = compactionReasonHardTrunc
-		}
-
-		result.DidCompact = compactionWasEffective(
-			tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
-		)
-		if !result.DidCompact {
-			result.SessionSummary = params.SessionSummary
-			result.Messages = preCompressed
-			result.TokensAfter = tokensAfterPreCompress
-			result.Reason = ""
-		} else {
-			result.Reason = method
-			if result.Reason == "" {
-				result.Reason = compactionReasonTruncate
-			}
-			if len(result.Messages) == len(params.Messages) {
-				result.Reason = "tool-compression"
-			}
-		}
-		return result
-
-	default:
-		// ── >700K: force compress to ~200K ──────────────────────────────────
-		// Aggressively truncate messages to reach the target, then summarize.
-		forceStrategy := strategy
-		forceStrategy.RecentBudgetTokens = forceTarget
-		if forceStrategy.RecentBudgetTokens < 1024 {
-			forceStrategy.RecentBudgetTokens = 1024
-		}
-
-		// First pass: aggressive truncation
-		old, recent := forceSplitOldRecent(preCompressed, forceStrategy.RecentBudgetTokens)
-		recent = ensureStartsWithUser(recent)
-		if len(recent) == 0 {
-			recent = compactMessagesTruncate(preCompressed, forceStrategy, true)
-		}
-
-		// Try LLM summary for the dropped messages
-		sessionSummary := params.SessionSummary
-		if len(old) > 0 {
-			if merged, okSum := lr.summarizeDroppedMessages(
-				params.Ctx, params.Provider, params.ChatModelID, old, forceStrategy, sessionSummary,
-			); okSum {
-				sessionSummary = merged
-			}
-		}
-
-		result.SessionSummary = sessionSummary
-		result.Messages = recent
-		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, sessionSummary, recent, params.Tools,
-		))
-		result.DidCompact = true
-		if sessionSummary != params.SessionSummary {
-			result.Reason = compactionReasonLLM
-		} else {
-			result.Reason = compactionReasonHardTrunc
-		}
-
-		// If still over force target, do a second truncation pass
-		if result.TokensAfter > forceTarget+100000 && len(result.Messages) > 2 {
-			_, secondRecent := forceSplitOldRecent(result.Messages, forceStrategy.RecentBudgetTokens/2)
-			secondRecent = ensureStartsWithUser(secondRecent)
-			if len(secondRecent) > 0 {
-				result.Messages = secondRecent
-				result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-					params.BaseSystem, sessionSummary, secondRecent, params.Tools,
-				))
-			}
-		}
-		return result
-	}
-}
-
-// SummarizeTurn merges a completed user turn into the session compaction summary.
-func (lr *LoopRunner) SummarizeTurn(
-	ctx context.Context,
-	p provider.Provider,
-	chatModelID string,
-	profile *ModelContextProfile,
-	turnMessages []provider.ModelMessage,
-	existingSummary string,
-) (string, bool) {
-	if shouldSkipTurnSummary(turnMessages) {
-		return existingSummary, false
-	}
-	if len(turnMessages) <= 2 || profile == nil {
-		return existingSummary, false
-	}
-	strategy := profile.Strategy()
-	oldPart, _ := splitMessagesByTokenBudget(turnMessages, strategy.RecentBudgetTokens/2)
-	if len(oldPart) == 0 {
-		oldPart = turnMessages[:len(turnMessages)-1]
-	}
-	if len(oldPart) == 0 {
-		return existingSummary, false
-	}
-
-	if strategy.UseLLMSummary {
-		summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldPart, strategy, "")
-		if err == nil && strings.TrimSpace(summaryText) != "" {
-			section := "### 本轮摘要\n" + summaryText
-			return mergeCompactionSummary(existingSummary, section), true
-		}
-		slog.Warn("turn summary failed", "err", err)
-	}
-	return existingSummary, false
 }

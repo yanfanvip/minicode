@@ -9,11 +9,18 @@ import (
 )
 
 func TestInferContextWindow(t *testing.T) {
-	if got := inferContextWindow("claude-sonnet-4-6", "anthropic"); got != 200000 {
+	if got := provider.HeuristicContextWindow("claude-sonnet-4-6", "anthropic"); got != 200000 {
 		t.Fatalf("claude window = %d, want 200000", got)
 	}
-	if got := inferContextWindow("qwen3", "ollama"); got != 32000 {
+	if got := provider.HeuristicContextWindow("qwen3", "ollama"); got != 32000 {
 		t.Fatalf("ollama default window = %d, want 32000", got)
+	}
+	res := provider.ResolveContextWindow(provider.ResolveContextWindowInput{
+		ModelID:      "gpt-4o",
+		ProviderMeta: 128000,
+	})
+	if res.Tokens != 128000 || res.Source != provider.ContextWindowSourceProvider {
+		t.Fatalf("explicit 128K must not be overwritten: %+v", res)
 	}
 }
 
@@ -24,6 +31,69 @@ func TestResolveContextProfileSoftLimit(t *testing.T) {
 	}
 	if p.SoftLimitTokens >= p.HardLimitTokens {
 		t.Fatalf("soft %d must be < hard %d", p.SoftLimitTokens, p.HardLimitTokens)
+	}
+}
+
+func TestTierThresholdsScaleWithContextWindow(t *testing.T) {
+	tests := []struct {
+		name    string
+		window  int
+		tool    int
+		summary int
+		force   int
+		target  int
+	}{
+		{name: "64k", window: 64_000, tool: 19_200, summary: 32_000, force: 44_800, target: 12_800},
+		{name: "256k", window: 256_000, tool: 76_800, summary: 128_000, force: 179_200, target: 51_200},
+		{name: "512k", window: 512_000, tool: 153_600, summary: 256_000, force: 358_400, target: 102_400},
+		{name: "1m", window: 1_000_000, tool: 300_000, summary: 500_000, force: 700_000, target: 200_000},
+		{name: "2m", window: 2_000_000, tool: 600_000, summary: 1_000_000, force: 1_400_000, target: 400_000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &ModelContextProfile{ContextWindowTokens: tt.window}
+			p.ensureTierDefaults()
+			if p.TierToolCompressTokens != tt.tool ||
+				p.TierSummaryTokens != tt.summary ||
+				p.TierForceCompressTokens != tt.force ||
+				p.ForceCompressTargetTokens != tt.target {
+				t.Fatalf(
+					"window=%d got %d/%d/%d→%d, want %d/%d/%d→%d",
+					tt.window,
+					p.TierToolCompressTokens,
+					p.TierSummaryTokens,
+					p.TierForceCompressTokens,
+					p.ForceCompressTargetTokens,
+					tt.tool,
+					tt.summary,
+					tt.force,
+					tt.target,
+				)
+			}
+		})
+	}
+}
+
+func TestTierThresholdsDisabledBelow64K(t *testing.T) {
+	p := &ModelContextProfile{ContextWindowTokens: 32_000}
+	p.ensureTierDefaults()
+	if p.TierToolCompressTokens <= p.ContextWindowTokens {
+		t.Fatalf("proactive compaction should be disabled below 64K: tier=%d", p.TierToolCompressTokens)
+	}
+}
+
+func TestAdjustCompactionStrategyDoesNotShiftTierThresholds(t *testing.T) {
+	p := &ModelContextProfile{
+		ContextWindowTokens: 1_000_000,
+		SoftLimitTokens:     740_000,
+		RecentBudgetTokens:  350_000,
+	}
+	p.ensureTierDefaults()
+	strategy := adjustCompactionStrategy(p, strings.Repeat("system", 20_000), "summary", nil)
+	if strategy.TierToolCompressTokens != 300_000 ||
+		strategy.TierSummaryTokens != 500_000 ||
+		strategy.TierForceCompressTokens != 700_000 {
+		t.Fatalf("fixed overhead must not shift full-request thresholds: %+v", strategy)
 	}
 }
 

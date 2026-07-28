@@ -46,12 +46,16 @@ function compactionReasonLabel(reason: string): string {
     if (sub === 'soft-limit-llm') return '上下文超限 · LLM 摘要';
     if (sub === 'hard-limit-truncate') return '上下文超限 · 截断';
     if (sub === 'tool-compression') return '上下文超限 · 工具输出压缩';
+    if (sub === 'tool-pruning') return '上下文超限 · 工具链裁剪';
+    if (sub === 'hard-limit-target-unreachable') return '上下文超限 · 目标不可达';
     return `上下文超限 · ${sub}`;
   }
   if (reason === 'soft-limit-llm') return '软限制 · LLM 摘要';
   if (reason === 'soft-limit-truncate') return '软限制 · 截断保留';
   if (reason === 'hard-limit-truncate') return '硬限制 · 截断';
   if (reason === 'tool-compression') return '工具输出压缩';
+  if (reason === 'tool-pruning') return '工具输出裁剪';
+  if (reason === 'hard-limit-target-unreachable') return '硬限制 · 目标不可达';
   return reason;
 }
 

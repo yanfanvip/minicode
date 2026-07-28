@@ -505,8 +505,12 @@ export interface ModelInfo {
   inputPricePerM: number;
   outputPricePerM: number;
   providerAvailable?: boolean;
+  supportsImages?: boolean;
   /** Wire-level LLM request overrides (e.g. top_p, temperature). */
   requestParams?: Record<string, RequestParamValue>;
+  contextWindowTokens?: number;
+  contextWindowSource?: string;
+  contextWindowProbedAt?: number;
 }
 
 export function getModels(): Promise<ModelInfo[]> {
@@ -525,6 +529,8 @@ export interface ModelPreference {
   isCustom: boolean;
   /** Omit to preserve existing; `{}` clears. */
   requestParams?: Record<string, RequestParamValue>;
+  /** User override for context window; 0 clears override. */
+  contextWindowTokens?: number;
 }
 
 export function setModelPreference(pref: ModelPreference): Promise<ModelInfo[]> {
@@ -1326,6 +1332,13 @@ export interface CompactionEventRecord {
   tokensAfter: number;
   messagesBefore: number;
   messagesAfter: number;
+  tier?: number;
+  contextWindowTokens?: number;
+  contextWindowSource?: string;
+  cacheReset?: boolean;
+  stablePrefixTokens?: number;
+  prefixHash?: string;
+  compactionEpoch?: number;
   timestamp: number;
 }
 

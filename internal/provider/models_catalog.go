@@ -162,13 +162,6 @@ func DefaultContextWindowForModel(modelID string) int {
 	}
 }
 
-func defaultContextWindowTokens(modelID string, explicit int) int {
-	if explicit > 0 {
-		return explicit
-	}
-	return DefaultContextWindowForModel(modelID)
-}
-
 // AnthropicModels is the authoritative list of Anthropic models.
 // Maintained by contributors — see file header for instructions.
 // All listed Claude models are multimodal and accept image input.

@@ -1,0 +1,81 @@
+package agent
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/provider"
+)
+
+// StablePrefixSnapshot captures KV-cache-relevant prefix identity for one request.
+type StablePrefixSnapshot struct {
+	Hash               string
+	StablePrefixTokens int
+	CompactionEpoch    int
+	PrefixHashChanged  bool
+}
+
+// ComputeStablePrefixSnapshot hashes L0 + immutable summary checkpoint + tools order.
+// Message tail is intentionally excluded so ordinary append-only turns keep a stable hash.
+func ComputeStablePrefixSnapshot(
+	baseSystem string,
+	sessionSummary string,
+	tools []provider.ToolDefinition,
+	epoch int,
+	prevHash string,
+) StablePrefixSnapshot {
+	h := sha256.New()
+	_, _ = h.Write([]byte(baseSystem))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(sessionSummary))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(fmt.Sprintf("epoch=%d", epoch)))
+	_, _ = h.Write([]byte{0})
+	for _, t := range tools {
+		_, _ = h.Write([]byte(t.Name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(t.Description))
+		_, _ = h.Write([]byte{0})
+		if len(t.Parameters) > 0 {
+			_, _ = h.Write(t.Parameters)
+		}
+		_, _ = h.Write([]byte{0})
+	}
+	hash := hex.EncodeToString(h.Sum(nil))[:16]
+	tokens := EstimateCacheablePrefixTokens(baseSystem) + estimateTextTokens(sessionSummary) + estimateToolTokens(tools)
+	changed := prevHash != "" && prevHash != hash
+	return StablePrefixSnapshot{
+		Hash:               hash,
+		StablePrefixTokens: tokens,
+		CompactionEpoch:    epoch,
+		PrefixHashChanged:  changed,
+	}
+}
+
+// SerializeToolCallIDs returns a stable signature of tool-call IDs in message order.
+// Used by tests to assert small compaction preserves structure.
+func SerializeToolCallIDs(messages []provider.ModelMessage) string {
+	var b strings.Builder
+	for _, m := range messages {
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			type call struct {
+				ID string `json:"id"`
+			}
+			var calls []call
+			if json.Unmarshal(m.ToolCalls, &calls) == nil {
+				for _, c := range calls {
+					b.WriteString(c.ID)
+					b.WriteByte(',')
+				}
+			}
+		}
+		if m.Role == "tool" {
+			b.WriteString(m.ToolCallID)
+			b.WriteByte(';')
+		}
+	}
+	return b.String()
+}

@@ -45,14 +45,32 @@ func (lr *LoopRunner) storeOf(ctx context.Context) *session.Store {
 	return lr.Store
 }
 
-func (lr *LoopRunner) recordCompactionEvent(ctx context.Context, sessionID session.SessionID, reason string, tokensBefore, tokensAfter, messagesBefore, messagesAfter int) {
+func (lr *LoopRunner) recordCompactionEvent(
+	ctx context.Context,
+	sessionID session.SessionID,
+	reason string,
+	tokensBefore, tokensAfter, messagesBefore, messagesAfter int,
+	tier, contextWindowTokens int,
+	contextWindowSource string,
+	cacheReset bool,
+	stablePrefixTokens int,
+	prefixHash string,
+	compactionEpoch int,
+) {
 	ev := &session.CompactionEvent{
-		SessionID:      sessionID,
-		Reason:         reason,
-		TokensBefore:   tokensBefore,
-		TokensAfter:    tokensAfter,
-		MessagesBefore: messagesBefore,
-		MessagesAfter:  messagesAfter,
+		SessionID:           sessionID,
+		Reason:              reason,
+		TokensBefore:        tokensBefore,
+		TokensAfter:         tokensAfter,
+		MessagesBefore:      messagesBefore,
+		MessagesAfter:       messagesAfter,
+		Tier:                tier,
+		ContextWindowTokens: contextWindowTokens,
+		ContextWindowSource: contextWindowSource,
+		CacheReset:          cacheReset,
+		StablePrefixTokens:  stablePrefixTokens,
+		PrefixHash:          prefixHash,
+		CompactionEpoch:     compactionEpoch,
 	}
 	if err := lr.storeOf(ctx).RecordCompactionEvent(ev); err != nil {
 		slog.Error("record compaction event", "session", sessionID, "err", err)

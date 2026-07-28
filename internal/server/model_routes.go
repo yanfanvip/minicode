@@ -12,12 +12,13 @@ import (
 
 func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		ID            string           `json:"id"`
-		ProviderID    string           `json:"providerId"`
-		DisplayName   string           `json:"displayName"`
-		Enabled       bool             `json:"enabled"`
-		IsCustom      bool             `json:"isCustom"`
-		RequestParams *json.RawMessage `json:"requestParams"`
+		ID                  string           `json:"id"`
+		ProviderID          string           `json:"providerId"`
+		DisplayName         string           `json:"displayName"`
+		Enabled             bool             `json:"enabled"`
+		IsCustom            bool             `json:"isCustom"`
+		RequestParams       *json.RawMessage `json:"requestParams"`
+		ContextWindowTokens *int             `json:"contextWindowTokens"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -62,6 +63,7 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 	if found {
 		pref.CreatedAt = existing.CreatedAt
 		pref.RequestParams = existing.RequestParams
+		pref.ContextWindowTokens = existing.ContextWindowTokens
 		if pref.ProviderID == "" {
 			pref.ProviderID = existing.ProviderID
 		}
@@ -87,6 +89,13 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 			}
 			pref.RequestParams = normalized
 		}
+	}
+	if input.ContextWindowTokens != nil {
+		if *input.ContextWindowTokens < 0 {
+			http.Error(w, "contextWindowTokens must be >= 0", http.StatusBadRequest)
+			return
+		}
+		pref.ContextWindowTokens = *input.ContextWindowTokens
 	}
 
 	if err := session.SetModelPreference(s.globalDB, pref); err != nil {

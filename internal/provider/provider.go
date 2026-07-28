@@ -115,15 +115,17 @@ type CacheControl struct {
 }
 
 type ModelInfo struct {
-	ID                  string  `json:"id"`
-	Name                string  `json:"name"`
-	ProviderID          string  `json:"providerId"`
-	Default             bool    `json:"default"`
-	ActiveByDefault     bool    `json:"activeByDefault"`
-	InputPricePerM      float64 `json:"inputPricePerM"`
-	OutputPricePerM     float64 `json:"outputPricePerM"`
-	SupportsImages      bool    `json:"supportsImages"`
-	ContextWindowTokens int     `json:"contextWindowTokens,omitempty"`
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	ProviderID           string  `json:"providerId"`
+	Default              bool    `json:"default"`
+	ActiveByDefault      bool    `json:"activeByDefault"`
+	InputPricePerM       float64 `json:"inputPricePerM"`
+	OutputPricePerM      float64 `json:"outputPricePerM"`
+	SupportsImages       bool    `json:"supportsImages"`
+	ContextWindowTokens  int     `json:"contextWindowTokens,omitempty"`
+	ContextWindowSource  string  `json:"contextWindowSource,omitempty"` // override|provider|catalog|heuristic|default
+	ContextWindowProbedAt int64  `json:"contextWindowProbedAt,omitempty"`
 }
 
 type Provider interface {

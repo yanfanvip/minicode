@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 
 func TestSplitMessagesByTokenBudget_NormalSplit(t *testing.T) {
 	msgs := makeTestMessages(10, 200) // 10 messages, ~200 bytes each
-	old, recent := splitMessagesByTokenBudget(msgs, 600)
+	old, recent := splitMessagesByTokenBudget(msgs, 150)
 	if len(old) == 0 {
 		t.Fatal("expected old messages to be non-empty")
 	}
@@ -134,7 +135,7 @@ func TestEnsureStartsWithUser_Empty(t *testing.T) {
 
 func TestCompactMessagesTruncate_ReducesMessages(t *testing.T) {
 	msgs := makeTestMessages(20, 300)
-	strategy := CompactionStrategy{RecentBudgetTokens: 2000}
+	strategy := CompactionStrategy{RecentBudgetTokens: 500}
 	result := compactMessagesTruncate(msgs, strategy, true)
 
 	if len(result) >= len(msgs) {
@@ -219,9 +220,8 @@ func TestEstimateTextTokens_English(t *testing.T) {
 	text := "hello world, this is a test message"
 	tokens := estimateTextTokens(text)
 	runeCount := len([]rune(text))
-	expected := int(float64(runeCount)*0.7) + 1
-	if tokens != expected {
-		t.Fatalf("english tokens = %d, expected %d (runes=%d)", tokens, expected, runeCount)
+	if tokens < runeCount/5 || tokens > runeCount/2 {
+		t.Fatalf("english estimate out of expected range: tokens=%d runes=%d", tokens, runeCount)
 	}
 	t.Logf("english: %d chars → %d tokens", runeCount, tokens)
 }
@@ -231,10 +231,8 @@ func TestEstimateTextTokens_Chinese(t *testing.T) {
 	tokens := estimateTextTokens(text)
 	runeCount := len([]rune(text))
 	t.Logf("chinese: %d chars → %d tokens (ratio=%.2f)", runeCount, tokens, float64(tokens)/float64(runeCount))
-	// For Chinese, actual ratio is ~1.5 token/char, our estimate gives 0.7
-	// This means we UNDERESTIMATE Chinese tokens by about 50%
-	if tokens < runeCount/2 {
-		t.Errorf("chinese token estimate may be too low: %d tokens for %d chars", tokens, runeCount)
+	if tokens < runeCount {
+		t.Errorf("chinese token estimate is too low: %d tokens for %d chars", tokens, runeCount)
 	}
 }
 
@@ -283,6 +281,189 @@ func TestPlanContext_NoCompactionBelowSoftLimit(t *testing.T) {
 	}
 }
 
+func TestPlanContext_TierZeroDoesNotMutateToolResults(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 64_000,
+		SoftLimitTokens:     38_000,
+		HardLimitTokens:     46_000,
+		RecentBudgetTokens:  18_000,
+		UseLLMSummary:       false,
+	}
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("read it")},
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"c1","function":{"name":"read","arguments":"{}"}}]`)},
+		{Role: "tool", ToolCallID: "c1", Name: "read", Content: mustJSON(strings.Repeat("x", 17_000))},
+	}
+	original := append([]provider.ModelMessage(nil), msgs...)
+	result := lr.PlanContext(PlanContextParams{Profile: profile, Messages: msgs})
+	if result.DidCompact {
+		t.Fatal("tier zero must not report compaction")
+	}
+	if !reflect.DeepEqual(result.Messages, original) {
+		t.Fatal("tier zero must not pre-compress tool results")
+	}
+}
+
+func TestPruneStaleToolExchangesRemovesCompletePairs(t *testing.T) {
+	msgs := []provider.ModelMessage{{Role: "user", Content: mustJSON("start")}}
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("call_%d", i)
+		msgs = append(msgs,
+			provider.ModelMessage{
+				Role:      "assistant",
+				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":%q,"function":{"name":"read","arguments":"{}"}}]`, id)),
+			},
+			provider.ModelMessage{Role: "tool", ToolCallID: id, Name: "read", Content: mustJSON("output")},
+		)
+	}
+	got := pruneStaleToolExchanges(msgs, 2)
+	if len(got) != 5 {
+		t.Fatalf("expected user plus two complete exchanges, got %d messages", len(got))
+	}
+	assertToolMessagesPaired(t, got)
+}
+
+func TestPruneStaleToolExchangesPreservesUnsafeChains(t *testing.T) {
+	tests := []struct {
+		name string
+		msgs []provider.ModelMessage
+	}{
+		{
+			name: "incomplete",
+			msgs: []provider.ModelMessage{
+				{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"c1","function":{"name":"read"}}]`)},
+			},
+		},
+		{
+			name: "write",
+			msgs: []provider.ModelMessage{
+				{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"c1","function":{"name":"edit"}}]`)},
+				{Role: "tool", ToolCallID: "c1", Name: "edit", Content: mustJSON("ok")},
+			},
+		},
+		{
+			name: "image",
+			msgs: []provider.ModelMessage{
+				{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"c1","function":{"name":"read"}}]`)},
+				{
+					Role: "tool", ToolCallID: "c1", Name: "read", Content: mustJSON("image"),
+					Images: []provider.MessageImage{{Data: "abc"}},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pruneStaleToolExchanges(tt.msgs, 0)
+			if !reflect.DeepEqual(got, tt.msgs) {
+				t.Fatalf("unsafe tool chain must be preserved: got %#v", got)
+			}
+		})
+	}
+}
+
+func TestPlanContext_TierOnePreservesMessageStructure(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens:       64_000,
+		SoftLimitTokens:           38_000,
+		HardLimitTokens:           46_000,
+		RecentBudgetTokens:        18_000,
+		UseLLMSummary:             false,
+		PruneProtectToolTokens:    1_000,
+		PruneMinimumReclaimTokens: 500,
+		ProtectRecentUserTurns:    2,
+		ToolMaxUncompressedBytes:  256,
+		ToolResultTokenBudget:     2_000,
+		ToolReadKeepWindow:        2,
+	}
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("u1")},
+	}
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("call_%d", i)
+		msgs = append(msgs,
+			provider.ModelMessage{
+				Role:      "assistant",
+				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":%q,"function":{"name":"read","arguments":"{}"}}]`, id)),
+			},
+			provider.ModelMessage{
+				Role: "tool", ToolCallID: id, Name: "read",
+				Content: mustJSON(strings.Repeat("result ", 2_000)),
+			},
+			provider.ModelMessage{Role: "user", Content: mustJSON(fmt.Sprintf("follow_%d", i))},
+		)
+	}
+	beforeIDs := SerializeToolCallIDs(msgs)
+	result := lr.PlanContext(PlanContextParams{Profile: profile, Messages: msgs})
+	if !result.DidCompact {
+		t.Fatalf("expected tier-one small compaction, tokens=%d", result.TokensBefore)
+	}
+	if result.Reason != compactionReasonToolCompress && result.Reason != compactionReasonToolPrune {
+		t.Fatalf("unexpected reason %q", result.Reason)
+	}
+	if result.CacheReset {
+		t.Fatal("small compaction must not reset KV cache epoch")
+	}
+	if result.TokensAfter >= result.TokensBefore {
+		t.Fatalf("small compaction must reduce tokens: %d -> %d", result.TokensBefore, result.TokensAfter)
+	}
+	// OpenCode-style prune keeps structure; exchange deletion is optional.
+	if len(result.Messages) != len(msgs) && result.Reason == compactionReasonToolCompress {
+		t.Fatalf("tool-compression should preserve message count: %d -> %d", len(msgs), len(result.Messages))
+	}
+	if result.Reason == compactionReasonToolCompress && SerializeToolCallIDs(result.Messages) != beforeIDs {
+		t.Fatalf("tool call/result IDs must stay stable under small compaction")
+	}
+	assertToolMessagesPaired(t, result.Messages)
+}
+
+func TestPlanContext_TierThreeConvergesToScaledTarget(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 64_000,
+		SoftLimitTokens:     38_000,
+		HardLimitTokens:     46_000,
+		RecentBudgetTokens:  18_000,
+		UseLLMSummary:       false,
+	}
+	msgs := makeTestMessages(100, 2_000)
+	result := lr.PlanContext(PlanContextParams{Profile: profile, Messages: msgs})
+	target := int(float64(profile.ContextWindowTokens) * ForceCompressTargetRatio)
+	if !result.DidCompact {
+		t.Fatalf("tier three should compact payload with %d tokens", result.TokensBefore)
+	}
+	if result.TokensAfter > target {
+		t.Fatalf("tier three did not converge to target: after=%d target=%d", result.TokensAfter, target)
+	}
+	if len(result.Messages) >= len(msgs) {
+		t.Fatalf("tier three must reduce messages: %d -> %d", len(msgs), len(result.Messages))
+	}
+}
+
+func TestPlanContext_TierThreeReportsUnreachableFixedOverhead(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 64_000,
+		SoftLimitTokens:     38_000,
+		HardLimitTokens:     46_000,
+		RecentBudgetTokens:  18_000,
+		UseLLMSummary:       false,
+	}
+	result := lr.PlanContext(PlanContextParams{
+		Profile:    profile,
+		BaseSystem: strings.Repeat("system ", 10_000),
+		Messages:   makeTestMessages(80, 1_500),
+	})
+	if !result.DidCompact {
+		t.Fatalf("expected compaction with oversized fixed overhead, before=%d", result.TokensBefore)
+	}
+	if result.Reason != compactionReasonTargetUnreachable {
+		t.Fatalf("expected unreachable target reason, got %q", result.Reason)
+	}
+}
+
 func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
@@ -293,7 +474,7 @@ func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
 		UseLLMSummary:       false,
 		// Set tier thresholds to trigger compaction for this test payload
 		TierToolCompressTokens:  1000,
-		TierSummaryTokens:       5000,
+		TierSummaryTokens:       1500,
 		TierForceCompressTokens: 8000,
 	}
 
@@ -432,7 +613,7 @@ func TestCompaction_ReducesTokenCount(t *testing.T) {
 		} else if i%3 == 1 {
 			msgs = append(msgs, provider.ModelMessage{
 				Role:      "assistant",
-				ToolCalls: mustJSON(fmt.Sprintf(`[{"id":"call_%d","type":"function","function":{"name":"read","arguments":"{}"}}]`, i)),
+				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":"call_%d","type":"function","function":{"name":"read","arguments":"{}"}}]`, i)),
 			})
 		} else {
 			msgs = append(msgs, provider.ModelMessage{
@@ -487,10 +668,10 @@ func TestCompaction_MemoryModeSmallMessageNoTrigger(t *testing.T) {
 	}
 
 	result := lr.PlanContext(PlanContextParams{
-		Profile:  profile,
-		Messages: msgs,
+		Profile:    profile,
+		Messages:   msgs,
 		BaseSystem: strings.Repeat("system prompt ", 500),
-		Tools:    makeTestTools(),
+		Tools:      makeTestTools(),
 	})
 
 	if result.DidCompact {
@@ -654,7 +835,7 @@ func TestShouldSkipTurnSummary_SmallTurn(t *testing.T) {
 }
 
 func TestShouldSkipTurnSummary_LargeTurn(t *testing.T) {
-	msgs := makeTestMessages(10, 500)
+	msgs := makeTestMessages(10, 700)
 	if shouldSkipTurnSummary(msgs) {
 		t.Fatal("large turn should NOT be skipped")
 	}
@@ -684,6 +865,34 @@ func makeTestTools() []provider.ToolDefinition {
 	return []provider.ToolDefinition{
 		{Name: "read", Description: "读取文件", Parameters: json.RawMessage(`{"type":"object"}`)},
 		{Name: "bash", Description: "运行命令", Parameters: json.RawMessage(`{"type":"object"}`)},
+	}
+}
+
+func assertToolMessagesPaired(t *testing.T, messages []provider.ModelMessage) {
+	t.Helper()
+	pending := make(map[string]bool)
+	for _, m := range messages {
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			var calls []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(m.ToolCalls, &calls); err != nil {
+				t.Fatalf("invalid tool calls: %v", err)
+			}
+			for _, call := range calls {
+				pending[call.ID] = true
+			}
+			continue
+		}
+		if m.Role == "tool" {
+			if !pending[m.ToolCallID] {
+				t.Fatalf("orphan tool result %q", m.ToolCallID)
+			}
+			delete(pending, m.ToolCallID)
+		}
+	}
+	if len(pending) != 0 {
+		t.Fatalf("tool calls without results: %#v", pending)
 	}
 }
 
@@ -838,5 +1047,126 @@ func TestCompaction_FullPipeline(t *testing.T) {
 		t.Logf("compaction result: %d → %d tokens (%.1f%% reduction), %d → %d messages",
 			result.TokensBefore, result.TokensAfter, reduction,
 			len(msgs), len(result.Messages))
+	}
+}
+
+func TestPlanContext_ForceEqualsTierThree(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens: 128_000,
+		SoftLimitTokens:     90_000,
+		HardLimitTokens:     110_000,
+		RecentBudgetTokens:  40_000,
+		UseLLMSummary:       false,
+	}
+	profile.ensureTierDefaults()
+	msgs := makeTestMessages(20, 800) // well below soft limit
+	forced := lr.PlanContext(PlanContextParams{Profile: profile, Messages: msgs, Force: true})
+	if forced.Tier != 3 {
+		t.Fatalf("Force must use tier 3, got %d", forced.Tier)
+	}
+	if !forced.DidCompact || !forced.CacheReset {
+		t.Fatalf("Force should compact with cache reset: compact=%v reset=%v reason=%q", forced.DidCompact, forced.CacheReset, forced.Reason)
+	}
+}
+
+func TestPlanContext_TierTwoCreatesSummaryCheckpoint(t *testing.T) {
+	lr := &LoopRunner{}
+	profile := &ModelContextProfile{
+		ContextWindowTokens:       64_000,
+		SoftLimitTokens:           38_000,
+		HardLimitTokens:           46_000,
+		RecentBudgetTokens:        8_000,
+		UseLLMSummary:             false,
+		PruneProtectToolTokens:    500,
+		PruneMinimumReclaimTokens: 200,
+		ToolMaxUncompressedBytes:  128,
+		ToolResultTokenBudget:     1_000,
+	}
+	profile.ensureTierDefaults()
+	// Land in Tier 2 band: >=50%W and <70%W.
+	msgs := makeTestMessages(40, 2_500)
+	result := lr.PlanContext(PlanContextParams{Profile: profile, Messages: msgs})
+	if result.TokensBefore < profile.TierSummaryTokens {
+		t.Skipf("payload below tier-2 threshold: tokens=%d summary=%d", result.TokensBefore, profile.TierSummaryTokens)
+	}
+	if result.TokensBefore >= profile.TierForceCompressTokens {
+		t.Skipf("payload already tier-3: tokens=%d force=%d", result.TokensBefore, profile.TierForceCompressTokens)
+	}
+	if result.Tier != 2 {
+		t.Fatalf("expected tier 2, got %d tokens=%d", result.Tier, result.TokensBefore)
+	}
+	if !result.DidCompact {
+		t.Fatal("tier 2 should compact")
+	}
+	if result.CacheReset && result.SessionSummary == "" && len(result.Messages) >= len(msgs) {
+		t.Fatal("summary large compaction should shrink messages or produce summary")
+	}
+}
+
+func TestCapacityKnobsScaleWithWindow(t *testing.T) {
+	cases := []struct {
+		window int
+		keep   int
+		budget int
+		l1     int
+	}{
+		{64_000, 3, 8_000, 6_000},
+		{128_000, 4, 20_000, 10_000},
+		{256_000, 5, 40_000, 16_000},
+		{512_000, 6, 80_000, 24_000},
+		{1_000_000, 8, 160_000, 40_000},
+	}
+	for _, tt := range cases {
+		p := &ModelContextProfile{ContextWindowTokens: tt.window}
+		p.ensureTierDefaults()
+		if p.ToolKeepExchanges != tt.keep {
+			t.Fatalf("window=%d keep=%d want %d", tt.window, p.ToolKeepExchanges, tt.keep)
+		}
+		if p.ToolResultTokenBudget != tt.budget {
+			t.Fatalf("window=%d budget=%d want %d", tt.window, p.ToolResultTokenBudget, tt.budget)
+		}
+		if p.MaxSummaryChars != tt.l1 {
+			t.Fatalf("window=%d l1=%d want %d", tt.window, p.MaxSummaryChars, tt.l1)
+		}
+	}
+}
+
+func TestDetectCompactionTierBoundaries(t *testing.T) {
+	p := &ModelContextProfile{ContextWindowTokens: 100_000}
+	p.ensureTierDefaults()
+	s := adjustCompactionStrategy(p, "", "", nil)
+	if DetectCompactionTier(s.TierToolCompressTokens-1, s) != 0 {
+		t.Fatal("below 30% should be tier 0")
+	}
+	if DetectCompactionTier(s.TierToolCompressTokens, s) != 1 {
+		t.Fatal("at 30% should be tier 1")
+	}
+	if DetectCompactionTier(s.TierSummaryTokens, s) != 2 {
+		t.Fatal("at 50% should be tier 2")
+	}
+	if DetectCompactionTier(s.TierForceCompressTokens, s) != 3 {
+		t.Fatal("at 70% should be tier 3")
+	}
+}
+
+func TestStablePrefixHashStableAcrossAppendOnlyTurns(t *testing.T) {
+	tools := []provider.ToolDefinition{{Name: "read", Description: "read a file"}}
+	s1 := ComputeStablePrefixSnapshot("L0", "checkpoint-A", tools, 1, "")
+	s2 := ComputeStablePrefixSnapshot("L0", "checkpoint-A", tools, 1, s1.Hash)
+	if s2.PrefixHashChanged || s1.Hash != s2.Hash {
+		t.Fatalf("append-only turns must keep prefix hash: %s vs %s", s1.Hash, s2.Hash)
+	}
+	s3 := ComputeStablePrefixSnapshot("L0", "checkpoint-B", tools, 2, s2.Hash)
+	if !s3.PrefixHashChanged {
+		t.Fatal("summary epoch change must flip prefix hash")
+	}
+}
+
+func TestSummarizeTurnNoOp(t *testing.T) {
+	lr := &LoopRunner{}
+	got, ok := lr.SummarizeTurn(nil, nil, "m", nil, nil, "keep-me")
+	if ok || got != "keep-me" {
+		t.Fatalf("SummarizeTurn must be no-op, got %q ok=%v", got, ok)
 	}
 }

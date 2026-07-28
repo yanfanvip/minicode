@@ -98,17 +98,7 @@ func (p *AnthropicProvider) staticModels() []ModelInfo {
 	providerID := p.ID()
 	all := make([]ModelInfo, 0, len(AnthropicModels))
 	for _, m := range AnthropicModels {
-		all = append(all, ModelInfo{
-			ID:                  m.ID,
-			Name:                m.Name,
-			ProviderID:          providerID,
-			ActiveByDefault:     m.ActiveByDefault,
-			Default:             m.ID == p.model,
-			InputPricePerM:      m.InputPricePerM,
-			OutputPricePerM:     m.OutputPricePerM,
-			SupportsImages:      m.SupportsImages,
-			ContextWindowTokens: defaultContextWindowTokens(m.ID, m.ContextWindowTokens),
-		})
+		all = append(all, annotateCatalogModel(m, providerID, p.model))
 	}
 	return all
 }

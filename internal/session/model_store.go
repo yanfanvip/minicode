@@ -15,7 +15,8 @@ type ModelPreferenceStore struct{}
 // GetModelPreferences returns all model preference overrides from the database.
 func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 	rows, err := database.Query(
-		`SELECT id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated
+		`SELECT id, enabled, provider_id, display_name, is_custom, request_params,
+		        COALESCE(context_window_tokens, 0), time_created, time_updated
 		 FROM model_preference ORDER BY time_created ASC`,
 	)
 	if err != nil {
@@ -37,7 +38,8 @@ func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 // GetModelPreference returns a single preference by model id.
 func GetModelPreference(database *db.DB, id string) (*ModelPreference, bool, error) {
 	row := database.QueryRow(
-		`SELECT id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated
+		`SELECT id, enabled, provider_id, display_name, is_custom, request_params,
+		        COALESCE(context_window_tokens, 0), time_created, time_updated
 		 FROM model_preference WHERE id = ?`,
 		id,
 	)
@@ -60,7 +62,7 @@ func scanModelPreference(row preferenceScanner) (*ModelPreference, error) {
 	var enabled int
 	var isCustom int
 	var requestParams string
-	if err := row.Scan(&p.ID, &enabled, &p.ProviderID, &p.DisplayName, &isCustom, &requestParams, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	if err := row.Scan(&p.ID, &enabled, &p.ProviderID, &p.DisplayName, &isCustom, &requestParams, &p.ContextWindowTokens, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
 	p.Enabled = enabled == 1
@@ -89,9 +91,10 @@ func SetModelPreference(database *db.DB, p *ModelPreference) error {
 		return err
 	}
 	_, err = database.Exec(
-		`INSERT OR REPLACE INTO model_preference (id, enabled, provider_id, display_name, is_custom, request_params, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, enabled, p.ProviderID, p.DisplayName, isCustom, raw, p.CreatedAt, p.UpdatedAt,
+		`INSERT OR REPLACE INTO model_preference
+		 (id, enabled, provider_id, display_name, is_custom, request_params, context_window_tokens, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, enabled, p.ProviderID, p.DisplayName, isCustom, raw, p.ContextWindowTokens, p.CreatedAt, p.UpdatedAt,
 	)
 	return err
 }
@@ -106,12 +109,16 @@ func DeleteModelPreference(database *db.DB, id string) error {
 // The second return value is false when no record exists (not yet probed).
 func GetModelCapability(database *db.DB, modelID string) (*ModelCapability, bool, error) {
 	row := database.QueryRow(
-		`SELECT model_id, supports_images, probed_at FROM model_capability WHERE model_id = ?`,
+		`SELECT model_id, supports_images, probed_at,
+		        COALESCE(context_window_tokens, 0),
+		        COALESCE(context_window_source, ''),
+		        COALESCE(context_window_probed_at, 0)
+		 FROM model_capability WHERE model_id = ?`,
 		modelID,
 	)
 	var c ModelCapability
 	var supportsImages int
-	if err := row.Scan(&c.ModelID, &supportsImages, &c.ProbedAt); err != nil {
+	if err := row.Scan(&c.ModelID, &supportsImages, &c.ProbedAt, &c.ContextWindowTokens, &c.ContextWindowSource, &c.ContextWindowProbedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, false, nil
 		}
@@ -128,9 +135,10 @@ func SetModelCapability(database *db.DB, c *ModelCapability) error {
 		supportsImages = 1
 	}
 	_, err := database.Exec(
-		`INSERT OR REPLACE INTO model_capability (model_id, supports_images, probed_at)
-		 VALUES (?, ?, ?)`,
-		c.ModelID, supportsImages, c.ProbedAt,
+		`INSERT OR REPLACE INTO model_capability
+		 (model_id, supports_images, probed_at, context_window_tokens, context_window_source, context_window_probed_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		c.ModelID, supportsImages, c.ProbedAt, c.ContextWindowTokens, c.ContextWindowSource, c.ContextWindowProbedAt,
 	)
 	return err
 }

@@ -306,14 +306,14 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		return nil
 	}
 
-	var listResp oaiModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+	entries, rawEntries, err := decodeModelsResponseFlexible(resp.Body)
+	if err != nil {
 		slog.Warn("failed to decode models response", "provider", p.id, "err", err)
 		return nil
 	}
 
 	var models []ModelInfo
-	for _, m := range listResp.Data {
+	for _, m := range entries {
 		name := m.Name
 		if name == "" {
 			name = m.ID
@@ -325,8 +325,8 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			SupportsImages: modelNameSuggestsVision(m.ID),
 		})
 	}
+	p.enrichDynamicModelWindows(ctx, models, rawEntries)
 	slog.Debug("dynamically fetched models from endpoint", "provider", p.id, "count", len(models))
-	// Ensure we return a non-nil (possibly empty) slice so the caller can cache it.
 	if models == nil {
 		models = []ModelInfo{}
 	}
@@ -370,32 +370,30 @@ func modelNameSuggestsVision(modelID string) bool {
 }
 
 var ollamaLocalFallback = []ModelInfo{
-	{ID: "qwen3", Name: "Qwen3", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "llama3.1", Name: "Llama 3.1", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "deepseek-coder-v2", Name: "DeepSeek Coder V2", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "mistral", Name: "Mistral", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "codellama", Name: "Code Llama", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "qwen3.5", Name: "Qwen3.5", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: false},
+	{ID: "qwen3", Name: "Qwen3", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 32000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "llama3.1", Name: "Llama 3.1", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "deepseek-coder-v2", Name: "DeepSeek Coder V2", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "mistral", Name: "Mistral", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 32000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "codellama", Name: "Code Llama", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 16000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "qwen3.5", Name: "Qwen3.5", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
 }
 
 // ollamaCloudFallback is used when the cloud Ollama endpoint is unreachable.
 var ollamaCloudFallback = []ModelInfo{
-	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "kimi-k2.6", Name: "Kimi K2.6", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: true},
-	{ID: "glm-5.1", Name: "GLM-5.1", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", ProviderID: "ollama", ActiveByDefault: false},
-	{ID: "mistral-large-3", Name: "Mistral Large 3", ProviderID: "ollama", ActiveByDefault: false},
+	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "kimi-k2.6", Name: "Kimi K2.6", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "glm-5.1", Name: "GLM-5.1", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 198000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
+	{ID: "mistral-large-3", Name: "Mistral Large 3", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
 }
 
 // OllamaStaticCatalog returns the offline model list for settings UI previews
 // without contacting an Ollama endpoint.
 func OllamaStaticCatalog() []ModelInfo {
-	out := make([]ModelInfo, len(ollamaLocalFallback))
-	copy(out, ollamaLocalFallback)
-	return out
+	return ensureFallbackContextWindows(ollamaLocalFallback)
 }
 
 // openAICompatFallback is shown when a compatible endpoint has no models yet.
@@ -445,7 +443,7 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 
 	case "ollama":
 		if strings.TrimSpace(p.baseURL) == "" {
-			return append([]ModelInfo(nil), ollamaLocalFallback...)
+			return ensureFallbackContextWindows(append([]ModelInfo(nil), ollamaLocalFallback...))
 		}
 		// Always fetch live from /v1/models (works for both local and cloud endpoints).
 		// Local: reflects what the user has actually pulled; all enabled.
@@ -465,9 +463,9 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 				}
 				p.cachedModels = fetched
 			} else if isCloudURL(p.baseURL) {
-				p.cachedModels = ollamaCloudFallback
+				p.cachedModels = ensureFallbackContextWindows(ollamaCloudFallback)
 			} else {
-				p.cachedModels = ollamaLocalFallback
+				p.cachedModels = ensureFallbackContextWindows(ollamaLocalFallback)
 			}
 			p.modelsMu.Unlock()
 		})
@@ -516,16 +514,7 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 		// openai static catalog
 		list = make([]ModelInfo, 0, len(OpenAIModels))
 		for _, m := range OpenAIModels {
-			list = append(list, ModelInfo{
-				ID:                  m.ID,
-				Name:                m.Name,
-				ProviderID:          "openai",
-				ActiveByDefault:     m.ActiveByDefault,
-				InputPricePerM:      m.InputPricePerM,
-				OutputPricePerM:     m.OutputPricePerM,
-				SupportsImages:      m.SupportsImages,
-				ContextWindowTokens: defaultContextWindowTokens(m.ID, m.ContextWindowTokens),
-			})
+			list = append(list, annotateCatalogModel(m, "openai", p.model))
 		}
 	}
 

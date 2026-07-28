@@ -63,18 +63,21 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type ModelEntry struct {
-		ID                string         `json:"id"`
-		Name              string         `json:"name"`
-		ProviderID        string         `json:"providerId"`
-		ProviderType      string         `json:"providerType,omitempty"`
-		Default           bool           `json:"default"`
-		Enabled           bool           `json:"enabled"`
-		IsCustom          bool           `json:"isCustom"`
-		InputPricePerM    float64        `json:"inputPricePerM"`
-		OutputPricePerM   float64        `json:"outputPricePerM"`
-		SupportsImages    bool           `json:"supportsImages"`
-		ProviderAvailable bool           `json:"providerAvailable"`
-		RequestParams     map[string]any `json:"requestParams,omitempty"`
+		ID                     string         `json:"id"`
+		Name                   string         `json:"name"`
+		ProviderID             string         `json:"providerId"`
+		ProviderType           string         `json:"providerType,omitempty"`
+		Default                bool           `json:"default"`
+		Enabled                bool           `json:"enabled"`
+		IsCustom               bool           `json:"isCustom"`
+		InputPricePerM         float64        `json:"inputPricePerM"`
+		OutputPricePerM        float64        `json:"outputPricePerM"`
+		SupportsImages         bool           `json:"supportsImages"`
+		ProviderAvailable      bool           `json:"providerAvailable"`
+		RequestParams          map[string]any `json:"requestParams,omitempty"`
+		ContextWindowTokens    int            `json:"contextWindowTokens,omitempty"`
+		ContextWindowSource    string         `json:"contextWindowSource,omitempty"`
+		ContextWindowProbedAt  int64          `json:"contextWindowProbedAt,omitempty"`
 	}
 
 	byID := make(map[string]ModelEntry)
@@ -88,21 +91,48 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			defaultEnabled = pref.Enabled
 		}
 		supportsImages := m.SupportsImages
+		windowTokens := m.ContextWindowTokens
+		windowSource := m.ContextWindowSource
+		windowProbedAt := m.ContextWindowProbedAt
 		if cap, ok, err := session.GetModelCapability(s.globalDB, m.ID); err == nil && ok {
 			supportsImages = cap.SupportsImages
+			if cap.ContextWindowTokens > 0 && (windowTokens == 0 || cap.ContextWindowSource == provider.ContextWindowSourceProvider) {
+				// Keep freshest provider probe when available.
+				if cap.ContextWindowProbedAt >= windowProbedAt {
+					windowTokens = cap.ContextWindowTokens
+					windowSource = cap.ContextWindowSource
+					windowProbedAt = cap.ContextWindowProbedAt
+				}
+			}
+		}
+		if pref, ok := prefMap[m.ID]; ok && pref.ContextWindowTokens > 0 {
+			windowTokens = pref.ContextWindowTokens
+			windowSource = provider.ContextWindowSourceOverride
+		}
+		if windowTokens == 0 {
+			res := provider.ResolveContextWindow(provider.ResolveContextWindowInput{
+				ModelID:      m.ID,
+				ProviderID:   m.ProviderID,
+				CatalogExact: provider.CatalogExactContextWindow(m.ID),
+			})
+			windowTokens = res.Tokens
+			windowSource = res.Source
 		}
 		entry := ModelEntry{
-			ID:                m.ID,
-			Name:              m.Name,
-			ProviderID:        m.ProviderID,
-			ProviderType:      providerTypes[m.ProviderID],
-			Default:           m.Default,
-			Enabled:           defaultEnabled && availableProviders[m.ProviderID],
-			IsCustom:          isCustom,
-			InputPricePerM:    m.InputPricePerM,
-			OutputPricePerM:   m.OutputPricePerM,
-			SupportsImages:    supportsImages,
-			ProviderAvailable: availableProviders[m.ProviderID],
+			ID:                    m.ID,
+			Name:                  m.Name,
+			ProviderID:            m.ProviderID,
+			ProviderType:          providerTypes[m.ProviderID],
+			Default:               m.Default,
+			Enabled:               defaultEnabled && availableProviders[m.ProviderID],
+			IsCustom:              isCustom,
+			InputPricePerM:        m.InputPricePerM,
+			OutputPricePerM:       m.OutputPricePerM,
+			SupportsImages:        supportsImages,
+			ProviderAvailable:     availableProviders[m.ProviderID],
+			ContextWindowTokens:   windowTokens,
+			ContextWindowSource:   windowSource,
+			ContextWindowProbedAt: windowProbedAt,
 		}
 		if pref, ok := prefMap[m.ID]; ok && len(pref.RequestParams) > 0 {
 			entry.RequestParams = pref.RequestParams
@@ -308,7 +338,35 @@ func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	s.registry.RefreshModels()
-	// Return the updated model list
+	// Persist freshly probed context windows without clearing prior values on failure.
+	now := session.Now()
+	for _, m := range s.registry.ListModels() {
+		if m.ContextWindowTokens <= 0 || m.ContextWindowSource != provider.ContextWindowSourceProvider {
+			continue
+		}
+		existing, found, err := session.GetModelCapability(s.globalDB, m.ID)
+		if err != nil {
+			continue
+		}
+		cap := &session.ModelCapability{
+			ModelID:               m.ID,
+			SupportsImages:        m.SupportsImages,
+			ProbedAt:              now,
+			ContextWindowTokens:   m.ContextWindowTokens,
+			ContextWindowSource:   m.ContextWindowSource,
+			ContextWindowProbedAt: m.ContextWindowProbedAt,
+		}
+		if cap.ContextWindowProbedAt == 0 {
+			cap.ContextWindowProbedAt = now
+		}
+		if found {
+			cap.SupportsImages = existing.SupportsImages
+			if existing.ProbedAt > 0 {
+				cap.ProbedAt = existing.ProbedAt
+			}
+		}
+		_ = session.SetModelCapability(s.globalDB, cap)
+	}
 	s.handleModels(w, r)
 }
 

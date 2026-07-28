@@ -288,7 +288,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	effectiveReasoningMode := reasoningMode
 	initialViewportW, initialViewportH := viewportWidth, viewportHeight
 	memoryTurnsSinceWrite := 0
-	turnsSinceSummary := 0
+	compactionEpoch := 0
+	lastStablePrefixHash := ""
 
 	// Cache L0 system prompt once per loop for KV cache stability (avoid per-step rebuild).
 	// MCP tools are only offered when the agent explicitly allows them.
@@ -381,7 +382,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			return fmt.Errorf("load messages: %w", err)
 		}
 
-		profile := ResolveContextProfile(lr.Registry, modelID, p)
+		overrideTokens := 0
+		if lr.GlobalDB != nil {
+			if pref, ok, err := session.GetModelPreference(lr.GlobalDB, modelID); err == nil && ok {
+				overrideTokens = pref.ContextWindowTokens
+			}
+		}
+		profile := ResolveContextProfileWithOverride(lr.Registry, modelID, p, overrideTokens)
 
 		// Check if we should continue: last assistant finished means done
 		breakResult := shouldBreak(messages)
@@ -392,28 +399,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				finish = *last.Info.Finish
 			}
 			// Turn-end: persist tool-result compression so next turn history is stable & smaller.
-			cfg := DefaultToolCompressionConfig()
+			// Only for completed turns — never rewrite mid-turn results.
+			cfg := ToolCompressionConfigForProfile(profile)
 			if memoryEnabled {
-				cfg = MemoryToolCompressionConfig()
+				cfg = applyToolCompressionEnv(ToolCompressionConfig{
+					WriteToolCompress:          true,
+					ReadKeepWindow:             profile.ToolReadKeepWindow + 3,
+					MaxUncompressedReadBytes:   profile.ToolMaxUncompressedBytes,
+					TotalToolResultTokenBudget: profile.ToolResultTokenBudget + profile.ToolResultTokenBudget/5,
+					WriteToolSummaryMaxBytes:   200,
+					ToolWindowKeep:             profile.ToolReadKeepWindow + 3,
+				})
 			}
 			lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
-			if !memoryEnabled && finish == "stop" {
-				turnStartIdx := findLastTextUserMessageIndex(messages)
-				if turnStartIdx >= 0 {
-					turnsSinceSummary++
-					if turnsSinceSummary >= TurnSummaryBatchTurns {
-						opts := convertOptsForTurn(messages, turnStartIdx)
-						turnMsgs := toProviderMessages(messages[turnStartIdx:], false, messages, turnStartIdx, opts)
-						if merged, ok := lr.SummarizeTurn(ctx, p, modelID, profile, turnMsgs, compactionSummary); ok {
-							compactionSummary = merged
-							turnsSinceSummary = 0
-							if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
-								slog.Error("persist turn summary", "err", err)
-							}
-						}
-					}
-				}
-			}
+			// Summary checkpoints are created only by Tier 2/3/Force compaction,
+			// not on every finished turn (KV-cache friendly).
 			slog.Debug("agent loop breaking", "session", sessionID, "reason", "last assistant finished", "finish", finish, "totalMessages", len(messages))
 			exitReason = finish
 			flushMemory(true)
@@ -519,21 +519,47 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 			}
 			// Persist tool compression alongside compaction so DB history matches what we send.
-			cfg := DefaultToolCompressionConfig()
+			// Only for small compaction (structure-preserving); summary already dropped history.
+			cfg := ToolCompressionConfigForProfile(profile)
 			if memoryEnabled {
-				cfg = MemoryToolCompressionConfig()
+				cfg = ToolCompressionConfigForProfile(profile)
+				cfg.ReadKeepWindow += 3
+				cfg.ToolWindowKeep += 3
 			}
-			lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
+			if !planResult.CacheReset {
+				lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
+			}
+			if planResult.CacheReset {
+				compactionEpoch++
+			}
+			prefixSnap := ComputeStablePrefixSnapshot(
+				system, planResult.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
+			)
+			lastStablePrefixHash = prefixSnap.Hash
 			lr.recordCompactionEvent(ctx, sessionID, planResult.Reason,
 				planResult.TokensBefore, planResult.TokensAfter,
-				len(modelMessages), len(planResult.Messages))
+				len(modelMessages), len(planResult.Messages),
+				planResult.Tier, profile.ContextWindowTokens, profile.ContextWindowSource, planResult.CacheReset,
+				prefixSnap.StablePrefixTokens, prefixSnap.Hash, compactionEpoch)
 			cacheable := EstimateCacheablePrefixTokens(system)
+			msgReduction := 0.0
+			if len(modelMessages) > 0 && len(planResult.Messages) < len(modelMessages) {
+				msgReduction = float64(len(modelMessages)-len(planResult.Messages)) / float64(len(modelMessages)) * 100
+			}
 			slog.Info("压缩后 KV cache 可复用估算",
 				"session", sessionID,
+				"tier", planResult.Tier,
+				"cache_reset", planResult.CacheReset,
+				"window", profile.ContextWindowTokens,
+				"window_source", profile.ContextWindowSource,
 				"cacheable_l0_tokens", cacheable,
+				"stable_prefix_tokens", prefixSnap.StablePrefixTokens,
+				"prefix_hash", prefixSnap.Hash,
+				"prefix_hash_changed", prefixSnap.PrefixHashChanged,
+				"compaction_epoch", compactionEpoch,
 				"l1_tokens", estimateTextTokens(planResult.SessionSummary),
 				"msg_tokens", planResult.TokensAfter-cacheable-estimateTextTokens(planResult.SessionSummary)-estimateToolTokens(providerTools),
-				"msg_reduction", fmt.Sprintf("%.1f%%", EstimateCompactionRatio(len(modelMessages), len(planResult.Messages))*100),
+				"msg_reduction", fmt.Sprintf("%.1f%%", msgReduction),
 				"token_reduction", fmt.Sprintf("%.1f%%", EstimateCompactionRatio(planResult.TokensBefore, planResult.TokensAfter)*100),
 			)
 			lr.Bus.Publish("loop.compacted", map[string]string{
@@ -544,6 +570,22 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		// L1 goes into the first user message (not a separate system block) for longer stable prefixes.
 		streamMessages := injectSessionContextIntoFirstUser(planResult.Messages, planResult.SessionSummary)
+		if !planResult.DidCompact || !planResult.CacheReset {
+			prefixSnap := ComputeStablePrefixSnapshot(
+				system, planResult.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
+			)
+			if lastStablePrefixHash == "" {
+				lastStablePrefixHash = prefixSnap.Hash
+			} else if prefixSnap.PrefixHashChanged && !planResult.CacheReset {
+				slog.Debug("stable prefix hash changed without summary cache reset",
+					"session", sessionID,
+					"prev", lastStablePrefixHash,
+					"next", prefixSnap.Hash,
+					"epoch", compactionEpoch,
+				)
+				lastStablePrefixHash = prefixSnap.Hash
+			}
+		}
 
 		streamReq := provider.StreamRequest{
 			Model:          modelID,
@@ -568,6 +610,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			slog.Info("✅ 上下文压缩已执行",
 				"session", sessionID,
 				"reason", planResult.Reason,
+				"tier", planResult.Tier,
+				"cache_reset", planResult.CacheReset,
 				"messages_before", len(modelMessages),
 				"messages_after", len(planResult.Messages),
 				"tokens_before", planResult.TokensBefore,
@@ -638,20 +682,42 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						slog.Error("persist compaction summary", "err", err)
 					}
 				}
-				cfg := DefaultToolCompressionConfig()
+				cfg := ToolCompressionConfigForProfile(profile)
 				if memoryEnabled {
-					cfg = MemoryToolCompressionConfig()
+					cfg = ToolCompressionConfigForProfile(profile)
+					cfg.ReadKeepWindow += 3
+					cfg.ToolWindowKeep += 3
 				}
-				lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
+				if !reactive.CacheReset {
+					lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
+				}
+				if reactive.CacheReset {
+					compactionEpoch++
+				}
+				prefixSnap := ComputeStablePrefixSnapshot(
+					system, reactive.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
+				)
+				lastStablePrefixHash = prefixSnap.Hash
 				streamReq.SessionSummary = ""
 				streamReq.Messages = injectSessionContextIntoFirstUser(reactive.Messages, reactive.SessionSummary)
 				compactionCount++
-				slog.Debug("reactive compaction completed", "session", sessionID, "before", before, "after", len(streamReq.Messages), "tokensEst", reactive.TokensAfter)
+				slog.Debug("reactive compaction completed",
+					"session", sessionID,
+					"before", before,
+					"after", len(streamReq.Messages),
+					"tokensEst", reactive.TokensAfter,
+					"tier", reactive.Tier,
+					"cache_reset", reactive.CacheReset,
+					"prefix_hash", prefixSnap.Hash,
+					"compaction_epoch", compactionEpoch,
+				)
 				if reactive.DidCompact {
 					reason := "context-length-" + reactive.Reason
 					lr.recordCompactionEvent(ctx, sessionID, reason,
 						reactive.TokensBefore, reactive.TokensAfter,
-						before, len(reactive.Messages))
+						before, len(reactive.Messages),
+						reactive.Tier, profile.ContextWindowTokens, profile.ContextWindowSource, reactive.CacheReset,
+						prefixSnap.StablePrefixTokens, prefixSnap.Hash, compactionEpoch)
 					lr.Bus.Publish("loop.compacted", map[string]string{
 						"sessionId": string(sessionID),
 						"reason":    reason,

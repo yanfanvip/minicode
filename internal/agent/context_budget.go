@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"math"
 	"strings"
+	"unicode"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
@@ -11,38 +13,214 @@ type ModelContextProfile struct {
 	ModelID              string
 	ProviderID           string
 	ContextWindowTokens  int
+	ContextWindowSource  string
 	ReservedOutputTokens int
 	ReservedToolTokens   int
 	SoftLimitTokens      int
 	HardLimitTokens      int
 	RecentBudgetTokens   int
 	MaxSummaryChars      int
+	MaxSummarySections   int
 	UseLLMSummary        bool
 	SummarizerModelID    string
 
-	// ── Tiered compression thresholds (absolute token counts) ──────────────
-	// TierToolCompress: compress tool results only (300K default)
-	// TierSummary:      tool compression + LLM summary + history truncation (500K default)
-	// TierForceCompress: force compress to ForceCompressTarget (700K default)
-	TierToolCompressTokens  int
-	TierSummaryTokens       int
-	TierForceCompressTokens int
+	// Tiered thresholds are derived from ContextWindowTokens. For a 1M
+	// window they resolve to 300K/500K/700K with a 200K force target.
+	TierToolCompressTokens    int
+	TierSummaryTokens         int
+	TierForceCompressTokens   int
 	ForceCompressTargetTokens int
+
+	// Capacity-scaled tool / summary knobs.
+	ToolKeepExchanges          int
+	ToolReadKeepWindow         int
+	ToolMaxUncompressedBytes   int
+	ToolResultTokenBudget      int
+	PruneProtectToolTokens     int
+	PruneMinimumReclaimTokens  int
+	ProtectRecentUserTurns     int
 }
 
-// ensureTierDefaults sets tier thresholds to sensible defaults if not already set.
+// ensureTierDefaults derives tier thresholds from the declared model window.
+// Windows below MinManagedContextWindow keep proactive compaction disabled.
 func (p *ModelContextProfile) ensureTierDefaults() {
+	window := p.ContextWindowTokens
+	if window <= 0 {
+		window = provider.DefaultContextWindowTokens
+	}
+	if window < provider.MinManagedContextWindow {
+		disabled := math.MaxInt
+		if p.TierToolCompressTokens == 0 {
+			p.TierToolCompressTokens = disabled
+		}
+		if p.TierSummaryTokens == 0 {
+			p.TierSummaryTokens = disabled
+		}
+		if p.TierForceCompressTokens == 0 {
+			p.TierForceCompressTokens = disabled
+		}
+		if p.ForceCompressTargetTokens == 0 {
+			p.ForceCompressTargetTokens = window
+		}
+		applyCapacityDefaults(p, window)
+		return
+	}
 	if p.TierToolCompressTokens == 0 {
-		p.TierToolCompressTokens = Tier1ToolCompressTokens
+		p.TierToolCompressTokens = int(float64(window) * TierToolCompressRatio)
 	}
 	if p.TierSummaryTokens == 0 {
-		p.TierSummaryTokens = Tier2SummaryTokens
+		p.TierSummaryTokens = int(float64(window) * TierSummaryRatio)
 	}
 	if p.TierForceCompressTokens == 0 {
-		p.TierForceCompressTokens = Tier3ForceCompressTokens
+		p.TierForceCompressTokens = int(float64(window) * TierForceCompressRatio)
 	}
 	if p.ForceCompressTargetTokens == 0 {
-		p.ForceCompressTargetTokens = ForceCompressTargetTokens
+		p.ForceCompressTargetTokens = int(float64(window) * ForceCompressTargetRatio)
+	}
+	applyCapacityDefaults(p, window)
+}
+
+// applyCapacityDefaults fills Tool/L1 knobs from the context window size.
+func applyCapacityDefaults(p *ModelContextProfile, window int) {
+	if p.ProtectRecentUserTurns == 0 {
+		p.ProtectRecentUserTurns = 2
+	}
+	switch {
+	case window > 1_000_000:
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 12
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 12
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 240_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 48_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 24 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 80_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 20_000
+		}
+	case window >= 1_000_000:
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 8
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 8
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 160_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 40_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 20 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 60_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 20_000
+		}
+	case window >= 512_000:
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 6
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 6
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 80_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 24_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 16 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 40_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 15_000
+		}
+	case window >= 256_000:
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 5
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 5
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 40_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 16_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 14 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 30_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 12_000
+		}
+	case window >= 128_000:
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 4
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 4
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 20_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 10_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 12 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 20_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 10_000
+		}
+	default: // 64K and nearby
+		if p.ToolKeepExchanges == 0 {
+			p.ToolKeepExchanges = 3
+		}
+		if p.ToolReadKeepWindow == 0 {
+			p.ToolReadKeepWindow = 3
+		}
+		if p.ToolResultTokenBudget == 0 {
+			p.ToolResultTokenBudget = 8_000
+		}
+		if p.MaxSummaryChars == 0 {
+			p.MaxSummaryChars = 6_000
+		}
+		if p.ToolMaxUncompressedBytes == 0 {
+			p.ToolMaxUncompressedBytes = 8 * 1024
+		}
+		if p.PruneProtectToolTokens == 0 {
+			p.PruneProtectToolTokens = 12_000
+		}
+		if p.PruneMinimumReclaimTokens == 0 {
+			p.PruneMinimumReclaimTokens = 6_000
+		}
+	}
+	if p.MaxSummarySections == 0 {
+		p.MaxSummarySections = MaxSummarySections
 	}
 }
 
@@ -50,49 +228,63 @@ func (p *ModelContextProfile) ensureTierDefaults() {
 type CompactionStrategy struct {
 	RecentBudgetTokens int
 	MaxSummaryChars    int
+	MaxSummarySections int
 	UseLLMSummary      bool
 	SummarizerModelID  string
 
-	// ── Tiered compression thresholds ──────────────────────────────────────
-	TierToolCompressTokens  int
-	TierSummaryTokens       int
-	TierForceCompressTokens int
+	TierToolCompressTokens    int
+	TierSummaryTokens         int
+	TierForceCompressTokens   int
 	ForceCompressTargetTokens int
+
+	ToolKeepExchanges         int
+	ToolReadKeepWindow        int
+	ToolMaxUncompressedBytes  int
+	ToolResultTokenBudget     int
+	PruneProtectToolTokens    int
+	PruneMinimumReclaimTokens int
+	ProtectRecentUserTurns    int
 }
 
 const (
-	defaultContextWindow = 128000
 	defaultOutputReserve = 8192
 	defaultToolReserve   = 4096
 
-	// ── Tiered compression thresholds (absolute token counts) ──────────────
-	// Tier 1: 300K~500K — compress tool results only (keep recent N)
-	// Tier 2: 500K~700K — tool compression + LLM summary + history truncation
-	// Tier 3: >700K     — force compress to ~200K
-	Tier1ToolCompressTokens = 300_000
-	Tier2SummaryTokens      = 500_000
-	Tier3ForceCompressTokens = 700_000
-	ForceCompressTargetTokens = 200_000
+	TierToolCompressRatio    = 0.30
+	TierSummaryRatio         = 0.50
+	TierForceCompressRatio   = 0.70
+	ForceCompressTargetRatio = 0.20
 )
+
+// MinManagedContextWindow re-exports the provider constant for agent callers.
+const MinManagedContextWindow = provider.MinManagedContextWindow
 
 // ResolveContextProfile returns token budgets for modelID using registry metadata
 // and provider-aware heuristics when catalog data is missing.
 func ResolveContextProfile(registry *provider.Registry, modelID string, p provider.Provider) *ModelContextProfile {
+	return ResolveContextProfileWithOverride(registry, modelID, p, 0)
+}
+
+// ResolveContextProfileWithOverride applies an optional user override window.
+func ResolveContextProfileWithOverride(registry *provider.Registry, modelID string, p provider.Provider, overrideTokens int) *ModelContextProfile {
 	profile := &ModelContextProfile{
 		ModelID:              modelID,
-		ContextWindowTokens:  defaultContextWindow,
 		ReservedOutputTokens: defaultOutputReserve,
 		ReservedToolTokens:   defaultToolReserve,
 		UseLLMSummary:        true,
-		MaxSummaryChars:      30000,
 	}
 
+	providerMeta := 0
+	catalogExact := provider.CatalogExactContextWindow(modelID)
 	if p != nil {
 		profile.ProviderID = p.ID()
 		for _, m := range p.Models() {
 			if m.ID == modelID {
 				if m.ContextWindowTokens > 0 {
-					profile.ContextWindowTokens = m.ContextWindowTokens
+					providerMeta = m.ContextWindowTokens
+					if m.ContextWindowSource != "" {
+						profile.ContextWindowSource = m.ContextWindowSource
+					}
 				}
 				profile.ProviderID = m.ProviderID
 				break
@@ -100,8 +292,18 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		}
 	}
 
-	if profile.ContextWindowTokens == defaultContextWindow {
-		profile.ContextWindowTokens = inferContextWindow(modelID, profile.ProviderID)
+	res := provider.ResolveContextWindow(provider.ResolveContextWindowInput{
+		ModelID:      modelID,
+		ProviderID:   profile.ProviderID,
+		Override:     overrideTokens,
+		ProviderMeta: providerMeta,
+		CatalogExact: catalogExact,
+	})
+	profile.ContextWindowTokens = res.Tokens
+	if overrideTokens > 0 {
+		profile.ContextWindowSource = provider.ContextWindowSourceOverride
+	} else if profile.ContextWindowSource == "" {
+		profile.ContextWindowSource = res.Source
 	}
 
 	inputBudget := profile.ContextWindowTokens - profile.ReservedOutputTokens - profile.ReservedToolTokens
@@ -116,11 +318,7 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		profile.RecentBudgetTokens = 2048
 	}
 
-	// Set tiered compression thresholds (absolute token counts)
-	profile.TierToolCompressTokens = Tier1ToolCompressTokens
-	profile.TierSummaryTokens = Tier2SummaryTokens
-	profile.TierForceCompressTokens = Tier3ForceCompressTokens
-	profile.ForceCompressTargetTokens = ForceCompressTargetTokens
+	profile.ensureTierDefaults()
 
 	profile.SummarizerModelID = selectSummarizerModel(profile.ProviderID, modelID)
 	if profile.ContextWindowTokens <= 16000 {
@@ -128,22 +326,16 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		profile.RecentBudgetTokens = inputBudget / 3
 	}
 	if profile.ProviderID == "ollama" {
-		profile.SoftLimitTokens = int(float64(inputBudget) * 0.60)
-		profile.HardLimitTokens = int(float64(inputBudget) * 0.78)
-		profile.RecentBudgetTokens = int(float64(inputBudget) * 0.25)
+		// Prefer the resolved effective num_ctx window; keep slightly more
+		// conservative soft/hard ratios for local inference memory pressure.
+		profile.SoftLimitTokens = int(float64(inputBudget) * 0.70)
+		profile.HardLimitTokens = int(float64(inputBudget) * 0.88)
+		profile.RecentBudgetTokens = int(float64(inputBudget) * 0.30)
 		if profile.RecentBudgetTokens < 1536 {
 			profile.RecentBudgetTokens = 1536
 		}
-		profile.MaxSummaryChars = 15000
 		if profile.ContextWindowTokens <= 32000 {
 			profile.UseLLMSummary = false
-		}
-		// For smaller context windows, adjust tier thresholds proportionally
-		if profile.ContextWindowTokens <= 128000 {
-			profile.TierToolCompressTokens = profile.ContextWindowTokens / 3
-			profile.TierSummaryTokens = profile.ContextWindowTokens * 2 / 3
-			profile.TierForceCompressTokens = int(float64(profile.ContextWindowTokens) * 0.85)
-			profile.ForceCompressTargetTokens = profile.ContextWindowTokens / 4
 		}
 	}
 
@@ -151,9 +343,11 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 }
 
 func (p *ModelContextProfile) Strategy() CompactionStrategy {
+	p.ensureTierDefaults()
 	return CompactionStrategy{
 		RecentBudgetTokens: p.RecentBudgetTokens,
 		MaxSummaryChars:    p.MaxSummaryChars,
+		MaxSummarySections: p.MaxSummarySections,
 		UseLLMSummary:      p.UseLLMSummary,
 		SummarizerModelID:  p.SummarizerModelID,
 
@@ -161,126 +355,32 @@ func (p *ModelContextProfile) Strategy() CompactionStrategy {
 		TierSummaryTokens:         p.TierSummaryTokens,
 		TierForceCompressTokens:   p.TierForceCompressTokens,
 		ForceCompressTargetTokens: p.ForceCompressTargetTokens,
+
+		ToolKeepExchanges:         p.ToolKeepExchanges,
+		ToolReadKeepWindow:        p.ToolReadKeepWindow,
+		ToolMaxUncompressedBytes:  p.ToolMaxUncompressedBytes,
+		ToolResultTokenBudget:     p.ToolResultTokenBudget,
+		PruneProtectToolTokens:    p.PruneProtectToolTokens,
+		PruneMinimumReclaimTokens: p.PruneMinimumReclaimTokens,
+		ProtectRecentUserTurns:    p.ProtectRecentUserTurns,
 	}
 }
 
-func inferContextWindow(modelID, providerID string) int {
-	id := strings.ToLower(modelID)
-	switch {
-	// ── Ollama (local models, provider-specific logic first) ────────────────
-	case providerID == "ollama":
-		if strings.Contains(id, "128k") {
-			return 128000
-		}
-		if strings.Contains(id, "32k") {
-			return 32000
-		}
-		return 32000
-	// ── Anthropic ──────────────────────────────────────────────────────────
-	case strings.Contains(id, "claude"):
-		return 200000
-	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
-	case strings.Contains(id, "gpt-4.1"):
-		return 1000000
-	// ── OpenAI GPT-5 family ───────────────────────────────────────────────
-	case strings.Contains(id, "gpt-5"):
-		return 256000
-	// ── OpenAI GPT-4o family ──────────────────────────────────────────────
-	case strings.Contains(id, "gpt-4o"):
-		return 128000
-	// ── OpenAI reasoning models ────────────────────────────────────────────
-	case strings.HasPrefix(id, "o4"):
-		return 200000
-	case strings.HasPrefix(id, "o3"):
-		if strings.Contains(id, "mini") {
-			return 128000
-		}
-		return 200000
-	case strings.HasPrefix(id, "o1"):
-		if strings.Contains(id, "mini") {
-			return 128000
-		}
-		return 200000
-	// ── Gemini (via OpenRouter/custom providers) ────────────────────────────
-	case strings.Contains(id, "gemini"):
-		return 1000000
-	// ── DeepSeek ───────────────────────────────────────────────────────────
-	case strings.Contains(id, "deepseek-v4"):
-		return 1000000
-	case strings.Contains(id, "deepseek"):
-		return 128000
-	// ── Qwen (阿里通义) ─────────────────────────────────────────────────
-	// Qwen3.5 Plus / Flash = 1M; Qwen3.5 开源 (397B/122B/35B/27B) / Qwen3-Max / Coder = 256K
-	case strings.Contains(id, "qwen3.5-plus") || strings.Contains(id, "qwen3.5-flash"):
-		return 1000000
-	case strings.Contains(id, "qwen3-max") || strings.Contains(id, "qwen3-coder"):
-		return 256000
-	case strings.Contains(id, "qwen"):
-		return 128000
-	// ── Kimi (月之暗面) ─────────────────────────────────────────────────
-	case strings.Contains(id, "kimi"):
-		return 256000
-	// ── GLM (智谱) ─────────────────────────────────────────────────────
-	// GLM-5.2 = 1M; GLM-5.1 = 198K; 其他 GLM = 198K
-	case strings.Contains(id, "glm-5.2"):
-		return 1000000
-	case strings.Contains(id, "glm"):
-		return 198000
-	// ── MiniMax ─────────────────────────────────────────────────────────
-	// M3 / M2.5 = 192K; M1 = 1M（历史旗舰）
-	case strings.Contains(id, "minimax"):
-		if strings.Contains(id, "m1") {
-			return 1000000
-		}
-		return 192000
-	// ── MiMo (小米) ────────────────────────────────────────────────────
-	case strings.Contains(id, "mimo"):
-		return 1000000
-	// ── Doubao / 豆包 (字节) ───────────────────────────────────────────
-	case strings.Contains(id, "doubao") || strings.Contains(id, "seed"):
-		return 128000
-	// ── ERNIE / 文心 (百度) ────────────────────────────────────────────
-	case strings.Contains(id, "ernie"):
-		return 192000
-	// ── Hunyuan / 混元 (腾讯) ──────────────────────────────────────────
-	case strings.Contains(id, "hunyuan"):
-		return 128000
-	// ── SenseNova (商汤) ───────────────────────────────────────────────
-	case strings.Contains(id, "sensenova") || strings.Contains(id, "sense"):
-		return 128000
-	// ── InternLM (上海 AI Lab) ─────────────────────────────────────────
-	case strings.Contains(id, "internlm"):
-		return 200000
-	// ── Yi (零一万物) ──────────────────────────────────────────────────
-	case strings.Contains(id, "yi-large") || strings.Contains(id, "yi-large-vision"):
-		return 200000
-	// ── Baichuan / 百川 ────────────────────────────────────────────────
-	case strings.Contains(id, "baichuan"):
-		if strings.Contains(id, "turbo") {
-			return 32000
-		}
-		return 192000
-	// ── Pangu / 盘古 (华为) ────────────────────────────────────────────
-	case strings.Contains(id, "pangu"):
-		return 32000
-	// ── Spark / 星火 (科大讯飞) ────────────────────────────────────────
-	case strings.Contains(id, "spark"):
-		return 64000
-	// ── Grok ────────────────────────────────────────────────────────────
-	case strings.Contains(id, "grok"):
-		return 128000
-	// ── Mistral ─────────────────────────────────────────────────────────
-	case strings.Contains(id, "mistral"):
-		return 128000
-	// ── Llama ───────────────────────────────────────────────────────────
-	case strings.Contains(id, "llama"):
-		return 128000
-	// ── StepFun (阶跃星辰) ─────────────────────────────────────────────
-	case strings.Contains(id, "step"):
-		return 128000
-	default:
-		return defaultContextWindow
+// ToolCompressionConfigForProfile builds tool compression knobs from profile.
+func ToolCompressionConfigForProfile(profile *ModelContextProfile) ToolCompressionConfig {
+	if profile == nil {
+		return MemoryToolCompressionConfig()
 	}
+	profile.ensureTierDefaults()
+	cfg := ToolCompressionConfig{
+		WriteToolCompress:          true,
+		ReadKeepWindow:             profile.ToolReadKeepWindow,
+		MaxUncompressedReadBytes:   profile.ToolMaxUncompressedBytes,
+		TotalToolResultTokenBudget: profile.ToolResultTokenBudget,
+		WriteToolSummaryMaxBytes:   200,
+		ToolWindowKeep:             profile.ToolReadKeepWindow,
+	}
+	return applyToolCompressionEnv(cfg)
 }
 
 func selectSummarizerModel(providerID, chatModelID string) string {
@@ -308,16 +408,23 @@ func estimateTextTokens(s string) int {
 	if s == "" {
 		return 0
 	}
-	// 改进估算: 中文约1.5 token/字,英文约0.25 token/字,混合取平均值
-	// 使用字符数而不是字节数,更准确
-	runeCount := len([]rune(s))
-	if runeCount == 0 {
-		return 1
+	ascii := 0
+	cjk := 0
+	other := 0
+	for _, r := range s {
+		switch {
+		case r <= unicode.MaxASCII:
+			ascii++
+		case unicode.Is(unicode.Han, r) ||
+			unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) ||
+			unicode.Is(unicode.Hangul, r):
+			cjk++
+		default:
+			other++
+		}
 	}
-	// 对于中文为主的文本,使用 runeCount * 1.2
-	// 对于英文为主的文本,使用 runeCount * 0.3
-	// 这里取折中值 runeCount * 0.7 以适应混合文本
-	return int(float64(runeCount) * 0.7) + 1
+	return (ascii+3)/4 + int(float64(cjk)*1.2) + int(float64(other)*0.8) + 1
 }
 
 func estimateMessageTokens(m provider.ModelMessage) int {
@@ -427,25 +534,18 @@ func adjustCompactionStrategy(profile *ModelContextProfile, baseSystem, sessionS
 	if strategy.RecentBudgetTokens < 1536 {
 		strategy.RecentBudgetTokens = 1536
 	}
-	if strategy.MaxSummaryChars > MaxSessionSummaryChars {
-		strategy.MaxSummaryChars = MaxSessionSummaryChars
+	maxSummary := MaxSessionSummaryChars
+	if profile.MaxSummaryChars > 0 && profile.MaxSummaryChars < maxSummary {
+		maxSummary = profile.MaxSummaryChars
 	}
-
-	// Adjust tier thresholds by subtracting fixed overhead so the comparison
-	// is against message-only tokens (consistent with how tokensAfterPreCompress
-	// is computed in PlanContext).
-	if overhead > 0 {
-		strategy.TierToolCompressTokens = max(0, strategy.TierToolCompressTokens-overhead)
-		strategy.TierSummaryTokens = max(0, strategy.TierSummaryTokens-overhead)
-		strategy.TierForceCompressTokens = max(0, strategy.TierForceCompressTokens-overhead)
-		strategy.ForceCompressTargetTokens = max(0, strategy.ForceCompressTargetTokens-overhead)
+	if strategy.MaxSummaryChars > maxSummary {
+		strategy.MaxSummaryChars = maxSummary
 	}
 
 	return strategy
 }
 
 // EstimateCacheablePrefixTokens returns tokens eligible for provider prompt cache (L0 only).
-// L1 SessionSummary, tools, and conversation messages are not marked cache_control.
 func EstimateCacheablePrefixTokens(baseSystem string) int {
 	return estimateTextTokens(baseSystem)
 }
@@ -456,4 +556,19 @@ func EstimateCompactionRatio(before, after int) float64 {
 		return 0
 	}
 	return float64(before-after) / float64(before)
+}
+
+// DetectCompactionTier returns which tier the full-request token count falls into.
+// 0 = none, 1 = tool prune, 2 = summary, 3 = force.
+func DetectCompactionTier(tokens int, strategy CompactionStrategy) int {
+	switch {
+	case tokens < strategy.TierToolCompressTokens:
+		return 0
+	case tokens < strategy.TierSummaryTokens:
+		return 1
+	case tokens < strategy.TierForceCompressTokens:
+		return 2
+	default:
+		return 3
+	}
 }

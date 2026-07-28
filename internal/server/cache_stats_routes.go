@@ -91,14 +91,21 @@ type ModelUsage struct {
 
 // CompactionEventRecord is one persisted context compaction event.
 type CompactionEventRecord struct {
-	ID             string `json:"id"`
-	SessionID      string `json:"sessionId"`
-	Reason         string `json:"reason"`
-	TokensBefore   int    `json:"tokensBefore"`
-	TokensAfter    int    `json:"tokensAfter"`
-	MessagesBefore int    `json:"messagesBefore"`
-	MessagesAfter  int    `json:"messagesAfter"`
-	Timestamp      int64  `json:"timestamp"`
+	ID                  string `json:"id"`
+	SessionID           string `json:"sessionId"`
+	Reason              string `json:"reason"`
+	TokensBefore        int    `json:"tokensBefore"`
+	TokensAfter         int    `json:"tokensAfter"`
+	MessagesBefore      int    `json:"messagesBefore"`
+	MessagesAfter       int    `json:"messagesAfter"`
+	Tier                int    `json:"tier,omitempty"`
+	ContextWindowTokens int    `json:"contextWindowTokens,omitempty"`
+	ContextWindowSource string `json:"contextWindowSource,omitempty"`
+	CacheReset          bool   `json:"cacheReset,omitempty"`
+	StablePrefixTokens  int    `json:"stablePrefixTokens,omitempty"`
+	PrefixHash          string `json:"prefixHash,omitempty"`
+	CompactionEpoch     int    `json:"compactionEpoch,omitempty"`
+	Timestamp           int64  `json:"timestamp"`
 }
 
 // SessionCompactionUsage aggregates compaction events for one session.
@@ -449,14 +456,21 @@ func (s *Server) buildCompactionStats(ws *WorkspaceHandle, sessions []*session.S
 		}
 		if len(a.usage.RecentEvents) < maxRecentCompactionEventsPerSession {
 			a.usage.RecentEvents = append(a.usage.RecentEvents, CompactionEventRecord{
-				ID:             string(ev.ID),
-				SessionID:      sid,
-				Reason:         ev.Reason,
-				TokensBefore:   ev.TokensBefore,
-				TokensAfter:    ev.TokensAfter,
-				MessagesBefore: ev.MessagesBefore,
-				MessagesAfter:  ev.MessagesAfter,
-				Timestamp:      ev.CreatedAt,
+				ID:                  string(ev.ID),
+				SessionID:           sid,
+				Reason:              ev.Reason,
+				TokensBefore:        ev.TokensBefore,
+				TokensAfter:         ev.TokensAfter,
+				MessagesBefore:      ev.MessagesBefore,
+				MessagesAfter:       ev.MessagesAfter,
+				Tier:                ev.Tier,
+				ContextWindowTokens: ev.ContextWindowTokens,
+				ContextWindowSource: ev.ContextWindowSource,
+				CacheReset:          ev.CacheReset,
+				StablePrefixTokens:  ev.StablePrefixTokens,
+				PrefixHash:          ev.PrefixHash,
+				CompactionEpoch:     ev.CompactionEpoch,
+				Timestamp:           ev.CreatedAt,
 			})
 		}
 	}

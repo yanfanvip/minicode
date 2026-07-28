@@ -887,8 +887,14 @@ function ModelRow(props: { model: ModelInfo; onToggle: () => void; onRemove: () 
             <Show when={props.model.isCustom}><Badge tone="violet">自定义</Badge></Show>
             <Show when={hasPrice()}><Badge tone="zinc">${fmtPrice(props.model.inputPricePerM)} / ${fmtPrice(props.model.outputPricePerM)}</Badge></Show>
           </div>
-          <Show when={props.model.id !== props.model.name}>
+            <Show when={props.model.id !== props.model.name}>
             <div class="text-[11px] text-zinc-500 font-mono truncate mt-0.5">{props.model.id}</div>
+          </Show>
+          <Show when={props.model.contextWindowTokens}>
+            <div class="text-[11px] text-zinc-500 mt-0.5">
+              上下文 {props.model.contextWindowTokens!.toLocaleString()}
+              <Show when={props.model.contextWindowSource}> · {props.model.contextWindowSource}</Show>
+            </div>
           </Show>
         </div>
         <button
@@ -936,6 +942,11 @@ function ModelParamsModal(props: {
   const [rows, setRows] = createSignal<ParamRow[]>(buildParamRows(props.model.requestParams));
   const [error, setError] = createSignal('');
   const [saving, setSaving] = createSignal(false);
+  const [contextWindow, setContextWindow] = createSignal(
+    props.model.contextWindowSource === 'override' && props.model.contextWindowTokens
+      ? String(props.model.contextWindowTokens)
+      : '',
+  );
 
   const updateRow = (idx: number, patch: Partial<ParamRow>) => {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
@@ -1002,6 +1013,19 @@ function ModelParamsModal(props: {
     if (payload === null) return;
     setSaving(true);
     try {
+      const rawWindow = contextWindow().trim();
+      let contextWindowTokens: number | undefined;
+      if (rawWindow === '') {
+        contextWindowTokens = 0;
+      } else {
+        const n = Number(rawWindow);
+        if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+          setError('上下文窗口必须是非负整数（留空清除覆盖）');
+          setSaving(false);
+          return;
+        }
+        contextWindowTokens = n;
+      }
       await setModelPreference({
         id: props.model.id,
         providerId: props.model.providerId,
@@ -1009,6 +1033,7 @@ function ModelParamsModal(props: {
         enabled: props.model.enabled,
         isCustom: props.model.isCustom,
         requestParams: payload,
+        contextWindowTokens,
       });
       await props.onSaved();
     } catch (e: any) {
@@ -1039,6 +1064,19 @@ function ModelParamsModal(props: {
         </div>
 
         <div class="px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-3">
+          <div class="rounded-lg border border-[color:var(--border-subtle)] bg-zinc-900/40 p-3 space-y-2">
+            <div class="text-[12px] text-zinc-300 font-medium">上下文窗口</div>
+            <div class="text-[11px] text-zinc-500">
+              当前有效值：{props.model.contextWindowTokens?.toLocaleString?.() || props.model.contextWindowTokens || '未知'}
+              <Show when={props.model.contextWindowSource}> · 来源 {props.model.contextWindowSource}</Show>
+            </div>
+            <input
+              class="w-full h-9 px-2.5 rounded-md bg-zinc-900/60 border border-[color:var(--border-subtle)] text-[12px] text-zinc-100 font-mono outline-none focus:border-[color:var(--accent)]"
+              value={contextWindow()}
+              placeholder="可选覆盖，例如 64000 / 128000 / 256000 / 512000 / 1000000"
+              onInput={(e) => setContextWindow(e.currentTarget.value)}
+            />
+          </div>
           <div class="grid grid-cols-[1fr_110px_1fr_36px] gap-2 text-[11px] text-zinc-500 font-medium px-1">
             <div>Key</div>
             <div>类型</div>
