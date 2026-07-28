@@ -409,12 +409,170 @@ func pruneToolOutputsOpenCodeStyle(messages []provider.ModelMessage, strategy Co
 }
 
 func applySmallCompaction(messages []provider.ModelMessage, strategy CompactionStrategy, profile *ModelContextProfile) []provider.ModelMessage {
+	keep := strategy.ToolKeepExchanges
+	if keep <= 0 && profile != nil {
+		keep = profile.ToolKeepExchanges
+	}
+	if keep <= 0 {
+		keep = toolKeepWindowForContext(0)
+		if profile != nil {
+			keep = toolKeepWindowForContext(profile.ContextWindowTokens)
+		}
+	}
+	// 1) Drop old read/search exchanges entirely (same removal shape as large compaction).
+	prunedExchanges := pruneStaleToolExchanges(messages, keep)
+	// 2) Older remaining tool_calls (e.g. writes) keep only compact args; recent N keep full params.
+	collapsed := collapseStaleToolCallArguments(prunedExchanges, keep)
+	// 3) OpenCode-style result prune + write/read result compression.
 	cfg := ToolCompressionConfigForProfile(profile)
-	// Prefer OpenCode-style output prune (structure-preserving) first.
-	pruned := pruneToolOutputsOpenCodeStyle(messages, strategy)
-	// Then apply write-result status compression / oversized read caps.
-	return compressToolResultsSmart(pruned, cfg)
+	prunedResults := pruneToolOutputsOpenCodeStyle(collapsed, strategy)
+	return compressToolResultsSmart(prunedResults, cfg)
 }
+
+// collapseStaleToolCallArguments keeps full tool-call arguments for the newest
+// keepRecent completed exchanges; older assistant tool_calls are rewritten to a
+// compact argument form (path/query keys only; write bodies omitted).
+func collapseStaleToolCallArguments(messages []provider.ModelMessage, keepRecent int) []provider.ModelMessage {
+	if len(messages) == 0 || keepRecent < 0 {
+		return messages
+	}
+	type exchange struct {
+		assistantIdx int
+	}
+	var exchanges []exchange
+	for i := 0; i < len(messages); i++ {
+		m := messages[i]
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		callIDs := toolCallIDs(m.ToolCalls)
+		if len(callIDs) == 0 {
+			continue
+		}
+		matched := 0
+		end := i + 1
+		for end < len(messages) && messages[end].Role == "tool" {
+			if _, ok := callIDs[messages[end].ToolCallID]; ok {
+				matched++
+			}
+			end++
+		}
+		// Only collapse completed exchanges; incomplete chains stay untouched.
+		if matched == len(callIDs) {
+			exchanges = append(exchanges, exchange{assistantIdx: i})
+		}
+		i = end - 1
+	}
+	collapseCount := len(exchanges) - keepRecent
+	if collapseCount <= 0 {
+		return messages
+	}
+	collapseAt := make(map[int]bool, collapseCount)
+	for _, ex := range exchanges[:collapseCount] {
+		collapseAt[ex.assistantIdx] = true
+	}
+	out := make([]provider.ModelMessage, len(messages))
+	copy(out, messages)
+	for idx := range collapseAt {
+		compacted, ok := compactAssistantToolCallArguments(out[idx].ToolCalls)
+		if !ok {
+			continue
+		}
+		out[idx].ToolCalls = compacted
+	}
+	return out
+}
+
+func toolCallIDs(raw json.RawMessage) map[string]struct{} {
+	type functionCall struct {
+		ID string `json:"id"`
+	}
+	var calls []functionCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil
+	}
+	ids := make(map[string]struct{}, len(calls))
+	for _, c := range calls {
+		if c.ID != "" {
+			ids[c.ID] = struct{}{}
+		}
+	}
+	return ids
+}
+
+func compactAssistantToolCallArguments(raw json.RawMessage) (json.RawMessage, bool) {
+	type fn struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}
+	type call struct {
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function fn     `json:"function"`
+	}
+	var calls []call
+	if err := json.Unmarshal(raw, &calls); err != nil || len(calls) == 0 {
+		return raw, false
+	}
+	changed := false
+	for i := range calls {
+		compacted := compactToolArgsJSON(calls[i].Function.Name, calls[i].Function.Arguments)
+		if compacted != calls[i].Function.Arguments {
+			calls[i].Function.Arguments = compacted
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	out, err := json.Marshal(calls)
+	if err != nil {
+		return raw, false
+	}
+	return out, true
+}
+
+// compactToolArgsJSON reduces tool arguments for stale calls: keep identity keys,
+// replace large write bodies with size placeholders.
+func compactToolArgsJSON(toolName, argsJSON string) string {
+	argsJSON = strings.TrimSpace(argsJSON)
+	if argsJSON == "" || argsJSON == "{}" {
+		return argsJSON
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(argsJSON), &m) != nil {
+		if len(argsJSON) <= 160 {
+			return argsJSON
+		}
+		return argsJSON[:160] + "..."
+	}
+	out := make(map[string]any, 8)
+	keepKeys := []string{"path", "file_path", "query", "pattern", "command", "subdir", "node_id", "top_k", "offset", "limit"}
+	for _, key := range keepKeys {
+		if v, ok := m[key]; ok {
+			s := fmt.Sprint(v)
+			if len(s) > 200 {
+				s = s[:200] + "..."
+			}
+			out[key] = s
+		}
+	}
+	for _, key := range []string{"content", "new_string", "old_string", "new_str", "old_str"} {
+		if v, ok := m[key]; ok {
+			s := fmt.Sprint(v)
+			out[key] = fmt.Sprintf("[omitted %d bytes]", len(s))
+		}
+	}
+	if len(out) == 0 {
+		return compactToolArgsForSummary(toolName, argsJSON)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return compactToolArgsForSummary(toolName, argsJSON)
+	}
+	return string(b)
+}
+
 
 func trimOversizedSummary(sessionSummary string, softLimit int) string {
 	if softLimit <= 0 || len(sessionSummary) <= MaxSessionSummaryChars/2 {

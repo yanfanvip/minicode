@@ -65,17 +65,18 @@ func (p *ModelContextProfile) ensureTierDefaults() {
 		applyCapacityDefaults(p, window)
 		return
 	}
+	toolR, summaryR, forceR, targetR := tierRatiosForWindow(window)
 	if p.TierToolCompressTokens == 0 {
-		p.TierToolCompressTokens = int(float64(window) * TierToolCompressRatio)
+		p.TierToolCompressTokens = int(float64(window) * toolR)
 	}
 	if p.TierSummaryTokens == 0 {
-		p.TierSummaryTokens = int(float64(window) * TierSummaryRatio)
+		p.TierSummaryTokens = int(float64(window) * summaryR)
 	}
 	if p.TierForceCompressTokens == 0 {
-		p.TierForceCompressTokens = int(float64(window) * TierForceCompressRatio)
+		p.TierForceCompressTokens = int(float64(window) * forceR)
 	}
 	if p.ForceCompressTargetTokens == 0 {
-		p.ForceCompressTargetTokens = int(float64(window) * ForceCompressTargetRatio)
+		p.ForceCompressTargetTokens = int(float64(window) * targetR)
 	}
 	applyCapacityDefaults(p, window)
 }
@@ -250,11 +251,30 @@ const (
 	defaultOutputReserve = 8192
 	defaultToolReserve   = 4096
 
+	// Default tier ratios for ≥512K windows (and 64K band).
 	TierToolCompressRatio    = 0.30
 	TierSummaryRatio         = 0.50
 	TierForceCompressRatio   = 0.70
 	ForceCompressTargetRatio = 0.20
+
+	// Elevated ratios for 128K / 256K: trigger later so mid-size windows
+	// keep more working context before proactive compaction.
+	tierToolCompressRatioMid    = 0.40
+	tierSummaryRatioMid         = 0.60
+	tierForceCompressRatioMid   = 0.80
+	forceCompressTargetRatioMid = 0.25
 )
+
+// tierRatiosForWindow returns tool/summary/force/target ratios for W.
+// 128K–511K use elevated mid-window ratios; ≥512K (and 64K–127K) use defaults.
+func tierRatiosForWindow(window int) (tool, summary, force, target float64) {
+	switch {
+	case window >= 128_000 && window < 512_000:
+		return tierToolCompressRatioMid, tierSummaryRatioMid, tierForceCompressRatioMid, forceCompressTargetRatioMid
+	default:
+		return TierToolCompressRatio, TierSummaryRatio, TierForceCompressRatio, ForceCompressTargetRatio
+	}
+}
 
 // MinManagedContextWindow re-exports the provider constant for agent callers.
 const MinManagedContextWindow = provider.MinManagedContextWindow

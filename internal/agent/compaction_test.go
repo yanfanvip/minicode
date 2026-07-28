@@ -371,6 +371,7 @@ func TestPlanContext_TierOnePreservesMessageStructure(t *testing.T) {
 		HardLimitTokens:           46_000,
 		RecentBudgetTokens:        18_000,
 		UseLLMSummary:             false,
+		ToolKeepExchanges:         8, // keep all exchanges in this fixture
 		PruneProtectToolTokens:    1_000,
 		PruneMinimumReclaimTokens: 500,
 		ProtectRecentUserTurns:    2,
@@ -386,7 +387,7 @@ func TestPlanContext_TierOnePreservesMessageStructure(t *testing.T) {
 		msgs = append(msgs,
 			provider.ModelMessage{
 				Role:      "assistant",
-				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":%q,"function":{"name":"read","arguments":"{}"}}]`, id)),
+				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":%q,"function":{"name":"read","arguments":"{\"path\":\"f%d.go\"}"}}]`, id, i)),
 			},
 			provider.ModelMessage{
 				Role: "tool", ToolCallID: id, Name: "read",
@@ -409,14 +410,113 @@ func TestPlanContext_TierOnePreservesMessageStructure(t *testing.T) {
 	if result.TokensAfter >= result.TokensBefore {
 		t.Fatalf("small compaction must reduce tokens: %d -> %d", result.TokensBefore, result.TokensAfter)
 	}
-	// OpenCode-style prune keeps structure; exchange deletion is optional.
-	if len(result.Messages) != len(msgs) && result.Reason == compactionReasonToolCompress {
-		t.Fatalf("tool-compression should preserve message count: %d -> %d", len(msgs), len(result.Messages))
-	}
+	// With keep window covering all exchanges, IDs stay stable under result-only compression.
 	if result.Reason == compactionReasonToolCompress && SerializeToolCallIDs(result.Messages) != beforeIDs {
-		t.Fatalf("tool call/result IDs must stay stable under small compaction")
+		t.Fatalf("tool call/result IDs must stay stable when exchanges are kept")
 	}
 	assertToolMessagesPaired(t, result.Messages)
+}
+
+func TestApplySmallCompaction_KeepsRecentArgsDropsOldExchanges(t *testing.T) {
+	profile := &ModelContextProfile{ContextWindowTokens: 64_000}
+	profile.ensureTierDefaults()
+	profile.ToolKeepExchanges = 2
+	profile.PruneMinimumReclaimTokens = 1
+	profile.PruneProtectToolTokens = 1
+	strategy := profile.Strategy()
+
+	msgs := []provider.ModelMessage{{Role: "user", Content: mustJSON("start")}}
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("r%d", i)
+		args := fmt.Sprintf(`{"path":"file%d.go","content":%q}`, i, strings.Repeat("x", 500))
+		// read-only exchange (no content key needed for read, but path is enough)
+		args = fmt.Sprintf(`{"path":"file%d.go"}`, i)
+		msgs = append(msgs,
+			provider.ModelMessage{
+				Role:      "assistant",
+				ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":%q,"type":"function","function":{"name":"read","arguments":%q}}]`, id, args)),
+			},
+			provider.ModelMessage{
+				Role: "tool", ToolCallID: id, Name: "read",
+				Content: mustJSON(strings.Repeat("body ", 800)),
+			},
+		)
+	}
+	out := applySmallCompaction(msgs, strategy, profile)
+	assertToolMessagesPaired(t, out)
+	if len(out) >= len(msgs) {
+		t.Fatalf("expected old read exchanges removed: before=%d after=%d", len(msgs), len(out))
+	}
+	// Remaining assistant tool_calls should be the newest ones with path args intact.
+	var keptPaths int
+	for _, m := range out {
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		var calls []struct {
+			Function struct {
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		}
+		if err := json.Unmarshal(m.ToolCalls, &calls); err != nil || len(calls) == 0 {
+			t.Fatalf("parse kept tool calls: %v %s", err, m.ToolCalls)
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(calls[0].Function.Arguments), &args); err != nil {
+			t.Fatalf("parse kept args: %v %s", err, calls[0].Function.Arguments)
+		}
+		if _, ok := args["path"]; !ok {
+			t.Fatalf("kept tool call should retain path arg: %s", calls[0].Function.Arguments)
+		}
+		keptPaths++
+	}
+	if keptPaths > profile.ToolKeepExchanges {
+		t.Fatalf("kept %d exchanges, want <= %d", keptPaths, profile.ToolKeepExchanges)
+	}
+}
+
+func TestCollapseStaleToolCallArguments_WriteBodyOmitted(t *testing.T) {
+	big := strings.Repeat("line\n", 200)
+	args := fmt.Sprintf(`{"path":"a.go","content":%q}`, big)
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("u")},
+		{
+			Role:      "assistant",
+			ToolCalls: json.RawMessage(fmt.Sprintf(`[{"id":"w1","type":"function","function":{"name":"write","arguments":%q}}]`, args)),
+		},
+		{Role: "tool", ToolCallID: "w1", Name: "write", Content: mustJSON("written")},
+		{Role: "user", Content: mustJSON("u2")},
+		{
+			Role:      "assistant",
+			ToolCalls: json.RawMessage(`[{"id":"w2","type":"function","function":{"name":"write","arguments":"{\"path\":\"b.go\",\"content\":\"short\"}"}}]`),
+		},
+		{Role: "tool", ToolCallID: "w2", Name: "write", Content: mustJSON("written")},
+	}
+	out := collapseStaleToolCallArguments(msgs, 1)
+	var firstArgs string
+	var calls []struct {
+		Function struct {
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(out[1].ToolCalls, &calls); err != nil || len(calls) != 1 {
+		t.Fatalf("parse collapsed calls: %v %s", err, out[1].ToolCalls)
+	}
+	firstArgs = calls[0].Function.Arguments
+	if !strings.Contains(firstArgs, "omitted") || !strings.Contains(firstArgs, "a.go") {
+		t.Fatalf("old write args should omit body but keep path, got %s", firstArgs)
+	}
+	if strings.Contains(firstArgs, "line\n") {
+		t.Fatal("old write body must not remain in arguments")
+	}
+	// Newest kept fully.
+	if err := json.Unmarshal(out[4].ToolCalls, &calls); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(calls[0].Function.Arguments, "short") {
+		t.Fatalf("recent write args must stay detailed, got %s", calls[0].Function.Arguments)
+	}
+	_ = firstArgs
 }
 
 func TestPlanContext_TierThreeConvergesToScaledTarget(t *testing.T) {

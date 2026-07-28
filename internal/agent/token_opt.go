@@ -579,7 +579,7 @@ func isAlreadyCompressed(content string) bool {
 	if strings.HasPrefix(content, "[较早的") || strings.HasPrefix(content, "[当前 ") {
 		return true
 	}
-	if strings.HasPrefix(content, "✅ ") || strings.HasPrefix(content, "❌ ") {
+	if strings.HasPrefix(content, "✅ ") || strings.HasPrefix(content, "❌ ") || strings.HasPrefix(content, "⚠️ ") {
 		return true
 	}
 	if strings.HasPrefix(content, "[") && strings.Contains(content, ": omitted") {
@@ -625,6 +625,7 @@ func isOrientationTool(name string) bool {
 }
 
 // summarizeWriteToolResult compresses a write-tool result to a status-only summary.
+// Error and warn keep truncated original text; plain success collapses to "✅ ok".
 func summarizeWriteToolResult(toolName, content string, maxBytes int) string {
 	name := tool.CanonicalName(toolName)
 	content = strings.TrimSpace(content)
@@ -634,12 +635,19 @@ func summarizeWriteToolResult(toolName, content string, maxBytes int) string {
 	}
 
 	lower := strings.ToLower(content)
-	if strings.Contains(lower, "error") || strings.Contains(lower, "failed") || strings.Contains(lower, "失败") {
-		summary := content
-		if len(summary) > maxBytes {
-			summary = summary[:maxBytes]
+	clip := func(s string) string {
+		if maxBytes > 0 && len(s) > maxBytes {
+			return s[:maxBytes]
 		}
-		return fmt.Sprintf("❌ %s: %s", name, summary)
+		return s
+	}
+	// Error wins over warn when both markers appear.
+	if strings.Contains(lower, "error") || strings.Contains(lower, "failed") || strings.Contains(lower, "失败") {
+		return fmt.Sprintf("❌ %s: %s", name, clip(content))
+	}
+	if strings.Contains(lower, "warn") || strings.Contains(lower, "warning") ||
+		strings.Contains(content, "警告") || strings.Contains(content, "⚠️") {
+		return fmt.Sprintf("⚠️ %s: %s", name, clip(content))
 	}
 	return fmt.Sprintf("✅ %s: ok", name)
 }

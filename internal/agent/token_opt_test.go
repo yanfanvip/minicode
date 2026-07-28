@@ -333,6 +333,9 @@ func TestIsAlreadyCompressed(t *testing.T) {
 	if !isAlreadyCompressed("✅ edit: ok") {
 		t.Fatal("should detect write success summary")
 	}
+	if !isAlreadyCompressed("⚠️ edit: Warning: overwritten") {
+		t.Fatal("should detect write warn summary")
+	}
 	if isAlreadyCompressed("normal content") {
 		t.Fatal("should not detect normal content as compressed")
 	}
@@ -349,6 +352,25 @@ func TestSummarizeWriteToolResult_Error(t *testing.T) {
 	summary := summarizeWriteToolResult("write", "Error: file not found", 200)
 	if !strings.HasPrefix(summary, "❌ write:") {
 		t.Fatalf("expected error prefix, got %q", summary)
+	}
+}
+
+func TestSummarizeWriteToolResult_Warn(t *testing.T) {
+	summary := summarizeWriteToolResult("edit", "Warning: file exists, overwritten", 200)
+	if !strings.HasPrefix(summary, "⚠️ edit:") {
+		t.Fatalf("expected warn prefix, got %q", summary)
+	}
+	if !strings.Contains(summary, "Warning: file exists, overwritten") {
+		t.Fatalf("warn content must be preserved, got %q", summary)
+	}
+	zh := summarizeWriteToolResult("write", "警告：路径已存在，已覆盖", 200)
+	if !strings.HasPrefix(zh, "⚠️ write:") || !strings.Contains(zh, "警告") {
+		t.Fatalf("expected Chinese warn preserved, got %q", zh)
+	}
+	// Error takes priority when both markers are present.
+	both := summarizeWriteToolResult("write", "Warning: partial; Error: disk full", 200)
+	if !strings.HasPrefix(both, "❌ write:") {
+		t.Fatalf("error should win over warn, got %q", both)
 	}
 }
 
