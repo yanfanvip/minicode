@@ -151,30 +151,73 @@ func inferContextWindow(modelID, providerID string) int {
 		return 1000000
 	case strings.Contains(id, "deepseek"):
 		return 128000
-	// ── Qwen ──────────────────────────────────────────────────────────────
+	// ── Qwen (阿里通义) ─────────────────────────────────────────────────
+	// Qwen3.5 Plus / Flash = 1M; Qwen3.5 开源 (397B/122B/35B/27B) / Qwen3-Max / Coder = 256K
+	case strings.Contains(id, "qwen3.5-plus") || strings.Contains(id, "qwen3.5-flash"):
+		return 1000000
 	case strings.Contains(id, "qwen3-max") || strings.Contains(id, "qwen3-coder"):
 		return 256000
 	case strings.Contains(id, "qwen"):
 		return 128000
-	// ── Kimi ──────────────────────────────────────────────────────────────
+	// ── Kimi (月之暗面) ─────────────────────────────────────────────────
 	case strings.Contains(id, "kimi"):
 		return 256000
-	// ── GLM ───────────────────────────────────────────────────────────────
-	case strings.Contains(id, "glm"):
-		return 128000
-	// ── MiniMax ───────────────────────────────────────────────────────────
-	case strings.Contains(id, "minimax"):
+	// ── GLM (智谱) ─────────────────────────────────────────────────────
+	// GLM-5.2 = 1M; GLM-5.1 = 198K; 其他 GLM = 198K
+	case strings.Contains(id, "glm-5.2"):
 		return 1000000
-	// ── Grok ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "glm"):
+		return 198000
+	// ── MiniMax ─────────────────────────────────────────────────────────
+	// M3 / M2.5 = 192K; M1 = 1M（历史旗舰）
+	case strings.Contains(id, "minimax"):
+		if strings.Contains(id, "m1") {
+			return 1000000
+		}
+		return 192000
+	// ── MiMo (小米) ────────────────────────────────────────────────────
+	case strings.Contains(id, "mimo"):
+		return 1000000
+	// ── Doubao / 豆包 (字节) ───────────────────────────────────────────
+	case strings.Contains(id, "doubao") || strings.Contains(id, "seed"):
+		return 128000
+	// ── ERNIE / 文心 (百度) ────────────────────────────────────────────
+	case strings.Contains(id, "ernie"):
+		return 192000
+	// ── Hunyuan / 混元 (腾讯) ──────────────────────────────────────────
+	case strings.Contains(id, "hunyuan"):
+		return 128000
+	// ── SenseNova (商汤) ───────────────────────────────────────────────
+	case strings.Contains(id, "sensenova") || strings.Contains(id, "sense"):
+		return 128000
+	// ── InternLM (上海 AI Lab) ─────────────────────────────────────────
+	case strings.Contains(id, "internlm"):
+		return 200000
+	// ── Yi (零一万物) ──────────────────────────────────────────────────
+	case strings.Contains(id, "yi-large") || strings.Contains(id, "yi-large-vision"):
+		return 200000
+	// ── Baichuan / 百川 ────────────────────────────────────────────────
+	case strings.Contains(id, "baichuan"):
+		if strings.Contains(id, "turbo") {
+			return 32000
+		}
+		return 192000
+	// ── Pangu / 盘古 (华为) ────────────────────────────────────────────
+	case strings.Contains(id, "pangu"):
+		return 32000
+	// ── Spark / 星火 (科大讯飞) ────────────────────────────────────────
+	case strings.Contains(id, "spark"):
+		return 64000
+	// ── Grok ────────────────────────────────────────────────────────────
 	case strings.Contains(id, "grok"):
 		return 128000
-	// ── Mistral ───────────────────────────────────────────────────────────
+	// ── Mistral ─────────────────────────────────────────────────────────
 	case strings.Contains(id, "mistral"):
 		return 128000
-	// ── Llama ─────────────────────────────────────────────────────────────
+	// ── Llama ───────────────────────────────────────────────────────────
 	case strings.Contains(id, "llama"):
 		return 128000
-	// ── StepFun ───────────────────────────────────────────────────────────
+	// ── StepFun (阶跃星辰) ─────────────────────────────────────────────
 	case strings.Contains(id, "step"):
 		return 128000
 	default:
