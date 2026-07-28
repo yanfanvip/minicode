@@ -109,17 +109,7 @@ func (p *ModelContextProfile) Strategy() CompactionStrategy {
 func inferContextWindow(modelID, providerID string) int {
 	id := strings.ToLower(modelID)
 	switch {
-	case strings.Contains(id, "claude"):
-		return 200000
-	case strings.Contains(id, "gpt-5"), strings.Contains(id, "gpt-4.1"):
-		if strings.Contains(id, "nano") || strings.Contains(id, "mini") {
-			return 128000
-		}
-		return 256000
-	case strings.Contains(id, "gpt-4o"):
-		return 128000
-	case strings.HasPrefix(id, "o1"), strings.HasPrefix(id, "o3"), strings.HasPrefix(id, "o4"):
-		return 200000
+	// ── Ollama (local models, provider-specific logic first) ────────────────
 	case providerID == "ollama":
 		if strings.Contains(id, "128k") {
 			return 128000
@@ -128,6 +118,65 @@ func inferContextWindow(modelID, providerID string) int {
 			return 32000
 		}
 		return 32000
+	// ── Anthropic ──────────────────────────────────────────────────────────
+	case strings.Contains(id, "claude"):
+		return 200000
+	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
+	case strings.Contains(id, "gpt-4.1"):
+		return 1000000
+	// ── OpenAI GPT-5 family ───────────────────────────────────────────────
+	case strings.Contains(id, "gpt-5"):
+		return 256000
+	// ── OpenAI GPT-4o family ──────────────────────────────────────────────
+	case strings.Contains(id, "gpt-4o"):
+		return 128000
+	// ── OpenAI reasoning models ────────────────────────────────────────────
+	case strings.HasPrefix(id, "o4"):
+		return 200000
+	case strings.HasPrefix(id, "o3"):
+		if strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 200000
+	case strings.HasPrefix(id, "o1"):
+		if strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 200000
+	// ── Gemini (via OpenRouter/custom providers) ────────────────────────────
+	case strings.Contains(id, "gemini"):
+		return 1000000
+	// ── DeepSeek ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "deepseek-v4"):
+		return 1000000
+	case strings.Contains(id, "deepseek"):
+		return 128000
+	// ── Qwen ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "qwen3-max") || strings.Contains(id, "qwen3-coder"):
+		return 256000
+	case strings.Contains(id, "qwen"):
+		return 128000
+	// ── Kimi ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "kimi"):
+		return 256000
+	// ── GLM ───────────────────────────────────────────────────────────────
+	case strings.Contains(id, "glm"):
+		return 128000
+	// ── MiniMax ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "minimax"):
+		return 1000000
+	// ── Grok ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "grok"):
+		return 128000
+	// ── Mistral ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "mistral"):
+		return 128000
+	// ── Llama ─────────────────────────────────────────────────────────────
+	case strings.Contains(id, "llama"):
+		return 128000
+	// ── StepFun ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "step"):
+		return 128000
 	default:
 		return defaultContextWindow
 	}

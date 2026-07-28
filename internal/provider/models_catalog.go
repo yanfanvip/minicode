@@ -44,17 +44,79 @@ type CatalogModel struct {
 func DefaultContextWindowForModel(modelID string) int {
 	id := strings.ToLower(modelID)
 	switch {
+	// ── Anthropic ──────────────────────────────────────────────────────────
 	case strings.Contains(id, "claude"):
 		return 200000
-	case strings.Contains(id, "gpt-5"), strings.Contains(id, "gpt-4.1"):
+	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
+	case strings.Contains(id, "gpt-4.1"):
+		return 1000000
+	// ── OpenAI GPT-5 family ───────────────────────────────────────────────
+	case strings.Contains(id, "gpt-5"):
 		if strings.Contains(id, "nano") || strings.Contains(id, "mini") {
-			return 128000
+			return 256000
 		}
 		return 256000
+	// ── OpenAI GPT-4o family ──────────────────────────────────────────────
 	case strings.Contains(id, "gpt-4o"):
 		return 128000
-	case strings.HasPrefix(id, "o1"), strings.HasPrefix(id, "o3"), strings.HasPrefix(id, "o4"):
+	// ── OpenAI reasoning models ────────────────────────────────────────────
+	case strings.HasPrefix(id, "o4"):
 		return 200000
+	case strings.HasPrefix(id, "o3"):
+		if strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 200000
+	case strings.HasPrefix(id, "o1"):
+		if strings.Contains(id, "mini") {
+			return 128000
+		}
+		return 200000
+	// ── DeepSeek ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "deepseek-v4"):
+		return 1000000
+	case strings.Contains(id, "deepseek"):
+		return 128000
+	// ── Qwen ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "qwen3-max") || strings.Contains(id, "qwen3-coder"):
+		return 256000
+	case strings.Contains(id, "qwen"):
+		return 128000
+	// ── Kimi ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "kimi"):
+		return 256000
+	// ── GLM ───────────────────────────────────────────────────────────────
+	case strings.Contains(id, "glm"):
+		return 128000
+	// ── MiniMax ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "minimax"):
+		if strings.Contains(id, "m1") {
+			return 1000000
+		}
+		return 1000000
+	// ── Gemini (via OpenRouter/custom) ─────────────────────────────────────
+	case strings.Contains(id, "gemini-2.5-pro"):
+		return 1000000
+	case strings.Contains(id, "gemini-2.5-flash"):
+		return 1000000
+	case strings.Contains(id, "gemini-2.0"):
+		return 1000000
+	case strings.Contains(id, "gemini"):
+		return 1000000
+	// ── Grok ──────────────────────────────────────────────────────────────
+	case strings.Contains(id, "grok"):
+		return 128000
+	// ── Mistral ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "mistral-large"):
+		return 128000
+	case strings.Contains(id, "mistral"):
+		return 32000
+	// ── Meta Llama ────────────────────────────────────────────────────────
+	case strings.Contains(id, "llama"):
+		return 128000
+	// ── StepFun ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "step"):
+		return 128000
 	default:
 		return 128000
 	}
@@ -72,19 +134,19 @@ func defaultContextWindowTokens(modelID string, explicit int) int {
 // All listed Claude models are multimodal and accept image input.
 var AnthropicModels = []CatalogModel{
 	// ── Claude 4 family ──────────────────────────────────────────────────────
-	{ID: "claude-opus-4-7", Name: "Claude Opus 4.7", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true},
-	{ID: "claude-opus-4-6", Name: "Claude Opus 4.6", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true},
-	{ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ActiveByDefault: true, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true},
-	{ID: "claude-haiku-4-5-20251001", Name: "Claude Haiku 4.5", ActiveByDefault: true, InputPricePerM: 0.80, OutputPricePerM: 4, SupportsImages: true},
+	{ID: "claude-opus-4-7", Name: "Claude Opus 4.7", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-opus-4-6", Name: "Claude Opus 4.6", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ActiveByDefault: true, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-haiku-4-5-20251001", Name: "Claude Haiku 4.5", ActiveByDefault: true, InputPricePerM: 0.80, OutputPricePerM: 4, SupportsImages: true, ContextWindowTokens: 200000},
 
 	// ── Claude 4 intermediate releases ───────────────────────────────────────
-	{ID: "claude-opus-4-5-20251101", Name: "Claude Opus 4.5", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true},
-	{ID: "claude-opus-4-1-20250805", Name: "Claude Opus 4.1", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true},
-	{ID: "claude-sonnet-4-5-20250929", Name: "Claude Sonnet 4.5", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true},
+	{ID: "claude-opus-4-5-20251101", Name: "Claude Opus 4.5", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-opus-4-1-20250805", Name: "Claude Opus 4.1", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-sonnet-4-5-20250929", Name: "Claude Sonnet 4.5", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
 
 	// ── Claude 4 (older releases) ────────────────────────────────────────────
-	{ID: "claude-opus-4-20250514", Name: "Claude Opus 4", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true},
-	{ID: "claude-sonnet-4-20250514", Name: "Claude Sonnet 4", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true},
+	{ID: "claude-opus-4-20250514", Name: "Claude Opus 4", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "claude-sonnet-4-20250514", Name: "Claude Sonnet 4", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
 }
 
 // OpenAIModels is the authoritative list of OpenAI models.
@@ -92,24 +154,24 @@ var AnthropicModels = []CatalogModel{
 // SupportsImages marks multimodal models. The o*-mini reasoning models are
 // text-only; the GPT-4o/4.1/5 families and o1/o3/o4-mini accept images.
 var OpenAIModels = []CatalogModel{
-	// ── GPT-5 family ────────────────────────────────────────────────────────
-	{ID: "gpt-5", Name: "GPT-5", ActiveByDefault: true, InputPricePerM: 10, OutputPricePerM: 30, SupportsImages: true},
-	{ID: "gpt-5-mini", Name: "GPT-5 Mini", ActiveByDefault: true, InputPricePerM: 1.50, OutputPricePerM: 6, SupportsImages: true},
-	{ID: "gpt-5-nano", Name: "GPT-5 Nano", ActiveByDefault: false, InputPricePerM: 0.10, OutputPricePerM: 0.40, SupportsImages: true},
+	// ── GPT-5 family (256K context) ───────────────────────────────────────
+	{ID: "gpt-5", Name: "GPT-5", ActiveByDefault: true, InputPricePerM: 10, OutputPricePerM: 30, SupportsImages: true, ContextWindowTokens: 256000},
+	{ID: "gpt-5-mini", Name: "GPT-5 Mini", ActiveByDefault: true, InputPricePerM: 1.50, OutputPricePerM: 6, SupportsImages: true, ContextWindowTokens: 256000},
+	{ID: "gpt-5-nano", Name: "GPT-5 Nano", ActiveByDefault: false, InputPricePerM: 0.10, OutputPricePerM: 0.40, SupportsImages: true, ContextWindowTokens: 256000},
 
-	// ── GPT-4.1 family ─────────────────────────────────────────────────────
-	{ID: "gpt-4.1", Name: "GPT-4.1", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 8, SupportsImages: true},
-	{ID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", ActiveByDefault: true, InputPricePerM: 0.40, OutputPricePerM: 1.60, SupportsImages: true},
-	{ID: "gpt-4.1-nano", Name: "GPT-4.1 Nano", ActiveByDefault: false, InputPricePerM: 0.10, OutputPricePerM: 0.40, SupportsImages: true},
+	// ── GPT-4.1 family (1M context) ───────────────────────────────────────
+	{ID: "gpt-4.1", Name: "GPT-4.1", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 8, SupportsImages: true, ContextWindowTokens: 1000000},
+	{ID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", ActiveByDefault: true, InputPricePerM: 0.40, OutputPricePerM: 1.60, SupportsImages: true, ContextWindowTokens: 1000000},
+	{ID: "gpt-4.1-nano", Name: "GPT-4.1 Nano", ActiveByDefault: false, InputPricePerM: 0.10, OutputPricePerM: 0.40, SupportsImages: true, ContextWindowTokens: 1000000},
 
-	// ── GPT-4o family ───────────────────────────────────────────────────────
-	{ID: "gpt-4o", Name: "GPT-4o", ActiveByDefault: false, InputPricePerM: 2.50, OutputPricePerM: 10, SupportsImages: true},
-	{ID: "gpt-4o-mini", Name: "GPT-4o Mini", ActiveByDefault: false, InputPricePerM: 0.15, OutputPricePerM: 0.60, SupportsImages: true},
+	// ── GPT-4o family (128K context) ─────────────────────────────────────
+	{ID: "gpt-4o", Name: "GPT-4o", ActiveByDefault: false, InputPricePerM: 2.50, OutputPricePerM: 10, SupportsImages: true, ContextWindowTokens: 128000},
+	{ID: "gpt-4o-mini", Name: "GPT-4o Mini", ActiveByDefault: false, InputPricePerM: 0.15, OutputPricePerM: 0.60, SupportsImages: true, ContextWindowTokens: 128000},
 
 	// ── Reasoning ────────────────────────────────────────────────────────────
-	{ID: "o4-mini", Name: "o4 Mini", ActiveByDefault: true, InputPricePerM: 1.10, OutputPricePerM: 4.40, SupportsImages: true},
-	{ID: "o3", Name: "o3", ActiveByDefault: true, InputPricePerM: 10, OutputPricePerM: 40, SupportsImages: true},
-	{ID: "o3-mini", Name: "o3 Mini", ActiveByDefault: false, InputPricePerM: 1.10, OutputPricePerM: 4.40},
-	{ID: "o1", Name: "o1", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 60, SupportsImages: true},
-	{ID: "o1-mini", Name: "o1 Mini", ActiveByDefault: false, InputPricePerM: 1.50, OutputPricePerM: 6},
+	{ID: "o4-mini", Name: "o4 Mini", ActiveByDefault: true, InputPricePerM: 1.10, OutputPricePerM: 4.40, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "o3", Name: "o3", ActiveByDefault: true, InputPricePerM: 10, OutputPricePerM: 40, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "o3-mini", Name: "o3 Mini", ActiveByDefault: false, InputPricePerM: 1.10, OutputPricePerM: 4.40, ContextWindowTokens: 128000},
+	{ID: "o1", Name: "o1", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 60, SupportsImages: true, ContextWindowTokens: 200000},
+	{ID: "o1-mini", Name: "o1 Mini", ActiveByDefault: false, InputPricePerM: 1.50, OutputPricePerM: 6, ContextWindowTokens: 128000},
 }
