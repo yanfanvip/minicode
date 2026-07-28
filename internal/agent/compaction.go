@@ -443,17 +443,27 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		return result
 	}
 
-	needCompact := params.Force || tokensBefore > params.Profile.SoftLimitTokens
-	if !needCompact {
-		return result
-	}
-	if tokensBefore <= params.Profile.HardLimitTokens && !params.Force && len(params.Messages) <= 2 {
-		return result
-	}
-
-	// Pre-compress stale tool results before compaction to reduce token overhead
-	// sent to the LLM for summarization.
+	// Pre-compress stale tool results early so the trigger decision uses the
+	// actual token count the model will see, not the uncompressed original.
 	preCompressed := compressToolResultsSmart(params.Messages, MemoryToolCompressionConfig())
+
+	tokensAfterPreCompress := estimateRequestTokens(buildStreamRequestForEstimate(
+		params.BaseSystem, params.SessionSummary, preCompressed, params.Tools,
+	))
+
+	needCompact := params.Force || tokensAfterPreCompress > params.Profile.SoftLimitTokens
+	if !needCompact {
+		// Tool compression alone brought us under the limit; use the compressed
+		// messages without logging a compaction event.
+		result.Messages = preCompressed
+		result.TokensAfter = tokensAfterPreCompress
+		return result
+	}
+	if tokensAfterPreCompress <= params.Profile.HardLimitTokens && !params.Force && len(params.Messages) <= 2 {
+		result.Messages = preCompressed
+		result.TokensAfter = tokensAfterPreCompress
+		return result
+	}
 
 	sessionSummary := params.SessionSummary
 	overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
@@ -479,7 +489,7 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		needCompact,
 	)
 	if !ok {
-		if tokensBefore > params.Profile.HardLimitTokens {
+		if tokensAfterPreCompress > params.Profile.HardLimitTokens {
 			compacted = compactMessagesTruncate(params.Messages, strategy, true)
 			ok = true
 			method = compactionReasonHardTrunc
@@ -503,12 +513,12 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 	}
 
 	result.DidCompact = ok && compactionWasEffective(
-		tokensBefore, result.TokensAfter, len(params.Messages), len(result.Messages),
+		tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
 	)
 	if !result.DidCompact {
 		result.SessionSummary = params.SessionSummary
-		result.Messages = params.Messages
-		result.TokensAfter = tokensBefore
+		result.Messages = preCompressed
+		result.TokensAfter = tokensAfterPreCompress
 		result.Reason = ""
 	} else {
 		result.Reason = method
@@ -541,7 +551,7 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		tokAfter := estimateRequestTokens(buildStreamRequestForEstimate(
 			params.BaseSystem, summary, recent, params.Tools,
 		))
-		if compactionWasEffective(tokensBefore, tokAfter, len(params.Messages), len(recent)) {
+		if compactionWasEffective(tokensAfterPreCompress, tokAfter, len(params.Messages), len(recent)) {
 			result.SessionSummary = summary
 			result.Messages = recent
 			result.TokensAfter = tokAfter
