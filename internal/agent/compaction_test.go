@@ -291,6 +291,10 @@ func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
 		HardLimitTokens:     2000,
 		RecentBudgetTokens:  500,
 		UseLLMSummary:       false,
+		// Set tier thresholds to trigger compaction for this test payload
+		TierToolCompressTokens:  1000,
+		TierSummaryTokens:       5000,
+		TierForceCompressTokens: 8000,
 	}
 
 	msgs := makeTestMessages(20, 500) // 20 messages * ~500 bytes = way over soft limit
@@ -320,6 +324,10 @@ func TestPlanContext_HardLimitFallback(t *testing.T) {
 		HardLimitTokens:     200,
 		RecentBudgetTokens:  50,
 		UseLLMSummary:       false,
+		// Set tier thresholds to trigger force compression for this test payload
+		TierToolCompressTokens:  1000,
+		TierSummaryTokens:       5000,
+		TierForceCompressTokens: 10000,
 	}
 
 	// Create messages where compaction won't help much (all very large)
@@ -410,6 +418,10 @@ func TestCompaction_ReducesTokenCount(t *testing.T) {
 		HardLimitTokens:     5000,
 		RecentBudgetTokens:  1500,
 		UseLLMSummary:       false,
+		// Set tier thresholds to trigger compaction for this test payload
+		TierToolCompressTokens:  500,
+		TierSummaryTokens:       10000,
+		TierForceCompressTokens: 20000,
 	}
 
 	// Simulate a long conversation with tool results
@@ -791,6 +803,11 @@ func TestCompaction_FullPipeline(t *testing.T) {
 
 	// Simulate a realistic context profile for gpt-4o (128k window)
 	profile := ResolveContextProfile(nil, "gpt-4o", nil)
+	// Override tier thresholds to trigger compaction for this test payload
+	profile.TierToolCompressTokens = 80000
+	profile.TierSummaryTokens = 100000
+	profile.TierForceCompressTokens = 120000
+	profile.ForceCompressTargetTokens = 50000
 	t.Logf("profile: context=%d soft=%d hard=%d recent=%d useLLM=%v",
 		profile.ContextWindowTokens, profile.SoftLimitTokens,
 		profile.HardLimitTokens, profile.RecentBudgetTokens, profile.UseLLMSummary)

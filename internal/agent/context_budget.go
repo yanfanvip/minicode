@@ -19,6 +19,31 @@ type ModelContextProfile struct {
 	MaxSummaryChars      int
 	UseLLMSummary        bool
 	SummarizerModelID    string
+
+	// ── Tiered compression thresholds (absolute token counts) ──────────────
+	// TierToolCompress: compress tool results only (300K default)
+	// TierSummary:      tool compression + LLM summary + history truncation (500K default)
+	// TierForceCompress: force compress to ForceCompressTarget (700K default)
+	TierToolCompressTokens  int
+	TierSummaryTokens       int
+	TierForceCompressTokens int
+	ForceCompressTargetTokens int
+}
+
+// ensureTierDefaults sets tier thresholds to sensible defaults if not already set.
+func (p *ModelContextProfile) ensureTierDefaults() {
+	if p.TierToolCompressTokens == 0 {
+		p.TierToolCompressTokens = Tier1ToolCompressTokens
+	}
+	if p.TierSummaryTokens == 0 {
+		p.TierSummaryTokens = Tier2SummaryTokens
+	}
+	if p.TierForceCompressTokens == 0 {
+		p.TierForceCompressTokens = Tier3ForceCompressTokens
+	}
+	if p.ForceCompressTargetTokens == 0 {
+		p.ForceCompressTargetTokens = ForceCompressTargetTokens
+	}
 }
 
 // CompactionStrategy is derived from ModelContextProfile for a compaction pass.
@@ -27,12 +52,27 @@ type CompactionStrategy struct {
 	MaxSummaryChars    int
 	UseLLMSummary      bool
 	SummarizerModelID  string
+
+	// ── Tiered compression thresholds ──────────────────────────────────────
+	TierToolCompressTokens  int
+	TierSummaryTokens       int
+	TierForceCompressTokens int
+	ForceCompressTargetTokens int
 }
 
 const (
 	defaultContextWindow = 128000
 	defaultOutputReserve = 8192
 	defaultToolReserve   = 4096
+
+	// ── Tiered compression thresholds (absolute token counts) ──────────────
+	// Tier 1: 300K~500K — compress tool results only (keep recent N)
+	// Tier 2: 500K~700K — tool compression + LLM summary + history truncation
+	// Tier 3: >700K     — force compress to ~200K
+	Tier1ToolCompressTokens = 300_000
+	Tier2SummaryTokens      = 500_000
+	Tier3ForceCompressTokens = 700_000
+	ForceCompressTargetTokens = 200_000
 )
 
 // ResolveContextProfile returns token budgets for modelID using registry metadata
@@ -76,6 +116,12 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		profile.RecentBudgetTokens = 2048
 	}
 
+	// Set tiered compression thresholds (absolute token counts)
+	profile.TierToolCompressTokens = Tier1ToolCompressTokens
+	profile.TierSummaryTokens = Tier2SummaryTokens
+	profile.TierForceCompressTokens = Tier3ForceCompressTokens
+	profile.ForceCompressTargetTokens = ForceCompressTargetTokens
+
 	profile.SummarizerModelID = selectSummarizerModel(profile.ProviderID, modelID)
 	if profile.ContextWindowTokens <= 16000 {
 		profile.UseLLMSummary = false
@@ -92,6 +138,13 @@ func ResolveContextProfile(registry *provider.Registry, modelID string, p provid
 		if profile.ContextWindowTokens <= 32000 {
 			profile.UseLLMSummary = false
 		}
+		// For smaller context windows, adjust tier thresholds proportionally
+		if profile.ContextWindowTokens <= 128000 {
+			profile.TierToolCompressTokens = profile.ContextWindowTokens / 3
+			profile.TierSummaryTokens = profile.ContextWindowTokens * 2 / 3
+			profile.TierForceCompressTokens = int(float64(profile.ContextWindowTokens) * 0.85)
+			profile.ForceCompressTargetTokens = profile.ContextWindowTokens / 4
+		}
 	}
 
 	return profile
@@ -103,6 +156,11 @@ func (p *ModelContextProfile) Strategy() CompactionStrategy {
 		MaxSummaryChars:    p.MaxSummaryChars,
 		UseLLMSummary:      p.UseLLMSummary,
 		SummarizerModelID:  p.SummarizerModelID,
+
+		TierToolCompressTokens:    p.TierToolCompressTokens,
+		TierSummaryTokens:         p.TierSummaryTokens,
+		TierForceCompressTokens:   p.TierForceCompressTokens,
+		ForceCompressTargetTokens: p.ForceCompressTargetTokens,
 	}
 }
 
@@ -349,10 +407,11 @@ func estimateFixedOverhead(baseSystem, sessionSummary string, tools []provider.T
 // adjustCompactionStrategy shrinks the recent message budget so message tokens plus
 // fixed overhead stay under the model soft limit.
 func adjustCompactionStrategy(profile *ModelContextProfile, baseSystem, sessionSummary string, tools []provider.ToolDefinition) CompactionStrategy {
-	strategy := profile.Strategy()
 	if profile == nil {
-		return strategy
+		return CompactionStrategy{}
 	}
+	profile.ensureTierDefaults()
+	strategy := profile.Strategy()
 	overhead := estimateFixedOverhead(baseSystem, sessionSummary, tools)
 	remaining := profile.SoftLimitTokens - overhead
 	if remaining < 2048 {
@@ -371,6 +430,17 @@ func adjustCompactionStrategy(profile *ModelContextProfile, baseSystem, sessionS
 	if strategy.MaxSummaryChars > MaxSessionSummaryChars {
 		strategy.MaxSummaryChars = MaxSessionSummaryChars
 	}
+
+	// Adjust tier thresholds by subtracting fixed overhead so the comparison
+	// is against message-only tokens (consistent with how tokensAfterPreCompress
+	// is computed in PlanContext).
+	if overhead > 0 {
+		strategy.TierToolCompressTokens = max(0, strategy.TierToolCompressTokens-overhead)
+		strategy.TierSummaryTokens = max(0, strategy.TierSummaryTokens-overhead)
+		strategy.TierForceCompressTokens = max(0, strategy.TierForceCompressTokens-overhead)
+		strategy.ForceCompressTargetTokens = max(0, strategy.ForceCompressTargetTokens-overhead)
+	}
+
 	return strategy
 }
 

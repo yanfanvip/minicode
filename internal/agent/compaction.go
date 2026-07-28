@@ -451,120 +451,208 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		params.BaseSystem, params.SessionSummary, preCompressed, params.Tools,
 	))
 
-	needCompact := params.Force || tokensAfterPreCompress > params.Profile.SoftLimitTokens
-	if !needCompact {
-		// Tool compression alone brought us under the limit; use the compressed
-		// messages without logging a compaction event.
-		result.Messages = preCompressed
-		result.TokensAfter = tokensAfterPreCompress
-		return result
-	}
-	if tokensAfterPreCompress <= params.Profile.HardLimitTokens && !params.Force && len(params.Messages) <= 2 {
-		result.Messages = preCompressed
-		result.TokensAfter = tokensAfterPreCompress
-		return result
-	}
+	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, params.SessionSummary, params.Tools)
 
-	sessionSummary := params.SessionSummary
-	overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
-	if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
-		if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
-			trimmed := capCompactionSummaryText(compPart)
-			if memPart != "" {
-				sessionSummary = recomposeL1Summary(memPart, trimmed)
-			} else {
-				sessionSummary = trimmed
-			}
-		}
-	}
-
-	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, sessionSummary, params.Tools)
-	mergedSummary, compacted, ok, method := lr.compactMessages(
-		params.Ctx,
-		params.Provider,
-		params.ChatModelID,
-		preCompressed,
-		strategy,
-		sessionSummary,
-		needCompact,
-	)
-	if !ok {
-		if tokensAfterPreCompress > params.Profile.HardLimitTokens {
-			compacted = compactMessagesTruncate(params.Messages, strategy, true)
-			ok = true
-			method = compactionReasonHardTrunc
-		} else {
+	// ── Force compaction bypasses tier system ────────────────────────────────
+	if params.Force {
+		// Use the old soft/hard limit logic for forced compaction
+		needCompact := true
+		if tokensAfterPreCompress <= strategy.RecentBudgetTokens && len(params.Messages) <= 2 {
+			result.Messages = preCompressed
+			result.TokensAfter = tokensAfterPreCompress
 			return result
 		}
-	}
 
-	result.SessionSummary = mergedSummary
-	result.Messages = compacted
-	result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-		params.BaseSystem, mergedSummary, compacted, params.Tools,
-	))
-
-	if result.TokensAfter > params.Profile.HardLimitTokens && len(result.Messages) > 2 {
-		result.Messages = compactMessagesTruncate(result.Messages, strategy, true)
-		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, mergedSummary, result.Messages, params.Tools,
-		))
-		method = compactionReasonHardTrunc
-	}
-
-	result.DidCompact = ok && compactionWasEffective(
-		tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
-	)
-	if !result.DidCompact {
-		result.SessionSummary = params.SessionSummary
-		result.Messages = preCompressed
-		result.TokensAfter = tokensAfterPreCompress
-		result.Reason = ""
-	} else {
-		result.Reason = method
-		if result.Reason == "" {
-			result.Reason = compactionReasonTruncate
-		}
-		// When DidCompact is true only because of token savings (e.g. tool-result
-		// compression) but the message count did not actually drop, mark the reason
-		// as tool-compression so callers can distinguish it from real truncation.
-		if len(result.Messages) == len(params.Messages) {
-			result.Reason = "tool-compression"
-		}
-	}
-
-	// Aggressive fallback: split + summarize dropped tail when primary path had no savings.
-	if !result.DidCompact && needCompact && len(params.Messages) > 2 {
-		aggressive := strategy
-		aggressive.RecentBudgetTokens = aggressive.RecentBudgetTokens / 2
-		if aggressive.RecentBudgetTokens < 1024 {
-			aggressive.RecentBudgetTokens = 1024
-		}
-		old, recent := forceSplitOldRecent(params.Messages, aggressive.RecentBudgetTokens)
-		recent = ensureStartsWithUser(recent)
-		summary := sessionSummary
-		if len(old) > 0 {
-			if merged, okSum := lr.summarizeDroppedMessages(params.Ctx, params.Provider, params.ChatModelID, old, aggressive, sessionSummary); okSum {
-				summary = merged
+		sessionSummary := params.SessionSummary
+		overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
+		if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
+			if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
+				trimmed := capCompactionSummaryText(compPart)
+				if memPart != "" {
+					sessionSummary = recomposeL1Summary(memPart, trimmed)
+				} else {
+					sessionSummary = trimmed
+				}
 			}
 		}
-		tokAfter := estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, summary, recent, params.Tools,
+
+		mergedSummary, compacted, ok, method := lr.compactMessages(
+			params.Ctx,
+			params.Provider,
+			params.ChatModelID,
+			preCompressed,
+			strategy,
+			sessionSummary,
+			needCompact,
+		)
+		if !ok {
+			compacted = compactMessagesTruncate(preCompressed, strategy, true)
+			method = compactionReasonHardTrunc
+		}
+
+		result.SessionSummary = mergedSummary
+		result.Messages = compacted
+		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, mergedSummary, compacted, params.Tools,
 		))
-		if compactionWasEffective(tokensAfterPreCompress, tokAfter, len(params.Messages), len(recent)) {
-			result.SessionSummary = summary
-			result.Messages = recent
-			result.TokensAfter = tokAfter
-			result.DidCompact = true
-			if summary != sessionSummary {
-				result.Reason = compactionReasonLLM
-			} else {
+
+		result.DidCompact = compactionWasEffective(
+			tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
+		)
+		if !result.DidCompact {
+			result.SessionSummary = params.SessionSummary
+			result.Messages = preCompressed
+			result.TokensAfter = tokensAfterPreCompress
+			result.Reason = ""
+		} else {
+			result.Reason = method
+			if result.Reason == "" {
 				result.Reason = compactionReasonTruncate
 			}
+			if len(result.Messages) == len(params.Messages) {
+				result.Reason = "tool-compression"
+			}
 		}
+		return result
 	}
 
-	return result
+	// ── Tiered compression logic ────────────────────────────────────────────
+	// Use adjusted tier thresholds (overhead already subtracted) so comparison
+	// is against message-only token count.
+	tierTool := strategy.TierToolCompressTokens
+	tierSummary := strategy.TierSummaryTokens
+	tierForce := strategy.TierForceCompressTokens
+	forceTarget := strategy.ForceCompressTargetTokens
+
+	switch {
+	case tokensAfterPreCompress <= tierTool:
+		// ── Below 300K: do nothing ──────────────────────────────────────────
+		result.Messages = preCompressed
+		result.TokensAfter = tokensAfterPreCompress
+		return result
+
+	case tokensAfterPreCompress <= tierSummary:
+		// ── 300K~500K: tool compression only (already done above) ───────────
+		result.Messages = preCompressed
+		result.TokensAfter = tokensAfterPreCompress
+		return result
+
+	case tokensAfterPreCompress <= tierForce:
+		// ── 500K~700K: tool compression + LLM summary + history truncation ──
+		// Same as the original soft-limit path: summarize dropped messages,
+		// fall back to truncation if LLM summary fails.
+		sessionSummary := params.SessionSummary
+		overhead := estimateFixedOverhead(params.BaseSystem, sessionSummary, params.Tools)
+		if overhead > params.Profile.SoftLimitTokens/2 && len(sessionSummary) > MaxSessionSummaryChars/2 {
+			if memPart, compPart := stripMemoryFromL1(sessionSummary); compPart != "" {
+				trimmed := capCompactionSummaryText(compPart)
+				if memPart != "" {
+					sessionSummary = recomposeL1Summary(memPart, trimmed)
+				} else {
+					sessionSummary = trimmed
+				}
+			}
+		}
+
+		mergedSummary, compacted, ok, method := lr.compactMessages(
+			params.Ctx,
+			params.Provider,
+			params.ChatModelID,
+			preCompressed,
+			strategy,
+			sessionSummary,
+			true,
+		)
+		if !ok {
+			compacted = compactMessagesTruncate(preCompressed, strategy, true)
+			method = compactionReasonHardTrunc
+		}
+
+		result.SessionSummary = mergedSummary
+		result.Messages = compacted
+		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, mergedSummary, compacted, params.Tools,
+		))
+
+		// Secondary truncation if still over hard limit
+		if result.TokensAfter > params.Profile.HardLimitTokens && len(result.Messages) > 2 {
+			result.Messages = compactMessagesTruncate(result.Messages, strategy, true)
+			result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+				params.BaseSystem, mergedSummary, result.Messages, params.Tools,
+			))
+			method = compactionReasonHardTrunc
+		}
+
+		result.DidCompact = compactionWasEffective(
+			tokensAfterPreCompress, result.TokensAfter, len(params.Messages), len(result.Messages),
+		)
+		if !result.DidCompact {
+			result.SessionSummary = params.SessionSummary
+			result.Messages = preCompressed
+			result.TokensAfter = tokensAfterPreCompress
+			result.Reason = ""
+		} else {
+			result.Reason = method
+			if result.Reason == "" {
+				result.Reason = compactionReasonTruncate
+			}
+			if len(result.Messages) == len(params.Messages) {
+				result.Reason = "tool-compression"
+			}
+		}
+		return result
+
+	default:
+		// ── >700K: force compress to ~200K ──────────────────────────────────
+		// Aggressively truncate messages to reach the target, then summarize.
+		forceStrategy := strategy
+		forceStrategy.RecentBudgetTokens = forceTarget
+		if forceStrategy.RecentBudgetTokens < 1024 {
+			forceStrategy.RecentBudgetTokens = 1024
+		}
+
+		// First pass: aggressive truncation
+		old, recent := forceSplitOldRecent(preCompressed, forceStrategy.RecentBudgetTokens)
+		recent = ensureStartsWithUser(recent)
+		if len(recent) == 0 {
+			recent = compactMessagesTruncate(preCompressed, forceStrategy, true)
+		}
+
+		// Try LLM summary for the dropped messages
+		sessionSummary := params.SessionSummary
+		if len(old) > 0 {
+			if merged, okSum := lr.summarizeDroppedMessages(
+				params.Ctx, params.Provider, params.ChatModelID, old, forceStrategy, sessionSummary,
+			); okSum {
+				sessionSummary = merged
+			}
+		}
+
+		result.SessionSummary = sessionSummary
+		result.Messages = recent
+		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+			params.BaseSystem, sessionSummary, recent, params.Tools,
+		))
+		result.DidCompact = true
+		if sessionSummary != params.SessionSummary {
+			result.Reason = compactionReasonLLM
+		} else {
+			result.Reason = compactionReasonHardTrunc
+		}
+
+		// If still over force target, do a second truncation pass
+		if result.TokensAfter > forceTarget+100000 && len(result.Messages) > 2 {
+			_, secondRecent := forceSplitOldRecent(result.Messages, forceStrategy.RecentBudgetTokens/2)
+			secondRecent = ensureStartsWithUser(secondRecent)
+			if len(secondRecent) > 0 {
+				result.Messages = secondRecent
+				result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
+					params.BaseSystem, sessionSummary, secondRecent, params.Tools,
+				))
+			}
+		}
+		return result
+	}
 }
 
 // SummarizeTurn merges a completed user turn into the session compaction summary.
