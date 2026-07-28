@@ -53,25 +53,7 @@ func ResolveContextWindow(in ResolveContextWindowInput) ContextWindowResolution 
 // CatalogExactContextWindow returns the explicit ContextWindowTokens for a
 // known catalog model ID, or 0 when the model is not listed / has no explicit value.
 func CatalogExactContextWindow(modelID string) int {
-	id := strings.TrimSpace(modelID)
-	if id == "" {
-		return 0
-	}
-	for _, m := range AnthropicModels {
-		if m.ID == id && m.ContextWindowTokens > 0 {
-			return m.ContextWindowTokens
-		}
-	}
-	for _, m := range OpenAIModels {
-		if m.ID == id && m.ContextWindowTokens > 0 {
-			return m.ContextWindowTokens
-		}
-	}
-	// Strip OpenRouter-style vendor prefix for exact catalog match.
-	if i := strings.LastIndex(id, "/"); i >= 0 && i+1 < len(id) {
-		return CatalogExactContextWindow(id[i+1:])
-	}
-	return 0
+	return LookupWellKnownContextWindow(modelID)
 }
 
 // HeuristicContextWindow returns a conservative family-based estimate.

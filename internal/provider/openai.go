@@ -424,16 +424,28 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 				p.cachedModels = fetched
 			} else {
 				// Fallback: static curated list, all active
-				p.cachedModels = []ModelInfo{
+				fallback := []ModelInfo{
 					{ID: "anthropic/claude-sonnet-4.6", Name: "Anthropic: Claude Sonnet 4.6", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "anthropic/claude-opus-4.6", Name: "Anthropic: Claude Opus 4.6", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "anthropic/claude-haiku-4.5", Name: "Anthropic: Claude Haiku 4.5", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "openai/gpt-4o", Name: "OpenAI: GPT-4o", ProviderID: "openrouter", ActiveByDefault: true},
+					{ID: "openai/gpt-4.1", Name: "OpenAI: GPT-4.1", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "openai/o4-mini", Name: "OpenAI: o4 Mini", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "google/gemini-2.5-pro", Name: "Google: Gemini 2.5 Pro", ProviderID: "openrouter", ActiveByDefault: true},
+					{ID: "google/gemini-2.5-flash", Name: "Google: Gemini 2.5 Flash", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "deepseek/deepseek-r1", Name: "DeepSeek: R1", ProviderID: "openrouter", ActiveByDefault: true},
+					{ID: "deepseek/deepseek-chat", Name: "DeepSeek: Chat", ProviderID: "openrouter", ActiveByDefault: true},
+					{ID: "qwen/qwen3-max", Name: "Qwen: Qwen3 Max", ProviderID: "openrouter", ActiveByDefault: false},
+					{ID: "moonshotai/kimi-k2", Name: "Moonshot: Kimi K2", ProviderID: "openrouter", ActiveByDefault: false},
+					{ID: "x-ai/grok-4", Name: "xAI: Grok 4", ProviderID: "openrouter", ActiveByDefault: false},
 					{ID: "meta-llama/llama-3.3-70b-instruct", Name: "Meta: Llama 3.3 70B Instruct", ProviderID: "openrouter", ActiveByDefault: false},
+					{ID: "meta-llama/llama-4-maverick", Name: "Meta: Llama 4 Maverick", ProviderID: "openrouter", ActiveByDefault: false},
+					{ID: "mistralai/mistral-large-2411", Name: "Mistral: Large", ProviderID: "openrouter", ActiveByDefault: false},
 				}
+				for i := range fallback {
+					EnrichModelContextWindow(&fallback[i])
+				}
+				p.cachedModels = fallback
 			}
 			p.modelsMu.Unlock()
 		})

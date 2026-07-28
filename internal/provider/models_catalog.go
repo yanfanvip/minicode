@@ -10,10 +10,13 @@ import "strings"
 // and OpenAI. No other file needs to change.
 //
 // HOW TO ADD A MODEL
-//   1. Find the right provider section below.
+//   1. Find the right provider section below (AnthropicModels / OpenAIModels).
 //   2. Append a CatalogModel entry.
 //   3. Set ActiveByDefault: true only for broadly-useful, stable models.
 //      Keep the active-by-default list small — users can enable others in settings.
+//   4. For cross-provider / OpenRouter / 国产云 API IDs, also add an entry to
+//      WellKnownModels in well_known_models.go so context windows resolve when
+//      switching models without live Provider metadata.
 //
 // HOW TO RETIRE A MODEL
 //   Remove or comment out the entry. Existing user preferences referencing the
@@ -43,60 +46,81 @@ type CatalogModel struct {
 // DefaultContextWindowForModel returns a conservative context window for a catalog model ID.
 func DefaultContextWindowForModel(modelID string) int {
 	id := strings.ToLower(modelID)
+	// Prefer exact/normalized well-known entries before family heuristics.
+	if n := LookupWellKnownContextWindow(id); n > 0 {
+		return n
+	}
+	// Embedded size hints in the ID (e.g. moonshot-v1-128k, foo-1m).
+	if n := parseEmbeddedContextHint(id); n > 0 {
+		return n
+	}
 	switch {
 	// ── Anthropic ──────────────────────────────────────────────────────────
 	case strings.Contains(id, "claude"):
+		if strings.Contains(id, "1m") || strings.Contains(id, "1000k") {
+			return 1000000
+		}
 		return 200000
 	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
 	case strings.Contains(id, "gpt-4.1"):
 		return 1000000
 	// ── OpenAI GPT-5 family ───────────────────────────────────────────────
 	case strings.Contains(id, "gpt-5"):
-		if strings.Contains(id, "nano") || strings.Contains(id, "mini") {
-			return 256000
-		}
 		return 256000
-	// ── OpenAI GPT-4o family ──────────────────────────────────────────────
-	case strings.Contains(id, "gpt-4o"):
+	// ── OpenAI GPT-4o / GPT-4 Turbo ───────────────────────────────────────
+	case strings.Contains(id, "gpt-4o"), strings.Contains(id, "gpt-4-turbo"):
 		return 128000
 	// ── OpenAI reasoning models ────────────────────────────────────────────
-	case strings.HasPrefix(id, "o4"):
+	case strings.HasPrefix(id, "o4") || strings.Contains(id, "/o4"):
 		return 200000
-	case strings.HasPrefix(id, "o3"):
+	case strings.HasPrefix(id, "o3") || strings.Contains(id, "/o3"):
 		if strings.Contains(id, "mini") {
 			return 128000
 		}
 		return 200000
-	case strings.HasPrefix(id, "o1"):
+	case strings.HasPrefix(id, "o1") || strings.Contains(id, "/o1"):
 		if strings.Contains(id, "mini") {
 			return 128000
 		}
 		return 200000
+	// ── Google Gemini ─────────────────────────────────────────────────────
+	case strings.Contains(id, "gemini-1.5-pro"):
+		return 2000000
+	case strings.Contains(id, "gemini"):
+		return 1000000
+	// ── xAI Grok ──────────────────────────────────────────────────────────
+	case strings.Contains(id, "grok-4-fast"):
+		return 2000000
+	case strings.Contains(id, "grok-4"):
+		return 256000
+	case strings.Contains(id, "grok-3"):
+		return 131072
+	case strings.Contains(id, "grok"):
+		return 128000
 	// ── DeepSeek ───────────────────────────────────────────────────────────
 	case strings.Contains(id, "deepseek-v4"):
 		return 1000000
 	case strings.Contains(id, "deepseek"):
 		return 128000
 	// ── Qwen (阿里通义) ─────────────────────────────────────────────────
-	// Qwen3.5 Plus / Flash = 1M; Qwen3.5 开源 (397B/122B/35B/27B) / Qwen3-Max / Coder = 256K
-	case strings.Contains(id, "qwen3.5-plus") || strings.Contains(id, "qwen3.5-flash"):
+	case strings.Contains(id, "qwen3.5-plus") || strings.Contains(id, "qwen3.5-flash") || strings.Contains(id, "qwen-long"):
 		return 1000000
 	case strings.Contains(id, "qwen3-max") || strings.Contains(id, "qwen3-coder"):
 		return 256000
 	case strings.Contains(id, "qwen"):
 		return 128000
-	// ── Kimi (月之暗面) ─────────────────────────────────────────────────
-	case strings.Contains(id, "kimi"):
+	// ── Kimi / Moonshot ─────────────────────────────────────────────────
+	case strings.Contains(id, "kimi") || strings.Contains(id, "moonshot"):
 		return 256000
 	// ── GLM (智谱) ─────────────────────────────────────────────────────
-	// GLM-5.2 = 1M; 其他 GLM (含 5.1) = 198K
 	case strings.Contains(id, "glm-5.2"):
 		return 1000000
-	case strings.Contains(id, "glm"):
+	case strings.Contains(id, "glm-5"):
 		return 198000
+	case strings.Contains(id, "glm"):
+		return 128000
 	// ── MiniMax ─────────────────────────────────────────────────────────
-	// M3 / M2.5 = 192K; M1 = 1M（历史旗舰）
-	case strings.Contains(id, "minimax"):
+	case strings.Contains(id, "minimax") || strings.Contains(id, "abab"):
 		if strings.Contains(id, "m1") {
 			return 1000000
 		}
@@ -104,57 +128,78 @@ func DefaultContextWindowForModel(modelID string) int {
 	// ── MiMo (小米) ────────────────────────────────────────────────────
 	case strings.Contains(id, "mimo"):
 		return 1000000
-	// ── Doubao / 豆包 (字节) ───────────────────────────────────────────
+	// ── Doubao / Seed (字节) ───────────────────────────────────────────
 	case strings.Contains(id, "doubao") || strings.Contains(id, "seed"):
-		return 128000
-	// ── ERNIE / 文心 (百度) ────────────────────────────────────────────
-	case strings.Contains(id, "ernie"):
-		return 192000
-	// ── Hunyuan / 混元 (腾讯) ──────────────────────────────────────────
-	case strings.Contains(id, "hunyuan"):
-		return 128000
-	// ── SenseNova (商汤) ───────────────────────────────────────────────
-	case strings.Contains(id, "sensenova") || strings.Contains(id, "sense"):
-		return 128000
-	// ── InternLM (上海 AI Lab) ─────────────────────────────────────────
-	case strings.Contains(id, "internlm"):
-		return 200000
-	// ── Yi (零一万物) ──────────────────────────────────────────────────
-	case strings.Contains(id, "yi-large") || strings.Contains(id, "yi-large-vision"):
-		return 200000
-	// ── Baichuan / 百川 ────────────────────────────────────────────────
-	case strings.Contains(id, "baichuan"):
-		if strings.Contains(id, "turbo") {
+		if strings.Contains(id, "256k") {
+			return 256000
+		}
+		if strings.Contains(id, "32k") {
 			return 32000
 		}
-		return 192000
+		return 256000
+	// ── ERNIE / 文心 (百度) ────────────────────────────────────────────
+	case strings.Contains(id, "ernie"):
+		if strings.Contains(id, "5") {
+			return 256000
+		}
+		return 128000
+	// ── Hunyuan / 混元 (腾讯) ──────────────────────────────────────────
+	case strings.Contains(id, "hunyuan"):
+		if strings.Contains(id, "long") || strings.Contains(id, "256") {
+			return 256000
+		}
+		return 128000
+	// ── SenseNova (商汤) ───────────────────────────────────────────────
+	case strings.Contains(id, "sensenova") || strings.Contains(id, "sensechat") || strings.Contains(id, "sense"):
+		return 128000
+	// ── InternLM ───────────────────────────────────────────────────────
+	case strings.Contains(id, "internlm2.5-20b"):
+		return 1000000
+	case strings.Contains(id, "internlm"):
+		return 32000
+	// ── Yi (零一万物) ──────────────────────────────────────────────────
+	case strings.Contains(id, "yi-large") || strings.Contains(id, "yi-lightning"):
+		return 32000
+	case strings.Contains(id, "yi-"):
+		return 16000
+	// ── Baichuan / 百川 ────────────────────────────────────────────────
+	case strings.Contains(id, "baichuan"):
+		return 32000
 	// ── Pangu / 盘古 (华为) ────────────────────────────────────────────
 	case strings.Contains(id, "pangu"):
 		return 32000
 	// ── Spark / 星火 (科大讯飞) ────────────────────────────────────────
-	case strings.Contains(id, "spark"):
-		return 64000
-	// ── Gemini (via OpenRouter/custom) ─────────────────────────────────────
-	case strings.Contains(id, "gemini-2.5-pro"):
-		return 1000000
-	case strings.Contains(id, "gemini-2.5-flash"):
-		return 1000000
-	case strings.Contains(id, "gemini-2.0"):
-		return 1000000
-	case strings.Contains(id, "gemini"):
-		return 1000000
-	// ── Grok ──────────────────────────────────────────────────────────────
-	case strings.Contains(id, "grok"):
+	case strings.Contains(id, "spark") || strings.Contains(id, "generalv"):
 		return 128000
-	// ── Mistral ───────────────────────────────────────────────────────────
-	case strings.Contains(id, "mistral-large"):
-		return 128000
-	case strings.Contains(id, "mistral"):
-		return 32000
 	// ── Meta Llama ────────────────────────────────────────────────────────
+	case strings.Contains(id, "llama-4-scout") || strings.Contains(id, "llama4-scout"):
+		return 10000000
+	case strings.Contains(id, "llama-4-maverick") || strings.Contains(id, "llama4-maverick"):
+		return 1000000
 	case strings.Contains(id, "llama"):
 		return 128000
+	// ── Mistral ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "mistral-large-3"):
+		return 256000
+	case strings.Contains(id, "mistral-large") || strings.Contains(id, "pixtral") || strings.Contains(id, "mistral-medium"):
+		return 128000
+	case strings.Contains(id, "codestral") || strings.Contains(id, "mistral"):
+		return 32000
+	// ── Cohere ────────────────────────────────────────────────────────────
+	case strings.Contains(id, "command-a"):
+		return 256000
+	case strings.Contains(id, "command-r"):
+		return 128000
+	// ── Amazon Nova ───────────────────────────────────────────────────────
+	case strings.Contains(id, "nova-pro") || strings.Contains(id, "nova-lite"):
+		return 300000
+	case strings.Contains(id, "nova-micro"):
+		return 128000
 	// ── StepFun ───────────────────────────────────────────────────────────
+	case strings.Contains(id, "step-1-256k"):
+		return 256000
+	case strings.Contains(id, "step-1-128k"):
+		return 128000
 	case strings.Contains(id, "step"):
 		return 128000
 	default:

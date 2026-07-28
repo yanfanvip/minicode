@@ -1305,6 +1305,8 @@ export interface ModelUsage {
   totalCacheWrite: number;
   cacheHitRate: number;
   totalCost: number;
+  contextWindowTokens?: number;
+  contextWindowSource?: string;
 }
 
 export interface SessionUsage {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
@@ -87,6 +88,8 @@ type ModelUsage struct {
 	TotalCacheWrite      int     `json:"totalCacheWrite"`
 	CacheHitRate         float64 `json:"cacheHitRate"`
 	TotalCost            float64 `json:"totalCost"`
+	ContextWindowTokens  int     `json:"contextWindowTokens,omitempty"`
+	ContextWindowSource  string  `json:"contextWindowSource,omitempty"`
 }
 
 // CompactionEventRecord is one persisted context compaction event.
@@ -350,8 +353,11 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 
 			// 按模型统计
 			if _, exists := modelStats[sess.Model]; !exists {
+				winTokens, winSource := s.resolveModelContextWindow(sess.Model)
 				modelStats[sess.Model] = &ModelUsage{
-					Model: sess.Model,
+					Model:               sess.Model,
+					ContextWindowTokens: winTokens,
+					ContextWindowSource: winSource,
 				}
 			}
 			ms := modelStats[sess.Model]
@@ -396,6 +402,44 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 	overall.TotalCompactions, overall.CompactionSessions = s.buildCompactionStats(ws, sessions, cutoffTime)
 
 	writeJSON(w, http.StatusOK, overall)
+}
+
+// resolveModelContextWindow returns the effective window for monitoring display.
+// Uses override + well-known catalog + heuristics (no live Provider /models calls).
+func (s *Server) resolveModelContextWindow(modelID string) (tokens int, source string) {
+	if modelID == "" {
+		return 0, ""
+	}
+	override := 0
+	providerMeta := 0
+	providerID := ""
+	if s.globalDB != nil {
+		if pref, ok, err := session.GetModelPreference(s.globalDB, modelID); err == nil && ok {
+			override = pref.ContextWindowTokens
+		}
+		if cap, ok, err := session.GetModelCapability(s.globalDB, modelID); err == nil && ok && cap.ContextWindowTokens > 0 {
+			providerMeta = cap.ContextWindowTokens
+			if cap.ContextWindowSource != "" {
+				source = cap.ContextWindowSource
+			}
+		}
+	}
+	if s.registry != nil {
+		if p := s.registry.ResolveProvider(modelID); p != nil {
+			providerID = p.ID()
+		}
+	}
+	res := provider.ResolveContextWindow(provider.ResolveContextWindowInput{
+		ModelID:      modelID,
+		ProviderID:   providerID,
+		Override:     override,
+		ProviderMeta: providerMeta,
+		CatalogExact: provider.CatalogExactContextWindow(modelID),
+	})
+	if override > 0 || source == "" {
+		source = res.Source
+	}
+	return res.Tokens, source
 }
 
 const maxRecentCompactionEventsPerSession = 5

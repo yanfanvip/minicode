@@ -1,4 +1,4 @@
-import { createSignal, createEffect } from 'solid-js';
+import { createSignal, createEffect, Show } from 'solid-js';
 import { useServer } from '../context/server';
 import { getOverallCacheStats, OverallCacheStats } from '../api/client';
 import SessionSidebar from '../components/session-sidebar';
@@ -10,8 +10,17 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-function formatPercent(rate: number): string {
-  return `${(rate * 100).toFixed(1)}%`;
+function formatContextWindow(tokens?: number): string {
+  if (!tokens || tokens <= 0) return '-';
+  if (tokens >= 1_000_000) {
+    const m = tokens / 1_000_000;
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const k = tokens / 1_000;
+    return Number.isInteger(k) ? `${k}K` : `${k.toFixed(0)}K`;
+  }
+  return String(tokens);
 }
 
 function formatTimeRange(range: string): string {
@@ -245,10 +254,11 @@ function CacheMonitoringContent() {
             <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
               <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">模型使用排行</h2>
               <div class="overflow-x-auto">
-                <table class="w-full min-w-[720px]">
+                <table class="w-full min-w-[820px]">
                   <thead>
                     <tr class="border-b border-[color:var(--border-default)]">
                       <th class="text-left py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">模型</th>
+                      <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">上下文</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">请求数</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输入</th>
                       <th class="text-right py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm font-medium text-[color:var(--fg-muted)]">输出</th>
@@ -261,7 +271,22 @@ function CacheMonitoringContent() {
                     {(stats()!.topModels ?? []).map((model) => (
                       <tr class="border-b border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-secondary)]">
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-[color:var(--fg-default)]">
-                          {model.model.split('/').pop()}
+                          <div class="font-medium">{model.model.split('/').pop()}</div>
+                          <Show when={model.model.includes('/')}>
+                            <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] truncate max-w-[200px]" title={model.model}>
+                              {model.model}
+                            </div>
+                          </Show>
+                        </td>
+                        <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
+                          <div class="font-medium" title={model.contextWindowTokens ? `${model.contextWindowTokens.toLocaleString()} tokens` : undefined}>
+                            {formatContextWindow(model.contextWindowTokens)}
+                          </div>
+                          <Show when={model.contextWindowSource}>
+                            <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)]">
+                              {model.contextWindowSource}
+                            </div>
+                          </Show>
                         </td>
                         <td class="py-2 sm:py-3 px-3 sm:px-4 text-xs sm:text-sm text-right text-[color:var(--fg-default)]">
                           {formatTokens(model.requestCount)}
