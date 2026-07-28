@@ -23,6 +23,10 @@ function formatContextWindow(tokens?: number): string {
   return String(tokens);
 }
 
+function formatPercent(rate: number): string {
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
 function formatTimeRange(range: string): string {
   const map: Record<string, string> = {
     today: '今天',
