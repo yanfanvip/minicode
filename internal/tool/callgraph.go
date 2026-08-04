@@ -71,10 +71,6 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 						"type": "integer",
 						"description": "search/lookup 最大结果数（默认 20，最大 100）"
 					},
-					"mode": {
-						"type": "string",
-						"description": "search 模式：fast（默认）或 precise（LSP 消歧）"
-					},
 					"file": {
 						"type": "string",
 						"description": "search 时可选文件路径过滤"
@@ -152,7 +148,6 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		Kind      string `json:"kind"`
 		Query     string `json:"query"`
 		Limit     int    `json:"limit"`
-		Mode      string `json:"mode"`
 		MaxDepth  int    `json:"max_depth"`
 		Node      *struct {
 			Package   string `json:"package"`
@@ -199,11 +194,11 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	case "stats":
 		return t.stats(ctx, dir)
 	case "lookup":
-		return t.lookup(ctx, dir, params.Query, params.Limit, params.Mode, params.File, params.Package, params.Kind)
+		return t.lookup(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind)
 	case "search":
-		return t.search(ctx, dir, params.Query, params.Limit, params.Mode, params.File, params.Package, params.Kind, false)
+		return t.search(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind, false)
 	case "neighbors":
-		return t.neighbors(ctx, dir, params.Query, params.Limit, params.Mode)
+		return t.neighbors(ctx, dir, params.Query, params.Limit)
 	case "nodes":
 		return t.nodes(ctx, dir, params.Package, params.Kind)
 	case "edges":
@@ -249,13 +244,6 @@ func (t CallGraphTool) requireLegacyStore() (*callgraph.Store, error) {
 		return nil, fmt.Errorf("callgraph legacy store unavailable")
 	}
 	return t.Store, nil
-}
-
-func parseQueryMode(mode string) semantic.QueryMode {
-	if strings.EqualFold(mode, "precise") {
-		return semantic.ModePrecise
-	}
-	return semantic.ModeFast
 }
 
 func (t CallGraphTool) stats(ctx context.Context, dir string) (Result, error) {
@@ -467,11 +455,11 @@ func (t CallGraphTool) reachable(ctx context.Context, dir string, nodeID int64, 
 	return Result{Title: "CallGraph 可达节点", Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
 }
 
-func (t CallGraphTool) lookup(ctx context.Context, dir, query string, limit int, mode, file, pkg, kind string) (Result, error) {
-	return t.search(ctx, dir, query, limit, mode, file, pkg, kind, true)
+func (t CallGraphTool) lookup(ctx context.Context, dir, query string, limit int, file, pkg, kind string) (Result, error) {
+	return t.search(ctx, dir, query, limit, file, pkg, kind, true)
 }
 
-func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int, mode, file, pkg, kind string, compact bool) (Result, error) {
+func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int, file, pkg, kind string, compact bool) (Result, error) {
 	if query == "" {
 		return Result{Title: "CallGraph", Output: "search 操作需要 query 参数。"}, nil
 	}
@@ -483,7 +471,7 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	}
 	q := semantic.Query{
 		Directory: dir, Text: query, File: file, Package: pkg,
-		Kind: callgraph.NodeKind(kind), Limit: limit, Mode: parseQueryMode(mode), Compact: compact,
+		Kind: callgraph.NodeKind(kind), Limit: limit, Compact: compact,
 	}
 	var hits []semantic.SymbolHit
 	var err error
@@ -524,7 +512,7 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	return Result{Title: fmt.Sprintf("CallGraph %s：%q（%d 个结果）", action, query, len(hits)), Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
 }
 
-func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit int, mode string) (Result, error) {
+func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit int) (Result, error) {
 	if query == "" {
 		return Result{Title: "CallGraph", Output: "neighbors 需要 query 参数。"}, nil
 	}
@@ -535,7 +523,7 @@ func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit i
 		limit = 10
 	}
 	res, err := t.Semantic.Neighbors(ctx, semantic.Query{
-		Directory: dir, Text: query, Limit: limit, Mode: parseQueryMode(mode),
+		Directory: dir, Text: query, Limit: limit,
 	}, 1)
 	if err != nil {
 		return Result{}, err

@@ -8,20 +8,11 @@ type SymbolKind = callgraph.NodeKind
 // CallType mirrors callgraph relationship types.
 type CallType = callgraph.CallType
 
-// QueryMode selects index-only vs LSP-enhanced resolution.
-type QueryMode string
-
-const (
-	ModeFast    QueryMode = "fast"
-	ModePrecise QueryMode = "precise"
-)
-
 // Confidence indicates how a hit was resolved.
 type Confidence string
 
 const (
-	ConfidenceIndexOnly   Confidence = "index_only"
-	ConfidenceLSPVerified Confidence = "lsp_verified"
+	ConfidenceIndexOnly Confidence = "index_only"
 )
 
 // Query is the unified semantic search input.
@@ -33,7 +24,6 @@ type Query struct {
 	Kind      SymbolKind
 	Line      int
 	Limit     int
-	Mode      QueryMode
 	Compact   bool
 }
 

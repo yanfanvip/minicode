@@ -109,7 +109,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		TaskStore:      task.NewStore(database),
 		NoteStore:      note.NewStore(database),
 		CallgraphStore: callgraph.NewStore(database),
-		Semantic:       semantic.NewService(database, dir),
+		Semantic:       semantic.NewService(database),
 		DocindexStore:  docindex.NewStore(database),
 	}
 	h.Tools = buildWorkspaceTools(h, p, p.docEmbedderTool())

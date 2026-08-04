@@ -8,7 +8,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
 	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/pipeline"
-	"github.com/prasenjeet-symon/minicode/internal/semantic/lsp"
 )
 
 // Service implements API for a workspace database.
@@ -17,23 +16,20 @@ type Service struct {
 	index    *semindex.Store
 	legacy   *callgraph.Store
 	pipeline *pipeline.Pipeline
-	lsp      *lsp.Manager
 	buildMu  sync.Mutex
 }
 
-// NewService wires index, legacy callgraph, and LSP for a workspace.
-func NewService(database *db.DB, directory string) *Service {
+// NewService wires the semantic index and legacy callgraph for a workspace.
+func NewService(database *db.DB) *Service {
 	idx := semindex.NewStore(database)
 	leg := callgraph.NewStore(database)
-	lspMgr := lsp.NewManager(directory)
 	pipe := pipeline.NewPipeline(idx, leg)
 	s := &Service{
 		index:    idx,
 		legacy:   leg,
 		pipeline: pipe,
-		lsp:      lspMgr,
 	}
-	s.Engine = NewEngine(idx, leg, lspMgr)
+	s.Engine = NewEngine(idx, leg)
 	return s
 }
 

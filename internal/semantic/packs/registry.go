@@ -6,32 +6,31 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// Pack describes a supported language for indexing and optional LSP.
+// Pack describes a supported language for indexing.
 type Pack struct {
 	ID         string
 	Extensions []string
-	LSPCommand string
 }
 
 var registry []Pack
 
 func init() {
 	registry = []Pack{
-		{ID: "go", Extensions: []string{".go"}, LSPCommand: "gopls"},
-		{ID: "python", Extensions: []string{".py", ".pyw"}, LSPCommand: "pyright-langserver"},
-		{ID: "javascript", Extensions: []string{".js", ".jsx", ".mjs", ".cjs"}, LSPCommand: "typescript-language-server"},
-		{ID: "typescript", Extensions: []string{".ts"}, LSPCommand: "typescript-language-server"},
-		{ID: "tsx", Extensions: []string{".tsx"}, LSPCommand: "typescript-language-server"},
-		{ID: "rust", Extensions: []string{".rs"}, LSPCommand: "rust-analyzer"},
-		{ID: "java", Extensions: []string{".java"}, LSPCommand: "jdtls"},
-		{ID: "csharp", Extensions: []string{".cs"}, LSPCommand: "csharp-ls"},
-		{ID: "kotlin", Extensions: []string{".kt", ".kts"}, LSPCommand: "kotlin-language-server"},
-		{ID: "cpp", Extensions: []string{".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh"}, LSPCommand: "clangd"},
-		{ID: "ruby", Extensions: []string{".rb"}, LSPCommand: "solargraph"},
-		{ID: "php", Extensions: []string{".php"}, LSPCommand: "intelephense"},
-		{ID: "swift", Extensions: []string{".swift"}, LSPCommand: "sourcekit-lsp"},
-		{ID: "scala", Extensions: []string{".scala"}, LSPCommand: "metals"},
-		{ID: "vue", Extensions: []string{".vue"}, LSPCommand: "vue-language-server"},
+		{ID: "go", Extensions: []string{".go"}},
+		{ID: "python", Extensions: []string{".py", ".pyw"}},
+		{ID: "javascript", Extensions: []string{".js", ".jsx", ".mjs", ".cjs"}},
+		{ID: "typescript", Extensions: []string{".ts"}},
+		{ID: "tsx", Extensions: []string{".tsx"}},
+		{ID: "rust", Extensions: []string{".rs"}},
+		{ID: "java", Extensions: []string{".java"}},
+		{ID: "csharp", Extensions: []string{".cs"}},
+		{ID: "kotlin", Extensions: []string{".kt", ".kts"}},
+		{ID: "cpp", Extensions: []string{".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh"}},
+		{ID: "ruby", Extensions: []string{".rb"}},
+		{ID: "php", Extensions: []string{".php"}},
+		{ID: "swift", Extensions: []string{".swift"}},
+		{ID: "scala", Extensions: []string{".scala"}},
+		{ID: "vue", Extensions: []string{".vue"}},
 	}
 }
 

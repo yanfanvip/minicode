@@ -192,7 +192,6 @@ func verifyHitWithSemantic(api semantic.API, directory string, hit docindex.Sear
 			Directory: directory,
 			Text:      sym,
 			Limit:     3,
-			Mode:      semantic.ModePrecise,
 		})
 		if err != nil || len(hits) == 0 {
 			lines = append(lines, "   代码: ⚠ "+sym+" 调用图未找到（文档可能过期）")

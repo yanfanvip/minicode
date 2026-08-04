@@ -6,19 +6,17 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
-	"github.com/prasenjeet-symon/minicode/internal/semantic/lsp"
 )
 
-// Engine implements API using index + optional LSP.
+// Engine implements API using the tree-sitter backed symbol index.
 type Engine struct {
 	Index   *semindex.Store
 	Legacy  *callgraph.Store
-	LSP     *lsp.Manager
 	Partial bool
 }
 
-func NewEngine(index *semindex.Store, legacy *callgraph.Store, lspMgr *lsp.Manager) *Engine {
-	return &Engine{Index: index, Legacy: legacy, LSP: lspMgr}
+func NewEngine(index *semindex.Store, legacy *callgraph.Store) *Engine {
+	return &Engine{Index: index, Legacy: legacy}
 }
 
 func (e *Engine) Search(ctx context.Context, q Query) ([]SymbolHit, error) {
@@ -39,11 +37,7 @@ func (e *Engine) Search(ctx context.Context, q Query) ([]SymbolHit, error) {
 	if len(recs) == 0 {
 		return e.searchLegacy(q)
 	}
-	hits := recordsToHits(recs)
-	if q.Mode == ModePrecise && e.LSP != nil {
-		hits = verifyHitsWithLSP(e.LSP, hits)
-	}
-	return hits, nil
+	return recordsToHits(recs), nil
 }
 
 func (e *Engine) Lookup(ctx context.Context, q Query) ([]SymbolHit, error) {
@@ -290,20 +284,4 @@ func (e *Engine) DeleteFileIndex(ctx context.Context, directory, relPath string)
 		return err
 	}
 	return e.Index.DeleteCallsByFile(directory, rel)
-}
-
-func verifyHitsWithLSP(mgr *lsp.Manager, hits []SymbolHit) []SymbolHit {
-	if mgr == nil || len(hits) == 0 {
-		return hits
-	}
-	lang := hits[0].Language
-	if lang == "" {
-		lang = "go"
-	}
-	if !mgr.Available(lang) {
-		return hits
-	}
-	out := append([]SymbolHit(nil), hits...)
-	out[0].Confidence = ConfidenceLSPVerified
-	return out
 }
