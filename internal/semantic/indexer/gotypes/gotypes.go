@@ -26,6 +26,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/backend"
 )
 
 // Availability reports whether this backend can run for a directory.
@@ -38,14 +40,14 @@ type Availability struct {
 // Available probes for the go toolchain and a module root. Both are runtime
 // facts, not build-time ones: the same binary may be precise on one machine and
 // baseline-only on another, and the difference has to be discoverable.
-func Available(dir string) Availability {
+func Available(dir string) backend.Availability {
 	if _, err := exec.LookPath("go"); err != nil {
-		return Availability{Reason: "go 未在 PATH 中，无法进行类型检查"}
+		return backend.Availability{Reason: "go 未在 PATH 中，无法进行类型检查"}
 	}
 	if !hasGoMod(dir) {
-		return Availability{Reason: "未找到 go.mod，无法确定模块边界"}
+		return backend.Availability{Reason: "未找到 go.mod，无法确定模块边界"}
 	}
-	return Availability{OK: true}
+	return backend.Availability{OK: true}
 }
 
 // hasGoMod walks up from dir looking for a module root.
@@ -62,63 +64,9 @@ func hasGoMod(dir string) bool {
 	}
 }
 
-// Symbol is a definition with its real type.
-type Symbol struct {
-	Package       string
-	Name          string
-	Kind          string
-	FilePath      string
-	Line          int
-	EndLine       int
-	Signature     string
-	Doc           string
-	TypeRef       string
-	Exported      bool
-	StartByte     int
-	EndByte       int
-	QualifiedName string
-}
-
-// Reference is a resolved occurrence: both ends are known objects, not names.
-type Reference struct {
-	FromPackage string
-	FromSymbol  string
-	ToPackage   string
-	ToSymbol    string
-	FilePath    string
-	Line        int
-	StartByte   int
-	EndByte     int
-	IsCall      bool
-	IsWrite     bool
-}
-
-// Implementation is an exact interface satisfaction, decided by method sets rather
-// than by matching method names.
-type Implementation struct {
-	TypePackage  string
-	TypeName     string
-	IfacePackage string
-	IfaceName    string
-}
-
-// Result is what the backend managed to extract.
-type Result struct {
-	Symbols         []Symbol
-	References      []Reference
-	Implementations []Implementation
-	// Files lists the Go files this result covers, which is exactly the set the
-	// caller should replace.
-	Files []string
-	// Degraded means some packages failed to load or type-check, so coverage is
-	// incomplete. The result is still usable for what it does contain.
-	Degraded bool
-	Errors   []string
-}
-
 // Index type-checks the module rooted at dir and extracts symbols, references and
 // interface satisfaction.
-func Index(ctx context.Context, dir string) (*Result, error) {
+func Index(ctx context.Context, dir string) (*backend.Result, error) {
 	cfg := &packages.Config{
 		Context: ctx,
 		Dir:     dir,
@@ -134,7 +82,7 @@ func Index(ctx context.Context, dir string) (*Result, error) {
 		return nil, fmt.Errorf("load packages: %w", err)
 	}
 
-	res := &Result{}
+	res := &backend.Result{Language: "go"}
 	fileSet := map[string]struct{}{}
 	// Interfaces are collected first so satisfaction can be decided once all
 	// named types are known.
@@ -200,7 +148,7 @@ func ownsFiles(dir string, p *packages.Package) bool {
 	return false
 }
 
-func collectPackage(dir string, p *packages.Package, res *Result, fileSet map[string]struct{},
+func collectPackage(dir string, p *packages.Package, res *backend.Result, fileSet map[string]struct{},
 	ifaces *[]namedIface, named *[]namedType,
 	seenSym, seenRef, seenType map[string]struct{}) {
 
@@ -248,17 +196,16 @@ func collectPackage(dir string, p *packages.Package, res *Result, fileSet map[st
 		if e, _, ok2 := rel(obj.Pos()); ok2 && e == file {
 			endLine = line
 		}
-		res.Symbols = append(res.Symbols, Symbol{
-			Package:       pkgName,
-			Name:          name,
-			Kind:          kindOf(obj),
-			FilePath:      file,
-			Line:          line,
-			EndLine:       endLine,
-			Signature:     truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
-			TypeRef:       baseTypeName(obj.Type()),
-			Exported:      obj.Exported(),
-			QualifiedName: pkgName + "." + name,
+		res.Symbols = append(res.Symbols, backend.Symbol{
+			Package:   pkgName,
+			Name:      name,
+			Kind:      kindOf(obj),
+			FilePath:  file,
+			Line:      line,
+			EndLine:   endLine,
+			Signature: truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
+			TypeRef:   baseTypeName(obj.Type()),
+			Exported:  obj.Exported(),
 		})
 
 		// Remember named types and interfaces for exact satisfaction matching.
@@ -308,7 +255,7 @@ func collectPackage(dir string, p *packages.Package, res *Result, fileSet map[st
 		}
 		seenRef[refKey] = struct{}{}
 		_, isWrite := writes[ident]
-		res.References = append(res.References, Reference{
+		res.References = append(res.References, backend.Reference{
 			FromPackage: pkgName,
 			FromSymbol:  enclosing,
 			ToPackage:   toPkg,
@@ -325,15 +272,15 @@ func collectPackage(dir string, p *packages.Package, res *Result, fileSet map[st
 
 // matchImplementations decides satisfaction with types.Implements, so an interface
 // is matched by its method set rather than by method names coinciding.
-func matchImplementations(named []namedType, ifaces []namedIface) []Implementation {
-	var out []Implementation
+func matchImplementations(named []namedType, ifaces []namedIface) []backend.Implementation {
+	var out []backend.Implementation
 	for _, n := range named {
 		for _, i := range ifaces {
 			if n.pkg == i.pkg && n.name == i.name {
 				continue
 			}
 			if types.Implements(n.typ, i.iface) || types.Implements(types.NewPointer(n.typ), i.iface) {
-				out = append(out, Implementation{
+				out = append(out, backend.Implementation{
 					TypePackage: n.pkg, TypeName: n.name,
 					IfacePackage: i.pkg, IfaceName: i.name,
 				})

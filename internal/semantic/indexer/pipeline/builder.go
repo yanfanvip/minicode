@@ -237,7 +237,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// before reachability annotation so flags and relations are computed on the final
 	// data rather than on facts that are about to be replaced.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
-	if err := p.applyGoTypes(ctx, directory); err != nil {
+	if err := p.applyBackends(ctx, directory); err != nil {
 		return result, err
 	}
 

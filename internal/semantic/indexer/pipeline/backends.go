@@ -2,50 +2,92 @@ package pipeline
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/backend"
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/clangbackend"
 	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/gotypes"
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/nodebackend"
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/pybackend"
 )
 
-// Go type-checked backend, layered over the tree-sitter baseline.
+// Precise backends layered over the tree-sitter baseline.
 //
-// The baseline always runs and covers every language. This replaces its facts for
-// the Go files a real type check managed to cover, and leaves everything else
-// alone. Override rather than merge: two views of the same file cannot be
-// reconciled, because the disagreements are exactly where the syntax pass guessed.
+// The baseline always runs and covers every language. Each backend here replaces
+// the baseline's facts for the files it actually covered, and nothing else.
+// Override rather than merge: two views of one file cannot be reconciled, because
+// the disagreements are exactly where the syntax pass guessed.
 //
-// Every outcome is recorded, including unavailability, so a machine producing less
-// accurate results can be told apart from one where indexing silently failed.
+// Backends do not overlap - one owns Go files, another TypeScript and JavaScript,
+// another Python, another C and C++ - so the order they run in does not matter.
+// Every outcome is recorded, including unavailability, so a machine that produces
+// weaker results can be told apart from one where indexing silently failed.
 
-// applyGoTypes upgrades Go files to type-checked facts where possible.
-func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
-	status := semindex.BackendStatus{
-		Directory: directory,
-		Backend:   semindex.SourceGoTypes,
+// langBackend is one precise analyser.
+type langBackend struct {
+	// source is the provenance name stored on every fact it produces.
+	source    string
+	available func(dir string) backend.Availability
+	index     func(ctx context.Context, dir string) (*backend.Result, error)
+}
+
+func (p *Pipeline) backends() []langBackend {
+	return []langBackend{
+		{semindex.SourceGoTypes, gotypes.Available, gotypes.Index},
+		{semindex.SourceTSCompiler, nodebackend.Available, nodebackend.Index},
+		{semindex.SourcePySymtable, pybackend.Available, pybackend.Index},
+		{semindex.SourceClang, clangbackend.Available, clangbackend.Index},
+	}
+}
+
+// applyBackends upgrades whatever each backend can cover.
+func (p *Pipeline) applyBackends(ctx context.Context, directory string) error {
+	for _, b := range p.backends() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := p.applyBackend(ctx, directory, b); err != nil {
+			// One backend failing must not abandon the others or the baseline.
+			slog.Warn("precise backend failed", "backend", b.source, "err", err)
+		}
+	}
+	return nil
+}
+
+func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBackend) error {
+	status := semindex.BackendStatus{Directory: directory, Backend: b.source}
+
+	// An explicit off switch is checked before probing: someone who wants the fast
+	// baseline should not pay for a toolchain probe, and the recorded reason has to
+	// say it was a choice rather than a missing dependency.
+	if off, why := backend.Disabled(b.source); off {
+		status.Detail = why
+		return p.Index.RecordBackendStatus(status)
 	}
 
-	av := gotypes.Available(directory)
+	av := b.available(directory)
 	if !av.OK {
 		status.Detail = av.Reason
 		return p.Index.RecordBackendStatus(status)
 	}
 	status.Available = true
 
-	res, err := gotypes.Index(ctx, directory)
+	res, err := b.index(ctx, directory)
 	if err != nil {
-		// The baseline stays as it is. A failed type check means less precision,
+		// The baseline stays as it is. A failed analysis means less precision,
 		// never less data.
 		status.Degraded = true
 		status.Detail = truncateDetail(err.Error())
 		_ = p.Index.RecordBackendStatus(status)
 		return nil
 	}
-	if len(res.Symbols) == 0 {
+	if res == nil || len(res.Symbols) == 0 || len(res.Files) == 0 {
 		status.Degraded = true
-		status.Detail = "类型检查未产出符号，保留 tree-sitter 结果"
+		status.Detail = "未产出符号，保留 tree-sitter 结果"
 		return p.Index.RecordBackendStatus(status)
 	}
 
@@ -53,6 +95,7 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 		return err
 	}
 
+	language := res.Language
 	symbols := make([]semindex.SymbolRecord, 0, len(res.Symbols))
 	for _, s := range res.Symbols {
 		visibility := semindex.VisibilityPrivate
@@ -61,7 +104,7 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 		}
 		symbols = append(symbols, semindex.SymbolRecord{
 			Directory:     directory,
-			Language:      "go",
+			Language:      language,
 			Package:       s.Package,
 			Name:          s.Name,
 			QualifiedName: semindex.QualifiedName(s.Package, s.Name),
@@ -70,10 +113,11 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 			Line:          s.Line,
 			EndLine:       s.EndLine,
 			Signature:     s.Signature,
+			Doc:           s.Doc,
 			TypeRef:       s.TypeRef,
 			Visibility:    visibility,
-			Flags:         goSymbolFlags(s),
-			Source:        semindex.SourceGoTypes,
+			Flags:         backendSymbolFlags(s),
+			Source:        b.source,
 		})
 	}
 	if _, err := p.Index.UpsertSymbolsBatch(symbols); err != nil {
@@ -93,8 +137,8 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 		callerID := symMap[semindex.SymbolKey{Package: r.FromPackage, Name: r.FromSymbol}]
 		calleeID := symMap[semindex.SymbolKey{Package: r.ToPackage, Name: r.ToSymbol}]
 		if callerID == 0 || calleeID == 0 || callerID == calleeID {
-			// A reference to something outside the workspace (stdlib, a module) has
-			// no symbol to point at; dropping it is correct rather than guessing.
+			// A reference to something outside the workspace has no symbol to point
+			// at; dropping it is correct rather than inventing a target.
 			continue
 		}
 		ct := callgraph.CallUses
@@ -123,14 +167,14 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 			StartByte:      r.StartByte,
 			EndByte:        r.EndByte,
 			Roles:          roles,
-			Source:         semindex.SourceGoTypes,
+			Source:         b.source,
 		})
 	}
 	if err := p.Index.UpsertCallsBatch(calls); err != nil {
 		return err
 	}
 
-	// Exact interface satisfaction replaces the structural guess for Go.
+	// Language-decided interface satisfaction replaces the structural guess.
 	var relations []semindex.SymbolRelation
 	var ifaceMethodIDs []int64
 	for _, im := range res.Implementations {
@@ -161,12 +205,16 @@ func (p *Pipeline) applyGoTypes(ctx context.Context, directory string) error {
 	status.FilesCovered = len(res.Files)
 	status.Degraded = res.Degraded
 	if res.Degraded {
-		status.Detail = "部分包未通过类型检查，覆盖不完整；其余文件保留 tree-sitter 结果"
+		status.Detail = "部分输入未通过分析，覆盖不完整；其余文件保留 tree-sitter 结果"
 	}
+	slog.Debug("precise backend applied", "backend", b.source,
+		"files", len(res.Files), "symbols", len(symbols), "edges", len(calls),
+		"implementations", len(relations), "degraded", res.Degraded)
 	return p.Index.RecordBackendStatus(status)
 }
 
-func goSymbolFlags(s gotypes.Symbol) semindex.SymbolFlags {
+// backendSymbolFlags marks what makes a symbol reachable outside the graph.
+func backendSymbolFlags(s backend.Symbol) semindex.SymbolFlags {
 	var flags semindex.SymbolFlags
 	isTest := callgraph.IsTestPath(s.FilePath)
 	if isTest {
@@ -174,11 +222,13 @@ func goSymbolFlags(s gotypes.Symbol) semindex.SymbolFlags {
 	}
 	name := callgraph.MethodName(s.Name)
 	switch name {
-	case "main", "init", "TestMain":
+	case "main", "init", "TestMain", "__init__", "__main__":
 		flags |= semindex.FlagEntryPoint
 	}
 	if isTest && (strings.HasPrefix(name, "Test") ||
-		strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Fuzz")) {
+		strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Fuzz") ||
+		strings.HasPrefix(name, "test_") || strings.HasPrefix(name, "it") ||
+		strings.HasPrefix(name, "describe")) {
 		flags |= semindex.FlagEntryPoint
 	}
 	return flags

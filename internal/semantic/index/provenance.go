@@ -11,6 +11,15 @@ const (
 	// covers, but only available where the Go toolchain and the module's
 	// dependencies can be resolved.
 	SourceGoTypes = "go-types"
+	// SourceTSCompiler is the TypeScript compiler, which also covers JavaScript.
+	// Full types, but it needs Node and the project's own dependencies installed.
+	SourceTSCompiler = "ts-compiler"
+	// SourcePySymtable is CPython's ast plus symtable: authoritative scoping with
+	// no type information at all, since the standard library ships no type checker.
+	SourcePySymtable = "py-symtable"
+	// SourceClang is clang's semantic AST for C and C++. Needs a compilation
+	// database to know the flags each file is built with.
+	SourceClang = "clang"
 )
 
 // BackendStatus records what a backend achieved on the last build.

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/semantic/indexer/backend"
 )
 
 // The fixture is stdlib-only on purpose: type checking needs dependencies to be
@@ -41,7 +43,7 @@ func TestAvailable_RequiresModuleRoot(t *testing.T) {
 	}
 }
 
-func indexFixture(t *testing.T, files map[string]string) *Result {
+func indexFixture(t *testing.T, files map[string]string) *backend.Result {
 	t.Helper()
 	dir := writeModule(t, files)
 	if av := Available(dir); !av.OK {
@@ -54,7 +56,7 @@ func indexFixture(t *testing.T, files map[string]string) *Result {
 	return res
 }
 
-func hasSymbol(res *Result, pkg, name string) bool {
+func hasSymbol(res *backend.Result, pkg, name string) bool {
 	for _, s := range res.Symbols {
 		if s.Package == pkg && s.Name == name {
 			return true
@@ -63,7 +65,7 @@ func hasSymbol(res *Result, pkg, name string) bool {
 	return false
 }
 
-func refExists(res *Result, fromSym, toSym string) bool {
+func refExists(res *backend.Result, fromSym, toSym string) bool {
 	for _, r := range res.References {
 		if r.FromSymbol == fromSym && r.ToSymbol == toSym {
 			return true
