@@ -188,6 +188,32 @@ func (s *Store) LoadSymbolMap(directory string) (map[SymbolKey]int64, error) {
 	return m, rows.Err()
 }
 
+// LoadPackageDirs maps each indexed source directory to the package declared in
+// it. Import binding uses this so an import path resolves to the package name the
+// index actually stores, even when the two differ.
+func (s *Store) LoadPackageDirs(directory string) (map[string]string, error) {
+	rows, err := s.db.Query(`
+		SELECT DISTINCT package, file_path FROM symbol_index WHERE directory = ?`, directory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var pkg, file string
+		if err := rows.Scan(&pkg, &file); err != nil {
+			return nil, err
+		}
+		if pkg == "" || file == "" {
+			continue
+		}
+		if i := strings.LastIndex(file, "/"); i > 0 {
+			out[file[:i]] = pkg
+		}
+	}
+	return out, rows.Err()
+}
+
 // sqlChunk keeps IN clauses under SQLite's bound-parameter limit.
 const sqlChunk = 400
 

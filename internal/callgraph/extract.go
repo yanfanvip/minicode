@@ -13,6 +13,10 @@ import (
 )
 
 // SymbolDef is a definition extracted from a source file.
+//
+// NameStart and Local are filled in by scope resolution. Their zero values mean
+// "unknown" and "not a local", so languages without ScopeRules behave as they did
+// before name binding existed.
 type SymbolDef struct {
 	Package   string
 	Symbol    string
@@ -20,10 +24,21 @@ type SymbolDef struct {
 	Line      int
 	StartByte uint32
 	EndByte   uint32
+	// NameStart is the start byte of the declared name, which is where scope
+	// membership is decided: a function body is a scope, but the function's own
+	// name belongs to the enclosing one.
+	NameStart uint32
 	Signature string
+	// Local marks a declaration inside a function or block. Locals are real
+	// declarations but not workspace symbols, so they are kept out of the index.
+	Local bool
 }
 
-// SymbolRef is a reference (typically a call) extracted from a source file.
+// SymbolRef is a reference (a call, a use, or an import) extracted from a file.
+//
+// Qualifier, TargetPackage, TargetSymbol and Local are filled in by scope
+// resolution; empty/false means "no information", which is how unruled languages
+// keep their previous resolution behaviour.
 type SymbolRef struct {
 	Package   string
 	Name      string
@@ -31,6 +46,18 @@ type SymbolRef struct {
 	Line      int
 	StartByte uint32
 	EndByte   uint32
+	// Qualifier is what the reference was made on: the "s" of s.Save() or the
+	// "fmt" of fmt.Println().
+	Qualifier string
+	// TargetPackage is the import path the qualifier resolved to, which lets
+	// resolution look in one package instead of guessing across all of them.
+	TargetPackage string
+	// TargetSymbol is the qualified symbol the reference resolved to, such as
+	// "Store.Save" once the receiver's type is known.
+	TargetSymbol string
+	// Local means the reference resolved to a function-local binding, so it can
+	// never denote a project symbol and must not produce a call edge.
+	Local bool
 }
 
 // FileSymbols holds extracted symbols from one file.

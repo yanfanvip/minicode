@@ -207,6 +207,10 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// Built once: the resolver's lookup tables are O(total symbols), so building
 	// them per file made this phase O(files x symbols).
 	resolver := treesitter.NewSymbolResolver(symMap)
+	// Lets an import path resolve to the package the index actually stores.
+	if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
+		resolver.SetPackageDirs(pkgDirs)
+	}
 	for _, fs := range allExtracted {
 		calls := resolver.Resolve(directory, fs)
 		callBatch = append(callBatch, calls...)
@@ -290,7 +294,11 @@ func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) err
 		if err != nil {
 			return err
 		}
-		calls := treesitter.ResolveCalls(directory, fs, symMap)
+		resolver := treesitter.NewSymbolResolver(symMap)
+		if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
+			resolver.SetPackageDirs(pkgDirs)
+		}
+		calls := resolver.Resolve(directory, fs)
 		if err := p.Index.UpsertCallsBatch(calls); err != nil {
 			return err
 		}

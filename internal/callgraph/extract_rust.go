@@ -41,10 +41,10 @@ func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry)
 		// Impl methods are a bonus pass: a failure here still leaves the tags
 		// above usable, matching the previous behaviour.
 		methods, err := rustImplMethodsFromTree(tree, src, entry.Name, lang, pkg)
-		if err != nil {
-			return nil
+		if err == nil {
+			out.Defs = append(out.Defs, methods...)
 		}
-		out.Defs = append(out.Defs, methods...)
+		resolveScopes(tree, src, entry.Name, lang, out)
 		return nil
 	})
 	if err != nil {

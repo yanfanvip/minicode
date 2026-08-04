@@ -24,7 +24,7 @@ const goTagsQuery = `
 (var_spec name: (identifier) @name) @definition.variable
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (selector_expression field: (field_identifier) @name)) @reference.call
-(import_spec path: (interpreted_string_literal) @path) @reference.import
+(import_spec path: (interpreted_string_literal) @name) @reference.import
 `
 
 // goReceiverQuery re-captures the receiver type of each method declaration.
@@ -47,10 +47,15 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 	lang := entry.Language()
 	err := withTree(entry.Name, lang, src, func(tree *gts.Tree) error {
 		recvByNameByte := goReceiversFromTree(tree, src, entry.Name, lang)
-		return withTagger(entry.Name, goTagsQuery, lang, func(tagger *gts.Tagger) error {
+		if err := withTagger(entry.Name, goTagsQuery, lang, func(tagger *gts.Tagger) error {
 			appendGoTags(out, pkg, src, tagger.TagTree(tree), recvByNameByte)
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		// Name binding runs on the same tree, so it costs no extra parse.
+		resolveScopes(tree, src, entry.Name, lang, out)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("go tagger: %w", err)
@@ -70,6 +75,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				Line:      line,
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 				Signature: truncateSignature(textSpan(src, tag.Range)),
 			})
 		case "definition.method":
@@ -84,27 +90,32 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				Line:      line,
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 				Signature: truncateSignature(textSpan(src, tag.Range)),
 			})
 		case "definition.type":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindType,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.interface":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindInterface,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.constant":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindConst,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.variable":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindVariable,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 			})
 		case "reference.call":
 			out.Refs = append(out.Refs, SymbolRef{

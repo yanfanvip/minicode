@@ -31,6 +31,12 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 	}
 	var symbols []semindex.SymbolRecord
 	for _, d := range fs.Defs {
+		// Function locals are real declarations but not workspace symbols. Indexing
+		// them made same-named locals in different functions collide on
+		// (package, name) and shadow one another.
+		if d.Local {
+			continue
+		}
 		symbols = append(symbols, semindex.SymbolRecord{
 			Directory:     directory,
 			Language:      language,
@@ -114,6 +120,58 @@ type SymbolResolver struct {
 	// resolve ties by lowest id so a rebuild is reproducible.
 	idsByName    map[string]int64
 	methodsByPkg map[string]map[string]int64
+	// pkgByDir maps a slash-separated source directory to the package declared
+	// there. It is what turns an import path into the package name actually used
+	// in the index, which matters whenever the two differ - `package semindex`
+	// living in .../semantic/index, for example.
+	pkgByDir map[string]string
+}
+
+// SetPackageDirs supplies the directory-to-package mapping used to resolve
+// import paths. Without it, import binding falls back to matching the final path
+// segment against package names.
+func (r *SymbolResolver) SetPackageDirs(pkgByDir map[string]string) {
+	if r != nil {
+		r.pkgByDir = pkgByDir
+	}
+}
+
+// packageForImport resolves an import path to an indexed package name. It
+// returns false when the path belongs outside the workspace, which is the signal
+// that a reference through it must not produce an edge.
+func (r *SymbolResolver) packageForImport(importPath string) (string, bool) {
+	if importPath == "" {
+		return "", false
+	}
+	path := strings.Trim(strings.ReplaceAll(importPath, "\\", "/"), "/")
+
+	// Prefer a real directory match so a renamed package still resolves.
+	best := ""
+	bestLen := -1
+	for dir, pkg := range r.pkgByDir {
+		if dir == "" {
+			continue
+		}
+		if path == dir || strings.HasSuffix(path, "/"+dir) {
+			if len(dir) > bestLen {
+				best, bestLen = pkg, len(dir)
+			}
+		}
+	}
+	if best != "" {
+		return best, true
+	}
+
+	// Otherwise accept the conventional case where the last segment is the
+	// package name, but only if that package is actually indexed.
+	seg := path
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	if _, ok := r.pkgSymbols[seg]; ok {
+		return seg, true
+	}
+	return "", false
 }
 
 // NewSymbolResolver indexes symMap for repeated call resolution.
@@ -173,11 +231,16 @@ func (r *SymbolResolver) Resolve(directory string, fs *callgraph.FileSymbols) []
 		if !strings.HasPrefix(ref.RefKind, "reference.") {
 			continue
 		}
+		// Resolved to a function-local binding: it cannot denote a project symbol,
+		// so guessing a same-named one would be a false edge.
+		if ref.Local {
+			continue
+		}
 		callerID := r.findCallerID(ref, callerByByte)
 		if callerID == 0 {
 			continue
 		}
-		calleeID := r.resolveCallTarget(ref.Name, ref.Package)
+		calleeID := r.resolveRef(ref)
 		if calleeID == 0 || callerID == calleeID {
 			continue
 		}
@@ -228,6 +291,46 @@ func (r *SymbolResolver) findCallerID(ref callgraph.SymbolRef, defs []callgraph.
 		}
 	}
 	return 0
+}
+
+// resolveRef picks a callee using whatever name binding established, and only
+// falls back to matching by name alone when nothing better is known.
+func (r *SymbolResolver) resolveRef(ref callgraph.SymbolRef) int64 {
+	// Receiver type known: the reference denotes exactly one method.
+	if ref.TargetSymbol != "" {
+		if id, ok := r.idByKey[nodeKey{ref.Package, ref.TargetSymbol}]; ok {
+			return id
+		}
+		if id, ok := r.pkgSymbols[ref.Package][ref.TargetSymbol]; ok {
+			return id
+		}
+		// Go records methods qualified by receiver, but the Python and TypeScript
+		// extractors record them bare, so fall back to the same package before
+		// giving up. Still narrower than searching every package.
+		if id, ok := r.pkgSymbols[ref.Package][ref.Name]; ok {
+			return id
+		}
+		return 0
+	}
+
+	// Qualified through an import: resolve inside that package, or nowhere.
+	if ref.TargetPackage != "" {
+		pkg, ok := r.packageForImport(ref.TargetPackage)
+		if !ok {
+			// Outside the workspace (stdlib or a third-party module). Previously a
+			// call like sql.Open would latch onto any project symbol named Open.
+			return 0
+		}
+		if id, found := r.pkgSymbols[pkg][ref.Name]; found {
+			return id
+		}
+		if id := r.methodsByPkg[pkg][ref.Name]; id != 0 {
+			return id
+		}
+		return 0
+	}
+
+	return r.resolveCallTarget(ref.Name, ref.Package)
 }
 
 func (r *SymbolResolver) resolveCallTarget(name, pkg string) int64 {

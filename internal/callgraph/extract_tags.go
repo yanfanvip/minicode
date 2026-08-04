@@ -13,10 +13,18 @@ func extractWithTagsQuery(relPath, pkg string, src []byte, entry *grammars.LangE
 		return &FileSymbols{RelPath: relPath}, nil
 	}
 	out := &FileSymbols{RelPath: relPath}
-	err := withTagger(entry.Name, query, entry.Language(), func(tagger *gts.Tagger) error {
-		for _, tag := range tagger.Tag(src) {
-			appendTag(out, pkg, src, tag)
+	lang := entry.Language()
+	err := withTree(entry.Name, lang, src, func(tree *gts.Tree) error {
+		if err := withTagger(entry.Name, query, lang, func(tagger *gts.Tagger) error {
+			for _, tag := range tagger.TagTree(tree) {
+				appendTag(out, pkg, src, tag)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
+		// Name binding shares the tree, so it adds no parse.
+		resolveScopes(tree, src, entry.Name, lang, out)
 		return nil
 	})
 	if err != nil {
@@ -54,6 +62,7 @@ func appendTag(out *FileSymbols, pkg string, src []byte, tag gts.Tag) {
 			Line:      line,
 			StartByte: tag.Range.StartByte,
 			EndByte:   tag.Range.EndByte,
+			NameStart: tag.NameRange.StartByte,
 			Signature: truncateSignature(textSpan(src, tag.Range)),
 		})
 	case strings.HasPrefix(tag.Kind, "reference."):
