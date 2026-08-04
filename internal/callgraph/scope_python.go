@@ -76,12 +76,39 @@ const pythonSelfQuery = `
       definition: (function_definition body: (block) @self.scope))))
 `
 
+const pythonWritesQuery = `
+(assignment left: (identifier) @write.name)
+(assignment left: (attribute attribute: (identifier) @write.name))
+(augmented_assignment left: (identifier) @write.name)
+`
+
+const pythonMembersQuery = `
+(class_definition
+  name: (identifier) @member.owner
+  body: (block (function_definition name: (identifier) @member.name)))
+(class_definition
+  name: (identifier) @member.owner
+  body: (block (decorated_definition
+    definition: (function_definition name: (identifier) @member.name))))
+`
+
+const pythonChainsQuery = `
+(attribute
+  object: (attribute
+    object: (identifier) @chain.root
+    attribute: (identifier) @chain.mid)
+  attribute: (identifier) @chain.name)
+`
+
 var pythonScopeRules = ScopeRules{
 	Scopes:       pythonScopeQuery,
 	Locals:       pythonLocalsQuery,
 	Refs:         pythonRefsQuery,
 	Qualified:    pythonQualifiedQuery,
 	Imports:      pythonImportsQuery,
+	Writes:       pythonWritesQuery,
+	Members:      pythonMembersQuery,
+	Chains:       pythonChainsQuery,
 	SelfBindings: pythonSelfQuery,
 	SelfName:     "self",
 }

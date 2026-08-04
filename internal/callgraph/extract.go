@@ -32,6 +32,9 @@ type SymbolDef struct {
 	// Local marks a declaration inside a function or block. Locals are real
 	// declarations but not workspace symbols, so they are kept out of the index.
 	Local bool
+	// TypeRef is the declared type as written, stripped of pointer/reference
+	// decoration. It is what lets a member chain resolve past its first hop.
+	TypeRef string
 }
 
 // SymbolRef is a reference (a call, a use, or an import) extracted from a file.
@@ -58,6 +61,17 @@ type SymbolRef struct {
 	// Local means the reference resolved to a function-local binding, so it can
 	// never denote a project symbol and must not produce a call edge.
 	Local bool
+	// Write means this occurrence assigns to the symbol rather than reading it.
+	Write bool
+	// NameStart is the start byte of the referenced name itself. For a call it
+	// differs from StartByte (which spans the whole call), and it is what lets a
+	// later pass tell "the method name in a call" apart from "a field access".
+	NameStart uint32
+	// ReceiverChain is the qualified member whose type is this reference's
+	// receiver, for a chain like s.db.QueryRow where s is a known Store: the
+	// chain is "Store.db" and the resolver looks up that member's TypeRef to
+	// learn where QueryRow lives.
+	ReceiverChain string
 }
 
 // InterfaceDef is an interface (or protocol) and the method names it requires.
@@ -103,6 +117,10 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 	relPath = filepath.ToSlash(relPath)
 
 	pkg := packageName(entry.Name, relPath, src)
+	// Only languages with a hand-written extractor get a case here. Everything
+	// else uses the grammar's own tags query; listing those explicitly implied
+	// special handling that did not exist, and one arm ("csharp") could never
+	// match because the grammar is named c_sharp.
 	switch entry.Name {
 	case "go":
 		return extractGoFile(relPath, pkg, src, entry)
@@ -114,20 +132,6 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 		return extractRustFile(relPath, pkg, src, entry)
 	case "java":
 		return extractJavaFile(relPath, pkg, src, entry)
-	case "csharp", "c_sharp":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "kotlin":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "cpp", "c":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "ruby":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "php":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "swift":
-		return extractGenericFile(relPath, pkg, src, entry)
-	case "scala":
-		return extractGenericFile(relPath, pkg, src, entry)
 	default:
 		return extractGenericFile(relPath, pkg, src, entry)
 	}
@@ -173,6 +177,15 @@ func isBinary(data []byte) bool {
 		head = head[:binarySniffBytes]
 	}
 	return bytes.IndexByte(head, 0) >= 0
+}
+
+// relativeTo returns a slash-separated path relative to root.
+func relativeTo(root, absPath string) string {
+	rel, err := filepath.Rel(root, absPath)
+	if err != nil {
+		return filepath.ToSlash(absPath)
+	}
+	return filepath.ToSlash(rel)
 }
 
 func packageName(langName, relPath string, src []byte) string {

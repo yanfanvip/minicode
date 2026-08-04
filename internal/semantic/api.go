@@ -18,6 +18,14 @@ type API interface {
 	ReferencesDetailed(ctx context.Context, ref SymbolRef, limit int) ([]ReferenceDetail, error)
 	// Implementations reports structurally matched interface relationships.
 	Implementations(ctx context.Context, ref SymbolRef) (*ImplementationsResult, error)
+	// Reachable walks outward over call and implementation edges.
+	Reachable(ctx context.Context, directory string, symbolID int64, maxDepth int) ([]ReachableSymbolHit, error)
+	// Accesses reports who writes and who reads a symbol (not data flow).
+	Accesses(ctx context.Context, ref SymbolRef, limit int) (*AccessesResult, error)
+	// Architecture builds the package dependency graph, including cycles.
+	Architecture(ctx context.Context, directory string) (*ArchitectureResult, error)
+	// ScanRules runs the syntax-decidable finding rules over a workspace.
+	ScanRules(ctx context.Context, directory string, limit int) (*RuleScanResult, error)
 	// Unreferenced reports symbols no indexed reference reaches, as candidates.
 	Unreferenced(ctx context.Context, directory string, kinds []string, limit int) (*UnreferencedResult, error)
 	Stats(ctx context.Context, directory string) (*IndexStats, error)

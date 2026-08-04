@@ -81,6 +81,7 @@ func appendTag(out *FileSymbols, pkg string, src []byte, tag gts.Tag) {
 			Line:      line,
 			StartByte: tag.Range.StartByte,
 			EndByte:   tag.Range.EndByte,
+			NameStart: tag.NameRange.StartByte,
 		})
 	}
 }

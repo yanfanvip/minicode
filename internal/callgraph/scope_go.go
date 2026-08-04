@@ -95,6 +95,10 @@ const goQualifiedQuery = `
   function: (selector_expression
     operand: (identifier) @qual.receiver
     field: (field_identifier) @qual.name)) @qual.call
+
+(selector_expression
+  operand: (identifier) @qual.receiver
+  field: (field_identifier) @qual.name @qual.at)
 `
 
 // Plain identifier uses, which the tags query ignores entirely because it only
@@ -107,6 +111,7 @@ const goRefsQuery = `
 (return_statement (expression_list (identifier) @ref.name))
 (assignment_statement right: (expression_list (identifier) @ref.name))
 (selector_expression operand: (identifier) @ref.name)
+(selector_expression field: (field_identifier) @ref.member)
 (composite_literal type: (type_identifier) @ref.name)
 (parameter_declaration type: (type_identifier) @ref.name)
 (pointer_type (type_identifier) @ref.name)
@@ -117,10 +122,53 @@ const goImportsQuery = `
 (import_spec name: (package_identifier) @import.alias path: (interpreted_string_literal) @import.path)
 `
 
+// Assignment targets. A short_var_declaration is a definition rather than a
+// write to an existing symbol, so only real assignments count here.
+const goWritesQuery = `
+(assignment_statement left: (expression_list (identifier) @write.name))
+(assignment_statement left: (expression_list (selector_expression field: (field_identifier) @write.name)))
+(inc_statement (identifier) @write.name)
+(dec_statement (identifier) @write.name)
+`
+
+// Struct fields, owned by the struct they are declared in. Methods already carry
+// their receiver, so only fields need this.
+const goMembersQuery = `
+(type_declaration (type_spec
+  name: (type_identifier) @member.owner
+  type: (struct_type (field_declaration_list
+    (field_declaration
+      name: (field_identifier) @member.name
+      type: [
+        (type_identifier) @member.type
+        (pointer_type (type_identifier) @member.type)
+        (qualified_type name: (type_identifier) @member.type)
+        (pointer_type (qualified_type name: (type_identifier) @member.type))
+      ])))))
+
+(type_declaration (type_spec
+  name: (type_identifier) @member.owner
+  type: (struct_type (field_declaration_list
+    (field_declaration name: (field_identifier) @member.name)))))
+`
+
+// Two-level member access: the outer selector's operand is itself a selector,
+// which the single-level qualifier pattern cannot see.
+const goChainsQuery = `
+(selector_expression
+  operand: (selector_expression
+    operand: (identifier) @chain.root
+    field: (field_identifier) @chain.mid)
+  field: (field_identifier) @chain.name)
+`
+
 var goScopeRules = ScopeRules{
 	Scopes:    goScopeQuery,
 	Locals:    goLocalsQuery,
 	Refs:      goRefsQuery,
 	Qualified: goQualifiedQuery,
 	Imports:   goImportsQuery,
+	Writes:    goWritesQuery,
+	Members:   goMembersQuery,
+	Chains:    goChainsQuery,
 }

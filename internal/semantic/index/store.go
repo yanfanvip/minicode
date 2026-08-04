@@ -188,6 +188,28 @@ func (s *Store) LoadSymbolMap(directory string) (map[SymbolKey]int64, error) {
 	return m, rows.Err()
 }
 
+// LoadMemberTypes maps a qualified member (package, Type.member) to its declared
+// type. Chained member access needs it: resolving s.db.QueryRow means learning
+// what Store.db is before QueryRow can be looked up anywhere.
+func (s *Store) LoadMemberTypes(directory string) (map[SymbolKey]string, error) {
+	rows, err := s.db.Query(`
+		SELECT package, name, type_ref FROM symbol_index
+		WHERE directory = ? AND type_ref <> ''`, directory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[SymbolKey]string)
+	for rows.Next() {
+		var pkg, name, typeRef string
+		if err := rows.Scan(&pkg, &name, &typeRef); err != nil {
+			return nil, err
+		}
+		out[SymbolKey{Package: pkg, Name: name}] = typeRef
+	}
+	return out, rows.Err()
+}
+
 // LoadPackageDirs maps each indexed source directory to the package declared in
 // it. Import binding uses this so an import path resolves to the package name the
 // index actually stores, even when the two differ.
@@ -343,8 +365,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO symbol_index (directory, language, package, name, qualified_name, kind, file_path, line, end_line,
-			signature, doc, start_byte, end_byte, created_at, updated_at, visibility, flags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			signature, doc, start_byte, end_byte, created_at, updated_at, visibility, flags, type_ref)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(directory, qualified_name) DO UPDATE SET
 			language = excluded.language,
 			package = excluded.package,
@@ -359,7 +381,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 			end_byte = excluded.end_byte,
 			updated_at = excluded.updated_at,
 			visibility = excluded.visibility,
-			flags = excluded.flags`)
+			flags = excluded.flags,
+			type_ref = excluded.type_ref`)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +399,7 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 		}
 		if _, err := stmt.Exec(r.Directory, r.Language, r.Package, r.Name, r.QualifiedName, string(r.Kind),
 			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now,
-			r.Visibility, int(r.Flags)); err != nil {
+			r.Visibility, int(r.Flags), r.TypeRef); err != nil {
 			return nil, err
 		}
 	}

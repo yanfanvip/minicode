@@ -196,8 +196,9 @@ export function handler(): number {
   return TopLevel;
 }
 `)
-	// Class members live in a container scope, so they stay indexed.
-	for _, name := range []string{"save", "helper", "handler"} {
+	// Class members live in a container scope, so they stay indexed — and they are
+	// qualified by their class, the same shape Go uses.
+	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
 		if d, ok := defByName(fs, name); !ok {
 			t.Errorf("missing %q", name)
 		} else if d.Local {
@@ -233,7 +234,7 @@ def handler(arg):
     vl.do_thing()
     return TOP_LEVEL
 `)
-	for _, name := range []string{"save", "helper", "handler"} {
+	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
 		if d, ok := defByName(fs, name); !ok {
 			t.Errorf("missing %q", name)
 		} else if d.Local {
@@ -317,5 +318,121 @@ func TestScope_ConcurrentAndRepeatable(t *testing.T) {
 		}()
 		<-done
 		done = make(chan struct{})
+	}
+}
+
+// Struct fields were previously not captured at all, and class members were
+// recorded bare in TS/Python while Go recorded them qualified. Both are fixed by
+// the Members rule, so all three languages now expose the same shape.
+func TestScope_MemberQualification(t *testing.T) {
+	cases := []struct {
+		file, src string
+		want      []string
+		absent    []string
+	}{
+		{
+			file: "store.go",
+			src: `package app
+
+type Store struct {
+	name  string
+	count int
+}
+
+func (s *Store) Save() int { return s.count }
+
+var TopLevel = 1
+`,
+			want:   []string{"Store", "Store.name", "Store.count", "Store.Save", "TopLevel"},
+			absent: []string{"name", "count", "Save"},
+		},
+		{
+			file: "app.ts",
+			src: `export class Store {
+  count: number = 0;
+  save(): number { return this.count; }
+}
+export function free(): number { return 2; }
+`,
+			want:   []string{"Store", "Store.save", "free"},
+			absent: []string{"save"},
+		},
+		{
+			file: "app.py",
+			src: `class Store:
+    def save(self):
+        return 1
+
+def free():
+    return 2
+`,
+			want:   []string{"Store", "Store.save", "free"},
+			absent: []string{"save"},
+		},
+	}
+
+	for _, tc := range cases {
+		fs := extractFixture(t, tc.file, tc.src)
+		got := symbolKinds(fs)
+		for _, w := range tc.want {
+			if _, ok := got[w]; !ok {
+				t.Errorf("%s: missing %q; got %v", tc.file, w, got)
+			}
+		}
+		for _, a := range tc.absent {
+			if _, bad := got[a]; bad {
+				t.Errorf("%s: %q should be qualified by its owner; got %v", tc.file, a, got)
+			}
+		}
+	}
+}
+
+// Reads and writes must be distinguishable: SCIP defines a WriteAccess bit and
+// nothing was setting it, so every occurrence looked like a read.
+func TestScope_WriteAccessDetected(t *testing.T) {
+	fs := extractFixture(t, "w.go", `package app
+
+var Counter = 0
+var Total = 0
+
+func Bump() {
+	Counter = Counter + 1
+	Total += Counter
+	_ = Total
+}
+`)
+	var writes, reads int
+	for _, r := range fs.Refs {
+		if r.RefKind == "reference.import" {
+			continue
+		}
+		if r.Write {
+			writes++
+		} else {
+			reads++
+		}
+	}
+	if writes == 0 {
+		t.Errorf("no write access detected; refs=%+v", fs.Refs)
+	}
+	if reads == 0 {
+		t.Errorf("no read access detected; refs=%+v", fs.Refs)
+	}
+
+	// The assignment target is a write; the same name on the right-hand side is a
+	// read at a different position.
+	var lhsWrite, rhsRead bool
+	for _, r := range fs.Refs {
+		if r.Name != "Counter" {
+			continue
+		}
+		if r.Write {
+			lhsWrite = true
+		} else {
+			rhsRead = true
+		}
+	}
+	if !lhsWrite || !rhsRead {
+		t.Errorf("Counter should appear as both a write and a read; lhsWrite=%v rhsRead=%v", lhsWrite, rhsRead)
 	}
 }

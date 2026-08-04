@@ -29,11 +29,12 @@ const validCallTypeList = "direct, dynamic, interface, callback, async, implemen
 
 func (CallGraphTool) Description() string {
 	return `读取或更新持久化的代码知识图谱（符号和关系）。` +
-		`操作：stats、lookup、search、module、refs、implementations、unreferenced、neighbors、nodes、edges、callees、callers、reachable、sync_file、` +
+		`操作：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_file、` +
 		`upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear。` +
-		`定位优先 lookup/search（compact）；关系用 callers/callees（需 node_id）；`+
-		`"某功能涉及哪些文件" 用 module；"谁引用了它" 用 refs（区分测试/生产）；`+
-		`接口实现用 implementations；可疑无用代码用 unreferenced（仅候选，非判定）。` +
+		`定位优先 lookup/search（compact）；关系用 callers/callees（需 node_id）；` +
+		`"某功能涉及哪些文件" 用 module；"谁引用了它" 用 refs（区分测试/生产）；` +
+		`接口实现用 implementations；读写分布用 accesses；包依赖与环用 architecture；` +
+		`语法可判定的安全线索用 scan_rules（线索非判定）；可疑无用代码用 unreferenced（仅候选）。` +
 		`禁止无过滤的 edges/nodes 全量 dump。完整构建由 tree-sitter 并行索引。`
 }
 
@@ -44,7 +45,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、module、refs、implementations、unreferenced、neighbors、nodes、edges、callees、callers、reachable、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear"
+						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear"
 					},
 					"directory": {
 						"type": "string",
@@ -204,6 +205,12 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.module(ctx, dir, params.Query, params.Limit)
 	case "refs":
 		return t.refs(ctx, dir, params.NodeID, params.Limit)
+	case "accesses":
+		return t.accesses(ctx, dir, params.NodeID, params.Limit)
+	case "architecture":
+		return t.architecture(ctx, dir)
+	case "scan_rules":
+		return t.scanRules(ctx, dir, params.Limit)
 	case "implementations":
 		return t.implementations(ctx, dir, params.NodeID, params.Query)
 	case "unreferenced":
@@ -438,8 +445,6 @@ func (t CallGraphTool) callers(ctx context.Context, dir string, nodeID int64) (R
 }
 
 func (t CallGraphTool) reachable(ctx context.Context, dir string, nodeID int64, maxDepth int) (Result, error) {
-	_ = ctx
-	_ = dir
 	if nodeID == 0 {
 		return Result{Title: "CallGraph", Output: "reachable 查询需要 node_id 参数。"}, nil
 	}
@@ -449,6 +454,33 @@ func (t CallGraphTool) reachable(ctx context.Context, dir string, nodeID int64, 
 	if maxDepth > 10 {
 		maxDepth = 10
 	}
+
+	// The semantic index is the accurate graph: scope-resolved edges plus
+	// interface relationships, so a dispatched call keeps the chain going. The
+	// legacy store is only a fallback for workspaces with no semantic index.
+	if t.Semantic != nil {
+		hits, err := t.Semantic.Reachable(ctx, dir, nodeID, maxDepth)
+		if err == nil {
+			if len(hits) == 0 {
+				return Result{Title: "CallGraph 可达节点", Output: "未找到可达节点。"}, nil
+			}
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "自该符号可达 %d 个符号（按跳数分组）：\n", len(hits))
+			depth := 0
+			for _, h := range hits {
+				if h.Depth != depth {
+					depth = h.Depth
+					fmt.Fprintf(&sb, "\n跳数 %d:\n", depth)
+				}
+				fmt.Fprintf(&sb, "  [%d] %s.%s (%s:%d)\n",
+					h.Symbol.ID, h.Symbol.Package, h.Symbol.Name, h.Symbol.FilePath, h.Symbol.Line)
+			}
+			sb.WriteString("\n注意：反射、未能结构匹配的接口分派与工作区外调用不在图中。\n")
+			return Result{Title: "CallGraph 可达节点", Output: limitCallgraphOutput(sb.String())}, nil
+		}
+		slog.Warn("semantic reachable failed, falling back to legacy store", "err", err)
+	}
+
 	if t.Store == nil {
 		return Result{Title: "CallGraph 可达节点", Output: "未找到可达节点。"}, nil
 	}
@@ -776,6 +808,7 @@ func (t CallGraphTool) deleteNodesByFile(ctx context.Context, dir, filePath stri
 	}
 	return Result{Title: "CallGraph 节点已按文件删除", Output: fmt.Sprintf("已删除 %s 在 %s 中的 %d 个节点（及其边）", filePath, dir, deleted)}, nil
 }
+
 // module answers "which files make up X" by aggregating indexed evidence.
 func (t CallGraphTool) module(ctx context.Context, dir, query string, limit int) (Result, error) {
 	if query == "" {
@@ -929,4 +962,114 @@ func (t CallGraphTool) unreferenced(ctx context.Context, dir, kind string, limit
 		sb.WriteString("\n结果已截断。\n")
 	}
 	return Result{Title: "CallGraph Unreferenced", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// accesses reports who writes and who reads a symbol.
+func (t CallGraphTool) accesses(ctx context.Context, dir string, nodeID int64, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	if nodeID == 0 {
+		return Result{Title: "CallGraph", Output: "accesses 需要 node_id（先用 lookup 获取）。"}, nil
+	}
+	res, err := t.Semantic.Accesses(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	if res == nil {
+		return Result{Title: "CallGraph Accesses", Output: "未找到该符号。"}, nil
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s：写 %d 处，读 %d 处\n", res.Symbol.Name, len(res.Writes), len(res.Reads))
+	if len(res.Writes) > 0 {
+		sb.WriteString("\n写入：\n")
+		for _, w := range res.Writes {
+			tag := ""
+			if w.FromTest {
+				tag = " [test]"
+			}
+			fmt.Fprintf(&sb, "  %s  %s:%d%s\n", w.Caller.Name, w.FilePath, w.Line, tag)
+		}
+	}
+	if len(res.Reads) > 0 {
+		sb.WriteString("\n读取：\n")
+		for i, r := range res.Reads {
+			if i >= 20 {
+				fmt.Fprintf(&sb, "  …其余 %d 处省略\n", len(res.Reads)-i)
+				break
+			}
+			tag := ""
+			if r.FromTest {
+				tag = " [test]"
+			}
+			fmt.Fprintf(&sb, "  %s  %s:%d%s\n", r.Caller.Name, r.FilePath, r.Line, tag)
+		}
+	}
+	sb.WriteString("\n说明：\n")
+	for _, c := range res.Caveats {
+		fmt.Fprintf(&sb, "  - %s\n", c)
+	}
+	return Result{Title: "CallGraph Accesses", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// architecture reports the package dependency graph and its cycles.
+func (t CallGraphTool) architecture(ctx context.Context, dir string) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.Architecture(ctx, dir)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "包依赖图：%d 个包\n", len(res.Packages))
+	if len(res.MostDependedOn) > 0 {
+		fmt.Fprintf(&sb, "\n被依赖最多（改动影响面最大）：\n  %s\n", strings.Join(res.MostDependedOn, "\n  "))
+	}
+	if len(res.MostDepending) > 0 {
+		fmt.Fprintf(&sb, "\n依赖最多（最易受上游变更影响）：\n  %s\n", strings.Join(res.MostDepending, "\n  "))
+	}
+	if len(res.Cycles) == 0 {
+		sb.WriteString("\n未发现包级循环依赖。\n")
+	} else {
+		fmt.Fprintf(&sb, "\n循环依赖 %d 组：\n", len(res.Cycles))
+		for _, c := range res.Cycles {
+			fmt.Fprintf(&sb, "  %s\n", strings.Join(c.Packages, " -> "))
+		}
+	}
+	sb.WriteString("\n局限：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	return Result{Title: "CallGraph Architecture", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// scanRules reports syntax-decidable findings.
+func (t CallGraphTool) scanRules(ctx context.Context, dir string, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.ScanRules(ctx, dir, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	bySev := map[string]int{}
+	for _, f := range res.Findings {
+		bySev[f.Severity]++
+	}
+	fmt.Fprintf(&sb, "扫描 %d 个文件，发现 %d 条线索（high=%d medium=%d low=%d）：\n",
+		res.FilesJoined, len(res.Findings), bySev["high"], bySev["medium"], bySev["low"])
+	for _, f := range res.Findings {
+		fmt.Fprintf(&sb, "\n[%s] %s\n  %s:%d  %s\n  %s\n",
+			f.Severity, f.Title, f.FilePath, f.Line, f.Excerpt, f.Why)
+	}
+	if res.Truncated {
+		sb.WriteString("\n结果已截断。\n")
+	}
+	sb.WriteString("\n覆盖范围与局限：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	return Result{Title: "CallGraph Rule Scan", Output: limitCallgraphOutput(sb.String())}, nil
 }

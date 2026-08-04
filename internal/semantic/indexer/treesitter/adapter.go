@@ -38,6 +38,7 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 			continue
 		}
 		symbols = append(symbols, semindex.SymbolRecord{
+			TypeRef:       d.TypeRef,
 			Visibility:    visibilityOf(language, d.Symbol),
 			Flags:         symbolFlagsFor(d, fs.RelPath),
 			Directory:     directory,
@@ -69,9 +70,71 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 			ImportPath: path,
 			Alias:      alias,
 			Line:       ref.Line,
+			IsStdlib:   isStdlibImport(language, path),
 		})
 	}
 	return symbols, imports
+}
+
+// isStdlibImport reports whether an import path refers to the language's standard
+// library rather than a module. The column, writer and reader were all plumbed
+// but nothing ever set this, so every import was recorded as non-stdlib.
+func isStdlibImport(language, path string) bool {
+	p := strings.Trim(strings.ReplaceAll(path, "\\", "/"), "/")
+	if p == "" {
+		return false
+	}
+	switch language {
+	case "go":
+		// A Go import is a module path only if its first segment has a dot
+		// (a hostname); everything else resolves inside the standard library.
+		first := p
+		if i := strings.Index(first, "/"); i >= 0 {
+			first = first[:i]
+		}
+		return !strings.Contains(first, ".")
+	case "python":
+		root := p
+		if i := strings.IndexAny(root, "./"); i >= 0 {
+			root = root[:i]
+		}
+		_, ok := pythonStdlibRoots[root]
+		return ok
+	case "javascript", "typescript", "tsx":
+		// Node builtins, with or without the explicit node: scheme.
+		if strings.HasPrefix(p, "node:") {
+			return true
+		}
+		_, ok := nodeBuiltins[p]
+		return ok
+	case "rust":
+		root := p
+		if i := strings.Index(root, "::"); i >= 0 {
+			root = root[:i]
+		}
+		return root == "std" || root == "core" || root == "alloc"
+	case "java":
+		return strings.HasPrefix(p, "java.") || strings.HasPrefix(p, "javax.")
+	}
+	return false
+}
+
+// Partial lists: only the roots common enough that misclassifying them would
+// distort a dependency view. An unlisted module is simply reported as non-stdlib.
+var pythonStdlibRoots = map[string]struct{}{
+	"os": {}, "sys": {}, "re": {}, "json": {}, "time": {}, "datetime": {}, "math": {},
+	"typing": {}, "pathlib": {}, "collections": {}, "itertools": {}, "functools": {},
+	"logging": {}, "unittest": {}, "asyncio": {}, "subprocess": {}, "threading": {},
+	"dataclasses": {}, "enum": {}, "abc": {}, "io": {}, "csv": {}, "random": {},
+	"hashlib": {}, "socket": {}, "struct": {}, "shutil": {}, "tempfile": {}, "uuid": {},
+	"argparse": {}, "contextlib": {}, "copy": {}, "traceback": {}, "warnings": {},
+}
+
+var nodeBuiltins = map[string]struct{}{
+	"fs": {}, "path": {}, "os": {}, "http": {}, "https": {}, "url": {}, "util": {},
+	"events": {}, "stream": {}, "crypto": {}, "child_process": {}, "assert": {},
+	"buffer": {}, "zlib": {}, "net": {}, "tls": {}, "dns": {}, "readline": {},
+	"worker_threads": {}, "process": {}, "querystring": {}, "timers": {}, "vm": {},
 }
 
 // visibilityOf classifies a symbol's reach. It is a syntactic judgement: Go uses
@@ -188,6 +251,23 @@ type SymbolResolver struct {
 	// field declared in one file is used from another, and only the declaring file
 	// carries the import.
 	importsByPkg map[string][]string
+	// memberTypes maps a qualified member to its declared type, which is how a
+	// chained access resolves past its first hop.
+	memberTypes map[nodeKey]string
+	// typeOwner maps a type name to the package declaring it, so a chain that
+	// lands on a type defined elsewhere still resolves.
+	typeOwner map[string]string
+}
+
+// SetMemberTypes supplies declared member types for chain resolution.
+func (r *SymbolResolver) SetMemberTypes(types map[semindex.SymbolKey]string) {
+	if r == nil {
+		return
+	}
+	r.memberTypes = make(map[nodeKey]string, len(types))
+	for k, v := range types {
+		r.memberTypes[nodeKey{k.Package, k.Name}] = v
+	}
 }
 
 // SetPackageImports supplies each package's import surface, resolved lazily to
@@ -335,12 +415,15 @@ func (r *SymbolResolver) Resolve(directory string, fs *callgraph.FileSymbols) []
 		}
 		ct := callgraph.CallDirect
 		roles := semindex.SymbolRole(0)
-		if ref.RefKind == "reference.call" {
-			roles |= semindex.RoleReadAccess
-		} else {
+		if ref.RefKind != "reference.call" {
 			ct = callgraph.CallUses
-			// A symbol named but not called may be invoked indirectly later, which
-			// is what makes it unsafe to declare dead.
+		}
+		// An occurrence either assigns to the symbol or reads it. Recording which
+		// is what SCIP's WriteAccess bit is for, and it is the distinction any
+		// later def-use work has to start from.
+		if ref.Write {
+			roles |= semindex.RoleWriteAccess
+		} else {
 			roles |= semindex.RoleReadAccess
 		}
 		if callgraph.IsTestPath(fs.RelPath) {
@@ -412,6 +495,19 @@ func (r *SymbolResolver) resolveRef(ref callgraph.SymbolRef) int64 {
 		return 0
 	}
 
+	// A chain gave us the member whose type is the receiver: look that member's
+	// declared type up, then resolve the final name against it.
+	if ref.ReceiverChain != "" {
+		if typeName := r.memberTypeFor(ref.Package, ref.ReceiverChain); typeName != "" {
+			if id := r.resolveInType(ref.Package, typeName, ref.Name); id != 0 {
+				return id
+			}
+		}
+		// The chain is real but its type is unknown; guessing by bare name here
+		// would undo the point of following the chain at all.
+		return 0
+	}
+
 	// Qualified through an import: resolve inside that package, or nowhere.
 	if ref.TargetPackage != "" {
 		pkg, ok := r.packageForImport(ref.TargetPackage)
@@ -430,6 +526,35 @@ func (r *SymbolResolver) resolveRef(ref callgraph.SymbolRef) int64 {
 	}
 
 	return r.resolveCallTarget(ref.Name, ref.Package)
+}
+
+// memberTypeFor looks up a qualified member's declared type, trying the
+// reference's own package first and then every package that declares the member.
+func (r *SymbolResolver) memberTypeFor(pkg, member string) string {
+	if t, ok := r.memberTypes[nodeKey{pkg, member}]; ok {
+		return t
+	}
+	for _, imported := range r.importsByPkg[pkg] {
+		if t, ok := r.memberTypes[nodeKey{imported, member}]; ok {
+			return t
+		}
+	}
+	return ""
+}
+
+// resolveInType resolves a member of a named type, searching the reference's
+// package and its imports rather than the whole workspace.
+func (r *SymbolResolver) resolveInType(pkg, typeName, member string) int64 {
+	qualified := typeName + "." + member
+	if id, ok := r.pkgSymbols[pkg][qualified]; ok {
+		return id
+	}
+	for _, imported := range r.importsByPkg[pkg] {
+		if id, ok := r.pkgSymbols[imported][qualified]; ok {
+			return id
+		}
+	}
+	return 0
 }
 
 func (r *SymbolResolver) resolveCallTarget(name, pkg string) int64 {

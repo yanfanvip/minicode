@@ -25,6 +25,7 @@ const goTagsQuery = `
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (selector_expression field: (field_identifier) @name)) @reference.call
 (import_spec path: (interpreted_string_literal) @name) @reference.import
+(field_declaration name: (field_identifier) @name) @definition.field
 `
 
 // goReceiverQuery re-captures the receiver type of each method declaration.
@@ -119,10 +120,19 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
 			})
+		case "definition.field":
+			// Struct fields were not captured at all, so class structure could not
+			// be represented. They are qualified by their struct in qualifyMembers.
+			out.Defs = append(out.Defs, SymbolDef{
+				Package: pkg, Symbol: tag.Name, Kind: KindVariable,
+				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
+			})
 		case "reference.call":
 			out.Refs = append(out.Refs, SymbolRef{
 				Package: pkg, Name: tag.Name, RefKind: tag.Kind,
 				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				NameStart: tag.NameRange.StartByte,
 			})
 		case "reference.import":
 			importPath := strings.Trim(tag.Name, `"`)

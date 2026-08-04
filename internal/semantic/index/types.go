@@ -29,6 +29,9 @@ type SymbolRecord struct {
 	Visibility string
 	// Flags records properties that make a symbol unsafe to call dead.
 	Flags SymbolFlags
+	// TypeRef is the member's declared type, which is what lets a member chain
+	// resolve past its first hop.
+	TypeRef string
 }
 
 // ImportRecord is a row in import_index.

@@ -73,14 +73,39 @@ func IsSourceFile(path string) bool {
 			return false
 		}
 	}
-	// Test files are indexed deliberately. Excluding them made any helper used
-	// only by tests look completely unreferenced, which is precisely the false
-	// positive a dead-code report must not make. Their own declarations are
-	// flagged as test symbols downstream instead of being dropped here.
+	// A language with neither a hand-written extractor nor a grammar tags query
+	// can never produce a symbol, so reading the file is pure waste: 105 of the
+	// 172 otherwise-accepted grammars fall in that bucket.
+	if !yieldsSymbols(entry) {
+		return false
+	}
+
 	if matched, _ := filepath.Match("*.lock", lower); matched {
 		return false
 	}
+	// Test files are accepted deliberately. Excluding them made any helper used
+	// only by tests look completely unreferenced, which is precisely the false
+	// positive a dead-code report must not make. Their own declarations are
+	// flagged as test symbols downstream instead of being dropped here.
 	return true
+}
+
+// customExtractorLangs have a hand-written extractor in this package, so they are
+// always worth reading regardless of what the grammar ships.
+var customExtractorLangs = map[string]struct{}{
+	"go": {}, "python": {}, "javascript": {}, "typescript": {}, "tsx": {},
+	"rust": {}, "java": {},
+}
+
+// yieldsSymbols reports whether extraction can produce anything for a language.
+func yieldsSymbols(entry *grammars.LangEntry) bool {
+	if entry == nil {
+		return false
+	}
+	if _, ok := customExtractorLangs[entry.Name]; ok {
+		return true
+	}
+	return strings.TrimSpace(grammars.ResolveTagsQuery(*entry)) != ""
 }
 
 // IsTestPath reports whether a path holds test code. References from tests count

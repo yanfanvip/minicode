@@ -217,6 +217,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	if pkgImports, err := p.Index.LoadPackageImports(directory); err == nil {
 		resolver.SetPackageImports(pkgImports)
 	}
+	if memberTypes, err := p.Index.LoadMemberTypes(directory); err == nil {
+		resolver.SetMemberTypes(memberTypes)
+	}
 	for _, fs := range allExtracted {
 		calls := resolver.Resolve(directory, fs)
 		callBatch = append(callBatch, calls...)
@@ -312,6 +315,9 @@ func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) err
 		}
 		if pkgImports, err := p.Index.LoadPackageImports(directory); err == nil {
 			resolver.SetPackageImports(pkgImports)
+		}
+		if memberTypes, err := p.Index.LoadMemberTypes(directory); err == nil {
+			resolver.SetMemberTypes(memberTypes)
 		}
 		calls := resolver.Resolve(directory, fs)
 		if err := p.Index.UpsertCallsBatch(calls); err != nil {

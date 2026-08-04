@@ -84,12 +84,50 @@ const tsImportsQuery = `
   source: (string) @import.path)
 `
 
+const tsWritesQuery = `
+(assignment_expression left: (identifier) @write.name)
+(assignment_expression left: (member_expression property: (property_identifier) @write.name))
+(augmented_assignment_expression left: (identifier) @write.name)
+(update_expression argument: (identifier) @write.name)
+`
+
+const tsMembersQuery = `
+(class_declaration
+  name: (type_identifier) @member.owner
+  body: (class_body (method_definition name: (property_identifier) @member.name)))
+(class_declaration
+  name: (type_identifier) @member.owner
+  body: (class_body (public_field_definition
+    name: (property_identifier) @member.name
+    type: (type_annotation (type_identifier) @member.type))))
+(class_declaration
+  name: (type_identifier) @member.owner
+  body: (class_body (public_field_definition name: (property_identifier) @member.name)))
+`
+
+const tsChainsQuery = `
+(member_expression
+  object: (member_expression
+    object: (identifier) @chain.root
+    property: (property_identifier) @chain.mid)
+  property: (property_identifier) @chain.name)
+`
+
+const jsMembersQuery = `
+(class_declaration
+  name: (identifier) @member.owner
+  body: (class_body (method_definition name: (property_identifier) @member.name)))
+`
+
 var tsScopeRules = ScopeRules{
 	Scopes:       tsScopeQuery,
 	Locals:       tsLocalsQuery,
 	Refs:         tsRefsQuery,
 	Qualified:    tsQualifiedQuery,
 	Imports:      tsImportsQuery,
+	Writes:       tsWritesQuery,
+	Members:      tsMembersQuery,
+	Chains:       tsChainsQuery,
 	SelfBindings: tsSelfQuery,
 	SelfName:     "this",
 }
@@ -118,6 +156,9 @@ var jsScopeRules = ScopeRules{
 	Refs:         tsRefsQuery,
 	Qualified:    tsQualifiedQuery,
 	Imports:      tsImportsQuery,
+	Writes:       tsWritesQuery,
+	Members:      jsMembersQuery,
+	Chains:       tsChainsQuery,
 	SelfBindings: jsSelfQuery,
 	SelfName:     "this",
 }

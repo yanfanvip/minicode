@@ -1,6 +1,7 @@
 package semindex
 
 import (
+	"strings"
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
@@ -445,4 +446,213 @@ func (s *Store) InducedEdges(directory string, ids []int64) ([]GraphEdge, error)
 		return nil, err
 	}
 	return out, nil
+}
+
+// ReachableSymbol is a symbol reached from a root, with the hop count that got
+// there. Depth turns a flat list into an actual chain the caller can read.
+type ReachableSymbol struct {
+	SymbolRecord
+	Depth int
+}
+
+// ReachableFrom walks call edges outward from symbolID, breadth first.
+//
+// Traversal follows both call and implementation edges: a call that lands on an
+// interface continues into the types that satisfy it, which is the only way a
+// dispatched call keeps a chain going in a graph without type information.
+func (s *Store) ReachableFrom(directory string, symbolID int64, maxDepth int) ([]ReachableSymbol, error) {
+	if maxDepth <= 0 {
+		maxDepth = 5
+	}
+	visited := map[int64]struct{}{symbolID: {}}
+	frontier := []int64{symbolID}
+	var out []ReachableSymbol
+
+	for depth := 1; depth <= maxDepth && len(frontier) > 0; depth++ {
+		next, err := s.calleeIDs(directory, frontier)
+		if err != nil {
+			return nil, err
+		}
+		var fresh []int64
+		for _, id := range next {
+			if _, seen := visited[id]; seen {
+				continue
+			}
+			visited[id] = struct{}{}
+			fresh = append(fresh, id)
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		recs, err := s.symbolsByIDs(fresh)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			out = append(out, ReachableSymbol{SymbolRecord: r, Depth: depth})
+		}
+		frontier = fresh
+	}
+	return out, nil
+}
+
+// calleeIDs returns everything one hop out from the given symbols.
+func (s *Store) calleeIDs(directory string, from []int64) ([]int64, error) {
+	if len(from) == 0 {
+		return nil, nil
+	}
+	var out []int64
+	for start := 0; start < len(from); start += sqlChunk {
+		end := start + sqlChunk
+		if end > len(from) {
+			end = len(from)
+		}
+		chunk := from[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk)*2+2)
+		args = append(args, directory)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, directory)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.db.Query(`
+			SELECT callee_symbol_id FROM call_index
+			WHERE directory = ? AND caller_symbol_id IN (`+placeholders+`)
+			UNION
+			SELECT from_symbol_id FROM symbol_relation
+			WHERE directory = ? AND kind = 'implementation' AND to_symbol_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+func (s *Store) symbolsByIDs(ids []int64) ([]SymbolRecord, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []SymbolRecord
+	for start := 0; start < len(ids); start += sqlChunk {
+		end := start + sqlChunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.db.Query(`
+			SELECT id, directory, language, package, name, qualified_name, kind, file_path,
+			       line, end_line, signature, doc, start_byte, end_byte, created_at, updated_at
+			FROM symbol_index WHERE id IN (`+placeholders+`) ORDER BY package, name`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			rec, err := scanSymbolRows(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, *rec)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// StdlibImportPaths returns the import paths classified as standard library.
+func (s *Store) StdlibImportPaths(directory string) (map[string]struct{}, error) {
+	rows, err := s.db.Query(`
+		SELECT DISTINCT import_path FROM import_index
+		WHERE directory = ? AND is_stdlib = 1`, directory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out[p] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+// AccessOccurrence is one read or write of a symbol.
+type AccessOccurrence struct {
+	Caller   SymbolRecord
+	FilePath string
+	Line     int
+	Write    bool
+	FromTest bool
+}
+
+// AccessesOf lists reads and writes of a symbol, using the SCIP role bits.
+func (s *Store) AccessesOf(symbolID int64, writesOnly bool, limit int) ([]AccessOccurrence, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	q := `
+		SELECT c.file_path, c.line, c.roles,
+		       s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+		       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at
+		FROM call_index c JOIN symbol_index s ON s.id = c.caller_symbol_id
+		WHERE c.callee_symbol_id = ?`
+	args := []any{symbolID}
+	if writesOnly {
+		q += ` AND c.roles & ? != 0`
+		args = append(args, int(RoleWriteAccess))
+	}
+	q += ` ORDER BY c.file_path, c.line LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccessOccurrence
+	for rows.Next() {
+		var occ AccessOccurrence
+		var roles int
+		var kind string
+		var r SymbolRecord
+		if err := rows.Scan(&occ.FilePath, &occ.Line, &roles,
+			&r.ID, &r.Directory, &r.Language, &r.Package, &r.Name, &r.QualifiedName, &kind, &r.FilePath,
+			&r.Line, &r.EndLine, &r.Signature, &r.Doc, &r.StartByte, &r.EndByte, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.Kind = callgraph.NodeKind(kind)
+		occ.Caller = r
+		occ.Write = SymbolRole(roles).Has(RoleWriteAccess)
+		occ.FromTest = SymbolRole(roles).Has(RoleTest)
+		out = append(out, occ)
+	}
+	return out, rows.Err()
 }

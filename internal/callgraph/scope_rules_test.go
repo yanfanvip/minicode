@@ -49,6 +49,9 @@ func TestScopeRules_AllQueriesCompile(t *testing.T) {
 			{"Qualified", rules.Qualified},
 			{"Imports", rules.Imports},
 			{"SelfBindings", rules.SelfBindings},
+			{"Writes", rules.Writes},
+			{"Members", rules.Members},
+			{"Chains", rules.Chains},
 		} {
 			if q.query == "" {
 				continue

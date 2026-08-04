@@ -223,3 +223,141 @@ func (e *Engine) ReferencesDetailed(ctx context.Context, ref SymbolRef, limit in
 	}
 	return out, nil
 }
+
+// ReachableSymbolHit is a symbol reached from a root, with its hop count.
+type ReachableSymbolHit struct {
+	Symbol SymbolHit `json:"symbol"`
+	Depth  int       `json:"depth"`
+}
+
+// Reachable walks outward from a symbol over call and implementation edges.
+func (e *Engine) Reachable(ctx context.Context, directory string, symbolID int64, maxDepth int) ([]ReachableSymbolHit, error) {
+	_ = ctx
+	if e.Index == nil {
+		return nil, fmt.Errorf("semantic index unavailable")
+	}
+	recs, err := e.Index.ReachableFrom(directory, symbolID, maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReachableSymbolHit, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, ReachableSymbolHit{Symbol: recordToHit(r.SymbolRecord), Depth: r.Depth})
+	}
+	return out, nil
+}
+
+// AccessDetail is one read or write of a symbol.
+type AccessDetail struct {
+	Caller   SymbolHit `json:"caller"`
+	FilePath string    `json:"filePath"`
+	Line     int       `json:"line"`
+	Write    bool      `json:"write"`
+	FromTest bool      `json:"fromTest,omitempty"`
+}
+
+// AccessesResult separates writes from reads.
+type AccessesResult struct {
+	Symbol  SymbolHit      `json:"symbol"`
+	Writes  []AccessDetail `json:"writes,omitempty"`
+	Reads   []AccessDetail `json:"reads,omitempty"`
+	Caveats []string       `json:"caveats"`
+}
+
+// accessCaveats state what read/write tracking does and does not amount to.
+var accessCaveats = []string{
+	"读/写来自语法位置判定，不是数据流：没有 def-use 链、不跟踪值如何流动",
+	"通过指针/引用/反射的间接写入不可见",
+	"未解析的引用不会出现在此处（见符号解析的召回上限）",
+}
+
+// Accesses reports who writes and who reads a symbol.
+//
+// This is the read/write split that the SCIP role bits make possible; it is not
+// data-flow analysis. Knowing every position that assigns to a symbol is useful
+// on its own, but it says nothing about what value arrives there.
+func (e *Engine) Accesses(ctx context.Context, ref SymbolRef, limit int) (*AccessesResult, error) {
+	_ = ctx
+	if e.Index == nil {
+		return nil, fmt.Errorf("semantic index unavailable")
+	}
+	rec, err := e.Index.GetSymbol(ref.ID)
+	if err != nil || rec == nil {
+		return nil, err
+	}
+	occs, err := e.Index.AccessesOf(ref.ID, false, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := &AccessesResult{Symbol: recordToHit(*rec), Caveats: accessCaveats}
+	for _, o := range occs {
+		d := AccessDetail{
+			Caller: recordToHit(o.Caller), FilePath: o.FilePath, Line: o.Line,
+			Write: o.Write, FromTest: o.FromTest,
+		}
+		if o.Write {
+			out.Writes = append(out.Writes, d)
+		} else {
+			out.Reads = append(out.Reads, d)
+		}
+	}
+	return out, nil
+}
+
+// RuleFinding mirrors a callgraph rule finding for the API surface.
+type RuleFinding struct {
+	RuleID   string `json:"ruleId"`
+	Title    string `json:"title"`
+	Severity string `json:"severity"`
+	FilePath string `json:"filePath"`
+	Line     int    `json:"line"`
+	Excerpt  string `json:"excerpt,omitempty"`
+	Why      string `json:"why"`
+}
+
+// RuleScanResult is the outcome of a rule scan, with its own scope stated.
+type RuleScanResult struct {
+	Findings    []RuleFinding `json:"findings"`
+	FilesJoined int           `json:"filesScanned"`
+	Limitations []string      `json:"limitations"`
+	Truncated   bool          `json:"truncated,omitempty"`
+}
+
+var ruleScanLimitations = []string{
+	"仅覆盖语法可判定的模式：硬编码凭据、TLS 校验关闭、SQL 拼接形态、弱哈希",
+	"污点类漏洞（注入、XSS 等）需要数据流分析，本引擎不做也不声称覆盖",
+	"匹配是需要人工确认的线索，不是判定",
+}
+
+// ScanRules runs the syntax rule set across a workspace.
+func (e *Engine) ScanRules(ctx context.Context, directory string, limit int) (*RuleScanResult, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	files, err := callgraph.CollectSourceFiles(directory)
+	if err != nil {
+		return nil, err
+	}
+	res := &RuleScanResult{Limitations: ruleScanLimitations}
+	for _, f := range files {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		res.FilesJoined++
+		found, err := callgraph.ScanFileRules(f, directory)
+		if err != nil {
+			continue
+		}
+		for _, x := range found {
+			if len(res.Findings) >= limit {
+				res.Truncated = true
+				return res, nil
+			}
+			res.Findings = append(res.Findings, RuleFinding{
+				RuleID: x.RuleID, Title: x.Title, Severity: string(x.Severity),
+				FilePath: x.FilePath, Line: x.Line, Excerpt: x.Excerpt, Why: x.Why,
+			})
+		}
+	}
+	return res, nil
+}
