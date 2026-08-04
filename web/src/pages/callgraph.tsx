@@ -5,6 +5,10 @@ import { useCallGraph } from '../context/callgraph';
 import type { CallNode, CallNodeDetail, CallNodeSummary } from '../api/client';
 import { getCallGraphNodeDetail, searchCallGraph } from '../api/client';
 import { providerColor, providerLabel, selectableModels } from '../lib/models';
+import {
+  familyColor, kindGlyph, kindFamily, nodeMarkers, visibilityRing,
+  edgeStyle, edgeKindsPresent, FAMILY_COLORS, FAMILY_LABELS, kindLabel,
+} from '../lib/graph-encoding';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
 import type * as D3 from 'd3';
@@ -24,12 +28,30 @@ interface SimNode extends D3.SimulationNodeDatum {
   filePath: string;
   line: number;
   doc: string;
+  // Analysis dimensions the encoding reads. Visibility drives the outline and
+  // the reachability markers become badges, so the graph shows why a symbol is
+  // (or is not) a removal candidate.
+  exported: boolean;
+  degree: number;
+  entryPoint?: boolean;
+  testSymbol?: boolean;
+  addressTaken?: boolean;
+  interfaceMethod?: boolean;
+  unreferenced?: boolean;
 }
 
 interface SimLink extends D3.SimulationLinkDatum<SimNode> {
   source: number | SimNode;
   target: number | SimNode;
   callType: string;
+}
+
+/** Dark mode is a selected palette step, not an automatic inversion. */
+function prefersDark(): boolean {
+  const stamped = document.documentElement.getAttribute('data-theme');
+  if (stamped === 'dark') return true;
+  if (stamped === 'light') return false;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
 }
 
 function Sidebar() {
@@ -347,6 +369,27 @@ export default function CallGraphExplorer() {
   };
 
   // Unique packages for filter dropdown
+  const [onlyUnreferenced, setOnlyUnreferenced] = createSignal(false);
+
+  // Legend content follows the drawn graph: listing a key that is not on screen
+  // is noise, and omitting one that is makes the encoding unreadable.
+  const legendFamilies = () => {
+    const seen = new Set(filteredNodes().map(n => kindFamily(n.kind)));
+    return (['callable', 'type', 'data'] as const).filter(f => seen.has(f));
+  };
+  const legendEdges = () => edgeKindsPresent(
+    filteredEdges().map(e => ({ kind: e.callType })),
+  );
+  const legendMarkers = () => {
+    const byKey = new Map<string, ReturnType<typeof nodeMarkers>[number]>();
+    for (const n of filteredNodes()) {
+      for (const m of nodeMarkers(n as any)) {
+        if (!byKey.has(m.key)) byKey.set(m.key, m);
+      }
+    }
+    return Array.from(byKey.values());
+  };
+
   const packages = () => {
     const pkgs = new Set(cg.nodes().map(n => n.package));
     return Array.from(pkgs).sort();
@@ -359,6 +402,7 @@ export default function CallGraphExplorer() {
     const kf = kindFilter();
     if (pf) nodes = nodes.filter(n => n.package === pf);
     if (kf) nodes = nodes.filter(n => n.kind === kf);
+    if (onlyUnreferenced()) nodes = nodes.filter(n => (n as any).unreferenced);
     return nodes;
   };
 
@@ -380,6 +424,8 @@ export default function CallGraphExplorer() {
     const nodes = filteredNodes();
     const edges = filteredEdges();
     if (nodes.length === 0) return;
+
+    const dark = prefersDark();
 
     // Clear previous
     if (simulation) {
@@ -415,6 +461,13 @@ export default function CallGraphExplorer() {
       filePath: n.filePath,
       line: n.line,
       doc: n.doc || '',
+      exported: (n as any).exported ?? true,
+      degree: (n as any).degree ?? 0,
+      entryPoint: (n as any).entryPoint,
+      testSymbol: (n as any).testSymbol,
+      addressTaken: (n as any).addressTaken,
+      interfaceMethod: (n as any).interfaceMethod,
+      unreferenced: (n as any).unreferenced,
     }));
 
     const nodeIdMap = new Map(simNodes.map(n => [n.id, n]));
@@ -433,26 +486,22 @@ export default function CallGraphExplorer() {
     // Arrow marker definitions
     const defs = svg.append('defs');
 
-    const callTypes = new Set(edges.map(e => e.callType));
-    const linkColors: Record<string, string> = {
-      direct: '#52525b',
-      dynamic: '#f97316',
-      interface: '#8b5cf6',
-      callback: '#14b8a6',
-    };
-
-    for (const ct of callTypes) {
+    // One marker per edge family. Edge identity is carried by dash pattern, so
+    // arrowheads stay a recessive neutral rather than competing for hue.
+    const EDGE_FAMILIES = ['direct', 'uses', 'implementation'];
+    const arrowInk = dark ? '#8b8a80' : '#7a7970';
+    for (const ct of EDGE_FAMILIES) {
       defs.append('marker')
         .attr('id', `arrow-${ct}`)
         .attr('viewBox', '0 -5 10 10')
         .attr('refX', 8)
         .attr('refY', 0)
-        .attr('markerWidth', 8)
-        .attr('markerHeight', 8)
+        .attr('markerWidth', 7)
+        .attr('markerHeight', 7)
         .attr('orient', 'auto')
         .append('path')
         .attr('d', 'M0,-5L10,0L0,5')
-        .attr('fill', linkColors[ct] || '#71717a');
+        .attr('fill', arrowInk);
     }
 
     const shadow = defs.append('filter')
@@ -475,10 +524,14 @@ export default function CallGraphExplorer() {
       .data(simLinks)
       .join('path')
       .attr('fill', 'none')
-      .attr('stroke', (d: SimLink) => linkColors[d.callType] || '#71717a')
-      .attr('stroke-width', 1.8)
-      .attr('stroke-opacity', 0.55)
-      .attr('marker-end', (d: SimLink) => `url(#arrow-${d.callType})`);
+      .attr('stroke', arrowInk)
+      .attr('stroke-width', (d: SimLink) => edgeStyle(d.callType).width)
+      .attr('stroke-dasharray', (d: SimLink) => edgeStyle(d.callType).dash)
+      .attr('stroke-opacity', 0.5)
+      .attr('marker-end', (d: SimLink) => {
+        const k = d.callType === 'implementation' || d.callType === 'direct' ? d.callType : 'uses';
+        return `url(#arrow-${k})`;
+      });
 
     // Node groups — card-style for readability
     const nodeGroup = g.append('g')
@@ -516,11 +569,14 @@ export default function CallGraphExplorer() {
       .attr('width', (d: SimNode) => nodeWidth(d.symbol))
       .attr('height', NODE_HEIGHT)
       .attr('rx', 10)
-      .attr('fill', (d: SimNode) => pkgColor(d.pkg))
-      .attr('fill-opacity', 0.28)
-      .attr('stroke', (d: SimNode) => pkgColor(d.pkg))
+      .attr('fill', (d: SimNode) => familyColor(d.kind, dark))
+      .attr('fill-opacity', (d: SimNode) => (d.testSymbol ? 0.14 : 0.26))
+      .attr('stroke', (d: SimNode) => familyColor(d.kind, dark))
       .attr('stroke-width', 2)
-      .attr('stroke-opacity', 0.75)
+      // Exported symbols get a solid outline; a private one is dashed, because
+      // every caller of a private symbol must be inside this workspace.
+      .attr('stroke-dasharray', (d: SimNode) => visibilityRing(d.exported))
+      .attr('stroke-opacity', 0.8)
       .attr('filter', 'url(#cg-node-shadow)');
 
     nodeGroup.append('rect')
@@ -530,7 +586,7 @@ export default function CallGraphExplorer() {
       .attr('width', NODE_KIND_BADGE)
       .attr('height', NODE_HEIGHT - 12)
       .attr('rx', 7)
-      .attr('fill', (d: SimNode) => pkgColor(d.pkg))
+      .attr('fill', (d: SimNode) => familyColor(d.kind, dark))
       .attr('fill-opacity', 0.95);
 
     nodeGroup.append('text')
@@ -543,7 +599,7 @@ export default function CallGraphExplorer() {
       .attr('font-weight', '700')
       .attr('font-family', 'var(--font-mono)')
       .attr('pointer-events', 'none')
-      .text((d: SimNode) => kindIcon(d.kind).slice(0, 2));
+      .text((d: SimNode) => kindGlyph(d.kind));
 
     nodeGroup.append('text')
       .attr('class', 'node-label')
@@ -555,6 +611,35 @@ export default function CallGraphExplorer() {
       .attr('font-family', 'var(--font-mono)')
       .attr('pointer-events', 'none')
       .text((d: SimNode) => nodeLabel(d.symbol));
+
+    nodeGroup.each(function (this: SVGGElement, d: SimNode) {
+      const marks = nodeMarkers(d);
+      if (marks.length === 0) return;
+      const group = d3.select(this);
+      const startX = nodeHalfWidth(d.symbol) - 7;
+      marks.slice(0, 3).forEach((m, i) => {
+        const cx = startX - i * 13;
+        group.append('circle')
+          .attr('class', 'node-marker')
+          .attr('cx', cx)
+          .attr('cy', -NODE_HEIGHT / 2 + 1)
+          .attr('r', 6.5)
+          .attr('fill', m.color)
+          .attr('stroke', dark ? '#1a1a19' : '#fcfcfb')
+          .attr('stroke-width', 1.5)
+          .attr('pointer-events', 'none');
+        group.append('text')
+          .attr('class', 'node-marker')
+          .attr('x', cx)
+          .attr('y', -NODE_HEIGHT / 2 + 4.5)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', '8px')
+          .attr('font-weight', '700')
+          .attr('fill', '#1a1a19')
+          .attr('pointer-events', 'none')
+          .text(m.glyph);
+      });
+    });
 
     const applyNodeDim = (connectedIds?: Set<number>, focusId?: number) => {
       nodeGroup.select<SVGRectElement>('.node-bg')
@@ -864,6 +949,36 @@ export default function CallGraphExplorer() {
             <option value="macro">宏</option>
           </select>
 
+          {/* Show/hide test code. Test declarations are indexed so that references
+              from tests count as real uses, but they are noise in an overview. */}
+          <Show when={cg.semantic()}>
+            <label
+              class="h-7 px-2 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 transition flex items-center gap-1.5 cursor-pointer select-none"
+              title="测试代码的引用始终参与可达性判定；此开关只控制是否在图中显示测试符号"
+            >
+              <input
+                type="checkbox"
+                checked={cg.includeTests()}
+                onChange={(e) => cg.setIncludeTests(e.currentTarget.checked)}
+                class="accent-[color:var(--accent)]"
+              />
+              测试代码
+            </label>
+
+            <label
+              class="h-7 px-2 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 transition flex items-center gap-1.5 cursor-pointer select-none"
+              title="只显示没有任何已知引用的符号（候选，非死代码判定）"
+            >
+              <input
+                type="checkbox"
+                checked={onlyUnreferenced()}
+                onChange={(e) => setOnlyUnreferenced(e.currentTarget.checked)}
+                class="accent-[color:var(--accent)]"
+              />
+              仅无引用
+            </label>
+          </Show>
+
           {/* Rebuild (shown when graph has data) */}
           <Show when={(cg.stats()?.nodes ?? 0) > 0}>
             <button
@@ -948,6 +1063,70 @@ export default function CallGraphExplorer() {
               <div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-full px-3 py-1.5 shadow-lg">
                 <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin shrink-0" />
                 <span class="text-[11px] text-zinc-400">正在重建调用图…</span>
+              </div>
+            </Show>
+
+            {/* Legend. Present whenever the graph draws more than one family, so
+                identity is never carried by colour alone. */}
+            <Show when={cg.semantic() && filteredNodes().length > 0}>
+              <div class="absolute bottom-3 left-3 z-20 rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/95 px-3 py-2.5 shadow-lg backdrop-blur-sm max-w-[248px]">
+                <div class="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1.5">图例</div>
+
+                <div class="flex flex-wrap gap-x-3 gap-y-1 mb-2">
+                  <For each={legendFamilies()}>
+                    {(f) => (
+                      <span class="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                        <span
+                          class="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                          style={{
+                            background: prefersDark() ? FAMILY_COLORS[f].dark : FAMILY_COLORS[f].light,
+                          }}
+                        />
+                        {FAMILY_LABELS[f]}
+                      </span>
+                    )}
+                  </For>
+                </div>
+
+                <div class="flex flex-col gap-1 mb-2">
+                  <For each={legendEdges()}>
+                    {(k) => (
+                      <span class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                        <svg width="22" height="6" class="shrink-0 overflow-visible">
+                          <line
+                            x1="0" y1="3" x2="22" y2="3"
+                            stroke="currentColor"
+                            stroke-width={edgeStyle(k).width}
+                            stroke-dasharray={edgeStyle(k).dash || undefined}
+                          />
+                        </svg>
+                        {edgeStyle(k).label}
+                      </span>
+                    )}
+                  </For>
+                </div>
+
+                <div class="flex flex-col gap-1 pt-1.5 border-t border-[color:var(--border-subtle)]">
+                  <span class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <svg width="22" height="10" class="shrink-0">
+                      <rect x="1" y="1" width="20" height="8" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2" />
+                    </svg>
+                    虚线边框 = 未导出
+                  </span>
+                  <For each={legendMarkers()}>
+                    {(m) => (
+                      <span class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                        <span
+                          class="w-3.5 h-3.5 rounded-full shrink-0 flex items-center justify-center text-[8px] font-bold text-[#1a1a19]"
+                          style={{ background: m.color }}
+                        >
+                          {m.glyph}
+                        </span>
+                        {m.label}
+                      </span>
+                    )}
+                  </For>
+                </div>
               </div>
             </Show>
 

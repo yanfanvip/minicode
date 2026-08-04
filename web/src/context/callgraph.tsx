@@ -3,7 +3,7 @@ import { createSignal, createEffect, on } from 'solid-js';
 import {
   type CallNode, type CallEdge, type CallGraphStats,
   getCallGraphStats, getCallGraphNodes, getCallGraphEdges,
-  buildCallGraph, getCallGraphBuildStatus,
+  getSemanticGraph, buildCallGraph, getCallGraphBuildStatus,
 } from '../api/client';
 import { useServer } from './server';
 
@@ -17,6 +17,10 @@ interface CallGraphContextValue {
   setSelectedNode: (node: CallNode | null) => void;
   refresh: () => Promise<void>;
   build: (rebuild?: boolean) => Promise<void>;
+  /** True when the graph came from the semantic index rather than the legacy store. */
+  semantic: () => boolean;
+  includeTests: () => boolean;
+  setIncludeTests: (v: boolean) => void;
 }
 
 const CallGraphContext = createContext<CallGraphContextValue>();
@@ -33,6 +37,8 @@ export const CallGraphProvider: ParentComponent = (props) => {
   const [loading, setLoading] = createSignal(false);
   const [building, setBuilding] = createSignal(false);
   const [selectedNode, setSelectedNode] = createSignal<CallNode | null>(null);
+  const [semantic, setSemantic] = createSignal(false);
+  const [includeTests, setIncludeTests] = createSignal(false);
 
   let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
   let buildPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -96,6 +102,28 @@ export const CallGraphProvider: ParentComponent = (props) => {
     if (!dir) return;
     setLoading(true);
     try {
+      // The semantic index is the accurate graph: scope-resolved edges, interface
+      // relationships, visibility and reachability. One round trip returns nodes
+      // and edges already induced, so the client does not join them.
+      try {
+        const g = await getSemanticGraph({
+          directory: dir,
+          limit: CALLGRAPH_DEFAULT_OVERVIEW_LIMIT,
+          includeTests: includeTests(),
+        });
+        setNodes((g.nodes || []) as unknown as CallNode[]);
+        setEdges((g.edges || []).map((e, i) => ({
+          id: i, callerId: e.source, calleeId: e.target, callType: e.kind,
+        })) as CallEdge[]);
+        setStats({ nodes: g.total, edges: (g.edges || []).length });
+        setSemantic(true);
+        return;
+      } catch (semErr) {
+        // Older workspaces may have no semantic index yet; the legacy store still
+        // answers, just without the analysis dimensions.
+        console.warn('semantic graph unavailable, falling back to legacy store:', semErr);
+        setSemantic(false);
+      }
       const [s, n, e] = await Promise.all([
         getCallGraphStats(dir),
         getCallGraphNodes(dir, undefined, undefined, CALLGRAPH_DEFAULT_OVERVIEW_LIMIT),
@@ -171,6 +199,9 @@ export const CallGraphProvider: ParentComponent = (props) => {
     setSelectedNode,
     refresh,
     build,
+    semantic,
+    includeTests,
+    setIncludeTests: (v: boolean) => { setIncludeTests(v); void refresh(); },
   };
 
   return (

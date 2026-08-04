@@ -1081,6 +1081,112 @@ export function getCallGraphEdges(directory?: string, limit?: number): Promise<C
   return fetchAPI(`/callgraph/edges${qs ? '?' + qs : ''}`);
 }
 
+/**
+ * A graph node from the semantic index. Unlike CallNode it carries the analysis
+ * dimensions the visualisation encodes: visibility and the reachability markers
+ * that explain why a symbol is (or is not) a removal candidate.
+ */
+export interface SemanticGraphNode {
+  id: number;
+  symbol: string;
+  package: string;
+  kind: string;
+  filePath: string;
+  line: number;
+  signature?: string;
+  doc?: string;
+  language?: string;
+  degree: number;
+  exported: boolean;
+  entryPoint?: boolean;
+  testSymbol?: boolean;
+  addressTaken?: boolean;
+  interfaceMethod?: boolean;
+  unreferenced?: boolean;
+}
+
+/** A call edge ("direct"/"uses"/...) or an "implementation" relationship. */
+export interface SemanticGraphEdge {
+  source: number;
+  target: number;
+  kind: string;
+  fromTest?: boolean;
+}
+
+export interface SemanticGraph {
+  nodes: SemanticGraphNode[];
+  edges: SemanticGraphEdge[];
+  total: number;
+  capped: boolean;
+}
+
+/** Nodes, edges and relationships in one round trip, most-connected first. */
+export function getSemanticGraph(opts: {
+  directory?: string; pkg?: string; kind?: string; limit?: number; includeTests?: boolean;
+} = {}): Promise<SemanticGraph> {
+  const params = new URLSearchParams();
+  if (opts.directory) params.set('directory', opts.directory);
+  if (opts.pkg) params.set('package', opts.pkg);
+  if (opts.kind) params.set('kind', opts.kind);
+  if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  if (opts.includeTests) params.set('include_tests', 'true');
+  const qs = params.toString();
+  return fetchAPI(`/callgraph/graph${qs ? '?' + qs : ''}`);
+}
+
+export interface UnreferencedCandidate {
+  symbol: CallNode & { id: number; name?: string };
+  confidence: 'low' | 'medium' | 'high';
+  caveats?: string[];
+}
+
+export interface UnreferencedReport {
+  candidates: UnreferencedCandidate[];
+  excluded?: Record<string, number>;
+  limitations: string[];
+  truncated?: boolean;
+}
+
+/** Removal candidates with their caveats. Never a dead-code verdict. */
+export function getUnreferenced(directory?: string, kind?: string, limit?: number): Promise<UnreferencedReport> {
+  const params = new URLSearchParams();
+  if (directory) params.set('directory', directory);
+  if (kind) params.set('kind', kind);
+  if (limit !== undefined) params.set('limit', String(limit));
+  const qs = params.toString();
+  return fetchAPI(`/callgraph/unreferenced${qs ? '?' + qs : ''}`);
+}
+
+export interface ModuleFileEvidence {
+  matched?: string[];
+  callsInto?: string[];
+  calledBy?: string[];
+  sameDir?: boolean;
+  importsModule?: boolean;
+}
+
+export interface ModuleFile {
+  filePath: string;
+  package: string;
+  score: number;
+  evidence: ModuleFileEvidence;
+}
+
+export interface ModuleResult {
+  query: string;
+  files: ModuleFile[];
+  seeds: CallNode[];
+  truncated?: boolean;
+}
+
+/** Which files make up a named area, with the evidence for each. */
+export function getModuleFiles(query: string, directory?: string, limit?: number): Promise<ModuleResult> {
+  const params = new URLSearchParams({ q: query });
+  if (directory) params.set('directory', directory);
+  if (limit !== undefined) params.set('limit', String(limit));
+  return fetchAPI(`/callgraph/module?${params}`);
+}
+
 export function getCallGraphNodeDetail(nodeID: number): Promise<CallNodeDetail> {
   return fetchAPI(`/callgraph/nodes/${nodeID}`);
 }

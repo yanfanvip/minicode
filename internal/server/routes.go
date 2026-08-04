@@ -164,6 +164,10 @@ func (s *Server) routesHandler() http.Handler {
 			r.Post("/build", s.handleBuildCallGraph)
 			r.Get("/model", s.handleGetCallGraphModel)
 			r.Post("/model", s.handleSetCallGraphModel)
+			// Semantic-index backed graph: carries kind/visibility/reachability.
+			r.Get("/graph", s.handleSemanticGraph)
+			r.Get("/unreferenced", s.handleSemanticUnreferenced)
+			r.Get("/module", s.handleSemanticModule)
 		})
 
 		// Cache monitoring
