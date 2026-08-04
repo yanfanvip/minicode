@@ -2,11 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 )
 
 // ─── Call Graph Model Preference ───
@@ -208,6 +210,20 @@ func (s *Server) handleCallGraphNodeDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// The graph is served from the semantic index, so the ids the client holds are
+	// symbol_index ids. Looking them up in the legacy store made nearly every click
+	// fail with "node not found": two tables, two id spaces.
+	if ws.Semantic != nil {
+		if resp, ok := semanticNodeDetail(ws, nodeID); ok {
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+	}
+
+	if ws.CallgraphStore == nil {
+		http.Error(w, "node not found", http.StatusNotFound)
+		return
+	}
 	node, err := ws.CallgraphStore.GetNode(nodeID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -270,6 +286,38 @@ func (s *Server) handleCallGraphSearch(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
 	if query == "" {
 		http.Error(w, "q parameter is required", http.StatusBadRequest)
+		return
+	}
+
+	// Search results feed straight into node selection, so they must carry ids from
+	// the same table the detail view resolves against. Returning legacy ids here
+	// made every search hit fail to open.
+	if ws.Semantic != nil {
+		hits, serr := ws.Semantic.Search(r.Context(), semantic.Query{
+			Directory: ws.Dir, Text: query, Limit: 50,
+		})
+		if serr == nil {
+			out := make([]CallNodeResponse, 0, len(hits))
+			for _, h := range hits {
+				out = append(out, CallNodeResponse{
+					ID:        h.ID,
+					Directory: h.Directory,
+					Package:   h.Package,
+					Symbol:    h.Name,
+					FilePath:  h.FilePath,
+					Line:      h.Line,
+					Kind:      string(h.Kind),
+					Signature: h.Signature,
+					Doc:       h.Doc,
+				})
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		slog.Warn("semantic search failed, falling back to legacy store", "err", serr)
+	}
+	if ws.CallgraphStore == nil {
+		writeJSON(w, http.StatusOK, []CallNodeResponse{})
 		return
 	}
 

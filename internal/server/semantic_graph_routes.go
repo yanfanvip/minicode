@@ -176,3 +176,56 @@ func (s *Server) handleSemanticModule(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, res)
 }
+
+// semanticNodeDetail builds node detail from the semantic index.
+//
+// The graph, search and detail views must all resolve ids against the same table.
+// They did not: the graph moved to the semantic index while detail stayed on the
+// legacy store, so the ids never matched.
+func semanticNodeDetail(ws *WorkspaceHandle, nodeID int64) (CallNodeDetailResponse, bool) {
+	store := ws.Semantic.IndexStore()
+	rec, err := store.GetSymbol(nodeID)
+	if err != nil || rec == nil {
+		return CallNodeDetailResponse{}, false
+	}
+
+	summaries := func(edges []semindex.CallRecord, peers []semindex.SymbolRecord) []CallNodeSummary {
+		out := make([]CallNodeSummary, 0, len(peers))
+		for i, peer := range peers {
+			callType := ""
+			if i < len(edges) {
+				callType = string(edges[i].CallType)
+			}
+			out = append(out, CallNodeSummary{
+				ID:       peer.ID,
+				Package:  peer.Package,
+				Symbol:   peer.Name,
+				FilePath: peer.FilePath,
+				Line:     peer.Line,
+				Kind:     string(peer.Kind),
+				Doc:      peer.Doc,
+				CallType: callType,
+			})
+		}
+		return out
+	}
+
+	calleeEdges, callees, _ := store.CalleesOf(nodeID, 50)
+	callerEdges, callers, _ := store.CallersOf(nodeID, 50)
+
+	return CallNodeDetailResponse{
+		Node: CallNodeResponse{
+			ID:        rec.ID,
+			Directory: rec.Directory,
+			Package:   rec.Package,
+			Symbol:    rec.Name,
+			FilePath:  rec.FilePath,
+			Line:      rec.Line,
+			Kind:      string(rec.Kind),
+			Signature: rec.Signature,
+			Doc:       rec.Doc,
+		},
+		Callees: summaries(calleeEdges, callees),
+		Callers: summaries(callerEdges, callers),
+	}, true
+}
