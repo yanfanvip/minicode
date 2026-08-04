@@ -233,6 +233,14 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, err
 	}
 
+	// A type-checked backend replaces the baseline for the files it covers. This runs
+	// before reachability annotation so flags and relations are computed on the final
+	// data rather than on facts that are about to be replaced.
+	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
+	if err := p.applyGoTypes(ctx, directory); err != nil {
+		return result, err
+	}
+
 	// Reachability annotation runs last: it needs both symbol ids and call edges.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
 	if err := p.annotateReachability(directory, allExtracted); err != nil {
