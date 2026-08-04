@@ -32,6 +32,9 @@ type SymbolRecord struct {
 	// TypeRef is the member's declared type, which is what lets a member chain
 	// resolve past its first hop.
 	TypeRef string
+	// Source names the backend that produced this record; empty means the
+	// tree-sitter baseline.
+	Source string
 }
 
 // ImportRecord is a row in import_index.
@@ -61,6 +64,8 @@ type CallRecord struct {
 	CreatedAt       int64
 	// Roles is a SCIP SymbolRole bitmask for this occurrence.
 	Roles SymbolRole
+	// Source names the backend that produced this edge.
+	Source string
 }
 
 // SearchFilter narrows symbol_index queries.

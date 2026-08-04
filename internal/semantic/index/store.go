@@ -236,6 +236,15 @@ func (s *Store) LoadPackageDirs(directory string) (map[string]string, error) {
 	return out, rows.Err()
 }
 
+// sourceOrDefault keeps the baseline name explicit rather than storing an empty
+// string that later has to be interpreted.
+func sourceOrDefault(src string) string {
+	if src == "" {
+		return SourceTreeSitter
+	}
+	return src
+}
+
 // sqlChunk keeps IN clauses under SQLite's bound-parameter limit.
 const sqlChunk = 400
 
@@ -365,8 +374,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO symbol_index (directory, language, package, name, qualified_name, kind, file_path, line, end_line,
-			signature, doc, start_byte, end_byte, created_at, updated_at, visibility, flags, type_ref)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			signature, doc, start_byte, end_byte, created_at, updated_at, visibility, flags, type_ref, source)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(directory, qualified_name) DO UPDATE SET
 			language = excluded.language,
 			package = excluded.package,
@@ -382,7 +391,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 			updated_at = excluded.updated_at,
 			visibility = excluded.visibility,
 			flags = excluded.flags,
-			type_ref = excluded.type_ref`)
+			type_ref = excluded.type_ref,
+			source = excluded.source`)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +409,7 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 		}
 		if _, err := stmt.Exec(r.Directory, r.Language, r.Package, r.Name, r.QualifiedName, string(r.Kind),
 			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now,
-			r.Visibility, int(r.Flags), r.TypeRef); err != nil {
+			r.Visibility, int(r.Flags), r.TypeRef, sourceOrDefault(r.Source)); err != nil {
 			return nil, err
 		}
 	}
@@ -463,8 +473,8 @@ func (s *Store) UpsertCallsBatch(records []CallRecord) error {
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`
-		INSERT INTO call_index (directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line, start_byte, end_byte, created_at, roles)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO call_index (directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line, start_byte, end_byte, created_at, roles, source)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line) DO NOTHING`)
 	if err != nil {
 		return err
@@ -473,7 +483,7 @@ func (s *Store) UpsertCallsBatch(records []CallRecord) error {
 	now := time.Now().UnixMilli()
 	for _, r := range records {
 		if _, err := stmt.Exec(r.Directory, r.CallerSymbolID, r.CalleeSymbolID, string(r.CallType),
-			r.FilePath, r.Line, r.StartByte, r.EndByte, now, int(r.Roles)); err != nil {
+			r.FilePath, r.Line, r.StartByte, r.EndByte, now, int(r.Roles), sourceOrDefault(r.Source)); err != nil {
 			return err
 		}
 	}
