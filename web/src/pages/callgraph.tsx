@@ -1136,27 +1136,11 @@ export default function CallGraphExplorer() {
               style={{ 'background-color': 'var(--bg-base)' }}
             />
 
-            {/* Legend */}
+            {/* The old edge-type legend lived here. It sat at the same corner as the
+                encoding legend above, so both rendered on top of each other, and it
+                keyed edges to hues that no longer exist: edge identity is carried by
+                dash pattern now, with a single neutral stroke. */}
             <Show when={filteredNodes().length > 0}>
-              <div class="absolute bottom-3 left-3 flex items-center gap-3 bg-[color:var(--bg-surface)]/95 backdrop-blur border border-[color:var(--border-subtle)] rounded-lg px-3 py-2.5 text-[11px] text-zinc-400 shadow-lg">
-                <span class="flex items-center gap-1.5">
-                  <span class="w-5 h-2.5 rounded-sm bg-zinc-600 border border-zinc-500" />
-                  direct
-                </span>
-                <span class="flex items-center gap-1.5">
-                  <span class="w-5 h-2.5 rounded-sm bg-orange-500/80 border border-orange-400/60" />
-                  dynamic
-                </span>
-                <span class="flex items-center gap-1.5">
-                  <span class="w-5 h-2.5 rounded-sm bg-violet-500/80 border border-violet-400/60" />
-                  interface
-                </span>
-                <span class="flex items-center gap-1.5">
-                  <span class="w-5 h-2.5 rounded-sm bg-teal-500/80 border border-teal-400/60" />
-                  callback
-                </span>
-              </div>
-
               {/* Zoom controls */}
               <div class="absolute bottom-3 right-3 flex flex-col gap-1">
                 <button
