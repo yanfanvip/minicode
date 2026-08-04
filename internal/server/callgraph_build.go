@@ -55,7 +55,7 @@ func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool
 	if ws.Semantic != nil {
 		ws.Semantic.SetProgressHook(func(done, total, symbols, calls int, phase string) {
 			if phase == "extract" && (done == 0 || done%50 == 0 || done == total) {
-				slog.Info("callgraph build progress", "dir", dir, "phase", phase, "filesDone", done, "filesTotal", total, "symbols", symbols)
+				slog.Debug("callgraph build progress", "dir", dir, "phase", phase, "filesDone", done, "filesTotal", total, "symbols", symbols)
 			}
 			if s.bus != nil {
 				s.bus.Publish("callgraph.build.progress", map[string]string{

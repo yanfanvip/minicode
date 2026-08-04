@@ -19,25 +19,17 @@ type MCPConfig struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// DefaultMCPConfig returns defaults for a workspace directory.
+// DefaultMCPConfig returns defaults for a workspace directory: no server at all.
+// A default command would be a server the user never configured.
 func DefaultMCPConfig(directory string) *MCPConfig {
-	return &MCPConfig{
-		Directory: directory,
-		Command:   "ogden",
-		Args:      "mcp",
-	}
+	return &MCPConfig{Directory: directory}
 }
 
-// ToServerConfig converts stored config to a runtime MCP server config.
+// ToServerConfig converts stored config to a runtime MCP server config. A config
+// with no command yields no command; callers must not launch it.
 func (c *MCPConfig) ToServerConfig() mcp.ServerConfig {
 	cmd := strings.TrimSpace(c.Command)
-	if cmd == "" {
-		cmd = "ogden"
-	}
 	args := strings.Fields(c.Args)
-	if len(args) == 0 {
-		args = []string{"mcp"}
-	}
 	var env []string
 	for _, line := range strings.Split(c.ExtraEnv, "\n") {
 		line = strings.TrimSpace(line)
@@ -87,13 +79,7 @@ func SetMCPConfig(database *db.DB, c *MCPConfig) error {
 		enabled = 1
 	}
 	command := strings.TrimSpace(c.Command)
-	if command == "" {
-		command = "ogden"
-	}
 	args := strings.TrimSpace(c.Args)
-	if args == "" {
-		args = "mcp"
-	}
 	_, err := database.Exec(`
 		INSERT INTO mcp_config (directory, enabled, command, args, extra_env, time_updated)
 		VALUES (?, ?, ?, ?, ?, ?)

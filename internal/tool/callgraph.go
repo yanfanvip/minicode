@@ -192,7 +192,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		dir = tctx.SessionDir
 	}
 
-	slog.Info("callgraph tool invoked", "action", params.Action, "directory", dir)
+	slog.Debug("callgraph tool invoked", "action", params.Action, "directory", dir)
 
 	switch params.Action {
 	case "stats":

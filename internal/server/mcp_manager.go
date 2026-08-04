@@ -92,13 +92,13 @@ func (m *mcpManager) ReadRawConfig(_ string) (raw string, configPath string, mer
 	data, readErr := os.ReadFile(configPath)
 	if readErr != nil {
 		if os.IsNotExist(readErr) {
-			raw = mcp.DefaultFileTemplate("")
+			raw = mcp.DefaultFileTemplate()
 			return raw, configPath, merged, nil
 		}
 		return "", configPath, nil, readErr
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		raw = mcp.DefaultFileTemplate("")
+		raw = mcp.DefaultFileTemplate()
 	} else {
 		raw = string(data)
 	}

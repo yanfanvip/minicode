@@ -20,6 +20,11 @@ type MemoryConfig struct {
 }
 
 // GetMemoryConfig returns the stored agentic-memory config.
+//
+// With no stored row, memory is on and backed by the built-in embedder. That
+// embedder needs no API key and no network beyond a one-time model download, so
+// enabling it by default costs the user nothing to set up. An explicitly saved
+// row always wins - someone who turned memory off stays off.
 func GetMemoryConfig(database *db.DB) (*MemoryConfig, error) {
 	var c MemoryConfig
 	var enabled int
@@ -29,7 +34,7 @@ func GetMemoryConfig(database *db.DB) (*MemoryConfig, error) {
 			FROM memory_config WHERE id = 1
 		`).Scan(&enabled, &c.EmbedProviderID, &c.EmbedModel, &c.EmbedAPIKey, &c.EmbedBaseURL, &updated)
 	if err == sql.ErrNoRows {
-		return &MemoryConfig{EmbedProviderID: "local"}, nil
+		return &MemoryConfig{Enabled: true, EmbedProviderID: "local"}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get memory config: %w", err)

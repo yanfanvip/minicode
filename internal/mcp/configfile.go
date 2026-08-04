@@ -19,22 +19,17 @@ type ResolvedServer struct {
 	Config ServerConfig
 }
 
-// DefaultFileTemplate returns an empty Cursor-style config with a commented example shape.
-func DefaultFileTemplate(workspace string) string {
-	ws := strings.ReplaceAll(workspace, `\`, `/`)
-	if ws == "" {
-		ws = "YOUR_PROJECT_PATH"
-	}
-	return fmt.Sprintf(`{
-  "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "%s"],
-      "disabled": true
-    }
-  }
+// DefaultFileTemplate returns the config shown when no MCP file exists yet.
+//
+// It declares no servers. A seeded example - even a disabled one - is a server the
+// user did not ask for: it shows up in the settings list, invites an accidental
+// enable, and names a package that may not be installed. An empty map is the honest
+// starting point.
+func DefaultFileTemplate() string {
+	return `{
+  "mcpServers": {}
 }
-`, ws)
+`
 }
 
 // LoadFile reads and parses an MCP config file. Missing file returns empty config.

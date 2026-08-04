@@ -14,7 +14,11 @@ type SearchConfig struct {
 	UpdatedAt      int64 `json:"updatedAt"`
 }
 
-// GetSearchConfig returns the stored config. If no row exists, defaults to disabled.
+// GetSearchConfig returns the stored config.
+//
+// With no stored row, web search is on. It needs no credentials, and an agent that
+// cannot look anything up is the more surprising default. An explicitly saved row
+// always wins.
 func GetSearchConfig(database *db.DB) (*SearchConfig, error) {
 	var enabled, useRealProfile int
 	var updatedAt int64
@@ -22,7 +26,7 @@ func GetSearchConfig(database *db.DB) (*SearchConfig, error) {
 		`SELECT enabled, use_real_profile, time_updated FROM search_config WHERE id = 1`,
 	).Scan(&enabled, &useRealProfile, &updatedAt)
 	if err == sql.ErrNoRows {
-		return &SearchConfig{}, nil
+		return &SearchConfig{Enabled: true}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get search config: %w", err)
