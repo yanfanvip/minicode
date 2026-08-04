@@ -50,6 +50,26 @@ const goLocalsQuery = `
 (range_clause left: (expression_list (identifier) @local.name))
 
 (function_declaration
+  parameters: (parameter_list
+    (parameter_declaration
+      name: (identifier) @local.name
+      type: [
+        (type_identifier) @local.type
+        (pointer_type (type_identifier) @local.type)
+      ]))
+  body: (block) @local.scope)
+
+(method_declaration
+  parameters: (parameter_list
+    (parameter_declaration
+      name: (identifier) @local.name
+      type: [
+        (type_identifier) @local.type
+        (pointer_type (type_identifier) @local.type)
+      ]))
+  body: (block) @local.scope)
+
+(function_declaration
   parameters: (parameter_list (parameter_declaration name: (identifier) @local.name))
   body: (block) @local.scope)
 

@@ -343,8 +343,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO symbol_index (directory, language, package, name, qualified_name, kind, file_path, line, end_line,
-			signature, doc, start_byte, end_byte, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			signature, doc, start_byte, end_byte, created_at, updated_at, visibility, flags)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(directory, qualified_name) DO UPDATE SET
 			language = excluded.language,
 			package = excluded.package,
@@ -357,7 +357,9 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 			doc = excluded.doc,
 			start_byte = excluded.start_byte,
 			end_byte = excluded.end_byte,
-			updated_at = excluded.updated_at`)
+			updated_at = excluded.updated_at,
+			visibility = excluded.visibility,
+			flags = excluded.flags`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +375,8 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 			r.CreatedAt = now
 		}
 		if _, err := stmt.Exec(r.Directory, r.Language, r.Package, r.Name, r.QualifiedName, string(r.Kind),
-			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now); err != nil {
+			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now,
+			r.Visibility, int(r.Flags)); err != nil {
 			return nil, err
 		}
 	}
@@ -437,8 +440,8 @@ func (s *Store) UpsertCallsBatch(records []CallRecord) error {
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`
-		INSERT INTO call_index (directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line, start_byte, end_byte, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO call_index (directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line, start_byte, end_byte, created_at, roles)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(directory, caller_symbol_id, callee_symbol_id, call_type, file_path, line) DO NOTHING`)
 	if err != nil {
 		return err
@@ -447,7 +450,7 @@ func (s *Store) UpsertCallsBatch(records []CallRecord) error {
 	now := time.Now().UnixMilli()
 	for _, r := range records {
 		if _, err := stmt.Exec(r.Directory, r.CallerSymbolID, r.CalleeSymbolID, string(r.CallType),
-			r.FilePath, r.Line, r.StartByte, r.EndByte, now); err != nil {
+			r.FilePath, r.Line, r.StartByte, r.EndByte, now, int(r.Roles)); err != nil {
 			return err
 		}
 	}

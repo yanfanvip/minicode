@@ -38,6 +38,8 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 			continue
 		}
 		symbols = append(symbols, semindex.SymbolRecord{
+			Visibility:    visibilityOf(language, d.Symbol),
+			Flags:         symbolFlagsFor(d, fs.RelPath),
 			Directory:     directory,
 			Language:      language,
 			Package:       d.Package,
@@ -70,6 +72,61 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 		})
 	}
 	return symbols, imports
+}
+
+// visibilityOf classifies a symbol's reach. It is a syntactic judgement: Go uses
+// capitalisation, while Python and TypeScript conventionally mark internals with
+// a leading underscore.
+func visibilityOf(language, symbol string) string {
+	name := symbol
+	// For a qualified method like Store.Save, visibility follows the member.
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	if name == "" {
+		return semindex.VisibilityPrivate
+	}
+	switch language {
+	case "go":
+		r := rune(name[0])
+		if r >= 'A' && r <= 'Z' {
+			return semindex.VisibilityExported
+		}
+		return semindex.VisibilityPrivate
+	default:
+		if strings.HasPrefix(name, "_") {
+			return semindex.VisibilityPrivate
+		}
+		return semindex.VisibilityExported
+	}
+}
+
+// entryPointNames are roots that are invoked by a runtime or toolchain rather
+// than by code the index can see.
+var entryPointNames = map[string]struct{}{
+	"main": {}, "init": {}, "TestMain": {},
+	"__init__": {}, "__main__": {},
+}
+
+func symbolFlagsFor(d callgraph.SymbolDef, relPath string) semindex.SymbolFlags {
+	var flags semindex.SymbolFlags
+	if callgraph.IsTestPath(relPath) {
+		flags |= semindex.FlagTestSymbol
+	}
+	name := d.Symbol
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	if _, ok := entryPointNames[name]; ok {
+		flags |= semindex.FlagEntryPoint
+	}
+	// Go's testing entry points are discovered by the toolchain, not by callers.
+	if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Fuzz") {
+		if callgraph.IsTestPath(relPath) {
+			flags |= semindex.FlagEntryPoint
+		}
+	}
+	return flags
 }
 
 // ResolutionScope returns the packages and symbol names that resolving fs can
@@ -125,6 +182,38 @@ type SymbolResolver struct {
 	// in the index, which matters whenever the two differ - `package semindex`
 	// living in .../semantic/index, for example.
 	pkgByDir map[string]string
+	// importsByPkg is each package's full import surface, resolved to indexed
+	// package names. It bounds the fallback for member names whose receiver type
+	// could not be inferred. Import scope is per package, not per file: a struct
+	// field declared in one file is used from another, and only the declaring file
+	// carries the import.
+	importsByPkg map[string][]string
+}
+
+// SetPackageImports supplies each package's import surface, resolved lazily to
+// indexed package names on first use.
+func (r *SymbolResolver) SetPackageImports(raw map[string][]string) {
+	if r == nil || len(raw) == 0 {
+		return
+	}
+	r.importsByPkg = make(map[string][]string, len(raw))
+	for pkg, paths := range raw {
+		var resolved []string
+		seen := map[string]struct{}{}
+		for _, p := range paths {
+			target, ok := r.packageForImport(p)
+			if !ok || target == pkg {
+				continue
+			}
+			if _, dup := seen[target]; dup {
+				continue
+			}
+			seen[target] = struct{}{}
+			resolved = append(resolved, target)
+		}
+		sort.Strings(resolved)
+		r.importsByPkg[pkg] = resolved
+	}
 }
 
 // SetPackageDirs supplies the directory-to-package mapping used to resolve
@@ -245,8 +334,17 @@ func (r *SymbolResolver) Resolve(directory string, fs *callgraph.FileSymbols) []
 			continue
 		}
 		ct := callgraph.CallDirect
-		if ref.RefKind != "reference.call" {
+		roles := semindex.SymbolRole(0)
+		if ref.RefKind == "reference.call" {
+			roles |= semindex.RoleReadAccess
+		} else {
 			ct = callgraph.CallUses
+			// A symbol named but not called may be invoked indirectly later, which
+			// is what makes it unsafe to declare dead.
+			roles |= semindex.RoleReadAccess
+		}
+		if callgraph.IsTestPath(fs.RelPath) {
+			roles |= semindex.RoleTest
 		}
 		key := keyCall(callerID, calleeID, ct, fs.RelPath, ref.Line)
 		if _, ok := seen[key]; ok {
@@ -262,6 +360,7 @@ func (r *SymbolResolver) Resolve(directory string, fs *callgraph.FileSymbols) []
 			Line:           ref.Line,
 			StartByte:      int(ref.StartByte),
 			EndByte:        int(ref.EndByte),
+			Roles:          roles,
 		})
 	}
 	return calls
@@ -343,6 +442,20 @@ func (r *SymbolResolver) resolveCallTarget(name, pkg string) int64 {
 			return id
 		}
 		if id := r.methodsByPkg[pkg][method]; id != 0 {
+			return id
+		}
+		return 0
+	}
+	// A bare member name reached here because the receiver's type is unknown, so
+	// the index stores the method qualified (Type.name) while the reference is
+	// not. Try the file's own package, then only the packages it imports. Both
+	// are bounded; searching globally reintroduced exactly the cross-package
+	// guessing this resolver exists to avoid.
+	if id := r.methodsByPkg[pkg][name]; id != 0 {
+		return id
+	}
+	for _, importedPkg := range r.importsByPkg[pkg] {
+		if id := r.methodsByPkg[importedPkg][name]; id != 0 {
 			return id
 		}
 	}

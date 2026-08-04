@@ -24,6 +24,11 @@ type SymbolRecord struct {
 	EndByte       int
 	CreatedAt     int64
 	UpdatedAt     int64
+	// Visibility is "exported" or "private"; it gates dead-code confidence
+	// because an exported symbol may have consumers outside this workspace.
+	Visibility string
+	// Flags records properties that make a symbol unsafe to call dead.
+	Flags SymbolFlags
 }
 
 // ImportRecord is a row in import_index.
@@ -51,6 +56,8 @@ type CallRecord struct {
 	StartByte       int
 	EndByte         int
 	CreatedAt       int64
+	// Roles is a SCIP SymbolRole bitmask for this occurrence.
+	Roles SymbolRole
 }
 
 // SearchFilter narrows symbol_index queries.

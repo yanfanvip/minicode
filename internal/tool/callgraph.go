@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
@@ -28,9 +29,11 @@ const validCallTypeList = "direct, dynamic, interface, callback, async, implemen
 
 func (CallGraphTool) Description() string {
 	return `读取或更新持久化的代码知识图谱（符号和关系）。` +
-		`操作：stats、lookup、search、neighbors、nodes、edges、callees、callers、reachable、sync_file、` +
+		`操作：stats、lookup、search、module、refs、implementations、unreferenced、neighbors、nodes、edges、callees、callers、reachable、sync_file、` +
 		`upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear。` +
-		`定位优先 lookup/search（compact）；关系用 callers/callees（需 node_id）。` +
+		`定位优先 lookup/search（compact）；关系用 callers/callees（需 node_id）；`+
+		`"某功能涉及哪些文件" 用 module；"谁引用了它" 用 refs（区分测试/生产）；`+
+		`接口实现用 implementations；可疑无用代码用 unreferenced（仅候选，非判定）。` +
 		`禁止无过滤的 edges/nodes 全量 dump。完整构建由 tree-sitter 并行索引。`
 }
 
@@ -41,7 +44,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、neighbors、nodes、edges、callees、callers、reachable、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear"
+						"description": "以下之一：stats、lookup、search、module、refs、implementations、unreferenced、neighbors、nodes、edges、callees、callers、reachable、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear"
 					},
 					"directory": {
 						"type": "string",
@@ -197,6 +200,14 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.lookup(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind)
 	case "search":
 		return t.search(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind, false)
+	case "module":
+		return t.module(ctx, dir, params.Query, params.Limit)
+	case "refs":
+		return t.refs(ctx, dir, params.NodeID, params.Limit)
+	case "implementations":
+		return t.implementations(ctx, dir, params.NodeID, params.Query)
+	case "unreferenced":
+		return t.unreferenced(ctx, dir, params.Kind, params.Limit)
 	case "neighbors":
 		return t.neighbors(ctx, dir, params.Query, params.Limit)
 	case "nodes":
@@ -764,4 +775,158 @@ func (t CallGraphTool) deleteNodesByFile(ctx context.Context, dir, filePath stri
 		return Result{}, fmt.Errorf("delete nodes by file: %w", err)
 	}
 	return Result{Title: "CallGraph 节点已按文件删除", Output: fmt.Sprintf("已删除 %s 在 %s 中的 %d 个节点（及其边）", filePath, dir, deleted)}, nil
+}
+// module answers "which files make up X" by aggregating indexed evidence.
+func (t CallGraphTool) module(ctx context.Context, dir, query string, limit int) (Result, error) {
+	if query == "" {
+		return Result{Title: "CallGraph", Output: "module 操作需要 query 参数（要定位的功能/模块名）。"}, nil
+	}
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.Module(ctx, dir, query, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	if res == nil || len(res.Files) == 0 {
+		return Result{Title: "CallGraph Module", Output: fmt.Sprintf("未找到与 %q 相关的文件。", query)}, nil
+	}
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "模块 %q 涉及 %d 个文件（按相关性排序，依据已列出）：\n", query, len(res.Files))
+	for i, f := range res.Files {
+		fmt.Fprintf(&sb, "\n%d. %s", i+1, f.FilePath)
+		if f.Package != "" {
+			fmt.Fprintf(&sb, "  [pkg %s]", f.Package)
+		}
+		fmt.Fprintf(&sb, "  score=%d\n", f.Score)
+		if len(f.Evidence.Matched) > 0 {
+			fmt.Fprintf(&sb, "   直接匹配: %s\n", strings.Join(f.Evidence.Matched, ", "))
+		}
+		if len(f.Evidence.CallsInto) > 0 {
+			fmt.Fprintf(&sb, "   调用了模块符号: %s\n", strings.Join(f.Evidence.CallsInto, ", "))
+		}
+		if len(f.Evidence.CalledBy) > 0 {
+			fmt.Fprintf(&sb, "   被模块符号调用: %s\n", strings.Join(f.Evidence.CalledBy, ", "))
+		}
+		if f.Evidence.ImportsModule {
+			sb.WriteString("   导入了模块所在目录\n")
+		}
+		if f.Evidence.SameDir {
+			sb.WriteString("   仅同目录（弱证据）\n")
+		}
+	}
+	if res.Truncated {
+		sb.WriteString("\n注意：结果已截断，覆盖不完整。\n")
+	}
+	return Result{Title: "CallGraph Module", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// implementations reports structurally matched interface relationships.
+func (t CallGraphTool) implementations(ctx context.Context, dir string, nodeID int64, query string) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	if nodeID == 0 && query == "" {
+		return Result{Title: "CallGraph", Output: "implementations 需要 node_id 或 query。"}, nil
+	}
+	res, err := t.Semantic.Implementations(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir, Name: query})
+	if err != nil {
+		return Result{}, err
+	}
+	if res == nil {
+		return Result{Title: "CallGraph Implementations", Output: "未找到该符号。"}, nil
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s (%s) %s:%d\n", res.Symbol.Name, res.Symbol.Kind, res.Symbol.FilePath, res.Symbol.Line)
+	if len(res.Implementers) == 0 && len(res.Implements) == 0 {
+		sb.WriteString("未记录实现关系。\n")
+	}
+	for _, r := range res.Implementers {
+		fmt.Fprintf(&sb, "  被实现: %s  %s:%d\n", r.Name, r.FilePath, r.Line)
+	}
+	for _, r := range res.Implements {
+		fmt.Fprintf(&sb, "  实现了: %s  %s:%d\n", r.Name, r.FilePath, r.Line)
+	}
+	sb.WriteString("\n注意：实现关系按方法名结构匹配推断，非类型检查结果，可能有漏报或误报。\n")
+	return Result{Title: "CallGraph Implementations", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// refs lists every occurrence reaching a symbol, separating test usage.
+func (t CallGraphTool) refs(ctx context.Context, dir string, nodeID int64, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	if nodeID == 0 {
+		return Result{Title: "CallGraph", Output: "refs 需要 node_id 参数（先用 lookup 获取）。"}, nil
+	}
+	occs, err := t.Semantic.ReferencesDetailed(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(occs) == 0 {
+		return Result{Title: "CallGraph Refs", Output: "未找到引用（注意：反射/动态分派/外部调用方不可见）。"}, nil
+	}
+	prod, test := 0, 0
+	var sb strings.Builder
+	for _, o := range occs {
+		tag := ""
+		if o.FromTest {
+			tag = " [test]"
+			test++
+		} else {
+			prod++
+		}
+		fmt.Fprintf(&sb, "%s  %s:%d  (%s)%s\n", o.Caller.Name, o.FilePath, o.Line, o.CallType, tag)
+	}
+	fmt.Fprintf(&sb, "\n共 %d 处引用：生产代码 %d，测试代码 %d\n", len(occs), prod, test)
+	return Result{Title: "CallGraph Refs", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// unreferenced reports removal candidates, never a dead-code verdict.
+func (t CallGraphTool) unreferenced(ctx context.Context, dir, kind string, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	var kinds []string
+	if kind != "" {
+		kinds = []string{kind}
+	}
+	res, err := t.Semantic.Unreferenced(ctx, dir, kinds, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	if len(res.Candidates) == 0 {
+		sb.WriteString("未发现无引用符号。\n")
+	} else {
+		fmt.Fprintf(&sb, "发现 %d 个**无引用候选**（非死代码判定，删除前必须人工确认）：\n", len(res.Candidates))
+		for i, c := range res.Candidates {
+			fmt.Fprintf(&sb, "\n%d. %s (%s)  %s:%d  置信度=%s\n",
+				i+1, c.Symbol.Name, c.Symbol.Kind, c.Symbol.FilePath, c.Symbol.Line, c.Confidence)
+			for _, cav := range c.Caveats {
+				fmt.Fprintf(&sb, "   风险: %s\n", cav)
+			}
+		}
+	}
+	if len(res.Excluded) > 0 {
+		sb.WriteString("\n已排除（判定为可达）：")
+		keys := make([]string, 0, len(res.Excluded))
+		for k := range res.Excluded {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&sb, " %s=%d", k, res.Excluded[k])
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("\n本分析的固有盲区：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	if res.Truncated {
+		sb.WriteString("\n结果已截断。\n")
+	}
+	return Result{Title: "CallGraph Unreferenced", Output: limitCallgraphOutput(sb.String())}, nil
 }

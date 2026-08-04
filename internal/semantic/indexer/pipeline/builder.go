@@ -64,6 +64,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		if err := p.Index.DeleteByDirectory(directory); err != nil {
 			return nil, err
 		}
+		if err := p.Index.DeleteRelationsByDirectory(directory); err != nil {
+			return nil, err
+		}
 		if p.Legacy != nil {
 			_ = p.Legacy.DeleteNodesByDirectory(directory)
 		}
@@ -211,6 +214,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
 		resolver.SetPackageDirs(pkgDirs)
 	}
+	if pkgImports, err := p.Index.LoadPackageImports(directory); err == nil {
+		resolver.SetPackageImports(pkgImports)
+	}
 	for _, fs := range allExtracted {
 		calls := resolver.Resolve(directory, fs)
 		callBatch = append(callBatch, calls...)
@@ -221,6 +227,12 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		}
 	}
 	if err := flushCalls(); err != nil {
+		return result, err
+	}
+
+	// Reachability annotation runs last: it needs both symbol ids and call edges.
+	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
+	if err := p.annotateReachability(directory, allExtracted); err != nil {
 		return result, err
 	}
 
@@ -297,6 +309,9 @@ func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) err
 		resolver := treesitter.NewSymbolResolver(symMap)
 		if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
 			resolver.SetPackageDirs(pkgDirs)
+		}
+		if pkgImports, err := p.Index.LoadPackageImports(directory); err == nil {
+			resolver.SetPackageImports(pkgImports)
 		}
 		calls := resolver.Resolve(directory, fs)
 		if err := p.Index.UpsertCallsBatch(calls); err != nil {

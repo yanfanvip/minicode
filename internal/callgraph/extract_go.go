@@ -53,8 +53,10 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 		}); err != nil {
 			return err
 		}
-		// Name binding runs on the same tree, so it costs no extra parse.
+		// Name binding and interface collection run on the same tree, so they
+		// cost no extra parse.
 		resolveScopes(tree, src, entry.Name, lang, out)
+		out.Interfaces = collectInterfaces(tree, src, entry.Name, lang, pkg)
 		return nil
 	})
 	if err != nil {

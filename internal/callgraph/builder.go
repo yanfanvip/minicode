@@ -157,6 +157,12 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 
 	for _, fs := range extracted {
 		for _, d := range fs.Defs {
+			// Function locals are declarations, not workspace symbols. Without this
+			// the legacy graph fills up with local variables, and same-named locals
+			// in different functions collide on (package, symbol).
+			if d.Local {
+				continue
+			}
 			node, err := b.Store.UpsertNode(CallNode{
 				Directory: b.Directory,
 				Package:   d.Package,

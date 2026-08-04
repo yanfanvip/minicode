@@ -60,11 +60,23 @@ type SymbolRef struct {
 	Local bool
 }
 
+// InterfaceDef is an interface (or protocol) and the method names it requires.
+// It is what lets dynamic dispatch be approximated: a type declaring all of these
+// names is a candidate implementation.
+type InterfaceDef struct {
+	Package string
+	Name    string
+	Methods []string
+	Line    int
+}
+
 // FileSymbols holds extracted symbols from one file.
 type FileSymbols struct {
 	RelPath string
 	Defs    []SymbolDef
 	Refs    []SymbolRef
+	// Interfaces carries method-set information for implementation matching.
+	Interfaces []InterfaceDef
 }
 
 var goPackageRE = regexp.MustCompile(`(?m)^package\s+(\w+)`)

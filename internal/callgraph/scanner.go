@@ -73,11 +73,33 @@ func IsSourceFile(path string) bool {
 			return false
 		}
 	}
-	if filepath.Ext(lower) == ".go" {
-		return !strings.HasSuffix(base, "_test.go")
-	}
+	// Test files are indexed deliberately. Excluding them made any helper used
+	// only by tests look completely unreferenced, which is precisely the false
+	// positive a dead-code report must not make. Their own declarations are
+	// flagged as test symbols downstream instead of being dropped here.
 	if matched, _ := filepath.Match("*.lock", lower); matched {
 		return false
 	}
 	return true
+}
+
+// IsTestPath reports whether a path holds test code. References from tests count
+// as real uses, but declarations in tests are not workspace API.
+func IsTestPath(path string) bool {
+	slashed := strings.ToLower(filepath.ToSlash(path))
+	base := slashed
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	switch {
+	case strings.HasSuffix(base, "_test.go"),
+		strings.HasSuffix(base, "_test.py"),
+		strings.HasSuffix(base, "_test.rs"),
+		strings.HasPrefix(base, "test_"):
+		return true
+	}
+	if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
+		return true
+	}
+	return strings.Contains(slashed, "/__tests__/") || strings.Contains(slashed, "/testdata/")
 }
