@@ -188,6 +188,59 @@ func (s *Store) LoadSymbolMap(directory string) (map[SymbolKey]int64, error) {
 	return m, rows.Err()
 }
 
+// sqlChunk keeps IN clauses under SQLite's bound-parameter limit.
+const sqlChunk = 400
+
+// LoadSymbolMapForRefs loads only the symbols a single file can resolve against:
+// every symbol in the given packages, plus every symbol anywhere in the
+// workspace whose name is one of names. That is exactly the set the call
+// resolver consults, so results match LoadSymbolMap without scanning the whole
+// workspace on every file save.
+func (s *Store) LoadSymbolMapForRefs(directory string, packages, names []string) (map[SymbolKey]int64, error) {
+	m := make(map[SymbolKey]int64)
+	collect := func(query string, args []any) error {
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var pkg, name string
+			if err := rows.Scan(&id, &pkg, &name); err != nil {
+				return err
+			}
+			m[SymbolKey{Package: pkg, Name: name}] = id
+		}
+		return rows.Err()
+	}
+
+	for _, column := range []struct {
+		name   string
+		values []string
+	}{{"package", packages}, {"name", names}} {
+		for start := 0; start < len(column.values); start += sqlChunk {
+			end := start + sqlChunk
+			if end > len(column.values) {
+				end = len(column.values)
+			}
+			chunk := column.values[start:end]
+			args := make([]any, 0, len(chunk)+1)
+			args = append(args, directory)
+			for _, v := range chunk {
+				args = append(args, v)
+			}
+			query := fmt.Sprintf(
+				`SELECT id, package, name FROM symbol_index WHERE directory = ? AND %s IN (%s)`,
+				column.name, strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ","))
+			if err := collect(query, args); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m, nil
+}
+
 func (s *Store) CalleesOf(symbolID int64, limit int) ([]CallRecord, []SymbolRecord, error) {
 	if limit <= 0 {
 		limit = 50

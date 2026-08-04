@@ -15,6 +15,13 @@ var skipDirs = map[string]struct{}{
 	"tmp": {}, "temp": {}, "logs": {},
 }
 
+// Bundled or generated output: large, effectively single-line, and of no value
+// to a symbol index.
+var minifiedSuffixes = []string{
+	".min.js", ".min.mjs", ".min.cjs", ".min.css",
+	".bundle.js", ".bundle.css", ".js.map", ".css.map",
+}
+
 var excludedExtractLangs = map[string]struct{}{
 	"markdown": {}, "json": {}, "yaml": {}, "toml": {}, "html": {}, "css": {},
 	"scss": {}, "sql": {}, "dotenv": {}, "ini": {}, "properties": {}, "xml": {},
@@ -58,14 +65,18 @@ func IsSourceFile(path string) bool {
 	if _, skip := excludedExtractLangs[entry.Name]; skip {
 		return false
 	}
-	ext := strings.ToLower(filepath.Ext(path))
-	switch ext {
-	case ".go":
-		return !strings.HasSuffix(base, "_test.go")
-	case ".min.js", ".min.css":
-		return false
+	lower := strings.ToLower(base)
+	// filepath.Ext("app.min.js") is ".js", so a multi-part suffix has to be
+	// matched against the file name itself.
+	for _, suffix := range minifiedSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
 	}
-	if matched, _ := filepath.Match("*.lock", base); matched {
+	if filepath.Ext(lower) == ".go" {
+		return !strings.HasSuffix(base, "_test.go")
+	}
+	if matched, _ := filepath.Match("*.lock", lower); matched {
 		return false
 	}
 	return true

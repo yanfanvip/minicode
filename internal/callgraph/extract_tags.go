@@ -12,16 +12,35 @@ func extractWithTagsQuery(relPath, pkg string, src []byte, entry *grammars.LangE
 	if strings.TrimSpace(query) == "" {
 		return &FileSymbols{RelPath: relPath}, nil
 	}
-	lang := entry.Language()
-	tagger, err := gts.NewTagger(lang, query)
+	out := &FileSymbols{RelPath: relPath}
+	err := withTagger(entry.Name, query, entry.Language(), func(tagger *gts.Tagger) error {
+		for _, tag := range tagger.Tag(src) {
+			appendTag(out, pkg, src, tag)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("tagger %s: %w", entry.Name, err)
 	}
-	out := &FileSymbols{RelPath: relPath}
-	for _, tag := range tagger.Tag(src) {
-		appendTag(out, pkg, src, tag)
-	}
 	return out, nil
+}
+
+// appendTagsFromTree runs a tags query against an already-parsed tree, so a
+// caller that needs several queries over one file only pays for a single parse.
+func appendTagsFromTree(out *FileSymbols, pkg string, src []byte, tree *gts.Tree, entry *grammars.LangEntry, query string) error {
+	if strings.TrimSpace(query) == "" {
+		return nil
+	}
+	err := withTagger(entry.Name, query, entry.Language(), func(tagger *gts.Tagger) error {
+		for _, tag := range tagger.TagTree(tree) {
+			appendTag(out, pkg, src, tag)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("tagger %s: %w", entry.Name, err)
+	}
+	return nil
 }
 
 func appendTag(out *FileSymbols, pkg string, src []byte, tag gts.Tag) {

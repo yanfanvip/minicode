@@ -3,6 +3,7 @@ package treesitter
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -65,19 +66,100 @@ func FileToRecords(directory, language string, fs *callgraph.FileSymbols) ([]sem
 	return symbols, imports
 }
 
-// ResolveCalls builds call_index rows from refs using a symbol map.
+// ResolutionScope returns the packages and symbol names that resolving fs can
+// consult: its own packages, plus every name it references (including the
+// trailing segment of qualified names, which the resolver falls back to). A
+// symbol map covering this scope resolves fs identically to the full map.
+func ResolutionScope(fs *callgraph.FileSymbols) (packages, names []string) {
+	if fs == nil {
+		return nil, nil
+	}
+	pkgSet := make(map[string]struct{})
+	nameSet := make(map[string]struct{})
+	for _, d := range fs.Defs {
+		pkgSet[d.Package] = struct{}{}
+		nameSet[d.Symbol] = struct{}{}
+	}
+	for _, ref := range fs.Refs {
+		if ref.RefKind == "reference.import" || !strings.HasPrefix(ref.RefKind, "reference.") {
+			continue
+		}
+		pkgSet[ref.Package] = struct{}{}
+		nameSet[ref.Name] = struct{}{}
+		if i := strings.LastIndex(ref.Name, "."); i >= 0 {
+			nameSet[ref.Name[i+1:]] = struct{}{}
+		}
+	}
+	packages = make([]string, 0, len(pkgSet))
+	for p := range pkgSet {
+		packages = append(packages, p)
+	}
+	names = make([]string, 0, len(nameSet))
+	for n := range nameSet {
+		names = append(names, n)
+	}
+	sort.Strings(packages)
+	sort.Strings(names)
+	return packages, names
+}
+
+// SymbolResolver holds the lookup tables derived from a workspace symbol map.
+// Building them is O(total symbols), so a resolver is created once and reused
+// across every file in a build rather than rebuilt per file.
+type SymbolResolver struct {
+	idByKey    map[nodeKey]int64
+	pkgSymbols map[string]map[string]int64
+	// idsByName backs the cross-package fallback, and methodsByPkg the
+	// "Type.method" suffix match. Both replace full scans of the symbol map and
+	// resolve ties by lowest id so a rebuild is reproducible.
+	idsByName    map[string]int64
+	methodsByPkg map[string]map[string]int64
+}
+
+// NewSymbolResolver indexes symMap for repeated call resolution.
+func NewSymbolResolver(symMap map[semindex.SymbolKey]int64) *SymbolResolver {
+	r := &SymbolResolver{
+		idByKey:      make(map[nodeKey]int64, len(symMap)),
+		pkgSymbols:   make(map[string]map[string]int64),
+		idsByName:    make(map[string]int64, len(symMap)),
+		methodsByPkg: make(map[string]map[string]int64),
+	}
+	for k, id := range symMap {
+		r.idByKey[nodeKey{k.Package, k.Name}] = id
+		if r.pkgSymbols[k.Package] == nil {
+			r.pkgSymbols[k.Package] = make(map[string]int64)
+		}
+		r.pkgSymbols[k.Package][k.Name] = id
+
+		if prev, ok := r.idsByName[k.Name]; !ok || id < prev {
+			r.idsByName[k.Name] = id
+		}
+		if i := strings.LastIndex(k.Name, "."); i >= 0 {
+			method := k.Name[i+1:]
+			if r.methodsByPkg[k.Package] == nil {
+				r.methodsByPkg[k.Package] = make(map[string]int64)
+			}
+			if prev, ok := r.methodsByPkg[k.Package][method]; !ok || id < prev {
+				r.methodsByPkg[k.Package][method] = id
+			}
+		}
+	}
+	return r
+}
+
+// ResolveCalls builds call_index rows from refs using a symbol map. Prefer
+// NewSymbolResolver plus Resolve when processing many files.
 func ResolveCalls(directory string, fs *callgraph.FileSymbols, symMap map[semindex.SymbolKey]int64) []semindex.CallRecord {
 	if fs == nil || len(symMap) == 0 {
 		return nil
 	}
-	nodeIDByKey := make(map[nodeKey]int64, len(symMap))
-	pkgSymbols := make(map[string]map[string]int64)
-	for k, id := range symMap {
-		nodeIDByKey[nodeKey{k.Package, k.Name}] = id
-		if pkgSymbols[k.Package] == nil {
-			pkgSymbols[k.Package] = make(map[string]int64)
-		}
-		pkgSymbols[k.Package][k.Name] = id
+	return NewSymbolResolver(symMap).Resolve(directory, fs)
+}
+
+// Resolve builds call_index rows for one file.
+func (r *SymbolResolver) Resolve(directory string, fs *callgraph.FileSymbols) []semindex.CallRecord {
+	if fs == nil || r == nil || len(r.idByKey) == 0 {
+		return nil
 	}
 
 	callerByByte := buildCallerIndex(fs.Defs)
@@ -91,11 +173,11 @@ func ResolveCalls(directory string, fs *callgraph.FileSymbols, symMap map[semind
 		if !strings.HasPrefix(ref.RefKind, "reference.") {
 			continue
 		}
-		callerID := findCallerID(ref, callerByByte, nodeIDByKey)
+		callerID := r.findCallerID(ref, callerByByte)
 		if callerID == 0 {
 			continue
 		}
-		calleeID := resolveCallTarget(ref.Name, ref.Package, nodeIDByKey, pkgSymbols)
+		calleeID := r.resolveCallTarget(ref.Name, ref.Package)
 		if calleeID == 0 || callerID == calleeID {
 			continue
 		}
@@ -126,68 +208,53 @@ type nodeKey struct {
 	pkg, symbol string
 }
 
+// buildCallerIndex returns defs ordered by start byte so the enclosing
+// definition of a reference can be found by scanning back from its position.
 func buildCallerIndex(defs []callgraph.SymbolDef) []callgraph.SymbolDef {
 	out := append([]callgraph.SymbolDef(nil), defs...)
-	for i := 0; i < len(out); i++ {
-		for j := i + 1; j < len(out); j++ {
-			if out[j].StartByte < out[i].StartByte {
-				out[i], out[j] = out[j], out[i]
-			}
-		}
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartByte < out[j].StartByte })
 	return out
 }
 
-func findCallerID(ref callgraph.SymbolRef, defs []callgraph.SymbolDef, nodeIDByKey map[nodeKey]int64) int64 {
-	var best *callgraph.SymbolDef
-	for i := range defs {
-		d := &defs[i]
-		if ref.StartByte < d.StartByte || ref.StartByte >= d.EndByte {
-			continue
-		}
-		if best == nil || d.StartByte > best.StartByte {
-			best = d
+// findCallerID returns the id of the innermost definition containing ref, where
+// defs is ordered by start byte.
+func (r *SymbolResolver) findCallerID(ref callgraph.SymbolRef, defs []callgraph.SymbolDef) int64 {
+	// The innermost enclosing definition is the one with the greatest start byte
+	// that still covers ref, so search back from the last candidate.
+	i := sort.Search(len(defs), func(i int) bool { return defs[i].StartByte > ref.StartByte })
+	for i--; i >= 0; i-- {
+		if ref.StartByte < defs[i].EndByte {
+			return r.idByKey[nodeKey{defs[i].Package, defs[i].Symbol}]
 		}
 	}
-	if best == nil {
-		return 0
-	}
-	return nodeIDByKey[nodeKey{best.Package, best.Symbol}]
+	return 0
 }
 
-func resolveCallTarget(name, pkg string, nodeIDByKey map[nodeKey]int64, pkgSymbols map[string]map[string]int64) int64 {
-	if id := resolveSymbol(name, pkg, nodeIDByKey, pkgSymbols); id != 0 {
+func (r *SymbolResolver) resolveCallTarget(name, pkg string) int64 {
+	if id := r.resolveSymbol(name, pkg); id != 0 {
 		return id
 	}
 	if i := strings.LastIndex(name, "."); i >= 0 {
 		method := name[i+1:]
-		if id := resolveSymbol(method, pkg, nodeIDByKey, pkgSymbols); id != 0 {
+		if id := r.resolveSymbol(method, pkg); id != 0 {
 			return id
 		}
-		for sym, id := range pkgSymbols[pkg] {
-			if strings.HasSuffix(sym, "."+method) || sym == method {
-				return id
-			}
+		if id := r.methodsByPkg[pkg][method]; id != 0 {
+			return id
 		}
 	}
 	return 0
 }
 
-func resolveSymbol(name, pkg string, nodeIDByKey map[nodeKey]int64, pkgSymbols map[string]map[string]int64) int64 {
-	if id, ok := nodeIDByKey[nodeKey{pkg, name}]; ok {
+func (r *SymbolResolver) resolveSymbol(name, pkg string) int64 {
+	if id, ok := r.idByKey[nodeKey{pkg, name}]; ok {
 		return id
 	}
-	if syms, ok := pkgSymbols[pkg]; ok {
-		if id, ok := syms[name]; ok {
-			return id
-		}
+	if id, ok := r.pkgSymbols[pkg][name]; ok {
+		return id
 	}
-	for key, id := range nodeIDByKey {
-		if key.symbol == name {
-			return id
-		}
-	}
-	return 0
+	// Fall back to the same name in any package.
+	return r.idsByName[name]
 }
 
 func keyCall(caller, callee int64, ct callgraph.CallType, file string, line int) string {

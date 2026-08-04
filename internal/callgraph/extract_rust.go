@@ -19,38 +19,47 @@ const rustTagsQuery = `
 (call_expression function: (scoped_identifier path: (identifier) name: (identifier) @name)) @reference.call
 `
 
-func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
-	fs, err := extractWithTagsQuery(relPath, pkg, src, entry, rustTagsQuery)
-	if err != nil {
-		return nil, err
-	}
-	lang := entry.Language()
-	methods, err := extractRustImplMethods(src, lang, pkg)
-	if err != nil {
-		return fs, nil
-	}
-	fs.Defs = append(fs.Defs, methods...)
-	return fs, nil
-}
-
-func extractRustImplMethods(src []byte, lang *gts.Language, pkg string) ([]SymbolDef, error) {
-	q, err := gts.NewQuery(`
+// An impl block's methods live inside a declaration_list, not directly under
+// impl_item; matching function_item as a direct child never fires.
+const rustImplMethodQuery = `
 (impl_item
   type: [
     (type_identifier) @type
     (scoped_type_identifier name: (type_identifier) @type)
   ]
-  (function_item name: (identifier) @name) @method)
-`, lang)
+  body: (declaration_list
+    (function_item name: (identifier) @name) @method))
+`
+
+func extractRustFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
+	out := &FileSymbols{RelPath: relPath}
+	lang := entry.Language()
+	err := withTree(entry.Name, lang, src, func(tree *gts.Tree) error {
+		if err := appendTagsFromTree(out, pkg, src, tree, entry, rustTagsQuery); err != nil {
+			return err
+		}
+		// Impl methods are a bonus pass: a failure here still leaves the tags
+		// above usable, matching the previous behaviour.
+		methods, err := rustImplMethodsFromTree(tree, src, entry.Name, lang, pkg)
+		if err != nil {
+			return nil
+		}
+		out.Defs = append(out.Defs, methods...)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	parser := gts.NewParser(lang)
-	tree, err := parser.Parse(src)
-	if err != nil || tree.RootNode() == nil {
+	return out, nil
+}
+
+// rustImplMethodsFromTree qualifies impl-block methods with their type, reusing
+// the caller's tree instead of reparsing the file.
+func rustImplMethodsFromTree(tree *gts.Tree, src []byte, langName string, lang *gts.Language, pkg string) ([]SymbolDef, error) {
+	q, err := cachedQuery(langName, rustImplMethodQuery, lang)
+	if err != nil {
 		return nil, err
 	}
-	defer tree.Release()
 
 	var defs []SymbolDef
 	for _, m := range q.Execute(tree) {

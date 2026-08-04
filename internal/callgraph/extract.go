@@ -1,6 +1,9 @@
 package callgraph
 
 import (
+	"bytes"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -46,9 +49,12 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 		return nil, nil
 	}
 
-	src, err := readSourceFile(absPath)
+	src, skip, err := readSourceFile(absPath)
 	if err != nil {
 		return nil, err
+	}
+	if skip {
+		return nil, nil
 	}
 
 	relPath, err := filepath.Rel(root, absPath)
@@ -88,8 +94,46 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 	}
 }
 
-func readSourceFile(path string) ([]byte, error) {
-	return readFileBytes(path)
+// MaxSourceFileBytes bounds the size of a file the extractor will parse. Real
+// hand-written sources sit far below this; anything larger is generated or
+// bundled output whose parse would cost more than its symbols are worth.
+const MaxSourceFileBytes = 2 << 20 // 2 MiB
+
+// binarySniffBytes is how much of a file is examined for NUL bytes.
+const binarySniffBytes = 8 << 10
+
+// readSourceFile reads path for parsing. It reports skip=true (with no error)
+// when the file is too large or looks binary, so callers treat it as "not a
+// source file" rather than as a failure.
+func readSourceFile(path string) (src []byte, skip bool, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if info.Size() > MaxSourceFileBytes {
+		slog.Debug("callgraph: skipping oversized file",
+			"file", path, "bytes", info.Size(), "limit", MaxSourceFileBytes)
+		return nil, true, nil
+	}
+	data, err := readFileBytes(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if isBinary(data) {
+		slog.Debug("callgraph: skipping binary file", "file", path)
+		return nil, true, nil
+	}
+	return data, false, nil
+}
+
+// isBinary treats a NUL byte near the start of a file as the binary marker, the
+// same heuristic Git uses.
+func isBinary(data []byte) bool {
+	head := data
+	if len(head) > binarySniffBytes {
+		head = head[:binarySniffBytes]
+	}
+	return bytes.IndexByte(head, 0) >= 0
 }
 
 func packageName(langName, relPath string, src []byte) string {

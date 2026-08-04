@@ -27,17 +27,39 @@ const goTagsQuery = `
 (import_spec path: (interpreted_string_literal) @path) @reference.import
 `
 
+// goReceiverQuery re-captures the receiver type of each method declaration.
+// goTagsQuery already matches the same shape, but Tagger flattens a match down
+// to a single name/kind pair and drops the extra @recv capture, so the receiver
+// has to be read from the raw query matches. Both run against one shared tree.
+const goReceiverQuery = `
+(method_declaration
+  receiver: (parameter_list
+    (parameter_declaration
+      type: [
+        (type_identifier) @recv
+        (pointer_type (type_identifier) @recv)
+      ]))
+  name: (field_identifier) @name)
+`
+
 func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
+	out := &FileSymbols{RelPath: relPath}
 	lang := entry.Language()
-	tagger, err := gts.NewTagger(lang, goTagsQuery)
+	err := withTree(entry.Name, lang, src, func(tree *gts.Tree) error {
+		recvByNameByte := goReceiversFromTree(tree, src, entry.Name, lang)
+		return withTagger(entry.Name, goTagsQuery, lang, func(tagger *gts.Tagger) error {
+			appendGoTags(out, pkg, src, tagger.TagTree(tree), recvByNameByte)
+			return nil
+		})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("go tagger: %w", err)
 	}
+	return out, nil
+}
 
-	recvByNameByte := assocGoReceivers(src, lang)
-	out := &FileSymbols{RelPath: relPath}
-
-	for _, tag := range tagger.Tag(src) {
+func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recvByNameByte map[uint32]string) {
+	for _, tag := range tags {
 		line := int(tag.Range.StartPoint.Row) + 1
 		switch tag.Kind {
 		case "definition.function":
@@ -100,31 +122,16 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 			})
 		}
 	}
-	return out, nil
 }
 
-func assocGoReceivers(src []byte, lang *gts.Language) map[uint32]string {
+// goReceiversFromTree maps each method name's start byte to its receiver type,
+// reusing the caller's tree instead of reparsing the file.
+func goReceiversFromTree(tree *gts.Tree, src []byte, langName string, lang *gts.Language) map[uint32]string {
 	out := make(map[uint32]string)
-	q, err := gts.NewQuery(`
-(method_declaration
-  receiver: (parameter_list
-    (parameter_declaration
-      type: [
-        (type_identifier) @recv
-        (pointer_type (type_identifier) @recv)
-      ]))
-  name: (field_identifier) @name)
-`, lang)
+	q, err := cachedQuery(langName, goReceiverQuery, lang)
 	if err != nil {
 		return out
 	}
-	parser := gts.NewParser(lang)
-	tree, err := parser.Parse(src)
-	if err != nil || tree.RootNode() == nil {
-		return out
-	}
-	defer tree.Release()
-
 	for _, m := range q.Execute(tree) {
 		var recv, name string
 		var nameStart uint32

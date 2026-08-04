@@ -37,10 +37,8 @@ type Pipeline struct {
 
 // NewPipeline creates a build pipeline with sensible defaults.
 func NewPipeline(index *semindex.Store, legacy *callgraph.Store) *Pipeline {
+	// Extraction is CPU-bound, so scale with the machine rather than capping.
 	w := runtime.NumCPU()
-	if w > 8 {
-		w = 8
-	}
 	if w < 1 {
 		w = 1
 	}
@@ -206,8 +204,11 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return nil
 	}
 
+	// Built once: the resolver's lookup tables are O(total symbols), so building
+	// them per file made this phase O(files x symbols).
+	resolver := treesitter.NewSymbolResolver(symMap)
 	for _, fs := range allExtracted {
-		calls := treesitter.ResolveCalls(directory, fs, symMap)
+		calls := resolver.Resolve(directory, fs)
 		callBatch = append(callBatch, calls...)
 		if len(callBatch) >= 500 {
 			if err := flushCalls(); err != nil {
@@ -282,7 +283,10 @@ func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) err
 		if err := p.Index.UpsertImportsBatch(imps); err != nil {
 			return err
 		}
-		symMap, err := p.Index.LoadSymbolMap(directory)
+		// Load only what this file can resolve against; the full workspace map
+		// would be a whole-table scan on every save.
+		packages, names := treesitter.ResolutionScope(fs)
+		symMap, err := p.Index.LoadSymbolMapForRefs(directory, packages, names)
 		if err != nil {
 			return err
 		}
