@@ -79,16 +79,23 @@ func parseRuleYAML(data []byte) ([]Rule, error) {
 			Severity: Severity(ry.Severity),
 			Why:      ry.Why,
 			Queries:  ry.Queries,
+			fromYAML: true,
 		}
 		if ry.NameGate != "" {
-				re, err := regexp.Compile(ry.NameGate)
-				if err == nil {
-					rule.NameGate = re
-				}
+			re, err := regexp.Compile(ry.NameGate)
+			if err != nil {
+				slog.Warn("callgraph: invalid name_gate regex in rule, skipping gate",
+					"rule", ry.ID, "regex", ry.NameGate, "err", err)
+			} else {
+				rule.NameGate = re
 			}
+		}
 		if ry.MatchGate != "" {
 			re, err := regexp.Compile(ry.MatchGate)
-			if err == nil {
+			if err != nil {
+				slog.Warn("callgraph: invalid match_gate regex in rule, skipping gate",
+					"rule", ry.ID, "regex", ry.MatchGate, "err", err)
+			} else {
 				matchGate := re
 				prevConfirm := rule.Confirm
 				rule.Confirm = func(v string) bool {
@@ -109,10 +116,14 @@ func parseRuleYAML(data []byte) ([]Rule, error) {
 			}
 		}
 		if ry.Confirm == "looks_like_placeholder" {
-				rule.Confirm = func(v string) bool {
-					return !looksLikePlaceholder(v)
+			prevConfirm := rule.Confirm
+			rule.Confirm = func(v string) bool {
+				if prevConfirm != nil && !prevConfirm(v) {
+					return false
 				}
+				return !looksLikePlaceholder(v)
 			}
+		}
 		if rule.Confirm == nil {
 			rule.Confirm = func(v string) bool { return true }
 		}

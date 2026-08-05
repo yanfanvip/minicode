@@ -169,10 +169,10 @@ func resolveScopes(tree *gts.Tree, src []byte, langName string, lang *gts.Langua
 	// unqualified, which sent it to bare-name guessing instead of resolving or
 	// being dropped.
 	appendPlainRefs(tree, src, langName, lang, rules, fs, root)
-		annotateRefs(fs, src, root, imports, qualifiers)
-		annotateChains(tree, src, langName, lang, rules, fs, root)
-		markWrites(tree, src, langName, lang, rules, fs)
-		buildDefUseChain(fs)
+	annotateRefs(fs, src, root, imports, qualifiers)
+	annotateChains(tree, src, langName, lang, rules, fs, root)
+	markWrites(tree, src, langName, lang, rules, fs)
+	buildDefUseChain(fs)
 }
 
 // buildScopeTree collects scope ranges and nests them by containment.

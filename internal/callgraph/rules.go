@@ -41,6 +41,9 @@ type Rule struct {
 	Confirm func(captured string) bool
 	// Why tells the reader what to verify, since a syntax match is not proof.
 	Why string
+	// fromYAML marks rules loaded from YAML files. These are self-contained and
+	// must not fall back to hardcoded gate maps.
+	fromYAML bool
 }
 
 // Finding is one rule match at a source position.
@@ -233,10 +236,13 @@ func ScanRules(relPath string, src []byte, entry *grammars.LangEntry, tree *gts.
 			continue
 		}
 		nameGate := rule.NameGate
-		if nameGate == nil {
+		if nameGate == nil && !rule.fromYAML {
 			nameGate = ruleNameGate[rule.ID]
 		}
 		matchGate := ruleMatchGate[rule.ID]
+		if rule.fromYAML {
+			matchGate = nil // YAML rules encode match_gate in Confirm
+		}
 
 		for _, m := range q.Execute(tree) {
 			var name, matched string

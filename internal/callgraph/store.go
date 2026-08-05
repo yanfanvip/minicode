@@ -450,7 +450,7 @@ func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, err
 		FROM call_node_fts f
 		JOIN call_node n ON n.id = f.rowid
 		WHERE n.directory = ?
-		  AND call_node_fts MATCH ?
+		  AND f MATCH ?
 		ORDER BY rank
 		LIMIT ?
 	`, directory, query, limit)
@@ -471,6 +471,9 @@ func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, err
 			return nodes, nil
 		}
 		// FTS5 returned empty — fall through to LIKE for prefix matching
+	} else {
+		slog.Debug("callgraph: FTS5 search failed, falling back to LIKE",
+			"query", query, "err", err)
 	}
 
 	// Fallback: LIKE-based substring search.
