@@ -138,6 +138,7 @@ func TestRules_AllQueriesCompile(t *testing.T) {
 				continue
 			}
 			entry := detectForTest(sample)
+
 			if entry == nil {
 				t.Errorf("no grammar for %s", sample)
 				continue
@@ -146,5 +147,85 @@ func TestRules_AllQueriesCompile(t *testing.T) {
 				t.Errorf("rule %s query for %s failed to compile: %v", rule.ID, lang, err)
 			}
 		}
+	}
+}
+
+// ── JS/TS 专用规则测试 ──────────────────────────────────────────
+
+func TestRules_XSSInnerHTML_JS(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.js", `
+function bad() {
+  document.getElementById("x").innerHTML = "<b>user</b>";
+}
+`))
+	if got["xss-innerhtml"] != 1 {
+		t.Errorf("expected 1 innerHTML finding, got %v", got)
+	}
+}
+
+func TestRules_XSSInnerHTML_TS(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.ts", `
+function bad(el: HTMLElement, val: string) {
+  el.outerHTML = val;
+}
+`))
+	if got["xss-innerhtml"] != 1 {
+		t.Errorf("expected 1 outerHTML finding, got %v", got)
+	}
+}
+
+func TestRules_DangerouslySetInnerHTML(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.ts", `
+const el = { dangerouslySetInnerHTML: {__html: "<b>bold</b>"} };
+`))
+	if got["dangerously-set-innerhtml"] != 1 {
+		t.Errorf("expected 1 dangerouslySetInnerHTML finding, got %v", got)
+	}
+}
+
+func TestRules_EvalUsage(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.js", `
+function bad(x) {
+  return eval(x);
+}
+function alsoBad(x) {
+  return new Function(x);
+}
+`))
+	if got["eval-usage"] != 2 {
+		t.Errorf("expected 2 eval findings (eval + Function), got %v", got)
+	}
+}
+
+func TestRules_DocumentWrite(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.js", `
+function bad() {
+  document.write("<b>user</b>");
+}
+`))
+	if got["document-write-usage"] != 1 {
+		t.Errorf("expected 1 document.write finding, got %v", got)
+	}
+}
+
+func TestRules_UnsafeRegex(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.js", `
+function bad(input) {
+  return new RegExp(input);
+}
+`))
+	if got["unsafe-regex-construction"] != 1 {
+		t.Errorf("expected 1 unsafe regex finding, got %v", got)
+	}
+}
+
+func TestRules_PrototypePollution(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.js", `
+function bad(target) {
+  target["__proto__"] = {x: 1};
+}
+`))
+	if got["prototype-pollution"] != 1 {
+		t.Errorf("expected 1 prototype pollution finding, got %v", got)
 	}
 }

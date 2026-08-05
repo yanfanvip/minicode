@@ -216,6 +216,43 @@ export function handler(): number {
 	}
 }
 
+func TestScope_JavaScript(t *testing.T) {
+	fs := extractFixture(t, "app.js", `import * as lib from "vendorlib";
+
+const TopLevel = 1;
+
+class Store {
+  constructor() { this.n = 0; }
+  save() { return this.n; }
+  helper() { return this.save(); }
+}
+
+function handler() {
+  const s = new Store();
+  s.save();
+  lib.doThing();
+  return TopLevel;
+}
+`)
+	// Class members qualified by their class.
+	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
+		if d, ok := defByName(fs, name); !ok {
+			t.Errorf("missing %q", name)
+		} else if d.Local {
+			t.Errorf("%q should not be local", name)
+		}
+	}
+	if ref, ok := refFor(fs, "save", "s"); !ok || ref.TargetSymbol != "Store.save" {
+		t.Errorf("s.save() target = %q, want Store.save", ref.TargetSymbol)
+	}
+	if ref, ok := refFor(fs, "save", "this"); !ok || ref.TargetSymbol != "Store.save" {
+		t.Errorf("this.save() target = %q, want Store.save", ref.TargetSymbol)
+	}
+	if ref, ok := refFor(fs, "doThing", "lib"); !ok || ref.TargetPackage != "vendorlib" {
+		t.Errorf("lib.doThing() package = %q, want vendorlib", ref.TargetPackage)
+	}
+}
+
 func TestScope_Python(t *testing.T) {
 	fs := extractFixture(t, "app.py", `import vendorlib as vl
 
@@ -347,16 +384,27 @@ var TopLevel = 1
 			absent: []string{"name", "count", "Save"},
 		},
 		{
-			file: "app.ts",
-			src: `export class Store {
+				file: "app.ts",
+				src: `export class Store {
   count: number = 0;
   save(): number { return this.count; }
 }
 export function free(): number { return 2; }
 `,
-			want:   []string{"Store", "Store.save", "free"},
-			absent: []string{"save"},
-		},
+				want:   []string{"Store", "Store.save", "free"},
+				absent: []string{"save"},
+			},
+			{
+				file: "app.js",
+				src: `class Store {
+  count = 0;
+  save() { return this.count; }
+}
+function free() { return 2; }
+`,
+				want:   []string{"Store", "Store.save", "free"},
+				absent: []string{"save"},
+			},
 		{
 			file: "app.py",
 			src: `class Store:

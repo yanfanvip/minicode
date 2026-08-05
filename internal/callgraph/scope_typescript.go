@@ -117,6 +117,9 @@ const jsMembersQuery = `
 (class_declaration
   name: (identifier) @member.owner
   body: (class_body (method_definition name: (property_identifier) @member.name)))
+(class_declaration
+  name: (identifier) @member.owner
+  body: (class_body (field_definition name: (property_identifier) @member.name)))
 `
 
 var tsScopeRules = ScopeRules{

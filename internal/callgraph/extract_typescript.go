@@ -14,6 +14,12 @@ const javascriptTagsQuery = `
 (class_declaration name: (identifier) @name) @definition.class
 (method_definition name: (property_identifier) @name) @definition.method
 (method_definition name: (identifier) @name) @definition.method
+
+; export named declarations
+(export_statement (function_declaration name: (identifier) @name)) @definition.function
+(export_statement (class_declaration name: (identifier) @name)) @definition.class
+(export_statement (lexical_declaration (variable_declarator name: (identifier) @name))) @definition.constant
+
 (import_statement source: (string) @name) @reference.import
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (member_expression property: (property_identifier) @name)) @reference.call
@@ -33,6 +39,21 @@ const typescriptTagsQuery = `
 (method_definition name: (identifier) @name) @definition.method
 (interface_declaration name: (type_identifier) @name) @definition.interface
 (enum_declaration name: (identifier) @name) @definition.type
+
+; export named declarations
+(export_statement (function_declaration name: (identifier) @name)) @definition.function
+(export_statement (class_declaration name: (type_identifier) @name)) @definition.class
+(export_statement (lexical_declaration (variable_declarator name: (identifier) @name))) @definition.constant
+(export_statement (interface_declaration name: (type_identifier) @name)) @definition.interface
+(export_statement (enum_declaration name: (identifier) @name)) @definition.type
+
+; TypeScript generics: type_alias_declaration
+(type_alias_declaration name: (type_identifier) @name) @definition.type
+
+; decorators
+(decorator (identifier) @name) @reference.call
+(decorator (member_expression property: (property_identifier) @name)) @reference.call
+
 (import_statement source: (string) @name) @reference.import
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (member_expression property: (property_identifier) @name)) @reference.call
