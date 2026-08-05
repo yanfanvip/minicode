@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -32,8 +33,9 @@ type Indexer struct {
 	docStore         *docindex.Store
 	loopRunner       *agent.LoopRunner
 	finalizeOpts     docindex.FinalizeOptions
-	maxConcurrent    int // number of parallel indexing sessions (Solution 2)
-	maxKeywordsBatch int // max keyword count per LLM batch (Solution 1)
+	maxConcurrent    int  // number of parallel indexing sessions (Solution 2)
+	maxKeywordsBatch int  // max keyword count per LLM batch (Solution 1)
+	autoOnly         bool // skip LLM batches; index only what rules can label
 	progress         *ProgressTracker
 }
 
@@ -86,6 +88,15 @@ func (idx *Indexer) WithMaxKeywordsBatch(n int) *Indexer {
 	return idx
 }
 
+// WithAutoOnly restricts the run to documents that can be labeled from their own
+// heading structure, skipping every document that would need an LLM session.
+// This is what the automatic background build uses: it must never spend tokens
+// the user did not ask for.
+func (idx *Indexer) WithAutoOnly(v bool) *Indexer {
+	idx.autoOnly = v
+	return idx
+}
+
 // WithFinalize sets post-index embedding and dev-doc note sync options.
 func (idx *Indexer) WithFinalize(opts docindex.FinalizeOptions) *Indexer {
 	idx.finalizeOpts = opts
@@ -113,9 +124,62 @@ func (idx *Indexer) isExcluded(name string) bool {
 // docItem holds a file path and its extracted page corpora, ready for batching.
 type docItem struct {
 	path         string
+	hash         string // source content hash recorded with every page row
 	pages        []PageText
 	corpora      []PageCorpus
 	keywordCount int // total keywords across all pages
+}
+
+// stalDoc is a document that needs indexing, paired with the hash of the bytes
+// that decision was made from.
+type stalDoc struct {
+	path string
+	hash string
+}
+
+// pruneDeletedDocs drops index rows and section notes for documents that are no
+// longer on disk. present is the set of files just discovered by the walk.
+func (idx *Indexer) pruneDeletedDocs(present []string) {
+	indexed, err := idx.docStore.ListIndexedDocPaths(idx.dir)
+	if err != nil {
+		slog.Warn("could not list indexed docs for pruning", "dir", idx.dir, "err", err)
+		return
+	}
+	if len(indexed) == 0 {
+		return
+	}
+	alive := make(map[string]struct{}, len(present))
+	for _, p := range present {
+		alive[p] = struct{}{}
+	}
+	pruned := 0
+	for _, docPath := range indexed {
+		if _, ok := alive[docPath]; ok {
+			continue
+		}
+		if _, err := os.Stat(docPath); err == nil {
+			// Still on disk but excluded from this run (a new exclude pattern,
+			// say). Leaving it indexed is better than silently discarding work.
+			continue
+		}
+		if err := idx.docStore.DeleteByDoc(docPath); err != nil {
+			slog.Warn("prune deleted doc failed", "path", docPath, "err", err)
+			continue
+		}
+		if idx.finalizeOpts.NoteStore != nil {
+			workspaceDir := idx.finalizeOpts.WorkspaceDir
+			if workspaceDir == "" {
+				workspaceDir = idx.dir
+			}
+			if err := docindex.DeleteSectionNotes(idx.finalizeOpts.NoteStore, workspaceDir, docPath); err != nil {
+				slog.Warn("prune section notes for deleted doc failed", "path", docPath, "err", err)
+			}
+		}
+		pruned++
+	}
+	if pruned > 0 {
+		slog.Info("pruned deleted documents from index", "dir", idx.dir, "count", pruned)
+	}
 }
 
 // Run scans dir recursively for whitelisted document files and indexes each one.
@@ -152,6 +216,12 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		return fmt.Errorf("walk files: %w", walkErr)
 	}
 
+	// Documents deleted since the last run must not survive in the index: the
+	// tree and the semantic search would keep offering paths that no longer
+	// exist. This runs before the empty-walk check, because "every document was
+	// deleted" is exactly the case that most needs pruning.
+	idx.pruneDeletedDocs(allFiles)
+
 	if len(allFiles) == 0 {
 		slog.Info("no indexable document files found", "dir", idx.dir)
 		return nil
@@ -159,56 +229,65 @@ func (idx *Indexer) Run(ctx context.Context) error {
 
 	slog.Info("found indexable document files", "count", len(allFiles))
 
-	// Filter out already-indexed documents unless markdown section structure changed.
-	var toIndex []string
+	// Filter out documents whose bytes are unchanged since they were indexed.
+	var toIndex []stalDoc
 	for _, filePath := range allFiles {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		indexed, err := idx.docStore.IsDocIndexed(filePath)
+		hash, err := FileContentHash(filePath)
+		if err != nil {
+			slog.Warn("could not hash document, skipping", "path", filePath, "err", err)
+			continue
+		}
+		indexedHash, indexed, err := idx.docStore.DocContentHash(filePath)
 		if err != nil {
 			slog.Warn("could not check index status, skipping", "path", filePath, "err", err)
 			continue
 		}
 		if indexed {
-			if idx.markdownNeedsResync(filePath) {
-				slog.Info("markdown section structure changed, re-indexing", "path", filePath)
-				if err := idx.docStore.DeleteByDoc(filePath); err != nil {
-					slog.Warn("delete stale doc index failed", "path", filePath, "err", err)
-					continue
-				}
-				toIndex = append(toIndex, filePath)
-			} else {
-				slog.Info("skipping already-indexed document", "path", filePath)
+			if indexedHash == hash {
+				slog.Debug("skipping unchanged document", "path", filePath)
+				continue
 			}
-			continue
+			// Rows are keyed by (doc_path, page_num); an edit that removes
+			// sections would otherwise leave the trailing ones behind.
+			reason := "content changed"
+			if indexedHash == "" {
+				reason = "no recorded hash (indexed before hashing existed)"
+			}
+			slog.Info("re-indexing document", "path", filePath, "reason", reason)
+			if err := idx.docStore.DeleteByDoc(filePath); err != nil {
+				slog.Warn("delete stale doc index failed", "path", filePath, "err", err)
+				continue
+			}
 		}
-		toIndex = append(toIndex, filePath)
+		toIndex = append(toIndex, stalDoc{path: filePath, hash: hash})
 	}
 
 	if len(toIndex) == 0 {
-		slog.Info("all documents already indexed", "dir", idx.dir)
+		slog.Info("all documents already indexed and unchanged", "dir", idx.dir)
 		return nil
 	}
 
 	// Extract text and build corpora for all files to index.
 	var items []docItem
-	for _, filePath := range toIndex {
+	for _, doc := range toIndex {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		pages, err := ExtractTextFile(filePath)
+		pages, err := ExtractTextFile(doc.path)
 		if err != nil {
-			slog.Warn("failed to extract text, skipping", "path", filePath, "err", err)
+			slog.Warn("failed to extract text, skipping", "path", doc.path, "err", err)
 			continue
 		}
 		if len(pages) == 0 {
-			slog.Info("no pages found, skipping", "path", filePath)
+			slog.Info("no pages found, skipping", "path", doc.path)
 			continue
 		}
 		for _, p := range pages {
-			if err := idx.docStore.EnsureSectionMeta(filePath, p.PageNum, p.SectionTitle, p.HeadingLevel); err != nil {
-				slog.Warn("ensure section meta failed", "path", filePath, "page", p.PageNum, "err", err)
+			if err := idx.docStore.EnsureSectionMeta(doc.path, p.PageNum, p.SectionTitle, p.HeadingLevel, doc.hash); err != nil {
+				slog.Warn("ensure section meta failed", "path", doc.path, "page", p.PageNum, "err", err)
 			}
 		}
 		corpora := BuildCorpora(pages)
@@ -217,7 +296,8 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			kwCount += len(c.Keywords)
 		}
 		items = append(items, docItem{
-			path:         filePath,
+			path:         doc.path,
+			hash:         doc.hash,
 			pages:        pages,
 			corpora:      corpora,
 			keywordCount: kwCount,
@@ -246,6 +326,26 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	if len(llmItems) == 0 {
 		idx.publishProgress(ctx, "done")
 		slog.Info("indexing complete", "dir", idx.dir, "total", len(items))
+		return nil
+	}
+
+	if idx.autoOnly {
+		// Say what was left out. A silent skip reads as "everything is indexed".
+		skipped := make([]string, 0, len(llmItems))
+		for _, item := range llmItems {
+			skipped = append(skipped, filepath.Base(item.path))
+			// Drop the section skeletons written above: without labels they are
+			// dead rows that would count as "indexed" on the next run.
+			if err := idx.docStore.DeleteByDoc(item.path); err != nil {
+				slog.Warn("discard unlabeled doc rows failed", "path", item.path, "err", err)
+			}
+		}
+		if err := docindex.FinalizePendingEmbeddings(ctx, idx.docStore, idx.finalizeOpts); err != nil {
+			slog.Warn("finalize pending doc embeddings failed", "dir", idx.dir, "err", err)
+		}
+		idx.publishProgress(ctx, "done")
+		slog.Info("auto indexing complete; documents needing an LLM pass were skipped",
+			"dir", idx.dir, "autoIndexed", len(items)-len(llmItems), "skipped", len(skipped), "files", skipped)
 		return nil
 	}
 
@@ -307,6 +407,7 @@ func (idx *Indexer) processAutoIndex(ctx context.Context, item docItem) error {
 			HeadingLevel: page.HeadingLevel,
 			Keywords:     corpus.Keywords,
 			Labels:       labels,
+			ContentHash:  item.hash,
 			IndexedAt:    now,
 		}); err != nil {
 			return fmt.Errorf("upsert auto labels page %d: %w", page.PageNum, err)
@@ -479,22 +580,6 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 	return nil
 }
 
-func (idx *Indexer) markdownNeedsResync(filePath string) bool {
-	ext := strings.ToLower(filepath.Ext(filePath))
-	if ext != ".md" && ext != ".mdc" {
-		return false
-	}
-	pages, err := ExtractTextFile(filePath)
-	if err != nil || len(pages) == 0 {
-		return false
-	}
-	entries, err := idx.docStore.GetByDoc(filePath)
-	if err != nil {
-		return false
-	}
-	return len(entries) != len(pages)
-}
-
 // publishProgress emits a progress event on the bus if available.
 func (idx *Indexer) publishProgress(ctx context.Context, phase string) {
 	if idx.loopRunner.Bus == nil {
@@ -522,8 +607,12 @@ func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 		slog.Info("no pages found", "path", filePath)
 		return nil
 	}
+	hash, err := FileContentHash(filePath)
+	if err != nil {
+		return fmt.Errorf("hash document: %w", err)
+	}
 	for _, p := range pages {
-		if err := idx.docStore.EnsureSectionMeta(filePath, p.PageNum, p.SectionTitle, p.HeadingLevel); err != nil {
+		if err := idx.docStore.EnsureSectionMeta(filePath, p.PageNum, p.SectionTitle, p.HeadingLevel, hash); err != nil {
 			slog.Warn("ensure section meta failed", "path", filePath, "page", p.PageNum, "err", err)
 		}
 	}
@@ -536,6 +625,7 @@ func (idx *Indexer) IndexDocument(ctx context.Context, filePath string) error {
 
 	item := docItem{
 		path:         filePath,
+		hash:         hash,
 		pages:        pages,
 		corpora:      corpora,
 		keywordCount: kwCount,

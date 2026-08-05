@@ -45,7 +45,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear"
+						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsync_changed：把索引增量更新到与磁盘一致——重新解析自上次索引以来修改过的文件、加入新文件、移除已删除的文件。当用户要求「检查代码更新」「更新调用图/索引」，或你怀疑图落后于代码（例如用户在会话外手工改过代码、切了分支、拉取了新提交）时，用这个而不是全量重建：它只处理变化的文件。你自己通过 write/edit/bash 做的修改会被自动同步，无需为此调用。\n\ncheck_changed：只报告哪些文件已过期，不做任何写入。用于回答「图是不是最新的」。"
 					},
 					"directory": {
 						"type": "string",
@@ -229,6 +229,10 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.reachable(ctx, dir, params.NodeID, params.MaxDepth)
 	case "sync_file":
 		return t.syncFile(ctx, dir, params.FilePath, tctx)
+	case "sync_changed":
+		return t.syncChanged(ctx, dir)
+	case "check_changed":
+		return t.checkChanged(ctx, dir)
 	case "upsert_node":
 		return t.upsertNode(dir, params.Node)
 	case "add_edge":
@@ -787,6 +791,73 @@ func (t CallGraphTool) syncFile(ctx context.Context, dir, filePath string, tctx 
 		return Result{}, fmt.Errorf("sync file: %w", err)
 	}
 	return Result{Title: "CallGraph 文件已同步", Output: fmt.Sprintf("已重建 %s 在 %s 中的调用图数据", filePath, dir)}, nil
+}
+
+// syncChanged catches the index up with the source tree.
+func (t CallGraphTool) syncChanged(ctx context.Context, dir string) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "语义索引不可用，无法增量同步。"}, nil
+	}
+	report, err := t.Semantic.SyncChanged(ctx, dir)
+	if err != nil {
+		return Result{}, fmt.Errorf("sync changed: %w", err)
+	}
+	if !report.Changed() {
+		return Result{Title: "CallGraph 已是最新", Output: fmt.Sprintf("%s 的索引与磁盘一致，无需更新。", dir)}, nil
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "已增量更新 %s 的索引：\n", dir)
+	fmt.Fprintf(&b, "  重新解析 %d 个文件（新增 %d、修改 %d），移除 %d 个已删除文件\n",
+		report.FilesSynced, len(report.Added), len(report.Modified), report.FilesRemoved)
+	fmt.Fprintf(&b, "  写入 %d 个符号、%d 条调用边\n", report.SymbolsWritten, report.CallsWritten)
+	writeFileList(&b, "新增", report.Added)
+	writeFileList(&b, "修改", report.Modified)
+	writeFileList(&b, "删除", report.Removed)
+	if len(report.Errors) > 0 {
+		fmt.Fprintf(&b, "  %d 个文件解析失败：\n", len(report.Errors))
+		for _, e := range report.Errors[:min(len(report.Errors), 10)] {
+			fmt.Fprintf(&b, "    %s\n", e)
+		}
+	}
+	return Result{Title: "CallGraph 已增量更新", Output: limitCallgraphOutput(b.String())}, nil
+}
+
+// checkChanged reports staleness without writing.
+func (t CallGraphTool) checkChanged(ctx context.Context, dir string) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "语义索引不可用，无法判断是否过期。"}, nil
+	}
+	report, err := t.Semantic.DetectChanged(ctx, dir)
+	if err != nil {
+		return Result{}, fmt.Errorf("check changed: %w", err)
+	}
+	if !report.Changed() {
+		return Result{Title: "CallGraph 已是最新", Output: fmt.Sprintf("%s 的索引与磁盘一致。", dir)}, nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s 的索引已过期：新增 %d、修改 %d、删除 %d。用 sync_changed 更新。\n",
+		dir, len(report.Added), len(report.Modified), len(report.Removed))
+	writeFileList(&b, "新增", report.Added)
+	writeFileList(&b, "修改", report.Modified)
+	writeFileList(&b, "删除", report.Removed)
+	return Result{Title: "CallGraph 索引已过期", Output: limitCallgraphOutput(b.String())}, nil
+}
+
+// writeFileList prints a bounded sample; a rename or a formatter run can touch
+// hundreds of files and the count is the useful part.
+func writeFileList(b *strings.Builder, label string, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	const sample = 20
+	fmt.Fprintf(b, "  %s（%d）：\n", label, len(files))
+	for _, f := range files[:min(len(files), sample)] {
+		fmt.Fprintf(b, "    %s\n", f)
+	}
+	if len(files) > sample {
+		fmt.Fprintf(b, "    …还有 %d 个\n", len(files)-sample)
+	}
 }
 
 func (t CallGraphTool) deleteNodesByFile(ctx context.Context, dir, filePath string) (Result, error) {

@@ -241,6 +241,7 @@ func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
 		return nil, err
 	}
 	s.scheduleCallGraphEnsureOnce(dir)
+	s.scheduleDocIndexEnsureOnce(dir)
 	return h, nil
 }
 

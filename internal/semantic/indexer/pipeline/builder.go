@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -67,6 +69,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		if err := p.Index.DeleteRelationsByDirectory(directory); err != nil {
 			return nil, err
 		}
+		if err := p.Index.DeleteFileIndexByDirectory(directory); err != nil {
+			return nil, err
+		}
 		if p.Legacy != nil {
 			_ = p.Legacy.DeleteNodesByDirectory(directory)
 		}
@@ -81,6 +86,11 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	if total == 0 {
 		return result, nil
 	}
+
+	// Stamped before any file is read, so the recorded mtime describes the content
+	// this build actually extracted. Taken afterwards, a write arriving during the
+	// build would look older than the index and never be picked up.
+	stamps := statFiles(directory, normalizeRelPaths(directory, files))
 
 	// Buffer must hold all extract results while the consumer flushes large batches;
 	// a small buffer deadlocks when total > cap and workers block on send.
@@ -151,7 +161,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 			allSyms = append(allSyms, syms...)
 			allImports = append(allImports, imps...)
 		}
-		if _, err := p.Index.UpsertSymbolsBatch(allSyms); err != nil {
+		if err := p.Index.UpsertSymbolsBatch(allSyms); err != nil {
 			return err
 		}
 		if err := p.Index.UpsertImportsBatch(allImports); err != nil {
@@ -159,12 +169,6 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		}
 		result.SymbolsWritten += len(allSyms)
 		result.ImportsWritten += len(allImports)
-		if p.Legacy != nil {
-			b := callgraph.NewBuilder(p.Legacy, directory)
-			if _, err := b.IngestFiles(batch); err != nil {
-				return err
-			}
-		}
 		batch = batch[:0]
 		batchLang = batchLang[:0]
 		p.report(int(doneFiles.Load()), total, result.SymbolsWritten, result.CallsWritten, "symbols")
@@ -186,6 +190,22 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, err
 	}
 	result.FilesProcessed = len(allExtracted)
+
+	// Workers finish in whatever order the filesystem and scheduler produce, so put
+	// the files back in a fixed order before anything resolves references against
+	// them. Two builds of an unchanged tree should agree.
+	sort.Slice(allExtracted, func(i, j int) bool { return allExtracted[i].RelPath < allExtracted[j].RelPath })
+
+	// The legacy graph is ingested once, over every file, rather than per batch.
+	// Per batch it could only resolve references whose target happened to land in
+	// the same hundred files, and it paid a transaction for each — the full-scan
+	// builder always did it in one pass.
+	if p.Legacy != nil {
+		b := callgraph.NewBuilder(p.Legacy, directory)
+		if _, err := b.IngestFiles(allExtracted); err != nil {
+			return result, err
+		}
+	}
 
 	p.report(total, total, result.SymbolsWritten, 0, "edges")
 	symMap, err := p.Index.LoadSymbolMap(directory)
@@ -237,13 +257,23 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// before reachability annotation so flags and relations are computed on the final
 	// data rather than on facts that are about to be replaced.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
-	if err := p.applyBackends(ctx, directory); err != nil {
+	backendSymMap, err := p.applyBackends(ctx, directory)
+	if err != nil {
 		return result, err
 	}
 
 	// Reachability annotation runs last: it needs both symbol ids and call edges.
+	// It reuses the map the backend phase already loaded when there is one; only a
+	// build where no backend applied has to read the symbol table again.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
-	if err := p.annotateReachability(directory, allExtracted); err != nil {
+	if err := p.annotateReachability(directory, allExtracted, backendSymMap); err != nil {
+		return result, err
+	}
+
+	// Record every file the scan visited, not only the ones that yielded symbols. A
+	// file skipped as oversized or rejected by the parser was still decided about;
+	// leaving it unrecorded would make every later staleness check report it as new.
+	if err := p.Index.MarkFilesIndexed(directory, stamps); err != nil {
 		return result, err
 	}
 
@@ -257,84 +287,17 @@ func (p *Pipeline) report(done, total, symbols, calls int, phase string) {
 	}
 }
 
-// SyncFile re-indexes one source file into symbol/import/call indexes and legacy callgraph.
+// SyncFile re-indexes one source file into symbol/import/call indexes and legacy
+// callgraph. A file that no longer exists on disk has its facts removed instead.
 func (p *Pipeline) SyncFile(ctx context.Context, directory, filePath string) error {
-	if p.Index == nil {
-		if p.Legacy != nil {
-			return callgraph.SyncFileIfSource(p.Legacy, directory, filePath)
-		}
-		return nil
+	abs := filePath
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(directory, filePath)
 	}
-	absPath := filePath
-	if !filepath.IsAbs(absPath) {
-		absPath = filepath.Join(directory, filePath)
-	}
-	if !callgraph.IsSourceFile(absPath) {
-		return nil
-	}
-	rel := filePath
-	if filepath.IsAbs(filePath) {
-		var err error
-		rel, err = filepath.Rel(directory, absPath)
-		if err != nil {
-			rel = filepath.Base(absPath)
-		}
-	}
-	rel = filepath.ToSlash(rel)
-
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if _, err := p.Index.DeleteSymbolsByFile(directory, rel); err != nil {
+	if _, err := os.Stat(abs); os.IsNotExist(err) {
+		_, err := p.ForgetFiles(ctx, directory, []string{filePath})
 		return err
 	}
-	if err := p.Index.DeleteImportsByFile(directory, rel); err != nil {
-		return err
-	}
-	if err := p.Index.DeleteCallsByFile(directory, rel); err != nil {
-		return err
-	}
-
-	fs, lang, err := treesitter.Extract(absPath, directory)
-	if err != nil {
-		if p.Legacy != nil {
-			return callgraph.SyncFileIfSource(p.Legacy, directory, rel)
-		}
-		return err
-	}
-	if fs != nil {
-		syms, imps := treesitter.FileToRecords(directory, lang, fs)
-		if _, err := p.Index.UpsertSymbolsBatch(syms); err != nil {
-			return err
-		}
-		if err := p.Index.UpsertImportsBatch(imps); err != nil {
-			return err
-		}
-		// Load only what this file can resolve against; the full workspace map
-		// would be a whole-table scan on every save.
-		packages, names := treesitter.ResolutionScope(fs)
-		symMap, err := p.Index.LoadSymbolMapForRefs(directory, packages, names)
-		if err != nil {
-			return err
-		}
-		resolver := treesitter.NewSymbolResolver(symMap)
-		if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
-			resolver.SetPackageDirs(pkgDirs)
-		}
-		if pkgImports, err := p.Index.LoadPackageImports(directory); err == nil {
-			resolver.SetPackageImports(pkgImports)
-		}
-		if memberTypes, err := p.Index.LoadMemberTypes(directory); err == nil {
-			resolver.SetMemberTypes(memberTypes)
-		}
-		calls := resolver.Resolve(directory, fs)
-		if err := p.Index.UpsertCallsBatch(calls); err != nil {
-			return err
-		}
-	}
-
-	if p.Legacy != nil {
-		return callgraph.SyncFileIfSource(p.Legacy, directory, rel)
-	}
-	return nil
+	_, err := p.SyncFiles(ctx, directory, []string{filePath})
+	return err
 }

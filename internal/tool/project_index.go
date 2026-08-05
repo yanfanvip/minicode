@@ -92,9 +92,10 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 
 	tree := buildProjectTree(prefix, entries)
 	out := formatProjectTreeText(rootLabel, tree, maxDepth)
+	files, _ := countProjectTreeSubtree(tree)
 
 	return Result{
-		Title:  fmt.Sprintf("%s（%d 个文件）", title, len(entries)),
+		Title:  fmt.Sprintf("%s（%d 个文件 / %d 节）", title, files, len(entries)),
 		Output: LimitToolOutputForTool("codebase_map", out),
 	}, nil
 }
@@ -121,10 +122,24 @@ func subdirFromPath(path, sessionDir string) string {
 	return filepath.ToSlash(path)
 }
 
+// fileLeaf aggregates every indexed section of one document into a single tree
+// leaf. The store holds one row per section, but a per-section listing costs a
+// line (and a repeated path) per heading while telling the agent little that the
+// labels do not — and it made maxFilesPerDir silently cap sections, letting one
+// long document crowd every sibling file out of its folder.
+type fileLeaf struct {
+	Sections int
+	Labels   []string
+}
+
+const maxLeafLabels = 6
+
 // buildProjectTree converts a flat list of indexed entries into a nested
-// folder/file tree. Each file leaf is the array of labels for that file.
+// folder/file tree with one leaf per document.
 func buildProjectTree(baseDir string, entries []*docindex.PageEntry) map[string]any {
 	root := make(map[string]any)
+	seenLabels := make(map[*fileLeaf]map[string]struct{})
+
 	for _, e := range entries {
 		rel, err := filepath.Rel(baseDir, e.DocPath)
 		if err != nil {
@@ -139,20 +154,33 @@ func buildProjectTree(baseDir string, entries []*docindex.PageEntry) map[string]
 				child = make(map[string]any)
 				node[part] = child
 			}
-			node = child.(map[string]any)
+			dir, ok := child.(map[string]any)
+			if !ok {
+				// A file and a directory share a name; keep the directory.
+				dir = make(map[string]any)
+				node[part] = dir
+			}
+			node = dir
 		}
 
-		labels := e.Labels
-		if labels == nil {
-			labels = []string{}
-		}
 		leafName := parts[len(parts)-1]
-		if e.SectionTitle != "" {
-			leafName = leafName + " § " + e.SectionTitle
-		} else if e.PageNum > 1 {
-			leafName = fmt.Sprintf("%s § p%d", leafName, e.PageNum)
+		leaf, ok := node[leafName].(*fileLeaf)
+		if !ok {
+			leaf = &fileLeaf{}
+			node[leafName] = leaf
+			seenLabels[leaf] = make(map[string]struct{})
 		}
-		node[leafName] = labels
+		leaf.Sections++
+		for _, label := range e.Labels {
+			if label == "" || len(leaf.Labels) >= maxLeafLabels {
+				continue
+			}
+			if _, dup := seenLabels[leaf][label]; dup {
+				continue
+			}
+			seenLabels[leaf][label] = struct{}{}
+			leaf.Labels = append(leaf.Labels, label)
+		}
 	}
 	return root
 }
@@ -231,9 +259,17 @@ func writeFileLine(sb *strings.Builder, name string, val any, depth int, relPath
 	} else {
 		sb.WriteString(name)
 	}
-	if labels, ok := val.([]string); ok && len(labels) > 0 {
+	leaf, ok := val.(*fileLeaf)
+	if !ok {
+		sb.WriteByte('\n')
+		return
+	}
+	if leaf.Sections > 1 {
+		fmt.Fprintf(sb, "  (%d 节)", leaf.Sections)
+	}
+	if len(leaf.Labels) > 0 {
 		sb.WriteString("  [")
-		sb.WriteString(strings.Join(labels, ", "))
+		sb.WriteString(strings.Join(leaf.Labels, ", "))
 		sb.WriteByte(']')
 	}
 	sb.WriteByte('\n')

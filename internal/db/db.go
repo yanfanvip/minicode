@@ -20,7 +20,11 @@ type DB struct {
 }
 
 func Open(path string) (*DB, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	// synchronous(NORMAL) is the configuration WAL is designed for: commits stop
+	// fsyncing the log and only the periodic checkpoint does. A power loss can cost
+	// the last few transactions, never the database itself — the trade the index
+	// build wants, since every batch commit was paying a flush.
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

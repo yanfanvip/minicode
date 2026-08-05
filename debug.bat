@@ -1,0 +1,1 @@
+go run . serve --port 9595 --webroot /app/minicode

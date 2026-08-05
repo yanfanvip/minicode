@@ -100,3 +100,24 @@ type BuildProgress struct {
 	CallsWritten   int `json:"callsWritten"`
 	Phase          string `json:"phase"`
 }
+
+// SyncReport is the outcome of an incremental sync: what was found stale, and what
+// was done about it. The file lists are what makes a "nothing to do" answer
+// trustworthy — an empty report with zero counts says the index matched the tree,
+// not that the check failed to look.
+type SyncReport struct {
+	Added    []string `json:"added,omitempty"`
+	Modified []string `json:"modified,omitempty"`
+	Removed  []string `json:"removed,omitempty"`
+
+	FilesSynced    int      `json:"filesSynced"`
+	FilesRemoved   int      `json:"filesRemoved"`
+	SymbolsWritten int      `json:"symbolsWritten"`
+	CallsWritten   int      `json:"callsWritten"`
+	Errors         []string `json:"errors,omitempty"`
+}
+
+// Changed reports whether the index differs from the source tree.
+func (r *SyncReport) Changed() bool {
+	return len(r.Added)+len(r.Modified)+len(r.Removed) > 0
+}

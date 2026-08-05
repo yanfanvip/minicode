@@ -6,13 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/id"
 )
 
-const pageSelectCols = `id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, indexed_at`
+const pageSelectCols = `id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, indexed_at`
+
+// likeEscape is the escape character declared by every prefix LIKE in this package.
+const likeEscape = `\`
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// likePrefix turns a directory path into a LIKE pattern that matches it literally.
+// Paths routinely contain "_" (and on Windows "\"), both of which LIKE would
+// otherwise treat as syntax, so every prefix query pairs this with ESCAPE '\'.
+func likePrefix(dirPrefix string) string {
+	return likeEscaper.Replace(dirPrefix) + "%"
+}
 
 // Store provides persistence for doc_page_index entries.
 type Store struct {
@@ -47,34 +60,79 @@ func (s *Store) Upsert(entry *PageEntry) error {
 		return fmt.Errorf("marshal labels: %w", err)
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, embedding, indexed_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, embedding, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
 		   section_title = CASE WHEN excluded.section_title != '' THEN excluded.section_title ELSE doc_page_index.section_title END,
 		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END,
 		   keywords = excluded.keywords,
 		   labels = excluded.labels,
 		   summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE doc_page_index.summary END,
+		   content_hash = CASE WHEN excluded.content_hash != '' THEN excluded.content_hash ELSE doc_page_index.content_hash END,
 		   embedding = CASE WHEN excluded.embedding IS NOT NULL AND length(excluded.embedding) > 0 THEN excluded.embedding ELSE doc_page_index.embedding END,
 		   indexed_at = excluded.indexed_at`,
 		entry.ID, entry.DocPath, entry.PageNum, entry.SectionTitle, entry.HeadingLevel,
-		string(keywordsJSON), string(labelsJSON), entry.Summary, entry.Embedding, entry.IndexedAt,
+		string(keywordsJSON), string(labelsJSON), entry.Summary, entry.ContentHash, entry.Embedding, entry.IndexedAt,
 	)
 	return err
 }
 
 // EnsureSectionMeta registers section metadata before labels are generated.
-func (s *Store) EnsureSectionMeta(docPath string, pageNum int, sectionTitle string, headingLevel int) error {
+// contentHash records the source file state this row was extracted from; an
+// empty value leaves any previously stored hash untouched.
+func (s *Store) EnsureSectionMeta(docPath string, pageNum int, sectionTitle string, headingLevel int, contentHash string) error {
 	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(
-		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, indexed_at)
-		 VALUES (?, ?, ?, ?, ?, '[]', '[]', '', ?)
+		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)
 		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
 		   section_title = CASE WHEN excluded.section_title != '' THEN excluded.section_title ELSE doc_page_index.section_title END,
-		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END`,
-		id.NewNoteID(), docPath, pageNum, sectionTitle, headingLevel, now,
+		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END,
+		   content_hash = CASE WHEN excluded.content_hash != '' THEN excluded.content_hash ELSE doc_page_index.content_hash END`,
+		id.NewNoteID(), docPath, pageNum, sectionTitle, headingLevel, contentHash, now,
 	)
 	return err
+}
+
+// DocContentHash returns the source hash recorded for an indexed document.
+// It reports ok=false when the document has no rows yet.
+func (s *Store) DocContentHash(docPath string) (string, bool, error) {
+	var hash string
+	err := s.db.QueryRow(
+		`SELECT content_hash FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC LIMIT 1`,
+		docPath,
+	).Scan(&hash)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read doc content hash: %w", err)
+	}
+	return hash, true, nil
+}
+
+// ListIndexedDocPaths returns the distinct document paths indexed under dirPrefix.
+func (s *Store) ListIndexedDocPaths(dirPrefix string) ([]string, error) {
+	rows, err := s.db.Query(
+		`SELECT DISTINCT doc_path FROM doc_page_index
+		 WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`'
+		 ORDER BY doc_path ASC`,
+		likePrefix(dirPrefix),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list indexed doc paths: %w", err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("scan indexed doc path: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // UpdateEmbedding stores the vector and summary for a page.
@@ -104,11 +162,11 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 	qvec := vecs[0]
 
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, embedding, indexed_at
+		`SELECT id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, indexed_at, embedding
 		 FROM doc_page_index
-		 WHERE doc_path LIKE ? AND embedding IS NOT NULL AND length(embedding) > 0
+		 WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`' AND embedding IS NOT NULL AND length(embedding) > 0
 		 ORDER BY doc_path ASC, page_num ASC`,
-		dirPrefix+"%",
+		likePrefix(dirPrefix),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list embeddings: %w", err)
@@ -155,11 +213,11 @@ func (s *Store) ListPendingEmbeddings(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
 		`SELECT `+pageSelectCols+`
 		 FROM doc_page_index
-		 WHERE doc_path LIKE ?
+		 WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`'
 		   AND (embedding IS NULL OR length(embedding) = 0)
 		   AND labels != '[]'
 		 ORDER BY doc_path ASC, page_num ASC`,
-		dirPrefix+"%",
+		likePrefix(dirPrefix),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list pending embeddings: %w", err)
@@ -209,9 +267,9 @@ func (s *Store) ListDocFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
 		`SELECT `+pageSelectCols+`
 		 FROM doc_page_index
-		 WHERE doc_path LIKE ?
+		 WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`'
 		 ORDER BY doc_path ASC, page_num ASC`,
-		dirPrefix+"%",
+		likePrefix(dirPrefix),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list text files: %w", err)
@@ -243,14 +301,17 @@ func (s *Store) IsDocIndexed(docPath string) (bool, error) {
 
 // DeleteAllByPrefix deletes all entries for docs whose path starts with dirPrefix.
 func (s *Store) DeleteAllByPrefix(dirPrefix string) error {
-	_, err := s.db.Exec(`DELETE FROM doc_page_index WHERE doc_path LIKE ?`, dirPrefix+"%")
+	_, err := s.db.Exec(
+		`DELETE FROM doc_page_index WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`'`,
+		likePrefix(dirPrefix),
+	)
 	return err
 }
 
 func scanEntryBasic(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
 	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.IndexedAt); err != nil {
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.ContentHash, &e.IndexedAt); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
 	}
 	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {
@@ -265,7 +326,7 @@ func scanEntryBasic(rows *sql.Rows) (*PageEntry, error) {
 func scanEntryWithEmbedding(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
 	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.Embedding, &e.IndexedAt); err != nil {
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.ContentHash, &e.IndexedAt, &e.Embedding); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
 	}
 	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {

@@ -80,6 +80,19 @@ func SyncSectionNotes(noteStore *note.Store, workspaceDir, docPath string, entri
 	return synced, nil
 }
 
+// DeleteSectionNotes removes every section note belonging to a document.
+// Used when the source file disappeared, so its notes do not outlive it.
+func DeleteSectionNotes(noteStore *note.Store, workspaceDir, docPath string) error {
+	if noteStore == nil {
+		return nil
+	}
+	relPath, err := filepath.Rel(workspaceDir, docPath)
+	if err != nil {
+		relPath = docPath
+	}
+	return pruneSectionNotes(noteStore, workspaceDir, filepath.ToSlash(relPath), nil)
+}
+
 func pruneSectionNotes(noteStore *note.Store, workspaceDir, relPath string, active map[int]string) error {
 	notes, err := noteStore.List(workspaceDir)
 	if err != nil {

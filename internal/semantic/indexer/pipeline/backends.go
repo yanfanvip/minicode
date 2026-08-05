@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
@@ -44,55 +46,115 @@ func (p *Pipeline) backends() []langBackend {
 	}
 }
 
-// applyBackends upgrades whatever each backend can cover.
-func (p *Pipeline) applyBackends(ctx context.Context, directory string) error {
-	for _, b := range p.backends() {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err := p.applyBackend(ctx, directory, b); err != nil {
-			// One backend failing must not abandon the others or the baseline.
-			slog.Warn("precise backend failed", "backend", b.source, "err", err)
-		}
-	}
-	return nil
+// backendOutcome is one backend's analysis, ready to be written.
+//
+// res is nil when there is nothing to apply and status alone should be recorded.
+type backendOutcome struct {
+	backend langBackend
+	status  semindex.BackendStatus
+	res     *backend.Result
 }
 
-func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBackend) error {
-	status := semindex.BackendStatus{Directory: directory, Backend: b.source}
+// applyBackends upgrades whatever each backend can cover. It returns the symbol
+// map as it stood after the last backend was applied, or nil if none was, so the
+// caller can reuse it instead of loading the whole table again.
+func (p *Pipeline) applyBackends(ctx context.Context, directory string) (map[semindex.SymbolKey]int64, error) {
+	bs := p.backends()
+
+	// The analyses run together: each owns a different language, none reads or
+	// writes the index, and each is dominated by a toolchain that sits on CPU or
+	// I/O. Only the writes below are serialized, because they share one database.
+	outcomes := make([]backendOutcome, len(bs))
+	var wg sync.WaitGroup
+	for i := range bs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			outcomes[i] = p.analyzeBackend(ctx, directory, bs[i])
+		}(i)
+	}
+	wg.Wait()
+
+	var symMap map[semindex.SymbolKey]int64
+	for _, o := range outcomes {
+		if ctx.Err() != nil {
+			return symMap, ctx.Err()
+		}
+		m, err := p.writeBackendOutcome(directory, o)
+		if err != nil {
+			// One backend failing must not abandon the others or the baseline.
+			slog.Warn("precise backend failed", "backend", o.backend.source, "err", err)
+			continue
+		}
+		if m != nil {
+			symMap = m
+		}
+	}
+	return symMap, nil
+}
+
+// analyzeBackend probes and runs one backend. It touches no shared state, which is
+// what lets the four of them run at once.
+func (p *Pipeline) analyzeBackend(ctx context.Context, directory string, b langBackend) backendOutcome {
+	out := backendOutcome{
+		backend: b,
+		status:  semindex.BackendStatus{Directory: directory, Backend: b.source},
+	}
 
 	// An explicit off switch is checked before probing: someone who wants the fast
 	// baseline should not pay for a toolchain probe, and the recorded reason has to
 	// say it was a choice rather than a missing dependency.
 	if off, why := backend.Disabled(b.source); off {
-		status.Detail = why
-		return p.Index.RecordBackendStatus(status)
+		out.status.Detail = why
+		return out
 	}
 
 	av := b.available(directory)
 	if !av.OK {
-		status.Detail = av.Reason
-		return p.Index.RecordBackendStatus(status)
+		out.status.Detail = av.Reason
+		return out
 	}
-	status.Available = true
+	out.status.Available = true
 
-	res, err := b.index(ctx, directory)
+	res, err := p.runBackendIndex(ctx, directory, b)
 	if err != nil {
 		// The baseline stays as it is. A failed analysis means less precision,
 		// never less data.
-		status.Degraded = true
-		status.Detail = truncateDetail(err.Error())
-		_ = p.Index.RecordBackendStatus(status)
-		return nil
+		out.status.Degraded = true
+		out.status.Detail = truncateDetail(err.Error())
+		return out
 	}
 	if res == nil || len(res.Symbols) == 0 || len(res.Files) == 0 {
-		status.Degraded = true
-		status.Detail = "未产出符号，保留 tree-sitter 结果"
-		return p.Index.RecordBackendStatus(status)
+		out.status.Degraded = true
+		out.status.Detail = "未产出符号，保留 tree-sitter 结果"
+		return out
+	}
+	out.res = res
+	return out
+}
+
+// runBackendIndex turns a panic in an analyser into an error. On the build
+// goroutine a panic was caught by the caller's recover; from a worker goroutine it
+// would take the process down.
+func (p *Pipeline) runBackendIndex(ctx context.Context, directory string, b langBackend) (res *backend.Result, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			res, err = nil, fmt.Errorf("backend panicked: %v", r)
+		}
+	}()
+	return b.index(ctx, directory)
+}
+
+// writeBackendOutcome applies one analysis to the index. It returns the reloaded
+// symbol map when facts were written, nil when only a status was recorded.
+func (p *Pipeline) writeBackendOutcome(directory string, o backendOutcome) (map[semindex.SymbolKey]int64, error) {
+	b, status, res := o.backend, o.status, o.res
+	if res == nil {
+		return nil, p.Index.RecordBackendStatus(status)
 	}
 
 	if err := p.Index.DeleteFactsForFiles(directory, res.Files); err != nil {
-		return err
+		return nil, err
 	}
 
 	language := res.Language
@@ -120,15 +182,15 @@ func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBac
 			Source:        b.source,
 		})
 	}
-	if _, err := p.Index.UpsertSymbolsBatch(symbols); err != nil {
-		return err
+	if err := p.Index.UpsertSymbolsBatch(symbols); err != nil {
+		return nil, err
 	}
 
 	// Reload after insert: reference resolution needs the ids the database
 	// assigned, and baseline symbols for other languages are still in play.
 	symMap, err := p.Index.LoadSymbolMap(directory)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var calls []semindex.CallRecord
@@ -171,12 +233,17 @@ func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBac
 		})
 	}
 	if err := p.Index.UpsertCallsBatch(calls); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Language-decided interface satisfaction replaces the structural guess.
+	//
+	// Members are looked up per package. Scanning symMap once per implementation
+	// made this O(implementations x workspace symbols), which on a large repository
+	// dominated the whole backend phase.
 	var relations []semindex.SymbolRelation
 	var ifaceMethodIDs []int64
+	symbolsByPkg := groupSymbolsByPackage(symMap, res.Implementations)
 	for _, im := range res.Implementations {
 		typeID := symMap[semindex.SymbolKey{Package: im.TypePackage, Name: im.TypeName}]
 		ifaceID := symMap[semindex.SymbolKey{Package: im.IfacePackage, Name: im.IfaceName}]
@@ -189,17 +256,17 @@ func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBac
 		})
 		// Methods reachable through the interface must not be reported unused.
 		prefix := im.TypeName + "."
-		for key, id := range symMap {
-			if key.Package == im.TypePackage && strings.HasPrefix(key.Name, prefix) {
-				ifaceMethodIDs = append(ifaceMethodIDs, id)
+		for _, s := range symbolsByPkg[im.TypePackage] {
+			if strings.HasPrefix(s.name, prefix) {
+				ifaceMethodIDs = append(ifaceMethodIDs, s.id)
 			}
 		}
 	}
 	if err := p.Index.UpsertRelationsBatch(relations); err != nil {
-		return err
+		return nil, err
 	}
 	if err := p.Index.AddSymbolFlags(ifaceMethodIDs, semindex.FlagInterfaceMethod); err != nil {
-		return err
+		return nil, err
 	}
 
 	status.FilesCovered = len(res.Files)
@@ -210,7 +277,37 @@ func (p *Pipeline) applyBackend(ctx context.Context, directory string, b langBac
 	slog.Debug("precise backend applied", "backend", b.source,
 		"files", len(res.Files), "symbols", len(symbols), "edges", len(calls),
 		"implementations", len(relations), "degraded", res.Degraded)
-	return p.Index.RecordBackendStatus(status)
+	if err := p.Index.RecordBackendStatus(status); err != nil {
+		return nil, err
+	}
+	return symMap, nil
+}
+
+// indexedSymbol is a symbol's name and id, grouped by package for prefix lookups.
+type indexedSymbol struct {
+	name string
+	id   int64
+}
+
+// groupSymbolsByPackage indexes symMap by package, but only for the packages the
+// implementations actually ask about — grouping the whole workspace would cost more
+// than the scans it replaces when there are few implementations.
+func groupSymbolsByPackage(symMap map[semindex.SymbolKey]int64, impls []backend.Implementation) map[string][]indexedSymbol {
+	if len(impls) == 0 {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(impls))
+	for _, im := range impls {
+		wanted[im.TypePackage] = struct{}{}
+	}
+	out := make(map[string][]indexedSymbol, len(wanted))
+	for key, id := range symMap {
+		if _, ok := wanted[key.Package]; !ok {
+			continue
+		}
+		out[key.Package] = append(out[key.Package], indexedSymbol{name: key.Name, id: id})
+	}
+	return out
 }
 
 // backendSymbolFlags marks what makes a symbol reachable outside the graph.

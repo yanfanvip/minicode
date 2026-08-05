@@ -1591,24 +1591,33 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 				return nil
 			}
 			tctx.SyncCallGraphBatch = func(relPaths []string) error {
-				synced := 0
-				var firstErr error
-				for _, rel := range relPaths {
-					if err := syncOne(rel); err != nil {
-						if firstErr == nil {
-							firstErr = err
-						}
-						slog.Warn("callgraph batch sync failed", "file", rel, "err", err)
-						continue
-					}
-					synced++
+				report, err := sem.SyncFiles(ctx, dir, relPaths)
+				if err != nil {
+					return err
 				}
-				if synced > 0 {
+				if report.FilesSynced > 0 {
 					publishCallGraphUpdated(map[string]string{
-						"count": fmt.Sprintf("%d", synced),
+						"count": fmt.Sprintf("%d", report.FilesSynced),
 					})
 				}
-				return firstErr
+				return nil
+			}
+			tctx.SyncCallGraphChanged = func() (int, error) {
+				report, ran, err := sem.SyncChangedIfIdle(ctx, dir)
+				if err != nil {
+					return 0, err
+				}
+				if !ran {
+					// A full build is already rewriting the same rows.
+					return -1, nil
+				}
+				touched := report.FilesSynced + report.FilesRemoved
+				if touched > 0 {
+					publishCallGraphUpdated(map[string]string{
+						"count": fmt.Sprintf("%d", touched),
+					})
+				}
+				return touched, nil
 			}
 		} else if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
 			dir := workDir

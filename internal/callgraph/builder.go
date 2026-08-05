@@ -152,9 +152,13 @@ func (b *Builder) IngestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 	result := &BuildResult{FilesProcessed: len(extracted)}
 
-	nodeIDByKey := make(map[nodeKey]int64)
-	pkgSymbols := make(map[string]map[string]int64)
+	idx := newSymbolIndex()
 
+	// ── Definitions. Collected first so the whole set lands in one transaction:
+	// upserting them one at a time meant a commit — and under WAL a log write —
+	// per symbol.
+	var defNodes []CallNode
+	var defKeys []nodeKey
 	for _, fs := range extracted {
 		for _, d := range fs.Defs {
 			// Function locals are declarations, not workspace symbols. Without this
@@ -163,7 +167,7 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 			if d.Local {
 				continue
 			}
-			node, err := b.Store.UpsertNode(CallNode{
+			defNodes = append(defNodes, CallNode{
 				Directory: b.Directory,
 				Package:   d.Package,
 				Symbol:    d.Symbol,
@@ -172,60 +176,53 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 				Kind:      d.Kind,
 				Signature: d.Signature,
 			})
-			if err != nil {
-				return result, err
-			}
-			result.NodesUpserted++
-			key := nodeKey{d.Package, d.Symbol}
-			nodeIDByKey[key] = node.ID
-			if pkgSymbols[d.Package] == nil {
-				pkgSymbols[d.Package] = make(map[string]int64)
-			}
-			pkgSymbols[d.Package][d.Symbol] = node.ID
+			defKeys = append(defKeys, nodeKey{d.Package, d.Symbol})
 		}
 	}
+	defIDs, err := b.Store.UpsertNodesBatch(defNodes)
+	if err != nil {
+		return result, err
+	}
+	for i, key := range defKeys {
+		idx.add(key, defIDs[i])
+	}
+	result.NodesUpserted = len(defIDs)
 
+	// ── Module nodes for imports that name nothing in the workspace. Gathered in
+	// one pass so they too are a single transaction, and so they are registered
+	// after every real definition: an import must never shadow a symbol of the
+	// same name.
+	if err := b.ingestModuleNodes(extracted, idx); err != nil {
+		return result, err
+	}
+
+	// ── Edges.
 	var edges []CallEdge
-	edgeSeen := make(map[string]struct{})
+	edgeSeen := make(map[edgeKey]struct{})
 
 	for _, fs := range extracted {
 		callerByByte := buildCallerIndex(fs.Defs)
 		for _, ref := range fs.Refs {
-			if ref.RefKind == "reference.import" {
-				calleeID := resolveSymbol(ref.Name, ref.Package, nodeIDByKey, pkgSymbols)
-				if calleeID == 0 {
-					modNode, err := b.Store.UpsertNode(CallNode{
-						Directory: b.Directory,
-						Package:   ref.Name,
-						Symbol:    ref.Name,
-						FilePath:  fs.RelPath,
-						Line:      ref.Line,
-						Kind:      KindModule,
-					})
-					if err != nil {
-						continue
-					}
-					calleeID = modNode.ID
-				}
-				callerID := findCallerID(ref, callerByByte, ref.Package, nodeIDByKey)
-				if callerID == 0 {
-					continue
-				}
-				addEdge(&edges, edgeSeen, b.Directory, callerID, calleeID, CallImports)
+			isImport := ref.RefKind == "reference.import"
+			if !isImport && !strings.HasPrefix(ref.RefKind, "reference.") {
 				continue
 			}
-			if !strings.HasPrefix(ref.RefKind, "reference.") {
-				continue
-			}
-			callerID := findCallerID(ref, callerByByte, ref.Package, nodeIDByKey)
+			callerID := findCallerID(ref, callerByByte, idx)
 			if callerID == 0 {
 				continue
 			}
-			calleeID := resolveCallTarget(ref.Name, ref.Package, nodeIDByKey, pkgSymbols)
+			var calleeID int64
+			ct := CallImports
+			if isImport {
+				calleeID = idx.resolve(ref.Name, ref.Package)
+			} else {
+				calleeID = idx.resolveCallTarget(ref.Name, ref.Package)
+				ct = callTypeFromReference(ref.RefKind)
+			}
 			if calleeID == 0 || callerID == calleeID {
 				continue
 			}
-			addEdge(&edges, edgeSeen, b.Directory, callerID, calleeID, callTypeFromReference(ref.RefKind))
+			addEdge(&edges, edgeSeen, b.Directory, callerID, calleeID, ct)
 		}
 	}
 
@@ -238,29 +235,70 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 	return result, nil
 }
 
+// ingestModuleNodes creates a KindModule node for every import that does not name
+// a workspace symbol, and registers it in idx.
+func (b *Builder) ingestModuleNodes(extracted []*FileSymbols, idx *symbolIndex) error {
+	var modNodes []CallNode
+	var modKeys []nodeKey
+	seen := make(map[string]struct{})
+	for _, fs := range extracted {
+		for _, ref := range fs.Refs {
+			if ref.RefKind != "reference.import" {
+				continue
+			}
+			if _, dup := seen[ref.Name]; dup {
+				continue
+			}
+			if idx.resolve(ref.Name, ref.Package) != 0 {
+				continue
+			}
+			seen[ref.Name] = struct{}{}
+			modNodes = append(modNodes, CallNode{
+				Directory: b.Directory,
+				Package:   ref.Name,
+				Symbol:    ref.Name,
+				FilePath:  fs.RelPath,
+				Line:      ref.Line,
+				Kind:      KindModule,
+			})
+			modKeys = append(modKeys, nodeKey{ref.Name, ref.Name})
+		}
+	}
+	modIDs, err := b.Store.UpsertNodesBatch(modNodes)
+	if err != nil {
+		return err
+	}
+	for i, key := range modKeys {
+		idx.add(key, modIDs[i])
+	}
+	return nil
+}
+
 func buildCallerIndex(defs []SymbolDef) []SymbolDef {
 	out := append([]SymbolDef(nil), defs...)
-	sort.Slice(out, func(i, j int) bool {
+	// Stable so that definitions sharing a start byte keep source order, which is
+	// what makes findCallerID's choice between them reproducible.
+	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].StartByte < out[j].StartByte
 	})
 	return out
 }
 
-func findCallerID(ref SymbolRef, defs []SymbolDef, pkg string, nodeIDByKey map[nodeKey]int64) int64 {
-	var best *SymbolDef
-	for i := range defs {
-		d := &defs[i]
-		if ref.StartByte < d.StartByte || ref.StartByte >= d.EndByte {
-			continue
-		}
-		if best == nil || d.StartByte > best.StartByte {
-			best = d
+// findCallerID returns the id of the innermost definition enclosing ref.
+//
+// defs is sorted by StartByte, so every candidate sits at or before the insertion
+// point for ref, and the innermost one is the last of them that still extends past
+// ref. Walking back from the insertion point finds it without touching the
+// definitions that come after — the linear scan did the sort and then ignored it,
+// costing O(refs x defs) per file.
+func findCallerID(ref SymbolRef, defs []SymbolDef, idx *symbolIndex) int64 {
+	i := sort.Search(len(defs), func(i int) bool { return defs[i].StartByte > ref.StartByte })
+	for i--; i >= 0; i-- {
+		if ref.StartByte < defs[i].EndByte {
+			return idx.byKey[nodeKey{defs[i].Package, defs[i].Symbol}]
 		}
 	}
-	if best == nil {
-		return 0
-	}
-	return nodeIDByKey[nodeKey{best.Package, best.Symbol}]
+	return 0
 }
 
 type nodeKey struct {
@@ -268,45 +306,86 @@ type nodeKey struct {
 	symbol string
 }
 
-func resolveCallTarget(name, pkg string, nodeIDByKey map[nodeKey]int64, pkgSymbols map[string]map[string]int64) int64 {
-	if id := resolveSymbol(name, pkg, nodeIDByKey, pkgSymbols); id != 0 {
+type edgeKey struct {
+	caller, callee int64
+	callType       CallType
+}
+
+// symbolIndex answers the three lookups edge resolution needs in constant time.
+//
+// The by-name and method tables exist because the fallbacks used to scan: one
+// walked every node in the workspace for each unresolved reference, the other
+// every symbol in a package. Both also returned whichever match Go's map
+// iteration happened to yield first, so the same sources produced a different
+// graph on every build.
+type symbolIndex struct {
+	byKey map[nodeKey]int64
+	// byPkg is (package -> symbol -> id), the same content as byKey grouped for
+	// per-package questions.
+	byPkg map[string]map[string]int64
+	// byName is (symbol -> id) across all packages, first registration winning.
+	byName map[string]int64
+	// methodsByPkg is (package -> method name -> id of Type.method), for resolving
+	// a selector call whose receiver type is unknown.
+	methodsByPkg map[string]map[string]int64
+}
+
+func newSymbolIndex() *symbolIndex {
+	return &symbolIndex{
+		byKey:        make(map[nodeKey]int64),
+		byPkg:        make(map[string]map[string]int64),
+		byName:       make(map[string]int64),
+		methodsByPkg: make(map[string]map[string]int64),
+	}
+}
+
+func (x *symbolIndex) add(key nodeKey, id int64) {
+	x.byKey[key] = id
+	if x.byPkg[key.pkg] == nil {
+		x.byPkg[key.pkg] = make(map[string]int64)
+	}
+	x.byPkg[key.pkg][key.symbol] = id
+	if _, ok := x.byName[key.symbol]; !ok {
+		x.byName[key.symbol] = id
+	}
+	if i := strings.LastIndex(key.symbol, "."); i >= 0 {
+		method := key.symbol[i+1:]
+		if x.methodsByPkg[key.pkg] == nil {
+			x.methodsByPkg[key.pkg] = make(map[string]int64)
+		}
+		if _, ok := x.methodsByPkg[key.pkg][method]; !ok {
+			x.methodsByPkg[key.pkg][method] = id
+		}
+	}
+}
+
+// resolve finds the symbol a name denotes: in the reference's own package first,
+// then anywhere in the workspace.
+func (x *symbolIndex) resolve(name, pkg string) int64 {
+	if id, ok := x.byKey[nodeKey{pkg, name}]; ok {
 		return id
 	}
-	// selector call: Type.Method — try method suffix match in same package
+	return x.byName[name]
+}
+
+func (x *symbolIndex) resolveCallTarget(name, pkg string) int64 {
+	if id := x.resolve(name, pkg); id != 0 {
+		return id
+	}
+	// Selector call Type.Method with no matching symbol: fall back to a method of
+	// that name declared on some type in the same package.
 	if i := strings.LastIndex(name, "."); i >= 0 {
 		method := name[i+1:]
-		if id := resolveSymbol(method, pkg, nodeIDByKey, pkgSymbols); id != 0 {
+		if id := x.resolve(method, pkg); id != 0 {
 			return id
 		}
-		for sym, id := range pkgSymbols[pkg] {
-			if strings.HasSuffix(sym, "."+method) || sym == method {
-				return id
-			}
-		}
+		return x.methodsByPkg[pkg][method]
 	}
 	return 0
 }
 
-func resolveSymbol(name, pkg string, nodeIDByKey map[nodeKey]int64, pkgSymbols map[string]map[string]int64) int64 {
-	if id, ok := nodeIDByKey[nodeKey{pkg, name}]; ok {
-		return id
-	}
-	if syms, ok := pkgSymbols[pkg]; ok {
-		if id, ok := syms[name]; ok {
-			return id
-		}
-	}
-	// Global fallback: first match by symbol name
-	for key, id := range nodeIDByKey {
-		if key.symbol == name {
-			return id
-		}
-	}
-	return 0
-}
-
-func addEdge(edges *[]CallEdge, seen map[string]struct{}, directory string, callerID, calleeID int64, ct CallType) {
-	key := fmt.Sprintf("%d:%d:%s", callerID, calleeID, ct)
+func addEdge(edges *[]CallEdge, seen map[edgeKey]struct{}, directory string, callerID, calleeID int64, ct CallType) {
+	key := edgeKey{callerID, calleeID, ct}
 	if _, ok := seen[key]; ok {
 		return
 	}

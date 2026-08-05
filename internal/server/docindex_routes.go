@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -99,46 +98,7 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 		if input.Model != "" {
 			idx = idx.WithModel(input.Model)
 		}
-		embedder, embedErr := s.docEmbedder()
-		if embedErr != nil {
-			slog.Warn("doc embedding unavailable during index build", "err", embedErr)
-		}
-		idx = idx.WithFinalize(docindex.FinalizeOptions{
-			WorkspaceDir: dir,
-			NoteStore:    ws.NoteStore,
-			Embedder:     embedder,
-			SectionText: func(docPath string, pageNum int) (string, error) {
-				pages, err := indexer.ExtractTextFile(docPath)
-				if err != nil {
-					return "", err
-				}
-				if pt, ok := indexer.PageTextByNumber(pages, pageNum); ok {
-					return pt.Text, nil
-				}
-				return "", fmt.Errorf("page %d not found", pageNum)
-			},
-			ListSections: func(docPath string) ([]docindex.SectionSource, error) {
-				pages, err := indexer.ExtractTextFile(docPath)
-				if err != nil {
-					return nil, err
-				}
-				out := make([]docindex.SectionSource, len(pages))
-				for i, p := range pages {
-					out[i] = docindex.SectionSource{
-						PageNum:      p.PageNum,
-						SectionTitle: p.SectionTitle,
-						HeadingLevel: p.HeadingLevel,
-						Text:         p.Text,
-					}
-				}
-				return out, nil
-			},
-			OnNotesSynced: func(_ string, count int) {
-				if count > 0 {
-					s.bus.Publish("notes.synced", map[string]any{"directory": dir, "count": count})
-				}
-			},
-		})
+		idx = idx.WithFinalize(s.docIndexFinalizeOptions(ws, dir))
 
 		// Store progress tracker so the status endpoint can report progress.
 		s.docindexMu.Lock()

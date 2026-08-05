@@ -81,9 +81,10 @@ type Server struct {
 	gitMu sync.Mutex
 
 	// docindexMu protects docindexRunning.
-	docindexMu       sync.Mutex
-	docindexRunning  bool
-	indexerProgress  *indexer.ProgressTracker // nil when not indexing
+	docindexMu        sync.Mutex
+	docindexRunning   bool
+	indexerProgress   *indexer.ProgressTracker // nil when not indexing
+	docEnsureScheduled map[string]struct{}     // dirs with a lazy doc-index ensure already spawned
 
 	terminalMgr *terminal.Manager
 	askUser     *askuser.Manager
@@ -109,6 +110,7 @@ func New(opts Options) *Server {
 		runningToken: make(map[session.SessionID]uint64),
 		cgAutoQueued: make(map[string]struct{}),
 		cgEnsureScheduled: make(map[string]struct{}),
+		docEnsureScheduled: make(map[string]struct{}),
 	}
 }
 

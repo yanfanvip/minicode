@@ -98,9 +98,9 @@ func (s *Store) ListDocsEnriched(dirPrefix string) ([]*DocSummary, error) {
 		`SELECT doc_path, page_num, section_title, heading_level, labels, summary, indexed_at,
 		        CASE WHEN embedding IS NOT NULL AND length(embedding) > 0 THEN 1 ELSE 0 END AS has_embedding
 		 FROM doc_page_index
-		 WHERE doc_path LIKE ?
+		 WHERE doc_path LIKE ? ESCAPE '`+likeEscape+`'
 		 ORDER BY doc_path ASC, page_num ASC`,
-		dirPrefix+"%",
+		likePrefix(dirPrefix),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list docs enriched: %w", err)

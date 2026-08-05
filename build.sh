@@ -5,26 +5,66 @@
 # Note: linux/arm and linux/386 are excluded — hugot/purego do not support 32-bit.
 # CGO_ENABLED=0 keeps cross-compilation simple (no C toolchain).
 # Unix PTY uses creack/pty; Windows uses go-pty (ConPTY, also CGO-free).
+#
+# GRAMMAR_TAGS selects which tree-sitter grammars are embedded. gotreesitter
+# embeds all ~206 by default, about 20 MB of the binary; grammar_set_core keeps the
+# ~55 mainstream languages, which covers every language with a hand-written
+# extractor here. Build with GRAMMAR_TAGS= to embed all of them again.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-echo "==> Building web UI..."
-(cd web && npm install && npm run build)
+GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_set_core}"
 
-echo "==> Building Go binaries (CGO_ENABLED=0)..."
+echo "==> Building web UI..."
+(
+  cd web
+  # npm install is skipped when the lockfile has not moved since the last one. Delete
+  # web/node_modules/.lock-stamp to force it.
+  stamp="node_modules/.lock-stamp"
+  lock_hash="$(sha256sum package-lock.json | cut -d' ' -f1)"
+  if [ ! -d node_modules ] || [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$lock_hash" ]; then
+    npm install
+    printf '%s' "$lock_hash" > "$stamp"
+  else
+    echo "==> Dependencies up to date (package-lock.json unchanged)"
+  fi
+  npm run build
+)
+
+# Remove stale release binaries accidentally written into web/dist by older scripts.
+rm -f web/dist/minicode-* web/dist/*.exe
+
+echo "==> Building Go binaries (CGO_ENABLED=0, tags='${GRAMMAR_TAGS}')..."
 mkdir -p dist
 
 build_one() {
   local goos=$1 goarch=$2 out=$3
-  echo "==> ${goos}/${goarch} -> dist/${out}"
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -ldflags "-s -w" -o "dist/${out}" .
+    go build -tags "$GRAMMAR_TAGS" -ldflags "-s -w" -o "dist/${out}" .
 }
 
-build_one linux   amd64 minicode-linux-amd64
-build_one windows amd64 minicode-windows-amd64.exe
+# The targets share nothing — a separate build cache entry per GOOS, separate output
+# files — so they run at once.
+declare -a pids=()
+declare -a labels=()
+for target in "linux amd64 minicode-linux-amd64" "windows amd64 minicode-windows-amd64.exe"; do
+  read -r goos goarch out <<<"$target"
+  echo "==> ${goos}/${goarch} -> dist/${out}"
+  build_one "$goos" "$goarch" "$out" &
+  pids+=("$!")
+  labels+=("${goos}/${goarch}")
+done
+
+failed=0
+for i in "${!pids[@]}"; do
+  if ! wait "${pids[$i]}"; then
+    echo "ERROR: go build failed for ${labels[$i]}" >&2
+    failed=1
+  fi
+done
+[ "$failed" -eq 0 ] || exit 1
 
 echo "==> Done. Artifacts in dist/"
 ls -lh dist/

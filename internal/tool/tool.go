@@ -37,6 +37,14 @@ type Context struct {
 	SyncCallGraph func(relPath string) error
 	// SyncCallGraphBatch re-parses multiple files and should emit one update notification.
 	SyncCallGraphBatch func(relPaths []string) error
+	// SyncCallGraphChanged brings the whole index up to date with the source tree,
+	// deciding for itself what is stale. It reports how many files it touched, and -1
+	// when it declined because a full build was already running.
+	//
+	// This is for changes a tool cannot name — anything a shell command did, or an
+	// edit made outside the session. write and edit know their own path and use
+	// SyncCallGraph instead.
+	SyncCallGraphChanged func() (int, error)
 }
 
 // PermissionRequest is sent when a tool needs user approval.

@@ -362,13 +362,17 @@ func (s *Store) ListImports(directory, filePath string) ([]ImportRecord, error) 
 	return out, rows.Err()
 }
 
-func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64, error) {
+// UpsertSymbolsBatch writes records in one transaction. It deliberately does not
+// report the assigned ids: every caller needs the ids of symbols beyond this
+// batch and loads them with LoadSymbolMap anyway, so returning them here only
+// bought a per-record index lookup that was thrown away.
+func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) error {
 	if len(records) == 0 {
-		return map[SymbolKey]int64{}, nil
+		return nil
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
 
@@ -394,12 +398,11 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 			type_ref = excluded.type_ref,
 			source = excluded.source`)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer stmt.Close()
 
 	now := time.Now().UnixMilli()
-	keyToID := make(map[SymbolKey]int64, len(records))
 	for _, r := range records {
 		if r.QualifiedName == "" {
 			r.QualifiedName = QualifiedName(r.Package, r.Name)
@@ -410,28 +413,10 @@ func (s *Store) UpsertSymbolsBatch(records []SymbolRecord) (map[SymbolKey]int64,
 		if _, err := stmt.Exec(r.Directory, r.Language, r.Package, r.Name, r.QualifiedName, string(r.Kind),
 			r.FilePath, r.Line, r.EndLine, r.Signature, r.Doc, r.StartByte, r.EndByte, r.CreatedAt, now,
 			r.Visibility, int(r.Flags), r.TypeRef, sourceOrDefault(r.Source)); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	// Fetch IDs for keys in this batch
-	dir := records[0].Directory
-	for _, r := range records {
-		qn := r.QualifiedName
-		if qn == "" {
-			qn = QualifiedName(r.Package, r.Name)
-		}
-		var id int64
-		err := s.db.QueryRow(`SELECT id FROM symbol_index WHERE directory = ? AND qualified_name = ?`, dir, qn).Scan(&id)
-		if err != nil {
-			continue
-		}
-		keyToID[SymbolKey{Package: r.Package, Name: r.Name}] = id
-	}
-	return keyToID, nil
+	return tx.Commit()
 }
 
 func (s *Store) UpsertImportsBatch(records []ImportRecord) error {

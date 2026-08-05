@@ -9,6 +9,7 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-vendor.mjs",
     "build": "vite build",
+    "postbuild": "node scripts/precompress.mjs",
     "preview": "vite preview",
     "vendor:force": "node scripts/copy-vendor.mjs --force"
   },

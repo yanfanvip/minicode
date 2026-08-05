@@ -23,31 +23,76 @@ func NewStore(database *db.DB) *Store {
 
 // ──── Node CRUD ────
 
+// upsertNodeSQL is shared by the single and batch upserts.
+//
+// RETURNING is what makes the id correct. LastInsertId() only reports a row that
+// was actually inserted, so on the ON CONFLICT branch it returned whatever row
+// happened to be inserted last — a different node's id, silently attaching that
+// node's edges to this symbol on every rebuild.
+const upsertNodeSQL = `
+	INSERT INTO call_node (directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(directory, package, symbol) DO UPDATE SET
+		file_path = excluded.file_path,
+		line = excluded.line,
+		kind = excluded.kind,
+		signature = excluded.signature,
+		doc = excluded.doc,
+		updated_at = excluded.updated_at
+	RETURNING id`
+
+func upsertNodeArgs(n CallNode, now int64) []any {
+	return []any{n.Directory, n.Package, n.Symbol, n.FilePath, n.Line,
+		string(n.Kind), n.Signature, n.Doc, now, now}
+}
+
 // UpsertNode inserts a call node or updates it if one with the same
 // (directory, package, symbol) already exists. Returns the node with its ID set.
 func (s *Store) UpsertNode(n CallNode) (*CallNode, error) {
 	now := time.Now().UnixMilli()
-	res, err := s.db.Exec(`
-		INSERT INTO call_node (directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(directory, package, symbol) DO UPDATE SET
-			file_path = excluded.file_path,
-			line = excluded.line,
-			kind = excluded.kind,
-			signature = excluded.signature,
-			doc = excluded.doc,
-			updated_at = excluded.updated_at
-	`, n.Directory, n.Package, n.Symbol, n.FilePath, n.Line, string(n.Kind), n.Signature, n.Doc, now, now)
-	if err != nil {
+	var id int64
+	if err := s.db.QueryRow(upsertNodeSQL, upsertNodeArgs(n, now)...).Scan(&id); err != nil {
 		return nil, fmt.Errorf("upsert call node: %w", err)
 	}
-	id, _ := res.LastInsertId()
 	n.ID = id
 	n.UpdatedAt = now
 	if n.CreatedAt == 0 {
 		n.CreatedAt = now
 	}
 	return &n, nil
+}
+
+// UpsertNodesBatch upserts nodes in a single transaction and returns their ids
+// positionally. One statement per node is unavoidable — each needs its id back —
+// but one commit for the whole batch is not: outside a transaction every row was
+// its own commit, and under WAL that meant a log write per symbol.
+func (s *Store) UpsertNodesBatch(nodes []CallNode) ([]int64, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(upsertNodeSQL)
+	if err != nil {
+		return nil, fmt.Errorf("prepare node upsert: %w", err)
+	}
+	defer stmt.Close()
+
+	now := time.Now().UnixMilli()
+	ids := make([]int64, len(nodes))
+	for i, n := range nodes {
+		if err := stmt.QueryRow(upsertNodeArgs(n, now)...).Scan(&ids[i]); err != nil {
+			return nil, fmt.Errorf("upsert call node %s.%s: %w", n.Package, n.Symbol, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // GetNode retrieves a call node by its row ID.

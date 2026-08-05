@@ -1,0 +1,9 @@
+# build.sh must stay LF. With core.autocrlf=true a Windows checkout would give it
+# CRLF, and bash reads the trailing \r as part of each command — "set -euo pipefail"
+# fails before the build starts.
+*.sh text eol=lf
+
+# .bat must stay CRLF. cmd resolves `goto` by byte offset and assumes CRLF, so in an
+# LF file the jump lands mid-line and every line after it is read from the wrong
+# offset — the symptom is errors quoting fragments of comments.
+*.bat text eol=crlf

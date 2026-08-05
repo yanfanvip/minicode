@@ -76,3 +76,97 @@ func (s *Service) SyncFile(ctx context.Context, directory, relPath string) error
 	}
 	return s.pipeline.SyncFile(ctx, directory, relPath)
 }
+
+// SyncFiles re-indexes several files in one pass.
+func (s *Service) SyncFiles(ctx context.Context, directory string, relPaths []string) (*SyncReport, error) {
+	if s.pipeline == nil {
+		for _, rel := range relPaths {
+			if err := callgraph.SyncFileIfSource(s.legacy, directory, rel); err != nil {
+				return nil, err
+			}
+		}
+		return &SyncReport{FilesSynced: len(relPaths)}, nil
+	}
+	// Held against a concurrent full build: both write the same rows, and the build
+	// deletes the whole workspace first when rebuilding.
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
+
+	res, err := s.pipeline.SyncFiles(ctx, directory, relPaths)
+	if err != nil {
+		return nil, err
+	}
+	return syncReportOf(res, nil), nil
+}
+
+// SyncChanged brings the index up to date with the source tree, re-indexing only
+// what changed since the last index and dropping files that are gone.
+//
+// This is the incremental counterpart of Build. Build re-reads the whole tree; this
+// re-reads what the recorded index times say is stale, which is what a request to
+// refresh after some edits actually needs.
+func (s *Service) SyncChanged(ctx context.Context, directory string) (*SyncReport, error) {
+	if s.pipeline == nil {
+		return &SyncReport{}, nil
+	}
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
+
+	res, changes, err := s.pipeline.SyncChanged(ctx, directory)
+	if err != nil {
+		return nil, err
+	}
+	return syncReportOf(res, changes), nil
+}
+
+// SyncChangedIfIdle is SyncChanged for callers that must not block: it gives up
+// when a full build holds the lock. Skipping is safe there — the build is reading
+// the same tree and will leave the index newer than this sync would have.
+//
+// The distinction matters for the automatic sync after a shell command, which runs
+// inside a tool call. Waiting on a build that takes minutes would look like a hung
+// tool.
+func (s *Service) SyncChangedIfIdle(ctx context.Context, directory string) (*SyncReport, bool, error) {
+	if s.pipeline == nil {
+		return &SyncReport{}, true, nil
+	}
+	if !s.buildMu.TryLock() {
+		return nil, false, nil
+	}
+	defer s.buildMu.Unlock()
+
+	res, changes, err := s.pipeline.SyncChanged(ctx, directory)
+	if err != nil {
+		return nil, true, err
+	}
+	return syncReportOf(res, changes), true, nil
+}
+
+// DetectChanged reports what the index is missing without changing anything.
+func (s *Service) DetectChanged(_ context.Context, directory string) (*SyncReport, error) {
+	if s.pipeline == nil {
+		return &SyncReport{}, nil
+	}
+	changes, err := pipeline.DetectChanges(s.index, directory)
+	if err != nil {
+		return nil, err
+	}
+	return syncReportOf(nil, changes), nil
+}
+
+func syncReportOf(res *pipeline.SyncResult, changes *pipeline.FileChanges) *SyncReport {
+	out := &SyncReport{}
+	if changes != nil {
+		out.Added = changes.Added
+		out.Modified = changes.Modified
+		out.Removed = changes.Removed
+	}
+	if res != nil {
+		out.FilesSynced = res.FilesSynced
+		out.FilesRemoved = res.FilesRemoved
+		out.SymbolsWritten = res.SymbolsWritten
+		out.CallsWritten = res.CallsWritten
+		out.Errors = res.Errors
+	}
+	return out
+}

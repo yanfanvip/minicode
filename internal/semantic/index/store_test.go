@@ -32,7 +32,7 @@ func TestSearchSymbols_Ranking(t *testing.T) {
 		{Directory: workspace, Language: "go", Package: "main", Name: "Runner", QualifiedName: "main.Runner", Kind: callgraph.KindType, FilePath: "internal/agent/loop.go", Line: 30},
 		{Directory: workspace, Language: "go", Package: "tool", Name: "Run", QualifiedName: "tool.Run", Kind: callgraph.KindFunction, FilePath: "internal/tool/run.go", Line: 10},
 	}
-	if _, err := store.UpsertSymbolsBatch(records); err != nil {
+	if err := store.UpsertSymbolsBatch(records); err != nil {
 		t.Fatal(err)
 	}
 	hits, err := store.SearchSymbols(SearchFilter{Directory: workspace, Text: "RunLoop", Limit: 10})
@@ -46,10 +46,13 @@ func TestSearchSymbols_Ranking(t *testing.T) {
 
 func TestUpsertCallsBatch(t *testing.T) {
 	store, workspace := openTestStore(t)
-	keys, err := store.UpsertSymbolsBatch([]SymbolRecord{
+	if err := store.UpsertSymbolsBatch([]SymbolRecord{
 		{Directory: workspace, Package: "a", Name: "Foo", QualifiedName: "a.Foo", Kind: callgraph.KindFunction, FilePath: "a.go", Line: 1},
 		{Directory: workspace, Package: "b", Name: "Bar", QualifiedName: "b.Bar", Kind: callgraph.KindFunction, FilePath: "b.go", Line: 1},
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := store.LoadSymbolMap(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}

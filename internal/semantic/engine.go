@@ -283,5 +283,11 @@ func (e *Engine) DeleteFileIndex(ctx context.Context, directory, relPath string)
 	if err := e.Index.DeleteImportsByFile(directory, rel); err != nil {
 		return err
 	}
-	return e.Index.DeleteCallsByFile(directory, rel)
+	if err := e.Index.DeleteCallsByFile(directory, rel); err != nil {
+		return err
+	}
+	// The bookkeeping goes with the facts. Left behind, it would claim the file is
+	// indexed while none of its symbols are there, and a staleness check would agree
+	// until the file happened to be edited.
+	return e.Index.ForgetFiles(directory, []string{rel})
 }

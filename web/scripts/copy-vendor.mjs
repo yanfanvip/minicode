@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -77,6 +77,28 @@ async function buildIifeIfNeeded(manifest, key, entry, outfile, globalName, vers
   await esbuild.build(opts);
   manifest[key] = fingerprint;
   return true;
+}
+
+/**
+ * Delete Monaco's translated message bundles.
+ *
+ * nls.messages-loader.js only requests `vs/nls.messages.<locale>` when
+ * `vs/nls.availableLanguages['*']` is set to something other than 'en', and nothing
+ * here sets it — so the thirteen locale bundles are dead weight in the binary.
+ * `nls.messages.js.js` is the English default that editor.main loads directly and
+ * must stay.
+ */
+async function pruneMonacoLocales() {
+  const vsDir = join(vendorDir, 'monaco', 'vs');
+  if (!(await pathExists(vsDir))) {
+    return 0;
+  }
+  const entries = await readdir(vsDir);
+  const doomed = entries.filter(
+    (name) => /^nls\.messages\..+\.js\.js$/.test(name) && name !== 'nls.messages.js.js',
+  );
+  await Promise.all(doomed.map((name) => rm(join(vsDir, name), { force: true })));
+  return doomed.length;
 }
 
 async function scopeKatexCssIfNeeded(manifest, cssKey) {
@@ -160,6 +182,10 @@ const copyResults = await Promise.all(
 );
 copied += copyResults.filter(Boolean).length;
 
+// Runs unconditionally rather than behind the manifest: it is one readdir, and it
+// self-heals a tree copied by an older version of this script.
+const prunedLocales = await pruneMonacoLocales();
+
 if (
   await buildIifeIfNeeded(
     manifest,
@@ -232,8 +258,9 @@ if (await scopeKatexCssIfNeeded(manifest, 'katex-css')) {
 await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 
 const elapsed = ((performance.now() - started) / 1000).toFixed(2);
+const pruneNote = prunedLocales > 0 ? `, pruned ${prunedLocales} monaco locale bundle(s)` : '';
 if (copied === 0) {
-  console.log(`Vendor assets up to date (${elapsed}s, skipped)`);
+  console.log(`Vendor assets up to date (${elapsed}s, skipped${pruneNote})`);
 } else {
-  console.log(`Vendor assets updated: ${copied} item(s) in ${elapsed}s`);
+  console.log(`Vendor assets updated: ${copied} item(s) in ${elapsed}s${pruneNote}`);
 }

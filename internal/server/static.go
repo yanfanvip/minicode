@@ -1,14 +1,44 @@
 package server
 
 import (
+	"compress/gzip"
+	"io"
 	"io/fs"
+	"log/slog"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/web"
 )
+
+// staticContentTypes pins the types the UI cannot load under a wrong one. On
+// Windows mime.TypeByExtension answers from the registry, where a stray
+// HKCR\.js\Content Type is enough to make the browser refuse every script.
+var staticContentTypes = map[string]string{
+	".js":    "text/javascript; charset=utf-8",
+	".mjs":   "text/javascript; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".json":  "application/json",
+	".svg":   "image/svg+xml",
+	".map":   "application/json",
+	".wasm":  "application/wasm",
+	".ttf":   "font/ttf",
+	".woff":  "font/woff",
+	".woff2": "font/woff2",
+}
+
+func staticContentType(filePath string) string {
+	ext := strings.ToLower(path.Ext(filePath))
+	if ctype, ok := staticContentTypes[ext]; ok {
+		return ctype
+	}
+	return mime.TypeByExtension(ext)
+}
 
 type staticServer struct {
 	sub        fs.FS
@@ -99,7 +129,9 @@ func (ss *staticServer) tryServeFile(w http.ResponseWriter, r *http.Request) boo
 	}
 	f, err := ss.sub.Open(filePath)
 	if err != nil {
-		return false
+		// Compressible assets are embedded only in their gzip form, so a miss here
+		// is the normal case for scripts and stylesheets.
+		return ss.tryServeGzipped(w, r, filePath)
 	}
 	defer f.Close()
 	info, err := f.Stat()
@@ -119,6 +151,67 @@ func (ss *staticServer) tryServeFile(w http.ResponseWriter, r *http.Request) boo
 	}
 	ss.fileServer.ServeHTTP(w, req)
 	return true
+}
+
+// tryServeGzipped serves filePath from its embedded `.gz` companion.
+//
+// The bytes go out as they are stored when the client accepts gzip, which is every
+// browser; anything else gets them decompressed here. Either way the Content-Type
+// comes from the original name, not from the .gz.
+func (ss *staticServer) tryServeGzipped(w http.ResponseWriter, r *http.Request, filePath string) bool {
+	f, err := ss.sub.Open(filePath + ".gz")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.IsDir() {
+		return false
+	}
+
+	if ctype := staticContentType(filePath); ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	// The same URL has two representations, so caches must key on the encoding.
+	w.Header().Add("Vary", "Accept-Encoding")
+
+	if !acceptsGzip(r) {
+		zr, err := gzip.NewReader(f)
+		if err != nil {
+			return false
+		}
+		defer zr.Close()
+		if r.Method == http.MethodHead {
+			return true
+		}
+		if _, err := io.Copy(w, zr); err != nil {
+			slog.Debug("static: gzip decode to client failed", "file", filePath, "err", err)
+		}
+		return true
+	}
+
+	w.Header().Set("Content-Encoding", "gzip")
+	if seeker, ok := f.(io.ReadSeeker); ok {
+		// ServeContent gives conditional and range handling; the stored bytes are the
+		// representation those apply to.
+		http.ServeContent(w, r, filePath, time.Time{}, seeker)
+		return true
+	}
+	if r.Method == http.MethodHead {
+		return true
+	}
+	if _, err := io.Copy(w, f); err != nil {
+		slog.Debug("static: gzip passthrough failed", "file", filePath, "err", err)
+	}
+	return true
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for _, v := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		if strings.EqualFold(strings.TrimSpace(strings.SplitN(v, ";", 2)[0]), "gzip") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveStaticPath maps the request to a path inside the embedded dist/ tree.

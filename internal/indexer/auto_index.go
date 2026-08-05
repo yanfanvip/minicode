@@ -12,10 +12,10 @@ const (
 	autoIndexMinLabelRunes = 2
 )
 
-// CanAutoIndexBySection reports whether a markdown document can be labeled from
-// its heading structure without calling the IndexAgent LLM.
+// CanAutoIndexBySection reports whether a document can be labeled from its own
+// heading structure without calling the IndexAgent LLM.
 func CanAutoIndexBySection(ext string, pages []PageText) bool {
-	if ext != ".md" && ext != ".mdc" {
+	if !hasHeadingStructure(ext) {
 		return false
 	}
 	if len(pages) == 0 {
@@ -27,6 +27,16 @@ func CanAutoIndexBySection(ext string, pages []PageText) bool {
 		}
 	}
 	return len(pages) > 1
+}
+
+// hasHeadingStructure reports formats whose extractor splits into titled sections.
+func hasHeadingStructure(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".md", ".mdc", ".rst":
+		return true
+	default:
+		return false
+	}
 }
 
 // AutoSectionLabels builds descriptive knowledge-point labels for one section.

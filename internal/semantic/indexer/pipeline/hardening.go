@@ -16,10 +16,16 @@ import (
 
 // annotateReachability records interface implementations and address-taken
 // symbols after symbols and calls are written.
-func (p *Pipeline) annotateReachability(directory string, extracted []*callgraph.FileSymbols) error {
-	symMap, err := p.Index.LoadSymbolMap(directory)
-	if err != nil {
-		return err
+//
+// symMap may be a map the caller already loaded after the last write; pass nil to
+// have it read here.
+func (p *Pipeline) annotateReachability(directory string, extracted []*callgraph.FileSymbols, symMap map[semindex.SymbolKey]int64) error {
+	if symMap == nil {
+		loaded, err := p.Index.LoadSymbolMap(directory)
+		if err != nil {
+			return err
+		}
+		symMap = loaded
 	}
 	if len(symMap) == 0 {
 		return nil

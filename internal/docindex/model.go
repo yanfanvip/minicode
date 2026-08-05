@@ -10,8 +10,11 @@ type PageEntry struct {
 	Keywords     []string `json:"keywords"`
 	Labels       []string `json:"labels"`
 	Summary      string   `json:"summary,omitempty"`
-	Embedding    []byte   `json:"-"`
-	IndexedAt    int64    `json:"indexedAt"`
+	// ContentHash fingerprints the source file this page was extracted from,
+	// so a re-index can tell an unchanged document from an edited one.
+	ContentHash string `json:"contentHash,omitempty"`
+	Embedding   []byte `json:"-"`
+	IndexedAt   int64  `json:"indexedAt"`
 }
 
 // SearchResult is one semantic search hit for API responses.

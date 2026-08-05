@@ -66,6 +66,8 @@ func extractPlainTextFile(filePath string) ([]PageText, error) {
 		text = htmlTagRe.ReplaceAllString(text, " ")
 	case ".md", ".mdc":
 		return SplitMarkdownByHeadings(text), nil
+	case ".rst":
+		return SplitRSTByHeadings(text), nil
 	}
 	return []PageText{{PageNum: 1, Text: text}}, nil
 }

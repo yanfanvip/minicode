@@ -25,7 +25,12 @@ func SplitMarkdownByHeadings(content string) []PageText {
 	}
 
 	content = stripYAMLFrontMatter(content)
-	sections := splitMarkdownSections(content)
+	return sectionsToPages(splitMarkdownSections(content), content)
+}
+
+// sectionsToPages numbers extracted sections into indexable pages. A document
+// with no detected headings stays a single page so it is still indexable.
+func sectionsToPages(sections []mdSection, content string) []PageText {
 	if len(sections) == 0 {
 		return []PageText{{PageNum: 1, Text: content}}
 	}

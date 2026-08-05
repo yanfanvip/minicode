@@ -20,14 +20,35 @@ func SyncCallGraphAfterWrite(tctx Context, absPath string) {
 }
 
 // SyncCallGraphAfterBash syncs source files touched by a shell command.
+//
+// A shell command can do anything — edit, generate, delete, check out a branch — so
+// the files it touched have to be discovered rather than declared.
 func SyncCallGraphAfterBash(tctx Context, startedAt time.Time) {
-	if tctx.SyncCallGraph == nil && tctx.SyncCallGraphBatch == nil {
-		return
-	}
 	if tctx.SessionDir == "" {
 		return
 	}
 
+	// Preferred: let the index compare itself against the tree. It reports exactly
+	// what is stale, including files the command deleted and changes it committed —
+	// neither of which shows up in git's working-tree diff.
+	if tctx.SyncCallGraphChanged != nil {
+		n, err := tctx.SyncCallGraphChanged()
+		if err != nil {
+			slog.Warn("callgraph sync after bash failed", "err", err)
+			return
+		}
+		if n > 0 {
+			slog.Debug("callgraph synced after bash", "files", n)
+		}
+		return
+	}
+
+	if tctx.SyncCallGraph == nil && tctx.SyncCallGraphBatch == nil {
+		return
+	}
+
+	// Legacy callgraph store with no semantic index: fall back to asking git, or to
+	// an mtime scan since the command started.
 	files, err := callgraph.ChangedSourceFiles(tctx.SessionDir, startedAt.Add(-time.Second))
 	if err != nil {
 		slog.Warn("callgraph: list changed files after bash", "err", err)

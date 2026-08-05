@@ -30,6 +30,13 @@ type API interface {
 	Unreferenced(ctx context.Context, directory string, kinds []string, limit int) (*UnreferencedResult, error)
 	Stats(ctx context.Context, directory string) (*IndexStats, error)
 	SyncFile(ctx context.Context, directory, relPath string) error
+	// SyncFiles re-indexes several files in one pass, sharing the lookup tables.
+	SyncFiles(ctx context.Context, directory string, relPaths []string) (*SyncReport, error)
+	// SyncChanged re-indexes only what changed since the last index. It is the
+	// incremental answer to "the code moved on, catch the graph up".
+	SyncChanged(ctx context.Context, directory string) (*SyncReport, error)
+	// DetectChanged reports staleness without writing anything.
+	DetectChanged(ctx context.Context, directory string) (*SyncReport, error)
 	DeleteFileIndex(ctx context.Context, directory, relPath string) error
 	Build(ctx context.Context, directory string, rebuild bool) (*BuildProgress, error)
 }

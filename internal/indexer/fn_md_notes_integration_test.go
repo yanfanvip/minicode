@@ -44,7 +44,7 @@ func TestFnMDNoteSyncIntegration(t *testing.T) {
 	}
 
 	for _, p := range pages {
-		if err := docStore.EnsureSectionMeta(docPath, p.PageNum, p.SectionTitle, p.HeadingLevel); err != nil {
+		if err := docStore.EnsureSectionMeta(docPath, p.PageNum, p.SectionTitle, p.HeadingLevel, "test-hash"); err != nil {
 			t.Fatal(err)
 		}
 		labels := AutoSectionLabels(p, PageCorpus{PageNum: p.PageNum, Keywords: extractKeywords(p.Text)}, "fn.md")
