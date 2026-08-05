@@ -4,6 +4,7 @@ import { useNote } from '../context/note';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
 import Pagination from '../components/pagination';
+import MarkdownContent from '../components/markdown-content';
 import type { Note } from '../api/client';
 
 function formatTime(ts: number): string {
@@ -20,19 +21,8 @@ function formatTime(ts: number): string {
   return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function plainPreview(content: string, maxLines = 2): string {
-  const lines = content
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('```') && !l.startsWith('**文档:**') && !l.startsWith('**路径:**'))
-    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^\*\*[^*]+\*\*:\s*/, ''))
-    .slice(0, maxLines);
-  return lines.join(' · ');
-}
-
 function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClick: () => void }) {
   const n = () => props.note;
-  const preview = () => plainPreview(n().content, 2);
 
   return (
     <div
@@ -61,7 +51,9 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
         </Show>
 
         <Show when={n().content}>
-          <p class="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">{preview() || '暂无预览'}</p>
+          <div class="min-w-0 max-w-full overflow-x-hidden">
+            <MarkdownContent text={n().content} class="prose-chat-preview line-clamp-2" />
+          </div>
         </Show>
 
         <Show when={n().status === 'error' && !n().content}>
