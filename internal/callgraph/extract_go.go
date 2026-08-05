@@ -121,13 +121,15 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.field":
-			// Struct fields were not captured at all, so class structure could not
-			// be represented. They are qualified by their struct in qualifyMembers.
-			out.Defs = append(out.Defs, SymbolDef{
-				Package: pkg, Symbol: tag.Name, Kind: KindVariable,
-				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
-				NameStart: tag.NameRange.StartByte,
-			})
+				// Struct fields are stored as KindField (was KindVariable before
+				// KindField was added). They are qualified by their struct in
+				// qualifyMembers, and the TypeRef on the field produces a
+				// CallContains edge from the owning type to the field's type.
+				out.Defs = append(out.Defs, SymbolDef{
+					Package: pkg, Symbol: tag.Name, Kind: KindField,
+					Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+					NameStart: tag.NameRange.StartByte,
+				})
 		case "reference.call":
 			out.Refs = append(out.Refs, SymbolRef{
 				Package: pkg, Name: tag.Name, RefKind: tag.Kind,

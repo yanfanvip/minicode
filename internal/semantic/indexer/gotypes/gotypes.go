@@ -197,16 +197,17 @@ func collectPackage(dir string, p *packages.Package, res *backend.Result, fileSe
 			endLine = line
 		}
 		res.Symbols = append(res.Symbols, backend.Symbol{
-			Package:   pkgName,
-			Name:      name,
-			Kind:      kindOf(obj),
-			FilePath:  file,
-			Line:      line,
-			EndLine:   endLine,
-			Signature: truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
-			TypeRef:   baseTypeName(obj.Type()),
-			Exported:  obj.Exported(),
-		})
+				Package:    pkgName,
+				Name:       name,
+				Kind:       kindOf(obj),
+				FilePath:   file,
+				Line:       line,
+				EndLine:    endLine,
+				Signature:  truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
+				TypeRef:    baseTypeName(obj.Type()),
+				Exported:   obj.Exported(),
+				TypeParams: genericTypeParams(obj),
+			})
 
 		// Remember named types and interfaces for exact satisfaction matching.
 		if tn, isType := obj.(*types.TypeName); isType {
@@ -499,6 +500,44 @@ func baseTypeName(t types.Type) string {
 		return ""
 	}
 	return ""
+}
+
+// genericTypeParams extracts the type parameter names of a generic object.
+// For *types.Named (generic types like List[T]) it returns the type params
+// from the named type's type parameters. For *types.Signature (generic
+// functions like func Map[T any]) it returns the function's own type params.
+func genericTypeParams(obj types.Object) []string {
+	switch v := obj.(type) {
+	case *types.TypeName:
+		named, ok := v.Type().(*types.Named)
+		if !ok {
+			return nil
+		}
+		tparams := named.TypeParams()
+		if tparams == nil || tparams.Len() == 0 {
+			return nil
+		}
+		out := make([]string, 0, tparams.Len())
+		for i := 0; i < tparams.Len(); i++ {
+			out = append(out, tparams.At(i).Obj().Name())
+		}
+		return out
+	case *types.Func:
+		sig, ok := v.Type().(*types.Signature)
+		if !ok {
+			return nil
+		}
+		tparams := sig.TypeParams()
+		if tparams == nil || tparams.Len() == 0 {
+			return nil
+		}
+		out := make([]string, 0, tparams.Len())
+		for i := 0; i < tparams.Len(); i++ {
+			out = append(out, tparams.At(i).Obj().Name())
+		}
+		return out
+	}
+	return nil
 }
 
 func truncate(s string, n int) string {

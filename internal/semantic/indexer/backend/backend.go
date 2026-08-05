@@ -30,6 +30,9 @@ type Symbol struct {
 	// backend cannot know it, which is honest rather than a gap to paper over.
 	TypeRef  string `json:"typeRef,omitempty"`
 	Exported bool   `json:"exported"`
+	// TypeParams lists generic type parameters for parameterised types/functions.
+	// Each entry is the bare name (T, K, V, etc.). Empty for non-generic symbols.
+	TypeParams []string `json:"typeParams,omitempty"`
 }
 
 // Reference is a resolved occurrence. Both ends name real declarations; a backend

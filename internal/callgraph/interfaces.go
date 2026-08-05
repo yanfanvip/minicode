@@ -38,6 +38,19 @@ var interfaceQueriesByLang = map[string][]string{
 		   name: (type_identifier) @iface.name
 		   body: (object_type (method_signature name: (property_identifier) @iface.method)))`,
 	},
+	"java": {
+		`(interface_declaration
+		   name: (identifier) @iface.name
+		   body: (interface_body (method_signature name: (identifier) @iface.method)))`,
+	},
+	"rust": {
+		`(trait_item
+		   name: (type_identifier) @iface.name
+		   body: (trait_body (trait_item name: (identifier) @iface.method)))`,
+		`(trait_item
+		   name: (type_identifier) @iface.name
+		   body: (declaration_list (function_signature_item name: (identifier) @iface.method)))`,
+	},
 }
 
 func init() {

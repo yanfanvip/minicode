@@ -197,34 +197,63 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 	}
 
 	// ── Edges.
-	var edges []CallEdge
-	edgeSeen := make(map[edgeKey]struct{})
+		var edges []CallEdge
+		edgeSeen := make(map[edgeKey]struct{})
 
-	for _, fs := range extracted {
-		callerByByte := buildCallerIndex(fs.Defs)
-		for _, ref := range fs.Refs {
-			isImport := ref.RefKind == "reference.import"
-			if !isImport && !strings.HasPrefix(ref.RefKind, "reference.") {
-				continue
+		for _, fs := range extracted {
+			callerByByte := buildCallerIndex(fs.Defs)
+			for _, ref := range fs.Refs {
+				isImport := ref.RefKind == "reference.import"
+				if !isImport && !strings.HasPrefix(ref.RefKind, "reference.") {
+					continue
+				}
+				callerID := findCallerID(ref, callerByByte, idx)
+				if callerID == 0 {
+					continue
+				}
+				var calleeID int64
+				ct := CallImports
+				if isImport {
+					calleeID = idx.resolve(ref.Name, ref.Package)
+				} else {
+					calleeID = idx.resolveCallTarget(ref.Name, ref.Package)
+					ct = callTypeFromReference(ref.RefKind)
+				}
+				if calleeID == 0 || callerID == calleeID {
+					continue
+				}
+				addEdge(&edges, edgeSeen, b.Directory, callerID, calleeID, ct)
 			}
-			callerID := findCallerID(ref, callerByByte, idx)
-			if callerID == 0 {
-				continue
-			}
-			var calleeID int64
-			ct := CallImports
-			if isImport {
-				calleeID = idx.resolve(ref.Name, ref.Package)
-			} else {
-				calleeID = idx.resolveCallTarget(ref.Name, ref.Package)
-				ct = callTypeFromReference(ref.RefKind)
-			}
-			if calleeID == 0 || callerID == calleeID {
-				continue
-			}
-			addEdge(&edges, edgeSeen, b.Directory, callerID, calleeID, ct)
 		}
-	}
+
+		// ── CallContains edges: type → type of a field it holds.
+		// A field def with a non-empty TypeRef means the owning type contains another
+		// type. After qualifyMembers, the field's symbol is Owner.field, so we look
+		// up the owner and generate a contains edge from the owner to the field's type.
+		for _, fs := range extracted {
+			for _, d := range fs.Defs {
+				if d.Kind != KindField || d.TypeRef == "" {
+					continue
+				}
+				// Owner is the part before the dot in "Owner.field".
+				ownerName := d.Symbol
+				if i := strings.LastIndex(d.Symbol, "."); i >= 0 {
+					ownerName = d.Symbol[:i]
+				} else {
+					continue // unqualified field, skip
+				}
+				ownerID := idx.resolve(ownerName, d.Package)
+				if ownerID == 0 {
+					continue
+				}
+				// Resolve field's TypeRef as a symbol in the same package first.
+				fieldTypeID := idx.resolve(d.TypeRef, d.Package)
+				if fieldTypeID == 0 || fieldTypeID == ownerID {
+					continue
+				}
+				addEdge(&edges, edgeSeen, b.Directory, ownerID, fieldTypeID, CallContains)
+			}
+		}
 
 	if len(edges) > 0 {
 		if err := b.Store.AddEdgesBatch(edges); err != nil {

@@ -435,18 +435,47 @@ func (s *Store) ReachableFrom(nodeID int64, maxDepth int) ([]CallNode, error) {
 	return result, nil
 }
 
-// SearchNodes searches call nodes by substring matching on symbol names, doc
-// text, and signatures. It returns nodes whose symbol, doc, or signature
-// contains the query string (case-insensitive). This enables discovery-oriented
-// queries like "find all functions related to encryption" or "where is Store
-// defined" without knowing exact package or symbol names — replacing many
-// grep + read cycles with a single call graph query.
+// SearchNodes searches call nodes by full-text search using FTS5 when available,
+// falling back to the original LIKE-based search. FTS5 provides tokenization,
+// ranking (BM25), and substring matching far beyond the previous LIKE approach.
 func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	pattern := "%" + strings.ToLower(query) + "%"
+
+	// Try FTS5 first. If the virtual table does not exist the query will fail,
+	// in which case we fall back to the LIKE-based search.
 	rows, err := s.db.Query(`
+		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
+		FROM call_node_fts f
+		JOIN call_node n ON n.id = f.rowid
+		WHERE n.directory = ?
+		  AND call_node_fts MATCH ?
+		ORDER BY rank
+		LIMIT ?
+	`, directory, query, limit)
+	if err == nil {
+		defer rows.Close()
+		var nodes []CallNode
+		for rows.Next() {
+			n, err := scanNodeRows(rows)
+			if err != nil {
+				return nil, err
+			}
+			nodes = append(nodes, *n)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if len(nodes) > 0 {
+			return nodes, nil
+		}
+		// FTS5 returned empty — fall through to LIKE for prefix matching
+	}
+
+	// Fallback: LIKE-based substring search.
+	pattern := "%" + strings.ToLower(query) + "%"
+	rows, err = s.db.Query(`
 		SELECT id, directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at
 		FROM call_node
 		WHERE directory = ?

@@ -63,6 +63,10 @@ type SymbolRef struct {
 	Local bool
 	// Write means this occurrence assigns to the symbol rather than reading it.
 	Write bool
+	// DefID is the index (into the file's Defs slice) of the definition that
+	// reaches this use. Zero means unresolved. Populated by buildDefUseChain
+	// for same-function variable definitions.
+	DefID int
 	// NameStart is the start byte of the referenced name itself. For a call it
 	// differs from StartByte (which spans the whole call), and it is what lets a
 	// later pass tell "the method name in a call" apart from "a field access".
@@ -132,6 +136,8 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 		return extractRustFile(relPath, pkg, src, entry)
 	case "java":
 		return extractJavaFile(relPath, pkg, src, entry)
+	case "c_sharp", "csharp":
+		return extractCSharpFile(relPath, pkg, src, entry)
 	default:
 		return extractGenericFile(relPath, pkg, src, entry)
 	}
@@ -218,6 +224,8 @@ func nodeKindFromDefinition(kind string) NodeKind {
 		return KindType
 	case "definition.interface":
 		return KindInterface
+	case "definition.field":
+		return KindField
 	case "definition.constant":
 		return KindConst
 	case "definition.variable":

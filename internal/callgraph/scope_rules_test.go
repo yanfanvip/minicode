@@ -17,6 +17,13 @@ func TestScopeRules_AllQueriesCompile(t *testing.T) {
 		"tsx":        "main.tsx",
 		"javascript": "main.js",
 		"python":     "main.py",
+		"c":          "main.c",
+		"cpp":        "main.cpp",
+		"cuda":       "main.cu",
+		"c_sharp":    "main.cs",
+		"csharp":     "main.cs",
+		"java":       "Main.java",
+		"rust":       "main.rs",
 	}
 
 	if len(scopeRulesByLang) == 0 {

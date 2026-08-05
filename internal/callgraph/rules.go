@@ -34,6 +34,8 @@ type Rule struct {
 	// Queries is the per-language tree-sitter pattern. Each must capture @match
 	// (the node to report) and may capture @name (an identifier the rule gates on).
 	Queries map[string]string
+	// NameGate is an optional regex the @name capture must match.
+	NameGate *regexp.Regexp
 	// Confirm re-checks the captured text for what a query cannot express, such as
 	// whether a literal actually looks like a secret.
 	Confirm func(captured string) bool
@@ -190,7 +192,15 @@ var ruleMatchGate = map[string]*regexp.Regexp{
 	"weak-hash": regexp.MustCompile(`(?i)^(md5|sha1|new)$`),
 }
 
-// ScanRules runs the built-in rules over one already-parsed file.
+// Combined rule set: YAML-loaded rules + hardcoded rules.
+// YAML rules are loaded first; hardcoded rules provide backward compatibility.
+var yamlRules []Rule
+
+func init() {
+	yamlRules = loadYAMLRules()
+}
+
+// ScanRules runs the vulnerability rules over one already-parsed file.
 func ScanRules(relPath string, src []byte, entry *grammars.LangEntry, tree *gts.Tree) []Finding {
 	if entry == nil || tree == nil || tree.RootNode() == nil {
 		return nil
@@ -198,7 +208,22 @@ func ScanRules(relPath string, src []byte, entry *grammars.LangEntry, tree *gts.
 	lang := entry.Language()
 	var out []Finding
 
-	for _, rule := range builtinRules {
+	allRules := yamlRules
+	// Append hardcoded rules for backward compatibility (YAML rules take precedence).
+	for _, r := range builtinRules {
+		dup := false
+		for _, yr := range allRules {
+			if yr.ID == r.ID {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			allRules = append(allRules, r)
+		}
+	}
+
+	for _, rule := range allRules {
 		query, ok := rule.Queries[entry.Name]
 		if !ok || strings.TrimSpace(query) == "" {
 			continue
@@ -207,7 +232,10 @@ func ScanRules(relPath string, src []byte, entry *grammars.LangEntry, tree *gts.
 		if err != nil {
 			continue
 		}
-		nameGate := ruleNameGate[rule.ID]
+		nameGate := rule.NameGate
+		if nameGate == nil {
+			nameGate = ruleNameGate[rule.ID]
+		}
 		matchGate := ruleMatchGate[rule.ID]
 
 		for _, m := range q.Execute(tree) {
@@ -267,8 +295,9 @@ func ScanFileRules(absPath, root string) ([]Finding, error) {
 	return out, err
 }
 
-// RuleCatalog lists the built-in rules, so a caller can show what is and is not
-// covered rather than implying the set is complete.
+// RuleCatalog lists the built-in and YAML rules, so a caller can show what is and
+// is not covered rather than implying the set is complete.
 func RuleCatalog() []Rule {
-	return append([]Rule(nil), builtinRules...)
+	combined := append([]Rule(nil), yamlRules...)
+	return append(combined, builtinRules...)
 }

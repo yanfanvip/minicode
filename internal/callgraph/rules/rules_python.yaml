@@ -1,0 +1,47 @@
+# Python 语言漏洞规则
+- id: "hardcoded-credential"
+  title: "疑似硬编码凭据"
+  severity: "high"
+  why: "凭据应来自环境变量或密钥管理而非源码字面量；请确认这不是占位值"
+  queries:
+    python: |
+      (assignment left: (identifier) @name right: (string) @match)
+  name_gate: "(?i)(password|passwd|secret|api_?key|apikey|token|credential|private_?key|access_?key)"
+
+- id: "eval-usage"
+  title: "使用 eval() 执行动态代码"
+  severity: "high"
+  why: "eval() 执行任意 Python 表达式，若输入不可控则存在严重安全风险"
+  queries:
+    python: |
+      (call function: (identifier) @match)
+  match_gate: "(?i)^(eval|exec|compile)$"
+
+- id: "pickle-usage"
+  title: "使用 pickle 反序列化不可信数据"
+  severity: "high"
+  why: "pickle 反序列化可执行任意代码，仅应处理可信输入"
+  queries:
+    python: |
+      (call function: (attribute object: (identifier) @name attribute: (identifier) @match))
+  name_gate: "(?i)^pickle$"
+  match_gate: "(?i)^(load|loads|Unpickler)$"
+
+- id: "query-built-by-concatenation"
+  title: "SQL 语句由字符串拼接构造"
+  severity: "medium"
+  why: "拼接是注入的前提，但是否可被利用取决于拼进来的值是否受外部控制"
+  queries:
+    python: |
+      (binary_operator left: (string) @match)
+  confirm: "contains_sql_keyword"
+
+- id: "weak-hash"
+  title: "使用已被削弱的哈希算法"
+  severity: "medium"
+  why: "MD5/SHA1 不适用于口令或签名"
+  queries:
+    python: |
+      (call function: (attribute object: (identifier) @name attribute: (identifier) @match))
+  name_gate: "(?i)^(md5|sha1|hashlib|crypto)$"
+  match_gate: "(?i)^(md5|sha1|new)$"

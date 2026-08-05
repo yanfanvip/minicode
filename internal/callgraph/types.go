@@ -13,9 +13,10 @@ const (
 	KindInit        NodeKind = "init"        // module/package initializer: Go init(), Python module-level setup, static initializers
 
 	// ── Structural entities ───────────────────────────────────────────────────
-	KindType      NodeKind = "type"      // composite data type: Go struct, Python/Java/TS class, Rust struct/enum-with-data, Swift struct, record
-	KindInterface NodeKind = "interface" // behavioral contract: Go interface, Rust trait, Java/C# interface, Python ABC/Protocol, Swift protocol, TS interface
-	KindEnum      NodeKind = "enum"      // pure named-value set: Java enum, TS enum, Python Enum, C/C++ enum, Swift enum (no associated values)
+		KindType      NodeKind = "type"      // composite data type: Go struct, Python/Java/TS class, Rust struct/enum-with-data, Swift struct, record
+		KindInterface NodeKind = "interface" // behavioral contract: Go interface, Rust trait, Java/C# interface, Python ABC/Protocol, Swift protocol, TS interface
+		KindEnum      NodeKind = "enum"      // pure named-value set: Java enum, TS enum, Python Enum, C/C++ enum, Swift enum (no associated values)
+		KindField     NodeKind = "field"     // struct/class member field: Go struct field, Java/C# field, Python class variable, TS property
 
 	// ── Value entities ────────────────────────────────────────────────────────
 	KindConst    NodeKind = "const"    // named constant: Go const, Rust const/static, Java static final, JS/TS const, C #define/constexpr
@@ -85,7 +86,7 @@ type CallEdge struct {
 func ValidNodeKind(k NodeKind) bool {
 	switch k {
 	case KindFunction, KindMethod, KindConstructor, KindInit,
-		KindType, KindInterface, KindEnum,
+		KindType, KindInterface, KindEnum, KindField,
 		KindConst, KindVariable,
 		KindModule, KindMacro:
 		return true

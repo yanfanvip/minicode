@@ -160,7 +160,15 @@ class Collector(ast.NodeVisitor):
 
     def visit_ClassDef(self, node):
         qualified = self._qualified(node.name)
-        self._record(qualified, "type", node)
+        kind = "type"
+        # Detect ABC and Protocol by checking base classes.
+        for base in node.bases:
+            base_name = base.id if isinstance(base, ast.Name) else (
+                base.attr if isinstance(base, ast.Attribute) else "")
+            if base_name in ("ABC", "Protocol", "metaclass=ABCMeta") or "ABC" in base_name or "Protocol" in base_name:
+                kind = "interface"
+                break
+        self._record(qualified, kind, node)
         # Base classes are the closest thing Python has to a declared interface.
         for base in node.bases:
             base_name = base.id if isinstance(base, ast.Name) else (
@@ -214,6 +222,18 @@ class Collector(ast.NodeVisitor):
                     if isinstance(target, ast.Name):
                         self.local_types[-1][target.id] = cls
 
+        # Inside a class, self.x = ... is a field declaration.
+        in_class = any(kind == "class" for kind, _ in self.owners)
+        if in_class:
+            for target in node.targets:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+                    if target.value.id in ("self", "cls") and target.attr != "_":
+                        # Record as a field of the enclosing class.
+                        cls = self._enclosing_class()
+                        if cls:
+                            qualified = cls + "." + target.attr
+                            self._record(qualified, "field", target)
+
         # Only module-level assignments are workspace symbols; locals are not.
         at_module = not self.owners
         for target in node.targets:
@@ -224,6 +244,20 @@ class Collector(ast.NodeVisitor):
                     self.visit(node.value)
                     self.owners.pop()
                     return
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node):
+        """Handle annotated assignments: x: int = 5, also self.x: str"""
+        in_class = any(kind == "class" for kind, _ in self.owners)
+        if in_class and isinstance(node.target, ast.Attribute) and isinstance(node.target.value, ast.Name):
+            if node.target.value.id in ("self", "cls") and node.target.attr != "_":
+                cls = self._enclosing_class()
+                if cls:
+                    qualified = cls + "." + node.target.attr
+                    self._record(qualified, "field", node)
+        # Also handle module-level annotated assignments.
+        if not self.owners and isinstance(node.target, ast.Name):
+            self._record(node.target.id, "variable", node)
         self.generic_visit(node)
 
     # ── references ───────────────────────────────────────────────────────────
