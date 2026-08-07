@@ -242,6 +242,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 
+		// Append the last user question so the LLM keeps continuity on what the user
+		// asked, even when a task was interrupted and only the assistant reply reached
+		// the knowledge graph. Without this, a resumed turn sees "Last Response" but
+		// no explicit "Last Question".
+		if lastText := extractLastUserText(messages); lastText != "" {
+			if memoryText != "" {
+				memoryText += "\n\n### Last Question\n" + lastText
+			} else {
+				memoryText = "### Last Question\n" + lastText
+			}
+		}
+
 		// Calculate net token savings: without memory the full history is sent every turn,
 		// so savings = all skipped history tokens minus the memory context injected.
 		// Negative means memory adds overhead (normal on short sessions); positive means savings.
@@ -1737,6 +1749,33 @@ func toolNames(calls []pendingToolCall) []string {
 // Reasoning/thinking is UI-only and intentionally excluded from L1.
 func extractLastAssistantText(messages []*session.MessageWithParts) string {
 	return extractLastAssistantTextOpts(messages, false)
+}
+
+// extractLastUserText returns the latest user message text (non-tool, non-system).
+// Used to give the LLM explicit continuity on what the user last asked, which is
+// otherwise lost when a task is interrupted and a new turn starts without the
+// full history being replayed.
+func extractLastUserText(messages []*session.MessageWithParts) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		if msg.Info.Role != session.RoleUser {
+			continue
+		}
+		var text string
+		for _, p := range msg.Parts {
+			if p.Type != session.PartText {
+				continue
+			}
+			var data session.TextPartData
+			if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+				text = data.Text
+			}
+		}
+		if text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 // extractLastAssistantTextOpts returns the latest final assistant message text.
