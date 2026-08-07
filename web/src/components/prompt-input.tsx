@@ -217,23 +217,6 @@ export default function PromptInput() {
               disabled={isDisabled}
             />
 
-            <Show when={isAgentMode() && isRunning()}>
-              <button
-                type="submit"
-                disabled={!canSend()}
-                title={canSend() ? '加入队列（Enter）' : '输入需求'}
-                class={`h-8 w-8 rounded-lg flex items-center justify-center transition-all
-                  ${canSend()
-                    ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm scale-100'
-                    : 'bg-[color:var(--bg-elevated)] text-zinc-600 cursor-not-allowed scale-95'
-                  }`}
-              >
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-                </svg>
-              </button>
-            </Show>
-
             <div class="flex-1" />
 
             <Show when={isRunning()}>
@@ -249,11 +232,11 @@ export default function PromptInput() {
               </button>
             </Show>
 
-            <Show when={!isRunning()}>
+            <Show when={!isRunning() || isAgentMode()}>
               <button
                 type="submit"
                 disabled={!canSend()}
-                title={canSend() ? '发送（Enter）' : '输入消息'}
+                title={isRunning() && isAgentMode() ? '加入队列（Enter）' : '发送（Enter）'}
                 class={`h-8 w-8 rounded-lg flex items-center justify-center transition-all
                   ${canSend()
                     ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm scale-100'
