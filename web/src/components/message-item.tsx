@@ -1,5 +1,5 @@
 import { For, Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
-import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData } from '../api/client';
+import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData, FilePartData } from '../api/client';
 import { replyAskUser } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
@@ -519,6 +519,37 @@ function safeStringify(obj: any): string {
   }
 }
 
+function FilePartDisplay(props: { data: FilePartData }) {
+  const isImage = () => (props.data.mediaType || '').startsWith('image/');
+  const sizeText = () => {
+    const s = props.data.size || 0;
+    if (s >= 1024 * 1024) return (s / (1024 * 1024)).toFixed(1) + ' MB';
+    if (s >= 1024) return Math.round(s / 1024) + ' KB';
+    return s + ' B';
+  };
+
+  return (
+    <div class="my-1.5">
+      <Show when={isImage()}>
+        <div class="rounded-lg overflow-hidden border border-[color:var(--border-subtle)] max-w-xs">
+          <img
+            src={`data:${props.data.mediaType};base64,${props.data.data}`}
+            alt={props.data.fileName || '图片'}
+            class="w-full h-auto max-h-80 object-contain bg-black/20"
+          />
+        </div>
+      </Show>
+      <div class="mt-1 flex items-center gap-2 text-[11.5px] text-zinc-400">
+        <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span class="truncate max-w-[200px]">{props.data.fileName || '文件'}</span>
+        <span class="text-zinc-600 shrink-0">{sizeText()}</span>
+      </div>
+    </div>
+  );
+}
+
 function PartDisplay(props: { part: Part; typewriter?: boolean }) {
   return (
     <>
@@ -530,6 +561,9 @@ function PartDisplay(props: { part: Part; typewriter?: boolean }) {
       </Show>
       <Show when={props.part.type === 'reasoning'}>
         <ReasoningPartDisplay data={parsePartData<ReasoningPartData>(props.part.data)} />
+      </Show>
+      <Show when={props.part.type === 'file'}>
+        <FilePartDisplay data={parsePartData<FilePartData>(props.part.data)} />
       </Show>
     </>
   );

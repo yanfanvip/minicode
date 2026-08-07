@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -114,6 +115,18 @@ type ToolImage struct {
 type ToolTime struct {
 	Start int64  `json:"start,omitempty"`
 	End   int64  `json:"end,omitempty"`
+}
+
+type FilePartData struct {
+	FileName  string `json:"fileName"`
+	MediaType string `json:"mediaType"`
+	Data      string `json:"data"` // base64-encoded file bytes
+	Size      int    `json:"size"`
+}
+
+// IsImage reports whether this file part carries an image the model can see.
+func (f FilePartData) IsImage() bool {
+	return strings.HasPrefix(f.MediaType, "image/") && f.Data != ""
 }
 
 type ReasoningPartData struct {

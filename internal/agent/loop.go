@@ -2075,10 +2075,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	dateInjected := false
 
 	for _, m := range messages {
-		// Collect text and tool parts
+		// Collect text, tool, and file parts
 		var textParts []string
 		var toolCallParts []session.ToolPartData
 		var toolResultParts []session.ToolPartData
+		var imageParts []provider.MessageImage
+		var nonImageFiles []string
 
 		for _, p := range m.Parts {
 			switch p.Type {
@@ -2095,6 +2097,17 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					toolCallParts = append(toolCallParts, data)
 				} else {
 					toolResultParts = append(toolResultParts, data)
+				}
+			case session.PartFile:
+				var data session.FilePartData
+				json.Unmarshal(p.Data, &data)
+				if data.IsImage() {
+					imageParts = append(imageParts, provider.MessageImage{
+						MediaType: data.MediaType,
+						Data:      data.Data,
+					})
+				} else if data.FileName != "" {
+					nonImageFiles = append(nonImageFiles, data.FileName)
 				}
 			}
 		}
@@ -2160,8 +2173,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				result = append(result, msg)
 			}
 		} else {
-			// Plain text message
-			if len(textParts) > 0 {
+				// Plain text message (possibly with image/file attachments)
 				content := strings.Join(textParts, "")
 
 				if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
@@ -2172,13 +2184,36 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					dateInjected = true
 				}
 
-				contentJSON, _ := json.Marshal(content)
-				result = append(result, provider.ModelMessage{
-					Role:    string(m.Info.Role),
-					Content: contentJSON,
-				})
+				// Append non-image file references to the text content
+				if len(nonImageFiles) > 0 {
+					if content != "" {
+						content += "\n\n"
+					}
+					content += "用户上传了以下文件（模型无法直接查看其内容，需使用工具读取）：\n"
+					for _, fname := range nonImageFiles {
+						content += "- " + fname + "\n"
+					}
+				}
+
+				if len(imageParts) > 0 {
+					// User message with image attachments: emit as content array with images
+					msg := provider.ModelMessage{
+						Role:   string(m.Info.Role),
+						Images: imageParts,
+					}
+					if content != "" {
+						contentJSON, _ := json.Marshal(content)
+						msg.Content = contentJSON
+					}
+					result = append(result, msg)
+				} else if content != "" {
+					contentJSON, _ := json.Marshal(content)
+					result = append(result, provider.ModelMessage{
+						Role:    string(m.Info.Role),
+						Content: contentJSON,
+					})
+				}
 			}
-		}
 	}
 	// Do not ephemerally rewrite tool results here — history must stay byte-stable
 	// for KV cache. Compression is persisted at turn end / compaction instead.

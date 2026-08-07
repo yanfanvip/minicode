@@ -132,12 +132,19 @@ export interface MessageInfo {
   createdAt: number;
 }
 
+export interface FilePartData {
+  fileName: string;
+  mediaType: string;
+  data: string; // base64-encoded file bytes
+  size: number;
+}
+
 export interface Part {
   id: string;
   messageId: string;
   sessionId: string;
-  type: 'text' | 'tool' | 'reasoning';
-  data: TextPartData | ToolPartData | ReasoningPartData;
+  type: 'text' | 'tool' | 'reasoning' | 'file';
+  data: TextPartData | ToolPartData | ReasoningPartData | FilePartData;
   createdAt: number;
   updatedAt: number;
 }
@@ -294,6 +301,21 @@ export function updatePromptQueueItem(sessionId: string, itemId: string, content
 export function deletePromptQueueItem(sessionId: string, itemId: string): Promise<void> {
   return fetchAPI(`/session/${sessionId}/prompt-queue/${encodeURIComponent(itemId)}`, {
     method: 'DELETE',
+  });
+}
+
+export interface UploadResult {
+  messageId: string;
+  partId: string;
+  fileName: string;
+  mediaType: string;
+  size: number;
+}
+
+export function uploadFile(sessionId: string, fileName: string, mediaType: string, base64Data: string): Promise<UploadResult> {
+  return fetchAPI(`/session/${sessionId}/upload`, {
+    method: 'POST',
+    body: JSON.stringify({ fileName, mediaType, data: base64Data }),
   });
 }
 

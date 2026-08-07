@@ -3,6 +3,7 @@ import { createSignal, createEffect, on } from 'solid-js';
 import {
   type Session,
   type MessageWithParts,
+  type Part,
   type MessagePage,
   type ModelInfo,
   listSessions,
@@ -13,6 +14,7 @@ import {
   getMessage,
   sendPrompt,
   retryPrompt,
+  uploadFile,
   getModels,
   updateSession,
   abortSession,
@@ -87,7 +89,7 @@ interface SessionContextValue {
   reasoningUI: () => 'toggle' | 'effort' | null;
   selectSession: (id: string) => Promise<void>;
   newSession: (model?: string, sessionType?: string) => Promise<Session>;
-  prompt: (content: string) => Promise<void>;
+  prompt: (content: string, files?: Array<{fileName: string; mediaType: string; data: string}>) => Promise<void>;
   promptQueue: () => PromptQueueItem[];
   refreshPromptQueue: () => Promise<void>;
   updateQueuedPrompt: (itemId: string, content: string) => Promise<void>;
@@ -901,11 +903,28 @@ export const SessionProvider: ParentComponent = (props) => {
     }, 2000);
   }
 
-  async function prompt(content: string) {
+  async function prompt(content: string, files?: Array<{fileName: string; mediaType: string; data: string}>) {
     const session = activeSession();
     if (!session) return;
     const agent = modeToAgent(sessionMode());
     const running = loading() || hasRunningTools();
+
+    // First upload any pending files — each creates a file message in the session.
+    let fileMessageIds: string[] = [];
+    if (files && files.length > 0) {
+      for (const f of files) {
+        try {
+          const result = await uploadFile(session.id, f.fileName, f.mediaType, f.data);
+          fileMessageIds.push(result.messageId);
+        } catch (e) {
+          console.error('upload file failed:', e);
+        }
+      }
+      // Refresh message window to show uploaded file messages
+      if (fileMessageIds.length > 0) {
+        await refreshCurrentMessageWindow(session.id);
+      }
+    }
 
     // Agent mode while busy: enqueue instead of interrupting the current loop.
     if (agent === 'build' && running) {
@@ -939,14 +958,9 @@ export const SessionProvider: ParentComponent = (props) => {
     setLoadingSessionId(session.id);
 
     // Optimistic: add user message immediately
-    const tempUserMsg: MessageWithParts = {
-      info: {
-        id: 'temp-' + Date.now(),
-        sessionId: session.id,
-        role: 'user',
-        createdAt: Date.now(),
-      },
-      parts: [{
+    const tempParts: Part[] = [];
+    if (content) {
+      tempParts.push({
         id: 'temp-part-' + Date.now(),
         messageId: 'temp-' + Date.now(),
         sessionId: session.id,
@@ -954,9 +968,20 @@ export const SessionProvider: ParentComponent = (props) => {
         data: { text: content },
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      }],
+      });
+    }
+    const tempUserMsg: MessageWithParts = {
+      info: {
+        id: 'temp-' + Date.now(),
+        sessionId: session.id,
+        role: 'user',
+        createdAt: Date.now(),
+      },
+      parts: tempParts,
     };
-    setMessages((prev) => [...prev, tempUserMsg]);
+    if (tempParts.length > 0) {
+      setMessages((prev) => [...prev, tempUserMsg]);
+    }
 
     try {
       await sendPrompt(
