@@ -232,11 +232,11 @@ export default function PromptInput() {
               </button>
             </Show>
 
-            <Show when={!isRunning() || isAgentMode()}>
+            <Show when={!isRunning()}>
               <button
                 type="submit"
                 disabled={!canSend()}
-                title={isRunning() && isAgentMode() ? '加入队列（Enter）' : '发送（Enter）'}
+                title="发送（Enter）"
                 class={`h-8 w-8 rounded-lg flex items-center justify-center transition-all
                   ${canSend()
                     ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm scale-100'
