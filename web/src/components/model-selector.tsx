@@ -73,9 +73,9 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         onClick={() => setOpen(!open())}
         class="flex items-center gap-1.5 px-2 py-1 h-8 text-[12px] font-medium text-zinc-300
                hover:bg-[color:var(--bg-hover)] rounded-md
-               transition-colors whitespace-nowrap max-w-[200px]"
+               transition-colors whitespace-nowrap max-w-[160px] sm:max-w-[200px]"
       >
-        <span class={`w-1.5 h-1.5 rounded-full ${
+        <span class={`w-1.5 h-1.5 rounded-full shrink-0 ${
           PROVIDER_DOT[selectedModelInfo()?.providerId || ''] || 'bg-zinc-500'
         }`} />
         <span class="truncate">{selectedModelInfo()?.name || '选择模型'}</span>

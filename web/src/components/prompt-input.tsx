@@ -202,7 +202,7 @@ export default function PromptInput() {
                    min-h-[44px] max-h-[240px] leading-relaxed"
           />
 
-          <div class="flex flex-wrap items-center gap-2 px-2.5 pb-2.5 pt-1">
+          <div class="flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 px-1.5 sm:px-2.5 pb-2.5 pt-1">
             <ModeSelector
               selectedMode={session.sessionMode}
               onSelect={(mode) => session.selectMode(mode)}
