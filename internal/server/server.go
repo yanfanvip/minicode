@@ -196,12 +196,16 @@ func (s *Server) Start() error {
 	memCfg, err := session.GetMemoryConfig(globalDatabase)
 	if err != nil {
 		slog.Warn("failed to read memory config from DB", "err", err)
-	} else if memCfg.Enabled {
+	} else {
 		s.applyAgenticMemory(memCfg)
 		if ws, wsErr := s.pool.Open(s.dir); wsErr == nil {
 			mem = s.pool.Memory(ws)
 		}
-		logLifecycle("Agent 记忆已启用")
+		if mem != nil {
+			logLifecycle("Agent 记忆已启用")
+		} else {
+			logLifecycle("Agent 记忆未启用（Embedding 未就绪）")
+		}
 	}
 
 	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
@@ -459,9 +463,23 @@ func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
 	)
 }
 
+// memoryRuntimeEnabled reports whether agentic memory is actually active at
+// runtime. Memory is always forced on in config; the only reason it can be off
+// here is that the embedding provider could not be initialized (e.g. the local
+// model is not yet downloaded/available).
+func (s *Server) memoryRuntimeEnabled() bool {
+	if s.loopRunner != nil && s.loopRunner.Memory != nil {
+		return true
+	}
+	if s.pool != nil {
+		return s.pool.MemoryEnabled(s.dir)
+	}
+	return false
+}
+
 func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
 	cfg, err := session.GetMemoryConfig(s.globalDB)
-	if err != nil || cfg == nil || !cfg.Enabled {
+	if err != nil || cfg == nil {
 		return nil, nil
 	}
 	embedP, err := provider.BuildEmbedder(cfg, s.providerConfigMap())

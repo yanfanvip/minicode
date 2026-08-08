@@ -85,8 +85,8 @@ export default function GeneralSettings() {
 
         {/* Agentic memory */}
         <Card
-          title="Agent 记忆"
-          description="启用后，会话上下文由知识图谱压缩而非重放完整历史。Embedding 用于语义召回；合成仍使用当前聊天模型。"
+          title="Agent 记忆 — Embedding"
+          description="配置用于语义召回的 embedding 模型。默认使用内置本地模型（bge-small-zh-v1.5），无需网络调用（初次下载后）。"
         >
           <MemoryConfigForm />
         </Card>
@@ -261,7 +261,6 @@ const DEFAULT_EMBED_MODEL_HINTS: Record<string, string> = {
 };
 
 function MemoryConfigForm() {
-  const [enabled, setEnabled] = createSignal(false);
   const [providerId, setProviderId] = createSignal('local');
   const [embedModel, setEmbedModel] = createSignal('');
   const [embedProviders, setEmbedProviders] = createSignal(EMBED_PROVIDERS);
@@ -275,7 +274,6 @@ function MemoryConfigForm() {
         getMemoryConfig(),
         getProviderConfigs(),
       ]);
-      setEnabled(cfg.enabled);
       setProviderId(cfg.embedProviderId || 'local');
       setEmbedModel(cfg.embedModel || '');
       const customEmbed = providerDefsFromConfigs(
@@ -301,12 +299,11 @@ function MemoryConfigForm() {
     setError('');
     try {
       const cfg = await setMemoryConfig({
-        enabled: patch.enabled ?? enabled(),
+        enabled: true,
         embedProviderId: patch.embedProviderId ?? providerId(),
         embedModel: patch.embedModel ?? embedModel(),
         embedBaseUrl: patch.embedBaseUrl ?? '',
       });
-      setEnabled(cfg.enabled);
       setProviderId(cfg.embedProviderId || 'local');
       setEmbedModel(cfg.embedModel || '');
     } catch (e: any) {
@@ -314,16 +311,6 @@ function MemoryConfigForm() {
       throw e;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleToggle = async () => {
-    const next = !enabled();
-    setEnabled(next);
-    try {
-      await save({ enabled: next });
-    } catch {
-      setEnabled(!next);
     }
   };
 
@@ -335,17 +322,14 @@ function MemoryConfigForm() {
     if (hint && (id !== prev || !embedModel())) {
       setEmbedModel(hint === 'bge-small-zh-v1.5' ? '' : hint);
     }
-    if (enabled()) {
-      try {
-        await save({ embedProviderId: id, embedModel: nextModel });
-      } catch {
-        setProviderId(prev);
-      }
+    try {
+      await save({ embedProviderId: id, embedModel: nextModel });
+    } catch {
+      setProviderId(prev);
     }
   };
 
   const handleModelBlur = async () => {
-    if (!enabled()) return;
     try {
       await save({});
     } catch {
@@ -363,77 +347,53 @@ function MemoryConfigForm() {
       </div>
     }>
       <div class="space-y-4">
-        <div class="flex items-center justify-between gap-4">
-          <div class="min-w-0">
-            <div class="text-[13px] text-zinc-100 font-medium">启用 Agent 记忆</div>
-            <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-              长会话中按语义召回历史事实，减少 token 消耗。对新会话立即生效。
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled()}
-            disabled={saving()}
-            onClick={handleToggle}
-            class={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent
-              transition-colors duration-200 focus:outline-none disabled:opacity-50
-              ${enabled() ? 'bg-[color:var(--accent)]' : 'bg-zinc-700'}`}
-          >
-            <span class={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow
-              transition duration-200 ${enabled() ? 'translate-x-4' : 'translate-x-0'}`} />
-          </button>
-        </div>
-
-        <Show when={enabled()}>
-          <div class="pt-3 border-t border-[color:var(--border-subtle)] space-y-3">
-            <div>
-              <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 提供商</label>
-              <select
-                value={providerId()}
-                disabled={saving()}
-                onChange={(e) => handleProviderChange(e.currentTarget.value)}
-                class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
-                       text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)]"
-              >
-                <For each={embedProviders()}>
-                  {(p) => <option value={p.id}>{p.label}</option>}
-                </For>
-              </select>
-              <Show when={usesRemoteProvider()}>
-                <p class="text-[11px] text-zinc-500 mt-1.5">
-                  API Key 与 Base URL 请在
-                  {' '}
-                  <a href="/settings/models" class="text-[color:var(--accent)] hover:underline">模型设置</a>
-                  {' '}
-                  中配置对应提供商；也可在此单独填写 Base URL 覆盖。
-                </p>
-              </Show>
-              <Show when={!usesRemoteProvider()}>
-                <p class="text-[11px] text-zinc-500 mt-1.5">
-                  内置模型（bge-small-zh-v1.5）首次使用时从 hf-mirror.com 下载约 90MB ONNX 权重，不会在启动时预下载。
-                </p>
-              </Show>
-            </div>
-
+        <div class="pt-0 space-y-3">
+          <div>
+            <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 提供商</label>
+            <select
+              value={providerId()}
+              disabled={saving()}
+              onChange={(e) => handleProviderChange(e.currentTarget.value)}
+              class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                     text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)]"
+            >
+              <For each={embedProviders()}>
+                {(p) => <option value={p.id}>{p.label}</option>}
+              </For>
+            </select>
             <Show when={usesRemoteProvider()}>
-              <div>
-                <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 模型</label>
-                <input
-                  type="text"
-                  value={embedModel()}
-                  disabled={saving()}
-                  placeholder={modelHint()}
-                  onInput={(e) => setEmbedModel(e.currentTarget.value)}
-                  onBlur={handleModelBlur}
-                  class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
-                         text-[12.5px] text-zinc-100 font-mono placeholder-zinc-600
-                         focus:outline-none focus:border-[color:var(--border-strong)]"
-                />
-              </div>
+              <p class="text-[11px] text-zinc-500 mt-1.5">
+                API Key 与 Base URL 请在
+                {' '}
+                <a href="/settings/models" class="text-[color:var(--accent)] hover:underline">模型设置</a>
+                {' '}
+                中配置对应提供商；也可在此单独填写 Base URL 覆盖。
+              </p>
+            </Show>
+            <Show when={!usesRemoteProvider()}>
+              <p class="text-[11px] text-zinc-500 mt-1.5">
+                内置模型（bge-small-zh-v1.5）首次使用时从 hf-mirror.com 下载约 90MB ONNX 权重，不会在启动时预下载。
+              </p>
             </Show>
           </div>
-        </Show>
+
+          <Show when={usesRemoteProvider()}>
+            <div>
+              <label class="block text-[11px] text-zinc-500 mb-1.5">Embedding 模型</label>
+              <input
+                type="text"
+                value={embedModel()}
+                disabled={saving()}
+                placeholder={modelHint()}
+                onInput={(e) => setEmbedModel(e.currentTarget.value)}
+                onBlur={handleModelBlur}
+                class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                       text-[12.5px] text-zinc-100 font-mono placeholder-zinc-600
+                       focus:outline-none focus:border-[color:var(--border-strong)]"
+              />
+            </div>
+          </Show>
+        </div>
 
         <Show when={error()}>
           <p class="text-[11.5px] text-red-400">{error()}</p>

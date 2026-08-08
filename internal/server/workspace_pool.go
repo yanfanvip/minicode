@@ -169,6 +169,19 @@ func (p *WorkspacePool) InvalidateMemory() {
 	}
 }
 
+// MemoryEnabled returns whether a workspace has an active memory instance.
+func (p *WorkspacePool) MemoryEnabled(dir string) bool {
+	p.mu.Lock()
+	h, ok := p.handles[dir]
+	p.mu.Unlock()
+	if !ok || h == nil {
+		return false
+	}
+	h.memMu.Lock()
+	defer h.memMu.Unlock()
+	return h.mem != nil && h.mem.Enabled()
+}
+
 func (p *WorkspacePool) CloseAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

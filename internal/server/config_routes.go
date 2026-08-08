@@ -180,7 +180,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) configPayload() map[string]any {
 	memCfg, memCfgErr := session.GetMemoryConfig(s.globalDB)
-	memoryEnabled := memCfgErr == nil && memCfg != nil && memCfg.Enabled
+	// Memory is always forced on in config; the runtime state reflects whether
+	// the embedding provider could actually be initialized (e.g. local model
+	// downloaded). If embedding is unavailable, memory is reported off.
+	memoryEnabled := s.memoryRuntimeEnabled()
 	memoryProvider := ""
 	memoryEmbedModel := ""
 	if memoryEnabled {
@@ -193,6 +196,8 @@ func (s *Server) configPayload() map[string]any {
 			memoryEmbedModel = provider.EmbedModelID
 		}
 	}
+	_ = memCfg
+	_ = memCfgErr
 	mcpEnabled, mcpToolCount, mcpProvider := false, 0, ""
 	if s.mcpManager != nil {
 		mcpEnabled, mcpToolCount, mcpProvider = s.mcpManager.Status(s.dir)
@@ -251,6 +256,7 @@ func (s *Server) handleSetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 	} else if incoming.EmbedAPIKey == "" && existing != nil {
 		incoming.EmbedAPIKey = existing.EmbedAPIKey
 	}
+	incoming.Enabled = true // memory is always forced on
 
 	embedChanged := existing != nil &&
 		(existing.EmbedProviderID != incoming.EmbedProviderID || existing.EmbedModel != incoming.EmbedModel)

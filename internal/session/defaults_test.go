@@ -53,13 +53,19 @@ func TestSearchDefaultsToEnabled(t *testing.T) {
 func TestStoredChoiceBeatsDefault(t *testing.T) {
 	database := freshDB(t)
 
+	// Memory is always forced on regardless of the stored flag.
 	if err := SetMemoryConfig(database, &MemoryConfig{Enabled: false}); err != nil {
 		t.Fatalf("set memory config: %v", err)
 	}
 	if cfg, err := GetMemoryConfig(database); err != nil {
 		t.Fatalf("get memory config: %v", err)
-	} else if cfg.Enabled {
-		t.Error("memory was turned off but read back as on")
+	} else if !cfg.Enabled {
+		t.Error("memory should always be forced on")
+	}
+	if cfg, err := GetMemoryConfig(database); err != nil {
+		t.Fatalf("get memory config: %v", err)
+	} else if cfg, want := MaskedMemoryConfig(cfg).Enabled, true; cfg != want {
+		t.Errorf("masked memory enabled = %v, want %v", cfg, want)
 	}
 
 	if err := SetSearchConfig(database, &SearchConfig{Enabled: false}); err != nil {

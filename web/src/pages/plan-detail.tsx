@@ -1,6 +1,5 @@
 import { useParams, useNavigate, useLocation } from '@solidjs/router';
 import { usePlan } from '../context/plan';
-import { useServer } from '../context/server';
 import { useMobileNav } from '../context/mobile-nav';
 import { downloadPlanExport } from '../api/client';
 import { createEffect, on, Show, createSignal, createMemo } from 'solid-js';
@@ -17,11 +16,6 @@ import { stripWebRoot } from '../lib/webroot';
 import { hasPlanDocumentContent } from '../lib/plan-ui';
 
 export type PlanTab = 'chat' | 'document' | 'kanban';
-
-function formatTokens(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
 
 function getModelLabel(model: string | undefined): string {
   if (!model) return '';
@@ -71,7 +65,6 @@ function PlanTabButton(props: {
 
 function PlanHeaderMetrics(props: { compact?: boolean }) {
   const plan = usePlan();
-  const server = useServer();
 
   return (
     <>
@@ -81,23 +74,6 @@ function PlanHeaderMetrics(props: { compact?: boolean }) {
         </span>
       </Show>
       <TokenPill messages={plan.messages} compact={props.compact} />
-      <Show when={server.memoryEnabled() && !props.compact}>
-        <span
-          title={(() => {
-            const t = plan.memorySavedTokens();
-            if (t > 0) return `Memory 约节省 ~${formatTokens(t)} tokens`;
-            if (t < 0) return `Memory 当前增加约 ~${formatTokens(-t)} tokens`;
-            return 'Agentic Memory 已启用';
-          })()}
-          class={`hidden sm:flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border font-medium
-            ${plan.memorySavedTokens() < 0 ? 'text-amber-400 bg-amber-400/10 border-amber-400/20' : 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20'}`}
-        >
-          Memory
-          <Show when={plan.memorySavedTokens() > 0}>
-            <span class="text-emerald-300">~{formatTokens(plan.memorySavedTokens())}</span>
-          </Show>
-        </span>
-      </Show>
     </>
   );
 }

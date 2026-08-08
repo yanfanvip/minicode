@@ -21,12 +21,6 @@ function getModelLabel(model: string | undefined): string {
   return name.replace(/-\d{4}-\d{2}-\d{2}$/, '').replace(/-preview$/, '');
 }
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
 function estimateCost(tokens: number, model: string, dynamicPrices: Record<string, number>, models: { id: string; inputPricePerM: number }[]): string | null {
   // Dynamic prices (from real-time API) take precedence for OpenRouter/Ollama.
   const base = model.split('/').pop() ?? model;
@@ -182,28 +176,6 @@ function ChatContent() {
             <Show when={session.activeSession()?.model}>
               <span class="hidden xl:inline text-[11px] text-zinc-400 bg-[color:var(--bg-elevated)] px-2 py-1 rounded-md border border-[color:var(--border-subtle)] font-medium">
                 {getModelLabel(session.activeSession()?.model)}
-              </span>
-            </Show>
-            <Show when={server.memoryEnabled()}>
-              <span
-                title={(() => {
-                  const t = session.memorySavedTokens();
-                  if (t > 0) return `记忆相比发送完整历史约节省 ${formatTokens(t)} token`;
-                  if (t < 0) return `记忆当前额外增加约 ${formatTokens(-t)} token 开销 — 随着历史增长将开始节省`;
-                  return 'Agent 记忆已启用';
-                })()}
-                class={`hidden lg:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-md border font-medium shrink-0
-                  ${session.memorySavedTokens() > 0
-                    ? 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20'
-                    : session.memorySavedTokens() < 0
-                    ? 'text-amber-400 bg-amber-400/10 border-amber-400/20'
-                    : 'text-zinc-400 bg-zinc-400/10 border-zinc-400/20'
-                  }`}
-              >
-                <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.847.813a4.5 4.5 0 00-3.09 3.091z" />
-                </svg>
-                记忆
               </span>
             </Show>
             <TokenPill />

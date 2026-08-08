@@ -21,10 +21,10 @@ type MemoryConfig struct {
 
 // GetMemoryConfig returns the stored agentic-memory config.
 //
-// With no stored row, memory is on and backed by the built-in embedder. That
-// embedder needs no API key and no network beyond a one-time model download, so
-// enabling it by default costs the user nothing to set up. An explicitly saved
-// row always wins - someone who turned memory off stays off.
+// Memory is always enabled (forced on). The only reason it may be inactive at
+// runtime is if the embedding provider cannot be initialized (e.g. local model
+// not yet downloaded). The config stores the chosen embed provider/model so
+// users can switch from the built-in local embedder to a remote one.
 func GetMemoryConfig(database *db.DB) (*MemoryConfig, error) {
 	var c MemoryConfig
 	var enabled int
@@ -39,7 +39,7 @@ func GetMemoryConfig(database *db.DB) (*MemoryConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get memory config: %w", err)
 	}
-	c.Enabled = enabled != 0
+	c.Enabled = true // memory is always forced on
 	if c.EmbedProviderID == "" {
 		c.EmbedProviderID = "local"
 	}
@@ -49,10 +49,7 @@ func GetMemoryConfig(database *db.DB) (*MemoryConfig, error) {
 
 // SetMemoryConfig upserts the agentic-memory config row (id is always 1).
 func SetMemoryConfig(database *db.DB, c *MemoryConfig) error {
-	enabled := 0
-	if c.Enabled {
-		enabled = 1
-	}
+	enabled := 1 // always forced on
 	providerID := c.EmbedProviderID
 	if providerID == "" {
 		providerID = "local"
@@ -78,6 +75,7 @@ func SetMemoryConfig(database *db.DB, c *MemoryConfig) error {
 // MaskedMemoryConfig returns a copy with secrets redacted for API responses.
 func MaskedMemoryConfig(c *MemoryConfig) *MemoryConfig {
 	mc := *c
+	mc.Enabled = true // always forced on
 	if mc.EmbedAPIKey != "" {
 		mc.EmbedAPIKey = maskedSecret
 	}
