@@ -238,7 +238,7 @@ function ChatContent() {
           {(info) => {
             const modeLabel = () => {
               const m = info().reasoningMode;
-              if (m === 'off') return '关闭';
+              if (m === 'none') return '关闭';
               if (m === 'low') return '低';
               if (m === 'medium') return '中';
               if (m === 'high') return '高';

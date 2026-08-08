@@ -14,9 +14,9 @@ func TestDowngradeReasoningMode(t *testing.T) {
 	}{
 		{"high", "medium"},
 		{"medium", "low"},
-		{"low", "off"},
-		{"off", "off"},
-		{"", "off"},
+		{"low", "none"},
+		{"none", "none"},
+		{"", "none"},
 	}
 	for _, tc := range tests {
 		if got := downgradeReasoningMode(tc.in); got != tc.want {

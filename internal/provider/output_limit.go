@@ -14,7 +14,7 @@ const (
 
 // ResolveMaxOutputTokens returns the completion token budget for a request.
 func ResolveMaxOutputTokens(reasoningMode string) int {
-	if reasoningMode != "" && reasoningMode != "off" {
+	if reasoningMode != "" && reasoningMode != "none" {
 		return ReasoningMaxOutputTokens
 	}
 	return DefaultMaxOutputTokens
@@ -22,7 +22,7 @@ func ResolveMaxOutputTokens(reasoningMode string) int {
 
 // ResolveMaxOutputTokensForAgent applies per-agent output budgets.
 func ResolveMaxOutputTokensForAgent(agentName, reasoningMode string) int {
-	if reasoningMode == "" || reasoningMode == "off" {
+	if reasoningMode == "" || reasoningMode == "none" {
 		switch agentName {
 		case "plan", "breakdown", "chat", "note", "index":
 			return 4096

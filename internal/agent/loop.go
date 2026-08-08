@@ -59,7 +59,7 @@ type LoopRunner struct {
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
-// reasoningMode is ephemeral (off|low|medium|high); empty means provider default.
+// reasoningMode is ephemeral (none|low|medium|high); empty means provider default.
 func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, agentName string, viewportWidth int, viewportHeight int, reasoningMode string) error {
 	agent := GetAgent(agentName)
 	// Read MaxSteps into a local; never mutate the shared LoopRunner field.
@@ -473,7 +473,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 
 			// Retry strategy: first 3 retries keep the same reasoning mode (just backoff),
-			// then downgrade one step per retry until "off" is reached.
+			// then downgrade one step per retry until "none" is reached.
 			if thinkingRetries > 3 {
 				effectiveReasoningMode = downgradeReasoningMode(effectiveReasoningMode)
 			}
@@ -2571,9 +2571,9 @@ func downgradeReasoningMode(mode string) string {
 	case "medium":
 		return "low"
 	case "low":
-		return "off"
+		return "none"
 	default:
-		return "off"
+		return "none"
 	}
 }
 

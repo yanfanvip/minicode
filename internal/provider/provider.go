@@ -88,7 +88,7 @@ type StreamRequest struct {
 	SessionID string `json:"sessionId,omitempty"`
 
 	// ReasoningMode controls thinking/reasoning for this request only (not persisted).
-	ReasoningMode string `json:"reasoningMode,omitempty"` // off | low | medium | high
+	ReasoningMode string `json:"reasoningMode,omitempty"` // none | low | medium | high
 
 	// CacheControl用于精确控制缓存策略
 	CacheControl *CacheControl `json:"cacheControl,omitempty"`

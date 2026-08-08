@@ -203,6 +203,6 @@ export function reasoningUI(providerType?: string): ReasoningUI | null {
   }
 }
 
-export type ReasoningMode = 'off' | 'low' | 'medium' | 'high';
+export type ReasoningMode = 'none' | 'low' | 'medium' | 'high';
 
-export const DEFAULT_REASONING_MODE: ReasoningMode = 'off';
+export const DEFAULT_REASONING_MODE: ReasoningMode = 'none';

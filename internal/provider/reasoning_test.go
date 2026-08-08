@@ -21,7 +21,7 @@ func marshalReasoningBody(t *testing.T, presetType, wireType, mode string) map[s
 }
 
 func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
-	off := marshalReasoningBody(t, "mimo", "openai_compat", "off")
+	off := marshalReasoningBody(t, "mimo", "openai_compat", "none")
 	thinking, ok := off["thinking"].(map[string]any)
 	if !ok || thinking["type"] != "disabled" {
 		t.Fatalf("off: thinking = %#v", off["thinking"])

@@ -71,13 +71,13 @@ func clearOpenAIReasoningFields(body *oaiRequest) {
 
 // 百炼 / 通义：enable_thinking boolean
 func applyDashscopeThinking(body *oaiRequest, mode string) {
-	v := mode != "" && mode != "off"
+	v := mode != "" && mode != "none"
 	body.EnableThinking = &v
 }
 
 // DeepSeek：thinking.type + reasoning_effort
 func applyDeepSeekThinking(body *oaiRequest, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
 		return
 	}
@@ -91,7 +91,7 @@ func applyDeepSeekThinking(body *oaiRequest, mode string) {
 
 // MiniMax：thinking.type adaptive / disabled
 func applyMiniMaxThinking(body *oaiRequest, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
 		return
 	}
@@ -100,7 +100,7 @@ func applyMiniMaxThinking(body *oaiRequest, mode string) {
 
 // MiMo Chat Completions：thinking.type enabled / disabled（无 effort 粒度）
 func applyMiMoThinking(body *oaiRequest, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
 		return
 	}
@@ -110,7 +110,7 @@ func applyMiMoThinking(body *oaiRequest, mode string) {
 
 // Ollama：reasoning_effort
 func applyOllamaReasoningEffort(body *oaiRequest, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		body.ReasoningEffort = strPtr("none")
 		return
 	}
@@ -119,14 +119,14 @@ func applyOllamaReasoningEffort(body *oaiRequest, mode string) {
 
 // 自定义 OpenAI 兼容：reasoning.effort
 func applyOpenAICompatReasoning(body *oaiRequest, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		return
 	}
 	body.Reasoning = &oaiReasoningEffort{Effort: mode}
 }
 
 func applyAnthropicReasoning(body *anthropicRequest, presetType, mode string) {
-	if mode == "" || mode == "off" {
+	if mode == "" || mode == "none" {
 		body.Thinking = map[string]string{"type": "disabled"}
 		return
 	}

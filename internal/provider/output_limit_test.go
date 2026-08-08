@@ -36,7 +36,7 @@ func TestResolveMaxOutputTokens(t *testing.T) {
 	if got := ResolveMaxOutputTokens(""); got != DefaultMaxOutputTokens {
 		t.Fatalf("empty = %d, want %d", got, DefaultMaxOutputTokens)
 	}
-	if got := ResolveMaxOutputTokens("off"); got != DefaultMaxOutputTokens {
+	if got := ResolveMaxOutputTokens("none"); got != DefaultMaxOutputTokens {
 		t.Fatalf("off = %d, want %d", got, DefaultMaxOutputTokens)
 	}
 	if got := ResolveMaxOutputTokens("high"); got != ReasoningMaxOutputTokens {
