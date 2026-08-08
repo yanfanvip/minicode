@@ -1,5 +1,4 @@
 import type * as Monaco from 'monaco-editor';
-import type * as D3 from 'd3';
 
 interface MermaidAPI {
   initialize(config: Record<string, unknown>): void;
@@ -18,6 +17,18 @@ interface KatexAPI {
   ): string;
 }
 
+/** Minimal d3 subset used at runtime. */
+// eslint-disable-next-line @typescript-eslint/no-empty-interface
+interface D3Like extends Record<string, unknown> {}
+
+/** AMD require function — callable and may carry config paths. */
+// eslint-disable-next-line @typescript-eslint/no-empty-obj-type
+interface AMDRequire extends Record<string, unknown> {
+  (deps: string[], onLoad: () => void, onError?: (err: unknown) => void): void;
+  config?(opts: { paths?: Record<string, string> }): void;
+  paths?: Record<string, string>;
+}
+
 declare global {
   interface Window {
     Plotly?: {
@@ -32,11 +43,11 @@ declare global {
     monaco?: typeof Monaco;
     hljs?: HljsAPI;
     katex?: KatexAPI;
-    d3?: D3;
+    d3?: D3Like;
     Terminal?: new (options?: Record<string, unknown>) => {
       loadAddon(addon: unknown): void;
       open(el: HTMLElement): void;
-      write(data: string): void;
+      write(data: string | Uint8Array): void;
       writeln(data: string): void;
       onData(handler: (data: string) => void): void;
       dispose(): void;
@@ -45,11 +56,7 @@ declare global {
       fit(): void;
       proposeDimensions(): { cols: number; rows: number } | undefined;
     };
-    require?: {
-      (deps: string[], onLoad: () => void, onError?: (err: unknown) => void): void;
-      config?(opts: { paths?: Record<string, string> }): void;
-      paths?: Record<string, string>;
-    };
+    require?: AMDRequire;
   }
 
   // Monaco AMD loader uses global require / monaco.

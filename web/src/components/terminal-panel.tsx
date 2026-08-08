@@ -23,12 +23,15 @@ async function loadXterm() {
 }
 
 /** esbuild IIFE may expose `{ default: Ctor }` instead of the constructor itself. */
-function resolveVendorCtor(mod: unknown, name: string): (new (...args: never[]) => unknown) | null {
-  if (typeof mod === 'function') return mod as new (...args: never[]) => unknown;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyCtor = new (...args: any[]) => unknown;
+
+function resolveVendorCtor(mod: unknown, name: string): AnyCtor | null {
+  if (typeof mod === 'function') return mod as AnyCtor;
   if (mod && typeof mod === 'object') {
     const o = mod as Record<string, unknown>;
-    if (typeof o.default === 'function') return o.default as new (...args: never[]) => unknown;
-    if (typeof o[name] === 'function') return o[name] as new (...args: never[]) => unknown;
+    if (typeof o.default === 'function') return o.default as AnyCtor;
+    if (typeof o[name] === 'function') return o[name] as AnyCtor;
   }
   return null;
 }
