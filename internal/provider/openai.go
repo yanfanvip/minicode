@@ -264,7 +264,7 @@ type oaiModelsResponse struct {
 
 type oaiModelEntry struct {
 	ID      string `json:"id"`
-	Name    string `json:"name"`    // populated by OpenRouter, empty for Ollama
+	Name    string `json:"name"` // populated by OpenRouter, empty for Ollama
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
 }
@@ -336,13 +336,13 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 // openRouterActiveDefaults is the curated subset that starts enabled.
 // All other live-fetched OpenRouter models are fetched but disabled until the user enables them.
 var openRouterActiveDefaults = map[string]bool{
-	"anthropic/claude-sonnet-4.6":      true,
-	"anthropic/claude-opus-4.6":        true,
-	"anthropic/claude-haiku-4.5":       true,
-	"openai/gpt-4o":                    true,
-	"openai/o4-mini":                   true,
-	"google/gemini-2.5-pro":            true,
-	"deepseek/deepseek-r1":             true,
+	"anthropic/claude-sonnet-4.6":       true,
+	"anthropic/claude-opus-4.6":         true,
+	"anthropic/claude-haiku-4.5":        true,
+	"openai/gpt-4o":                     true,
+	"openai/o4-mini":                    true,
+	"google/gemini-2.5-pro":             true,
+	"deepseek/deepseek-r1":              true,
 	"meta-llama/llama-3.3-70b-instruct": true,
 }
 
@@ -731,7 +731,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	client := &http.Client{Timeout: 600 * time.Second}
 
 	var resp *http.Response
-	retryDelays := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+	const maxHTTPRetries = 10
 	for attempt := 0; ; attempt++ {
 		var reqErr error
 		resp, reqErr = client.Do(httpReq)
@@ -739,7 +739,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			return nil, fmt.Errorf("send request: %w", reqErr)
 		}
 		shouldRetry := false
-		if attempt < len(retryDelays) {
+		if attempt < maxHTTPRetries {
 			if resp.StatusCode == http.StatusTooManyRequests {
 				shouldRetry = true
 			} else if resp.StatusCode == http.StatusBadRequest {
@@ -759,7 +759,8 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		delay := retryDelays[attempt]
+		// Exponential backoff 5s → … → 30s (capped at 30s).
+		delay := httpBackoff(attempt + 1)
 		slog.Warn("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
 		select {
 		case <-ctx.Done():
@@ -924,7 +925,7 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 			cacheEnabled = true
 		}
 	}
-	
+
 	if req.BaseSystem != "" {
 		msg := oaiMessage{Role: "system", Content: req.BaseSystem}
 		if cacheEnabled {
@@ -948,19 +949,19 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 // OpenAI API types
 
 type oaiRequest struct {
-	Model           string            `json:"model"`
-	Messages        []oaiMessage      `json:"messages"`
-	Tools           []oaiTool         `json:"tools,omitempty"`
-	Stream          bool              `json:"stream"`
-	StreamOptions   *oaiStreamOptions `json:"stream_options,omitempty"`
-	Temperature     float64           `json:"temperature,omitempty"`
-	MaxTokens           int `json:"max_tokens,omitempty"`
-	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
-	Reasoning       *oaiReasoningEffort `json:"reasoning,omitempty"`
-	ReasoningEffort *string           `json:"reasoning_effort,omitempty"`
-	EnableThinking  *bool             `json:"enable_thinking,omitempty"`
-	Thinking        *oaiThinkingType  `json:"thinking,omitempty"`
+	Model               string              `json:"model"`
+	Messages            []oaiMessage        `json:"messages"`
+	Tools               []oaiTool           `json:"tools,omitempty"`
+	Stream              bool                `json:"stream"`
+	StreamOptions       *oaiStreamOptions   `json:"stream_options,omitempty"`
+	Temperature         float64             `json:"temperature,omitempty"`
+	MaxTokens           int                 `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int                 `json:"max_completion_tokens,omitempty"`
+	Metadata            map[string]string   `json:"metadata,omitempty"`
+	Reasoning           *oaiReasoningEffort `json:"reasoning,omitempty"`
+	ReasoningEffort     *string             `json:"reasoning_effort,omitempty"`
+	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
+	Thinking            *oaiThinkingType    `json:"thinking,omitempty"`
 	// FrequencyPenalty penalizes tokens based on their frequency in the text so far.
 	// Range: -2.0 to 2.0. Higher values reduce repetition.
 	FrequencyPenalty float64 `json:"frequency_penalty,omitempty"`
@@ -974,13 +975,13 @@ type oaiStreamOptions struct {
 }
 
 type oaiMessage struct {
-	Role          string              `json:"role"`
-	Content       any                 `json:"content,omitempty"`
-	ToolCalls     json.RawMessage     `json:"tool_calls,omitempty"`
-	ToolCallID    string              `json:"tool_call_id,omitempty"`
-	Name          string              `json:"name,omitempty"`
+	Role       string          `json:"role"`
+	Content    any             `json:"content,omitempty"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
 	// ✅ P1新增: CacheControl支持KV Cache
-	CacheControl  *oaiCacheControl    `json:"cache_control,omitempty"`
+	CacheControl *oaiCacheControl `json:"cache_control,omitempty"`
 }
 
 // oaiCacheControl P1新增: OpenAI cache_control标记
@@ -989,9 +990,9 @@ type oaiCacheControl struct {
 }
 
 type oaiTool struct {
-	Type         string            `json:"type"`
-	Function     oaiFunction       `json:"function"`
-	CacheControl *oaiCacheControl  `json:"cache_control,omitempty"`
+	Type         string           `json:"type"`
+	Function     oaiFunction      `json:"function"`
+	CacheControl *oaiCacheControl `json:"cache_control,omitempty"`
 }
 
 type oaiFunction struct {
@@ -1007,10 +1008,10 @@ type oaiStreamResponse struct {
 }
 
 type oaiUsage struct {
-	PromptTokens            int                       `json:"prompt_tokens"`
-	CompletionTokens        int                       `json:"completion_tokens"`
-	TotalTokens             int                       `json:"total_tokens"`
-	PromptTokensDetails     *oaiPromptTokensDetails   `json:"prompt_tokens_details,omitempty"`
+	PromptTokens            int                        `json:"prompt_tokens"`
+	CompletionTokens        int                        `json:"completion_tokens"`
+	TotalTokens             int                        `json:"total_tokens"`
+	PromptTokensDetails     *oaiPromptTokensDetails    `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *oaiCompletionTokenDetails `json:"completion_tokens_details,omitempty"`
 }
 
@@ -1023,18 +1024,18 @@ type oaiCompletionTokenDetails struct {
 }
 
 type oaiChoice struct {
-	Index        int           `json:"index"`
-	Delta        *oaiDelta     `json:"delta,omitempty"`
-	FinishReason *string       `json:"finish_reason,omitempty"`
+	Index        int       `json:"index"`
+	Delta        *oaiDelta `json:"delta,omitempty"`
+	FinishReason *string   `json:"finish_reason,omitempty"`
 }
 
 type oaiDelta struct {
-	Role             string           `json:"role,omitempty"`
-	Content          string           `json:"content,omitempty"`
+	Role             string             `json:"role,omitempty"`
+	Content          string             `json:"content,omitempty"`
 	ToolCalls        []oaiToolCallDelta `json:"tool_calls,omitempty"`
-	ReasoningContent string           `json:"reasoning_content,omitempty"`
-	Reasoning        string           `json:"reasoning,omitempty"`
-	Thinking         string           `json:"thinking,omitempty"`
+	ReasoningContent string             `json:"reasoning_content,omitempty"`
+	Reasoning        string             `json:"reasoning,omitempty"`
+	Thinking         string             `json:"thinking,omitempty"`
 }
 
 type oaiToolCallDelta struct {
@@ -1047,4 +1048,15 @@ type oaiToolCallDelta struct {
 type oaiFunctionDelta struct {
 	Name      string `json:"name,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
+}
+
+// httpBackoff returns exponential backoff duration for HTTP retries: 5s → … → 30s capped.
+func httpBackoff(attempt int) time.Duration {
+	base := 5 * time.Second
+	maxDur := 30 * time.Second
+	d := base * time.Duration(1<<max(0, attempt-1))
+	if d > maxDur {
+		d = maxDur
+	}
+	return d
 }

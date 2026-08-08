@@ -488,7 +488,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			})
 
 			// The loop will continue, which will create a new assistant message and retry
-			// We need to remove the last assistant message (the one with only thinking) 
+			// We need to remove the last assistant message (the one with only thinking)
 			// so the loop can create a new one
 			// Find the message before the last one to use as anchor
 			var anchorID session.MessageID
@@ -699,7 +699,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
 		const maxCompactions = 2
-		const maxRetries = 3
+		const maxRetries = 10
 		for attempt := 1; attempt <= maxRetries; attempt++ {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -782,7 +782,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				continue
 			}
 			if attempt < maxRetries && isTransientError(streamErr) {
-				backoff := time.Duration(attempt*attempt) * time.Second
+				// Exponential backoff 5s → … → 30s (capped at 30s).
+				backoff := loopRetryBackoff(attempt)
 				slog.Debug("retrying stream chat", "session", sessionID, "backoff", backoff)
 				select {
 				case <-ctx.Done():
@@ -1485,6 +1486,17 @@ const MaxThinkingRetries = 10
 // thinkingRetryBackoff returns the sleep duration before a thinking-overflow retry.
 // Exponential backoff: 5s → 10s → 15s → 20s → 25s → 30s (capped at 30s).
 func thinkingRetryBackoff(attempt int) time.Duration {
+	base := 5 * time.Second
+	maxDur := 30 * time.Second
+	d := base * time.Duration(1<<max(0, attempt-1))
+	if d > maxDur {
+		d = maxDur
+	}
+	return d
+}
+
+// loopRetryBackoff returns exponential backoff for stream chat retries: 5s → … → 30s capped.
+func loopRetryBackoff(attempt int) time.Duration {
 	base := 5 * time.Second
 	maxDur := 30 * time.Second
 	d := base * time.Duration(1<<max(0, attempt-1))
@@ -2228,47 +2240,47 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				result = append(result, msg)
 			}
 		} else {
-				// Plain text message (possibly with image/file attachments)
-				content := strings.Join(textParts, "")
+			// Plain text message (possibly with image/file attachments)
+			content := strings.Join(textParts, "")
 
-				if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
-					// Freeze to the message's CreatedAt so re-converts (and midnight
-					// crossings) never rewrite history prefixes for KV cache.
-					currentDate := sessionDateForMessage(m.Info.CreatedAt)
-					content = fmt.Sprintf("[Current date: %s]\n\n%s", currentDate, content)
-					dateInjected = true
+			if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
+				// Freeze to the message's CreatedAt so re-converts (and midnight
+				// crossings) never rewrite history prefixes for KV cache.
+				currentDate := sessionDateForMessage(m.Info.CreatedAt)
+				content = fmt.Sprintf("[Current date: %s]\n\n%s", currentDate, content)
+				dateInjected = true
+			}
+
+			// Append non-image file references to the text content
+			if len(nonImageFiles) > 0 {
+				if content != "" {
+					content += "\n\n"
 				}
-
-				// Append non-image file references to the text content
-				if len(nonImageFiles) > 0 {
-					if content != "" {
-						content += "\n\n"
-					}
-					content += "用户上传了以下文件（模型无法直接查看其内容，需使用工具读取）：\n"
-					for _, fname := range nonImageFiles {
-						content += "- " + fname + "\n"
-					}
-				}
-
-				if len(imageParts) > 0 {
-					// User message with image attachments: emit as content array with images
-					msg := provider.ModelMessage{
-						Role:   string(m.Info.Role),
-						Images: imageParts,
-					}
-					if content != "" {
-						contentJSON, _ := json.Marshal(content)
-						msg.Content = contentJSON
-					}
-					result = append(result, msg)
-				} else if content != "" {
-					contentJSON, _ := json.Marshal(content)
-					result = append(result, provider.ModelMessage{
-						Role:    string(m.Info.Role),
-						Content: contentJSON,
-					})
+				content += "用户上传了以下文件（模型无法直接查看其内容，需使用工具读取）：\n"
+				for _, fname := range nonImageFiles {
+					content += "- " + fname + "\n"
 				}
 			}
+
+			if len(imageParts) > 0 {
+				// User message with image attachments: emit as content array with images
+				msg := provider.ModelMessage{
+					Role:   string(m.Info.Role),
+					Images: imageParts,
+				}
+				if content != "" {
+					contentJSON, _ := json.Marshal(content)
+					msg.Content = contentJSON
+				}
+				result = append(result, msg)
+			} else if content != "" {
+				contentJSON, _ := json.Marshal(content)
+				result = append(result, provider.ModelMessage{
+					Role:    string(m.Info.Role),
+					Content: contentJSON,
+				})
+			}
+		}
 	}
 	// Do not ephemerally rewrite tool results here — history must stay byte-stable
 	// for KV cache. Compression is persisted at turn end / compaction instead.
@@ -2384,7 +2396,7 @@ func mustMarshal(v any) json.RawMessage {
 }
 
 // isTransientError returns true for errors that are worth retrying
-// (rate limits, timeouts, connection resets, server errors).
+// (rate limits, timeouts, connection resets, server errors, and 400 API errors).
 func isTransientError(err error) bool {
 	if err == nil {
 		return false
@@ -2397,6 +2409,10 @@ func isTransientError(err error) bool {
 	}
 	// Server errors
 	if strings.Contains(lower, "500") || strings.Contains(lower, "502") || strings.Contains(lower, "503") || strings.Contains(lower, "504") {
+		return true
+	}
+	// 400 API errors (e.g. custom/sensenova API error 400) — retry as transient
+	if strings.Contains(lower, "api error 400") || strings.Contains(lower, "400 bad request") {
 		return true
 	}
 	// Connection-level issues
