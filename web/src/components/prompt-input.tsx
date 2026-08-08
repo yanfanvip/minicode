@@ -315,8 +315,6 @@ export default function PromptInput() {
               disabled={isDisabled}
             />
 
-            <div class="flex-1" />
-
             <button
               type="button"
               onClick={() => fileInputRef?.click()}
@@ -335,6 +333,8 @@ export default function PromptInput() {
               class="hidden"
               onChange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = ''; }}
             />
+
+            <div class="flex-1" />
 
             <Show when={isRunning()}>
               <button
