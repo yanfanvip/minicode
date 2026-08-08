@@ -80,6 +80,7 @@ interface PlanContextValue {
   planDocument: () => PlanDocument | null;
   refreshPlanDocument: (planId?: string) => Promise<void>;
   tasks: () => Task[];
+  hasRunningTasks: () => boolean;
   messages: () => MessageWithParts[];
   loading: () => boolean;
   planning: () => boolean;
@@ -141,6 +142,7 @@ export const PlanProvider: ParentComponent = (props) => {
   const [plans, setPlans] = createSignal<Plan[]>([]);
   const [activePlan, setActivePlan] = createSignal<Plan | null>(null);
   const [tasks, setTasks] = createSignal<Task[]>([]);
+  const hasRunningTasks = () => tasks().some((t) => t.status === 'in_progress');
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
   const messages = messagesRaw;
   const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
@@ -1300,7 +1302,8 @@ export const PlanProvider: ParentComponent = (props) => {
     refreshPlanDocument,
     breakdownRetryError,
     integrationMergeRetryError,
-    tasks,
+tasks,
+    hasRunningTasks,
     messages,
     loading,
     planning,

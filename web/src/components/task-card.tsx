@@ -12,6 +12,13 @@ const EFFORT_COLORS: Record<string, string> = {
   XL: 'bg-red-500/15 text-red-400 border-red-500/20',
 };
 
+const STATUS_DOT: Record<string, string> = {
+  pending: 'bg-zinc-500',
+  in_progress: 'bg-blue-400 animate-pulse',
+  completed: 'bg-emerald-400',
+  failed: 'bg-red-400',
+};
+
 const COMPLEXITY_LABEL: Record<string, string> = {
   low: '低',
   medium: '中',
@@ -47,7 +54,16 @@ export default function TaskCard(props: TaskCardProps) {
               p-3 transition-all duration-150 group animate-fade-in
               ${isClickable() ? 'cursor-pointer hover:border-[color:var(--border-strong)]' : 'cursor-default'}`}
     >
-      <div class="text-[13px] font-medium text-zinc-200 leading-snug mb-2">{props.task.title}</div>
+      <div class="text-[13px] font-medium text-zinc-200 leading-snug mb-2 flex items-start gap-1.5">
+        <Show when={props.task.status === 'in_progress'}
+          fallback={<span class={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${STATUS_DOT[props.task.status] || STATUS_DOT.pending}`} />}
+        >
+          <svg class="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+          </svg>
+        </Show>
+        <span class="flex-1 min-w-0">{props.task.title}</span>
+      </div>
 
       <div class="flex items-center gap-1.5 mb-2">
         <span class={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${EFFORT_COLORS[props.task.effort] || EFFORT_COLORS.M}`}>

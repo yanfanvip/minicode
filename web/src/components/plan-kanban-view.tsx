@@ -65,7 +65,13 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void; onOpenAgent
           <div class="shrink-0 border-b border-[color:var(--border-subtle)] safe-top">
             <div class="h-12 flex items-center px-4 gap-3">
             <div class="flex items-center gap-2 flex-1 min-w-0">
-              <span class={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_META[t()!.status]?.dot || 'bg-zinc-500'}`} />
+              <Show when={t()!.status === 'in_progress'}
+                fallback={<span class={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_META[t()!.status]?.dot || 'bg-zinc-500'}`} />}
+              >
+                <svg class="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+                </svg>
+              </Show>
               <span class="text-[13px] font-semibold text-zinc-100 truncate">{t()!.title}</span>
             </div>
             <button type="button" onClick={props.onClose} class="w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition shrink-0">
@@ -148,7 +154,13 @@ function KanbanCard(props: { task: Task; onSelect: (t: Task) => void }) {
   return (
     <div onClick={() => props.onSelect(t())} class={`group rounded-xl border bg-[color:var(--bg-surface)] p-3.5 cursor-pointer transition-all duration-150 hover:shadow-lg hover:shadow-black/25 hover:border-[color:var(--border-strong)] hover:-translate-y-px ${isBlocked() ? 'opacity-60' : ''} ${sm().col}`}>
       <div class="flex items-start gap-2.5 mb-2">
-        <span class={`mt-[5px] w-2 h-2 rounded-full shrink-0 ${sm().dot}`} />
+        <Show when={t().status === 'in_progress'}
+          fallback={<span class={`mt-[5px] w-2 h-2 rounded-full shrink-0 ${sm().dot}`} />}
+        >
+          <svg class="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+          </svg>
+        </Show>
         <p class="text-[13px] font-semibold text-zinc-100 leading-snug flex-1">{t().title}</p>
       </div>
       <Show when={t().description}>

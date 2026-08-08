@@ -273,6 +273,14 @@ function PlanDetailContent() {
                   规划中
                 </span>
               </Show>
+              <Show when={plan.hasRunningTasks()}>
+                <span class="flex items-center gap-1 text-[10px] text-blue-400 shrink-0" title="有任务正在执行">
+                  <svg class="w-3 h-3 text-blue-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+                  </svg>
+                  执行中
+                </span>
+              </Show>
             </div>
 
             <div class="flex items-center gap-1 sm:gap-2 shrink-0 ml-auto">

@@ -58,7 +58,13 @@ function TaskRow(props: { task: Task; onSelect: (t: Task) => void }) {
       class="group flex items-start gap-3 px-3 py-2.5 hover:bg-[color:var(--bg-hover)]/50 rounded-lg transition-colors cursor-pointer"
     >
       <div class="mt-1.5 shrink-0">
-        <span class={`w-2 h-2 rounded-full inline-block ${STATUS_DOT[t().status] || STATUS_DOT.pending}`} />
+        <Show when={t().status === 'in_progress'}
+          fallback={<span class={`w-2 h-2 rounded-full inline-block ${STATUS_DOT[t().status] || STATUS_DOT.pending}`} />}
+        >
+          <svg class="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+          </svg>
+        </Show>
       </div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 mb-0.5">
