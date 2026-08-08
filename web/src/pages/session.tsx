@@ -261,6 +261,28 @@ function ChatContent() {
           </div>
         </Show>
 
+        {/* Thinking-overflow retry hint */}
+        <Show when={session.thinkingRetry()}>
+          {(info) => {
+            const modeLabel = () => {
+              const m = info().reasoningMode;
+              if (m === 'off') return '关闭';
+              if (m === 'low') return '低';
+              if (m === 'medium') return '中';
+              if (m === 'high') return '高';
+              return m;
+            };
+            return (
+              <div class="shrink-0 flex items-center gap-2 px-4 py-1.5 text-[12px] text-blue-300 bg-blue-400/10 border-b border-blue-400/20">
+                <svg class="w-3.5 h-3.5 shrink-0 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                思考内容过长，正在进行第 {info().attempt}/{info().maxRetries} 次重试（推理模式: {modeLabel()}，退避 {info().backoffSeconds}秒）…
+              </div>
+            );
+          }}
+        </Show>
+
         {/* Messages */}
         <MessageList />
 

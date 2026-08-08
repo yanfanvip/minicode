@@ -434,16 +434,59 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if breakResult.retryNeeded {
 			thinkingRetries++
 			if thinkingRetries >= MaxThinkingRetries {
-				// Too many consecutive thinking-only retries — break to avoid infinite loop
+				// All retries exhausted — create an error message so the user sees the failure
 				slog.Warn("thinking overflow retry limit reached, breaking",
 					"session", sessionID, "retries", thinkingRetries, "finish", breakResult.finish)
 				exitReason = "thinking-overflow"
+				errMsg := fmt.Sprintf("思考溢出（thinking-overflow）: 在第 %d 次重试后仍然失败，模型无法产生有效输出。请尝试简化问题或切换到其他模型。", thinkingRetries)
+				// Create an error assistant message so the user sees the failure in the chat
+				errorID := session.MessageID(id.NewMessageID())
+				errorMsg := &session.MessageInfo{
+					ID:        errorID,
+					SessionID: sessionID,
+					Role:      session.RoleAssistant,
+					Agent:     agent.ID,
+					ParentID:  lastUserMessageID(messages),
+					CreatedAt: session.Now(),
+					Finish:    &breakResult.finish,
+					Error:     &errMsg,
+				}
+				if createErr := lr.storeOf(ctx).CreateMessage(errorMsg); createErr != nil {
+					slog.Error("failed to create error message for thinking overflow", "err", createErr)
+				} else {
+					lr.Bus.Publish("message.updated", errorMsg)
+				}
 				return nil
 			}
-			// Hit token limit with only thinking content — retry with reduced reasoning budget
+
+			// Backoff before retrying (5s → 10s → 15s → … → 30s max)
+			backoff := thinkingRetryBackoff(thinkingRetries)
 			slog.Warn("retrying due to thinking overflow", "session", sessionID,
-				"finish", breakResult.finish, "attempt", thinkingRetries, "maxRetries", MaxThinkingRetries)
-			effectiveReasoningMode = downgradeReasoningMode(effectiveReasoningMode)
+				"finish", breakResult.finish, "attempt", thinkingRetries, "maxRetries", MaxThinkingRetries,
+				"backoff", backoff, "reasoningMode", effectiveReasoningMode)
+
+			select {
+			case <-ctx.Done():
+				exitReason = "aborted"
+				return ctx.Err()
+			case <-time.After(backoff):
+			}
+
+			// Retry strategy: first 3 retries keep the same reasoning mode (just backoff),
+			// then downgrade one step per retry until "off" is reached.
+			if thinkingRetries > 3 {
+				effectiveReasoningMode = downgradeReasoningMode(effectiveReasoningMode)
+			}
+
+			// Publish retry event so the frontend can show a hint
+			lr.Bus.Publish("loop.thinking-retry", map[string]any{
+				"sessionId":      string(sessionID),
+				"attempt":        thinkingRetries,
+				"maxRetries":     MaxThinkingRetries,
+				"reasoningMode":  effectiveReasoningMode,
+				"backoffSeconds": int(backoff.Seconds()),
+			})
+
 			// The loop will continue, which will create a new assistant message and retry
 			// We need to remove the last assistant message (the one with only thinking) 
 			// so the loop can create a new one
@@ -1437,7 +1480,19 @@ const probeImageTimeout = 15 * time.Second
 // MaxThinkingRetries limits how many consecutive times the agent loop retries
 // when the model produces only thinking content that hits the token limit.
 // After this many retries, the loop breaks to avoid an infinite retry cycle.
-const MaxThinkingRetries = 2
+const MaxThinkingRetries = 10
+
+// thinkingRetryBackoff returns the sleep duration before a thinking-overflow retry.
+// Exponential backoff: 5s → 10s → 15s → 20s → 25s → 30s (capped at 30s).
+func thinkingRetryBackoff(attempt int) time.Duration {
+	base := 5 * time.Second
+	maxDur := 30 * time.Second
+	d := base * time.Duration(1<<max(0, attempt-1))
+	if d > maxDur {
+		d = maxDur
+	}
+	return d
+}
 
 // resolveImageSupport determines whether modelID accepts image input, in order:
 //  1. a persisted capability record (probed once, permanent until manual refresh);

@@ -48,6 +48,14 @@ import {
 import { reasoningUI, type ReasoningMode, DEFAULT_REASONING_MODE } from '../lib/reasoning-mode';
 import { scrollToMessage } from '../lib/scroll-to-message';
 
+/** Info about an ongoing thinking-overflow retry, shown as a hint in the message area. */
+export interface ThinkingRetryInfo {
+  attempt: number;
+  maxRetries: number;
+  reasoningMode: string;
+  backoffSeconds: number;
+}
+
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -79,6 +87,8 @@ interface SessionContextValue {
   loading: () => boolean;
   hasRunningTools: () => boolean;
   compacted: () => boolean;
+  /** Thinking-overflow retry hint shown at the current message. */
+  thinkingRetry: () => ThinkingRetryInfo | null;
   models: () => ModelInfo[];
   selectedModel: () => string;
   selectModel: (modelId: string) => void;
@@ -391,6 +401,10 @@ export const SessionProvider: ParentComponent = (props) => {
   // Transient flag: true for 5 s after the server auto-compacts the context window
   const [compacted, setCompacted] = createSignal(false);
   let compactedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Thinking-overflow retry info, shown as a hint above the current message. */
+  const [thinkingRetry, setThinkingRetry] = createSignal<ThinkingRetryInfo | null>(null);
+  let thinkingRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const [models, setModels] = createSignal<ModelInfo[]>([]);
   // In-memory override while the user changes model on the active session.
@@ -1072,6 +1086,8 @@ export const SessionProvider: ParentComponent = (props) => {
     if (last.type === 'loop.started') {
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === sess.id) {
+        if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
+        setThinkingRetry(null);
         setLoadingSessionId(sess.id);
         startBgPoll(sess.id);
         startPolling(sess.id);
@@ -1080,9 +1096,27 @@ export const SessionProvider: ParentComponent = (props) => {
       return;
     }
 
+    if (last.type === 'loop.thinking-retry') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === sess.id) {
+        if (thinkingRetryTimer) clearTimeout(thinkingRetryTimer);
+        setThinkingRetry({
+          attempt: Number(last.properties?.attempt ?? 0),
+          maxRetries: Number(last.properties?.maxRetries ?? 10),
+          reasoningMode: String(last.properties?.reasoningMode ?? ''),
+          backoffSeconds: Number(last.properties?.backoffSeconds ?? 0),
+        });
+        // Keep the hint visible until the next retry or completion.
+        thinkingRetryTimer = setTimeout(() => setThinkingRetry(null), 35_000);
+      }
+      return;
+    }
+
     if (last.type === 'loop.done') {
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === sess.id) {
+        if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
+        setThinkingRetry(null);
         refreshCurrentMessageWindow(sess.id).then(() => {
           if (activeSession()?.id !== sess.id) return;
           notePushApplied();
@@ -1211,6 +1245,7 @@ export const SessionProvider: ParentComponent = (props) => {
     loading,
     hasRunningTools,
     compacted,
+    thinkingRetry,
     models,
     selectedModel,
     selectModel,

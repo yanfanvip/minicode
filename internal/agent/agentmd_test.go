@@ -58,10 +58,3 @@ func TestLoadAgentMD_LegacyRootMigrates(t *testing.T) {
 		t.Fatal("expected legacy AGENT.md removed after migration")
 	}
 }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
