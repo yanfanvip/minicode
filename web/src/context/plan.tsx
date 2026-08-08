@@ -34,6 +34,7 @@ import {
   getModels,
   getSession,
   deletePlan as deletePlanAPI,
+  uploadFile,
 } from '../api/client';
 import { useServer } from './server';
 import {
@@ -94,7 +95,7 @@ interface PlanContextValue {
   reasoningUI: () => 'toggle' | 'effort' | null;
   selectPlan: (id: string) => Promise<void>;
   newPlan: (title?: string, model?: string) => Promise<Plan>;
-  sendPrompt: (content: string) => Promise<void>;
+  sendPrompt: (content: string, files?: Array<{ fileName: string; mediaType: string; data: string }>) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   abort: () => Promise<void>;
   lockPlan: () => Promise<void>;
@@ -1317,12 +1318,40 @@ tasks,
     reasoningUI: reasoningUIForModel,
     selectPlan,
     newPlan,
-    sendPrompt: async (content: string) => {
+    sendPrompt: async (content: string, files?: Array<{ fileName: string; mediaType: string; data: string }>) => {
       const plan = activePlan();
       if (!plan) return;
       setLoadingPlanId(plan.id);
 
+      // Upload any pending files first
+      let fileMessageIds: string[] = [];
+      if (files && files.length > 0) {
+        for (const f of files) {
+          try {
+            const result = await uploadFile(plan.sessionId, f.fileName, f.mediaType, f.data);
+            fileMessageIds.push(result.messageId);
+          } catch (e) {
+            console.error('upload file failed:', e);
+          }
+        }
+        if (fileMessageIds.length > 0) {
+          await refreshCurrentMessageWindow(plan.id);
+        }
+      }
+
       // Optimistic: add user message immediately
+      const tempParts: import('../api/client').Part[] = [];
+      if (content) {
+        tempParts.push({
+          id: 'temp-part-' + Date.now(),
+          messageId: 'temp-' + Date.now(),
+          sessionId: plan.sessionId,
+          type: 'text',
+          data: { text: content },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+      }
       const tempUserMsg: MessageWithParts = {
         info: {
           id: 'temp-' + Date.now(),
@@ -1331,17 +1360,17 @@ tasks,
           agent: 'plan',
           createdAt: Date.now(),
         },
-        parts: [{
-          id: 'temp-part-' + Date.now(),
-          messageId: 'temp-' + Date.now(),
-          sessionId: plan.sessionId,
-          type: 'text',
-          data: { text: content },
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        }],
+        parts: tempParts,
       };
-      setMessages((prev) => [...prev, tempUserMsg]);
+      if (tempParts.length > 0) {
+        setMessages((prev) => [...prev, tempUserMsg]);
+      }
+
+      // If no text content (only files), skip sending a prompt — files already uploaded as messages
+      if (!content) {
+        setLoadingPlanId('');
+        return;
+      }
 
       try {
         await sendPlanPrompt(plan.id, content, selectedModel(), window.innerWidth, window.innerHeight, reasoningModeParam());

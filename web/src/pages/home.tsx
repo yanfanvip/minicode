@@ -1,5 +1,5 @@
 import { useNavigate } from '@solidjs/router';
-import { createSignal, createEffect, For, Show, onMount } from 'solid-js';
+import { createSignal, createEffect, For, Show, onMount, onCleanup } from 'solid-js';
 import { useSession } from '../context/session';
 import { useServer } from '../context/server';
 import SessionSidebar from '../components/session-sidebar';
@@ -7,6 +7,27 @@ import MobileHeader from '../components/mobile-header';
 import ModelSelector from '../components/model-selector';
 import ModeSelector from '../components/mode-selector';
 import ReasoningModeSelector from '../components/reasoning-mode-selector';
+
+interface PendingFile {
+  fileName: string;
+  mediaType: string;
+  data: string; // base64
+  size: number;
+}
+
+function fileToPending(file: File): Promise<PendingFile> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = String(reader.result || '');
+      const comma = data.indexOf(',');
+      const base64 = comma >= 0 ? data.slice(comma + 1) : data;
+      resolve({ fileName: file.name, mediaType: file.type || 'application/octet-stream', data: base64, size: file.size });
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 const SUGGESTIONS: string[] = [
   '解释此代码库',
@@ -26,10 +47,46 @@ function HomeContent() {
 
   const [text, setText] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
+  const [pendingFiles, setPendingFiles] = createSignal<PendingFile[]>([]);
+  const [dragOver, setDragOver] = createSignal(false);
   let textareaRef: HTMLTextAreaElement | undefined;
+  let fileInputRef: HTMLInputElement | undefined;
+
+  const MAX_FILES = 20;
+
+  const addFiles = async (list: FileList | File[] | null) => {
+    if (!list) return;
+    const files = Array.from(list).slice(0, MAX_FILES - pendingFiles().length);
+    if (files.length === 0) return;
+    const converted = await Promise.all(files.map(fileToPending));
+    setPendingFiles((prev) => [...prev, ...converted].slice(0, MAX_FILES));
+  };
+
+  const removeFile = (fileName: string) => {
+    setPendingFiles((prev) => prev.filter((f) => f.fileName !== fileName));
+  };
+
+  const handlePaste = (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items || [];
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      addFiles(files);
+    }
+  };
 
   onMount(() => {
     textareaRef?.focus();
+    document.addEventListener('paste', handlePaste);
+  });
+  onCleanup(() => {
+    document.removeEventListener('paste', handlePaste);
   });
 
   // Auto-resize textarea
@@ -41,10 +98,10 @@ function HomeContent() {
     }
   });
 
-  const startSession = async (content: string) => {
+  const startSession = async (content: string, files?: PendingFile[]) => {
     if (submitting()) return;
     const trimmed = content.trim();
-    if (!trimmed) return;
+    if (!trimmed && (!files || files.length === 0)) return;
     setSubmitting(true);
     try {
       const sess = await session.newSession(undefined, session.sessionMode());
@@ -52,8 +109,10 @@ function HomeContent() {
       navigate(`/session/${sess.id}`);
       // Wait a tick for the route to settle, then send the prompt
       // through the session context (which handles loading state, polling, etc.)
+      const files = pendingFiles();
+      setPendingFiles([]);
       requestAnimationFrame(() => {
-        session.prompt(trimmed).catch((e) => {
+        session.prompt(trimmed, files.length > 0 ? files : undefined).catch((e) => {
           console.error('prompt failed:', e);
         });
       });
@@ -65,7 +124,7 @@ function HomeContent() {
 
   const handleSubmit = (e: Event) => {
     e.preventDefault();
-    startSession(text());
+    startSession(text(), pendingFiles());
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -75,7 +134,7 @@ function HomeContent() {
     }
   };
 
-  const canSend = () => !submitting() && text().trim().length > 0;
+  const canSend = () => !submitting() && (text().trim().length > 0 || pendingFiles().length > 0);
 
   return (
     <div class="app-page">
@@ -100,8 +159,44 @@ function HomeContent() {
 
             {/* Prompt input */}
             <form onSubmit={handleSubmit} class="w-full">
-              <div class="rounded-2xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)]
-                          shadow-lg shadow-black/30 transition focus-within:border-[color:var(--border-strong)]">
+              <div class="rounded-2xl border bg-[color:var(--bg-surface)] shadow-lg shadow-black/30 transition
+                          focus-within:border-[color:var(--border-strong)]
+                          ${dragOver() ? 'border-[color:var(--accent)] ring-2 ring-[color:var(--accent-ring)]' : 'border-[color:var(--border-default)]'}"
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={(e) => { e.preventDefault(); setDragOver(false); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  addFiles(e.dataTransfer?.files || null);
+                }}
+              >
+                <Show when={pendingFiles().length > 0}>
+                  <div class="flex flex-wrap gap-2 px-3 pt-2.5 pb-1">
+                    <For each={pendingFiles()}>
+                      {(f) => (
+                        <div class="group relative h-14 w-14 rounded-lg overflow-hidden border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] flex items-center justify-center">
+                          <Show when={f.mediaType.startsWith('image/')} fallback={
+                            <svg class="w-5 h-5 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                            </svg>
+                          }>
+                            <img src={`data:${f.mediaType};base64,${f.data}`} alt={f.fileName} class="w-full h-full object-cover" />
+                          </Show>
+                          <button
+                            type="button"
+                            onClick={() => removeFile(f.fileName)}
+                            class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+                            title="移除"
+                          >
+                            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
                 <textarea
                   ref={textareaRef}
                   value={text()}
@@ -126,6 +221,24 @@ function HomeContent() {
                     value={session.reasoningMode}
                     onChange={session.setReasoningMode}
                     disabled={() => submitting()}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef?.click()}
+                    disabled={submitting()}
+                    class="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition-colors disabled:opacity-50"
+                    title="上传文件 / 图片（可拖拽或粘贴）"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+                    </svg>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    class="hidden"
+                    onChange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = ''; }}
                   />
                   <div class="flex-1" />
                   <button
