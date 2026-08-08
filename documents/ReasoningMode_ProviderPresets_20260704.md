@@ -36,11 +36,11 @@
 
 ### 请求字段
 
-`reasoningMode`: `off` | `low` | `medium` | `high`
+`reasoningMode`: `none` | `low` | `medium` | `high`
 
 - 仅随 `POST /session/{id}/prompt`、`/retry`、`/plans/{id}/prompt`、`/retry` 传递
 - **不写入 DB、不 localStorage 缓存**
-- 前端 Context 内 signal，页面刷新重置为 `medium`（思考默认开启、等级默认「中」）
+- 前端 Context 内 signal，页面刷新重置为 `none`（思考默认关闭）
 
 ### UI 形态
 
@@ -53,12 +53,24 @@
 
 | 类型 | off | on / low~high |
 |---|---|---|
-| openai_compat（自定义） | 省略 reasoning | `reasoning: { effort }` |
+| openai_compat（自定义） | `reasoning: {effort: "none"}` | `reasoning: { effort }` |
 | bailian / qwen | `enable_thinking: false` | `enable_thinking: true` |
 | deepseek | `thinking: {type:disabled}` | `thinking: {type:enabled}` + `reasoning_effort` |
+| volcengine（字节方舟） | `thinking: {type:disabled}` | `thinking: {type:enabled}` + `reasoning_effort` |
 | minimax | `thinking: {type:disabled}` | `thinking: {type:adaptive}` |
 | mimo | `thinking: {type:disabled}` | `thinking: {type:enabled}`（Chat Completions 仅开关） |
-| ollama | `reasoning_effort: none` | `reasoning_effort: level` |
+| ollama | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| tencent（腾讯混元） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| huawei（华为云） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| qianfan（百度千帆） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| zhipu（智谱） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| stepfun（阶跃星辰） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| sensenova（商汤） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| iflytek（讯飞星辰） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| ctyun（天翼云） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| chinamobile（中国移动） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| unicom（中国联通） | `reasoning_effort: "none"` | `reasoning_effort: level` |
+| datacanvas（九章云极） | `reasoning_effort: "none"` | `reasoning_effort: level` |
 | anthropic | `thinking: {type:disabled}` | `thinking: {type:enabled, budget_tokens:8192}` |
 
 模型不支持思考时错误原样返回，不自动降级。
