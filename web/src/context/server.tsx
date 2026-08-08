@@ -25,6 +25,10 @@ interface ServerContextValue {
   lastPushAt: () => number;
   /** Mark that a push was received (also used by session after applying updates). */
   markPush: () => void;
+  /** Set of session IDs that currently have an active agent loop running. */
+  runningSessions: () => Set<string>;
+  /** True when any session in the project has an active agent loop. */
+  hasRunningSessions: () => boolean;
 }
 
 const ServerContext = createContext<ServerContextValue>();
@@ -51,6 +55,8 @@ export const ServerProvider: ParentComponent = (props) => {
   const [lastPushAt, setLastPushAt] = createSignal(0);
   const [sseUp, setSseUp] = createSignal(false);
   const [wsUp, setWsUp] = createSignal(false);
+  const [runningSessions, setRunningSessions] = createSignal<Set<string>>(new Set());
+  const hasRunningSessions = () => runningSessions().size > 0;
 
   const markPush = () => setLastPushAt(Date.now());
   let lastBizKey = '';
@@ -118,6 +124,31 @@ export const ServerProvider: ParentComponent = (props) => {
     if (event.type === 'server.heartbeat') {
       return;
     }
+
+    // Track running sessions via loop.started / loop.done
+    if (event.type === 'loop.started') {
+      const sid = event.properties?.sessionId;
+      if (sid) {
+        setRunningSessions((prev) => {
+          const next = new Set(prev);
+          next.add(sid);
+          return next;
+        });
+      }
+      // fall through to eventTick for other handlers
+    }
+    if (event.type === 'loop.done') {
+      const sid = event.properties?.sessionId;
+      if (sid) {
+        setRunningSessions((prev) => {
+          const next = new Set(prev);
+          next.delete(sid);
+          return next;
+        });
+      }
+      // fall through to eventTick for other handlers
+    }
+
     // Deduplicate identical business events delivered on both SSE and WS.
     const bizKey = `${event.type}:${event.properties?.id ?? ''}:${event.properties?.messageId ?? ''}:${event.properties?.partId ?? ''}:${event.properties?.sessionId ?? ''}`;
     const now = Date.now();
@@ -151,6 +182,8 @@ export const ServerProvider: ParentComponent = (props) => {
     lastEvent,
     lastPushAt,
     markPush,
+    runningSessions,
+    hasRunningSessions,
   };
 
   return (

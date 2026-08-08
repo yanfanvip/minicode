@@ -1,5 +1,6 @@
 import { useNavigate, useLocation, type NavigateOptions } from '@solidjs/router';
 import { useSession } from '../context/session';
+import { usePlan } from '../context/plan';
 import { useServer } from '../context/server';
 import { createSignal, createMemo, For, Show } from 'solid-js';
 import { deleteSession } from '../api/client';
@@ -32,6 +33,7 @@ function shortenPath(path: string): string {
 
 export default function SessionSidebar() {
   const session = useSession();
+  const plan = usePlan();
   const server = useServer();
   const navigate = useNavigate();
   const location = useLocation();
@@ -112,6 +114,13 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <div class="flex-1" />
+          <Show when={plan.hasRunningTasks() || server.hasRunningSessions()}>
+            <div class="w-8 h-8 flex items-center justify-center" title="工程有任务执行中">
+              <svg class="w-3.5 h-3.5 text-[color:var(--accent)] animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+              </svg>
+            </div>
+          </Show>
           <button
             onClick={() => navTo('/')}
             title="编码"
@@ -245,7 +254,7 @@ export default function SessionSidebar() {
             </svg>
           </span>
           <span class="text-[13px] font-semibold text-zinc-100 group-hover:text-white truncate">MiniCode</span>
-          <Show when={session.loading() || session.hasRunningTools()}>
+          <Show when={plan.hasRunningTasks() || server.hasRunningSessions()}>
             <svg class="w-3 h-3 text-[color:var(--accent)] animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
             </svg>
@@ -310,6 +319,7 @@ export default function SessionSidebar() {
         <For each={filtered()}>
           {(s) => {
             const isActive = () => session.activeSession()?.id === s.id;
+            const isRunning = () => server.runningSessions().has(s.id);
             return (
               <div
                 onClick={() => handleSelect(s.id)}
@@ -322,6 +332,11 @@ export default function SessionSidebar() {
                 <div class="flex items-center gap-2">
                   <Show when={isActive()}>
                     <span class="w-1 h-1 rounded-full bg-[color:var(--accent)] shrink-0" />
+                  </Show>
+                  <Show when={!isActive() && isRunning()}>
+                    <svg class="w-3 h-3 text-[color:var(--accent)] animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+                    </svg>
                   </Show>
                   <span class="truncate flex-1 min-w-0">{s.title || '未命名'}</span>
                   <span class={`text-[10.5px] tabular-nums shrink-0 transition ${isActive() ? 'text-zinc-500' : 'text-zinc-600'} group-hover:opacity-0`}>

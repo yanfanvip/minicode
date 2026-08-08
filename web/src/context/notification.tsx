@@ -22,6 +22,22 @@ interface NotificationContextValue {
 
 const NotificationContext = createContext<NotificationContextValue>();
 
+/** Request browser notification permission, silently ignoring if denied. */
+function requestNotificationPermission() {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
+/** Send a browser desktop notification. No-op if permission denied. */
+function sendDesktopNotification(title: string, body: string) {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    new Notification(title, { body, icon: '/favicon.ico' });
+  }
+}
+
 export const NotificationProvider: ParentComponent = (props) => {
   const server = useServer();
   const [notifications, setNotifications] = createSignal<Notification[]>([]);
@@ -36,6 +52,12 @@ export const NotificationProvider: ParentComponent = (props) => {
   };
 
   const clear = () => setNotifications([]);
+
+  // Request notification permission on first user interaction
+  if (typeof window !== 'undefined') {
+    const handler = () => { requestNotificationPermission(); window.removeEventListener('click', handler); };
+    window.addEventListener('click', handler, { once: true });
+  }
 
   // Listen for task state change SSE events
   createEffect(on(server.eventTick, () => {
@@ -57,6 +79,13 @@ export const NotificationProvider: ParentComponent = (props) => {
     };
 
     setNotifications((prev) => [notif, ...prev].slice(0, 50));
+
+    // Desktop notification for task completion
+    if (last.type === 'task.completed') {
+      sendDesktopNotification('任务已完成', `任务「${props.title || props.id}」已完成`);
+    } else if (last.type === 'task.failed') {
+      sendDesktopNotification('任务失败', `任务「${props.title || props.id}」执行失败`);
+    }
   }));
 
   const value: NotificationContextValue = {
