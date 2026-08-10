@@ -209,7 +209,7 @@ function HomeContent() {
                          placeholder-zinc-500 focus:outline-none disabled:opacity-60
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
-                <div class="flex flex-wrap items-center gap-2 px-3 pb-2.5 pt-1">
+                <div class="flex flex-nowrap sm:flex-wrap items-center gap-2 px-3 pb-2.5 pt-1">
                   <ModeSelector
                     selectedMode={session.sessionMode}
                     onSelect={(mode) => session.selectMode(mode)}
