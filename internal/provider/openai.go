@@ -761,7 +761,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		resp.Body.Close()
 		// Exponential backoff 5s → … → 30s (capped at 30s).
 		delay := httpBackoff(attempt + 1)
-		slog.Warn("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
+		slog.Debug("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
