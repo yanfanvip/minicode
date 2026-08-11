@@ -365,6 +365,28 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// Build the call graph sync wiring once and share it across tool calls and
+	// the background sync layers (fsnotify watcher + health check).
+	syncWiring := lr.buildSyncWiring(ctx, workDir, dataDir)
+	if syncWiring != nil && syncWiring.hasSync {
+		ctx = withSyncWiring(ctx, syncWiring)
+
+		// Layer 2: file system watcher — catches edits made outside the Agent
+		// session (another editor, terminal, git operation).
+		if fw, err := tool.NewFsNotifyWatcher(syncWiring.dir, syncWiring.syncBatch); err == nil {
+			go fw.Run(ctx)
+			defer fw.Close()
+		} else {
+			slog.Warn("callgraph: fsnotify watcher not started", "dir", syncWiring.dir, "err", err)
+		}
+
+		// Layer 3: periodic health check — reconciles anything the watcher or
+		// tool-inline sync missed (failures, missed events, pre-watch edits).
+		hc := tool.NewCallGraphHealthCheck(syncWiring.syncChanged)
+		go hc.Run(ctx)
+		defer hc.Close()
+	}
+
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
 			slog.Warn("agent loop reached MaxSteps limit", "session", sessionID, "maxSteps", maxSteps)
@@ -1647,103 +1669,12 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			}
 			return nil
 		}
-		if sem := lr.semanticFor(ctx, dataDir); sem != nil {
-			dir := workDir
-			publishCallGraphUpdated := func(props map[string]string) {
-				if lr.Bus == nil {
-					return
-				}
-				if props == nil {
-					props = map[string]string{}
-				}
-				if props["directory"] == "" {
-					props["directory"] = dir
-				}
-				lr.Bus.Publish("callgraph.updated", props)
+		if syncWiring := lr.syncWiringFor(ctx, dataDir); syncWiring != nil && syncWiring.hasSync {
+				tctx.SyncCallGraph = syncWiring.syncOne
+				tctx.SyncCallGraphBatch = syncWiring.syncBatch
+				tctx.SyncCallGraphChanged = syncWiring.syncChanged
 			}
-			syncOne := func(relPath string) error {
-				return sem.SyncFile(ctx, dir, relPath)
-			}
-			tctx.SyncCallGraph = func(relPath string) error {
-				if err := syncOne(relPath); err != nil {
-					return err
-				}
-				publishCallGraphUpdated(map[string]string{"file": relPath})
-				return nil
-			}
-			tctx.SyncCallGraphBatch = func(relPaths []string) error {
-				report, err := sem.SyncFiles(ctx, dir, relPaths)
-				if err != nil {
-					return err
-				}
-				if report.FilesSynced > 0 {
-					publishCallGraphUpdated(map[string]string{
-						"count": fmt.Sprintf("%d", report.FilesSynced),
-					})
-				}
-				return nil
-			}
-			tctx.SyncCallGraphChanged = func() (int, error) {
-				report, ran, err := sem.SyncChangedIfIdle(ctx, dir)
-				if err != nil {
-					return 0, err
-				}
-				if !ran {
-					// A full build is already rewriting the same rows.
-					return -1, nil
-				}
-				touched := report.FilesSynced + report.FilesRemoved
-				if touched > 0 {
-					publishCallGraphUpdated(map[string]string{
-						"count": fmt.Sprintf("%d", touched),
-					})
-				}
-				return touched, nil
-			}
-		} else if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
-			dir := workDir
-			store := cgStore
-			publishCallGraphUpdated := func(props map[string]string) {
-				if lr.Bus == nil {
-					return
-				}
-				if props == nil {
-					props = map[string]string{}
-				}
-				if props["directory"] == "" {
-					props["directory"] = dir
-				}
-				lr.Bus.Publish("callgraph.updated", props)
-			}
-			tctx.SyncCallGraph = func(relPath string) error {
-				if err := callgraph.SyncFileIfSource(store, dir, relPath); err != nil {
-					return err
-				}
-				publishCallGraphUpdated(map[string]string{"file": relPath})
-				return nil
-			}
-			tctx.SyncCallGraphBatch = func(relPaths []string) error {
-				synced := 0
-				var firstErr error
-				for _, rel := range relPaths {
-					if err := callgraph.SyncFileIfSource(store, dir, rel); err != nil {
-						if firstErr == nil {
-							firstErr = err
-						}
-						slog.Warn("callgraph batch sync failed", "file", rel, "err", err)
-						continue
-					}
-					synced++
-				}
-				if synced > 0 {
-					publishCallGraphUpdated(map[string]string{
-						"count": fmt.Sprintf("%d", synced),
-					})
-				}
-				return firstErr
-			}
-		}
-		result, err := t.Execute(ctx, tc.Input, tctx)
+			result, err := t.Execute(ctx, tc.Input, tctx)
 		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {
 			lr.notifyPlanDraftSaved(dataDir, sessionID)
 		}

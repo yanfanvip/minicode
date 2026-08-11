@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
@@ -14,16 +16,37 @@ import (
 )
 
 type loopScope struct {
-	store     *session.Store
-	noteStore *note.Store
-	memory    *memory.Memory
-	tools     *tool.Registry
+	store      *session.Store
+	noteStore  *note.Store
+	memory     *memory.Memory
+	tools      *tool.Registry
+	syncWiring *syncWiring
 }
 
 type loopScopeKey struct{}
 
 func withLoopScope(ctx context.Context, scope loopScope) context.Context {
 	return context.WithValue(ctx, loopScopeKey{}, scope)
+}
+
+// withSyncWiring returns a context whose loop scope carries the given call graph
+// sync wiring, so executeTool and the loop's background sync layers share it.
+func withSyncWiring(ctx context.Context, w *syncWiring) context.Context {
+	scope := ctx.Value(loopScopeKey{}).(loopScope)
+	scope.syncWiring = w
+	return context.WithValue(ctx, loopScopeKey{}, scope)
+}
+
+// syncWiring holds the call graph sync functions for one loop run, built once
+// from the resolved semantic/legacy store. executeTool uses it to populate
+// tool.Context sync fields, and the loop's fsnotify watcher / health check reuse
+// the same batch and changed sync closures so all three layers stay consistent.
+type syncWiring struct {
+	dir         string
+	hasSync     bool
+	syncOne     func(relPath string) error
+	syncBatch   func(relPaths []string) error
+	syncChanged func() (int, error)
 }
 
 func (lr *LoopRunner) scopeFrom(ctx context.Context) loopScope {
@@ -98,6 +121,13 @@ func (lr *LoopRunner) toolsOf(ctx context.Context) *tool.Registry {
 	return lr.Tools
 }
 
+func (lr *LoopRunner) syncWiringFor(ctx context.Context, workDir string) *syncWiring {
+	if s := lr.scopeFrom(ctx).syncWiring; s != nil {
+		return s
+	}
+	return nil
+}
+
 func (lr *LoopRunner) callgraphStoreOf(_ context.Context, workDir string) *callgraph.Store {
 	if lr.CallgraphStoreFor != nil && workDir != "" {
 		return lr.CallgraphStoreFor(workDir)
@@ -164,4 +194,138 @@ func (lr *LoopRunner) bindScope(ctx context.Context, workDir string) context.Con
 		}
 	}
 	return withLoopScope(ctx, scope)
+}
+
+// buildSyncWiring builds the call graph sync closures once, from the resolved
+// semantic or legacy callgraph store. It is called before the agent loop
+// starts so the same closures are shared by the fsnotify watcher, health check
+// and per-tool-call SyncCallGraph fields.
+func (lr *LoopRunner) buildSyncWiring(ctx context.Context, workDir, dataDir string) *syncWiring {
+	w := &syncWiring{dir: workDir}
+	if sem := lr.semanticFor(ctx, dataDir); sem != nil {
+		dir := workDir
+		publishCallGraphUpdated := func(props map[string]string) {
+			if lr.Bus == nil {
+				return
+			}
+			if props == nil {
+				props = map[string]string{}
+			}
+			if props["directory"] == "" {
+				props["directory"] = dir
+			}
+			lr.Bus.Publish("callgraph.updated", props)
+		}
+		syncOne := func(relPath string) error {
+			return sem.SyncFile(ctx, dir, relPath)
+		}
+		w.hasSync = true
+		w.syncOne = func(relPath string) error {
+			if err := syncOne(relPath); err != nil {
+				return err
+			}
+			publishCallGraphUpdated(map[string]string{"file": relPath})
+			return nil
+		}
+		w.syncBatch = func(relPaths []string) error {
+			report, err := sem.SyncFiles(ctx, dir, relPaths)
+			if err != nil {
+				return err
+			}
+			if report.FilesSynced > 0 {
+				publishCallGraphUpdated(map[string]string{
+					"count": fmt.Sprintf("%d", report.FilesSynced),
+				})
+			}
+			return nil
+		}
+		w.syncChanged = func() (int, error) {
+			report, ran, err := sem.SyncChangedIfIdle(ctx, dir)
+			if err != nil {
+				return 0, err
+			}
+			if !ran {
+				// A full build is already rewriting the same rows.
+				return -1, nil
+			}
+			touched := report.FilesSynced + report.FilesRemoved
+			if touched > 0 {
+				publishCallGraphUpdated(map[string]string{
+					"count": fmt.Sprintf("%d", touched),
+				})
+			}
+			return touched, nil
+		}
+	} else if cgStore := lr.callgraphStoreOf(ctx, dataDir); cgStore != nil {
+		dir := workDir
+		store := cgStore
+		publishCallGraphUpdated := func(props map[string]string) {
+			if lr.Bus == nil {
+				return
+			}
+			if props == nil {
+				props = map[string]string{}
+			}
+			if props["directory"] == "" {
+				props["directory"] = dir
+			}
+			lr.Bus.Publish("callgraph.updated", props)
+		}
+		w.hasSync = true
+		w.syncOne = func(relPath string) error {
+			if err := callgraph.SyncFileIfSource(store, dir, relPath); err != nil {
+				return err
+			}
+			publishCallGraphUpdated(map[string]string{"file": relPath})
+			return nil
+		}
+		w.syncBatch = func(relPaths []string) error {
+			synced := 0
+			var firstErr error
+			for _, rel := range relPaths {
+				if err := callgraph.SyncFileIfSource(store, dir, rel); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					slog.Warn("callgraph batch sync failed", "file", rel, "err", err)
+					continue
+				}
+				synced++
+			}
+			if synced > 0 {
+				publishCallGraphUpdated(map[string]string{
+					"count": fmt.Sprintf("%d", synced),
+				})
+			}
+			return firstErr
+		}
+		w.syncChanged = func() (int, error) {
+			files, err := callgraph.ChangedSourceFiles(dir, time.Now().Add(-5*time.Minute))
+			if err != nil {
+				return 0, err
+			}
+			if len(files) == 0 {
+				return 0, nil
+			}
+			// Leverage batch sync for the legacy store.
+			synced := 0
+			var firstErr error
+			for _, rel := range files {
+				if err := callgraph.SyncFileIfSource(store, dir, rel); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
+				}
+				synced++
+			}
+			if synced > 0 {
+				publishCallGraphUpdated(map[string]string{
+					"count": fmt.Sprintf("%d", synced),
+				})
+			}
+			return synced, firstErr
+		}
+	}
+	return w
 }
