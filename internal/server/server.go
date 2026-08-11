@@ -208,11 +208,8 @@ func (s *Server) Start() error {
 		}
 	}
 
-	cgAgentCfg, err := session.GetCallGraphAgentConfig(globalDatabase)
-	if err != nil {
-		slog.Warn("failed to load callgraph agent config; defaulting to enabled", "err", err)
-		cgAgentCfg = &session.CallGraphAgentConfig{Enabled: true}
-	}
+	// CallGraph agent instructions are always enabled (no user toggle).
+	cgAgentCfg := &session.CallGraphAgentConfig{Enabled: true}
 
 	s.loopRunner = &agent.LoopRunner{
 		Bus:              s.bus,

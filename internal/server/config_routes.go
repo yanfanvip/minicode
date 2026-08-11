@@ -284,26 +284,13 @@ func (s *Server) handleSetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetCallGraphAgentConfig(w http.ResponseWriter, r *http.Request) {
-	cfg, err := session.GetCallGraphAgentConfig(s.globalDB)
-	if err != nil {
-		http.Error(w, "failed to read callgraph agent config", http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, cfg)
+	// CallGraph agent instructions are always enabled; the toggle has been removed.
+	writeJSON(w, http.StatusOK, &session.CallGraphAgentConfig{Enabled: true})
 }
 
 func (s *Server) handleSetCallGraphAgentConfig(w http.ResponseWriter, r *http.Request) {
-	var incoming session.CallGraphAgentConfig
-	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-	if err := session.SetCallGraphAgentConfig(s.globalDB, &incoming); err != nil {
-		http.Error(w, "failed to save callgraph agent config", http.StatusInternalServerError)
-		return
-	}
-	s.loopRunner.CallGraphEnabled = incoming.Enabled
-	writeJSON(w, http.StatusOK, &incoming)
+	// No-op: the callgraph agent toggle has been removed. Always return enabled.
+	writeJSON(w, http.StatusOK, &session.CallGraphAgentConfig{Enabled: true})
 }
 
 func (s *Server) handleGetSearchConfig(w http.ResponseWriter, r *http.Request) {
