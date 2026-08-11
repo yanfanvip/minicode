@@ -46,6 +46,32 @@ export default function TerminalPanel() {
   let containerRef: HTMLDivElement | undefined;
   const [status, setStatus] = createSignal('');
 
+  // Track the active connection so we can force-close on page unload,
+  // ensuring the backend PTY session is cleaned up immediately.
+  let activeConn: ReturnType<typeof connectTerminal> | null = null;
+
+  // Close terminal connection on page unload so the backend can clean up
+  // the PTY session right away, instead of waiting for the browser to
+  // implicitly sever the WebSocket.
+  const onBeforeUnload = () => {
+    if (activeConn) {
+      activeConn.close();
+      activeConn = null;
+    }
+  };
+  const onPageHide = () => {
+    if (activeConn) {
+      activeConn.close();
+      activeConn = null;
+    }
+  };
+  window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('pagehide', onPageHide);
+  onCleanup(() => {
+    window.removeEventListener('beforeunload', onBeforeUnload);
+    window.removeEventListener('pagehide', onPageHide);
+  });
+
   createEffect(() => {
     if (!terminal.visible()) return;
     const _key = terminal.sessionKey();
@@ -85,6 +111,7 @@ export default function TerminalPanel() {
       // Reconnect with existing xterm instance.
       if (!disposed) setStatus('重新连接中…');
       const conn = connectTerminal(terminalDir);
+      activeConn = conn;
 
       const offData = conn.onData((data) => {
         termInstance.write(data);
@@ -113,6 +140,7 @@ export default function TerminalPanel() {
       // Update cleanup to close only the latest connection.
       const prevCleanup = cleanup;
       cleanup = () => {
+        if (activeConn === conn) activeConn = null;
         offData();
         offExit();
         offError();
@@ -146,6 +174,7 @@ export default function TerminalPanel() {
       (containerRef as any).__xterm = term;
 
       const conn = connectTerminal(terminalDir);
+      activeConn = conn;
       setStatus('连接中…');
 
       const fitAndResize = () => {
@@ -189,6 +218,7 @@ export default function TerminalPanel() {
       });
 
       cleanup = () => {
+        if (activeConn === conn) activeConn = null;
         offData();
         offExit();
         offError();

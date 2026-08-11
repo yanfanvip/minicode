@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 const DefaultCols = 120
@@ -24,9 +25,10 @@ type Session struct {
 	proc     shellProc
 	platform platformState
 
-	mu     sync.Mutex
-	closed bool
-	once   sync.Once
+	mu         sync.Mutex
+	closed     bool
+	once       sync.Once
+	LastActive time.Time // tracks last user input for idle timeout
 }
 
 func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
@@ -43,13 +45,14 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 	}
 
 	s := &Session{
-		ID:       id,
-		Cwd:      cwd,
-		Output:   make(chan []byte, 64),
-		ExitCode: make(chan int, 1),
-		ptmx:     ptmx,
-		proc:     proc,
-		platform: platform,
+		ID:         id,
+		Cwd:        cwd,
+		Output:     make(chan []byte, 64),
+		ExitCode:   make(chan int, 1),
+		ptmx:       ptmx,
+		proc:       proc,
+		platform:   platform,
+		LastActive: time.Now(),
 	}
 
 	go s.readLoop()
@@ -63,6 +66,7 @@ func (s *Session) Write(p []byte) error {
 	if s.closed || s.ptmx == nil {
 		return io.ErrClosedPipe
 	}
+	s.LastActive = time.Now()
 	_, err := s.ptmx.Write(p)
 	return err
 }
@@ -95,6 +99,13 @@ func (s *Session) Close() {
 			_ = ptmx.Close()
 		}
 	})
+}
+
+// IsIdle returns true if no user input has been received within the given duration.
+func (s *Session) IsIdle(timeout time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Since(s.LastActive) > timeout
 }
 
 func (s *Session) readLoop() {
