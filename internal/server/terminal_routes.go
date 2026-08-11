@@ -64,18 +64,13 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Start a ping goroutine to keep the connection alive through proxies.
-	// coder/websocket.Ping sends a ping frame and waits for pong via the
-	// concurrent Read loop, so this must run alongside the readDone loop.
-	pingDone := make(chan struct{})
+	// Keep the connection alive through proxies. coder/websocket.Ping sends
+	// a ping frame and waits for pong via the concurrent Read loop.
 	go func() {
-		defer close(pingDone)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-pingDone:
-				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
@@ -85,8 +80,6 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	defer func() { close(pingDone) }()
-
 	select {
 	case code := <-sess.ExitCode:
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
