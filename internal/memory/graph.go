@@ -759,6 +759,9 @@ func buildRecallPrompt(question string, skeletonTree map[string]TopicTree, seman
 }
 
 func enrichTreeWithFollowUp(main, extra map[string]TopicTree) map[string]TopicTree {
+	if main == nil {
+		main = make(map[string]TopicTree)
+	}
 	for topic, tt := range extra {
 		if existing, ok := main[topic]; ok {
 			main[topic] = TopicTree{
