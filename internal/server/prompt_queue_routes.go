@@ -291,6 +291,11 @@ func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 }
 
 // submitUserPrompt creates the user message and starts a session loop (shared by /prompt and drain).
+//
+// Continuity: when the previous turn was interrupted (aborted by user or failed
+// with an error), the partial work is compressed into a Task Context summary and
+// prepended to the new user message. This lets the model pick up where it left
+// off when the user sends "继续" instead of treating it as a fresh task.
 func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string) error {
 	sess, err := ws.Store.Get(sessionID)
 	if err != nil {
@@ -311,6 +316,12 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 	}
 	if sess.Title == "新会话" && strings.TrimSpace(content) != "" {
 		go s.generateTitle(ws.Dir, sessionID, content, model)
+	}
+
+	// If the previous turn was interrupted, attach the partial task context so the
+	// model can continue the unfinished work.
+	if ctxSummary := s.buildInterruptedContext(ws, sessionID); ctxSummary != "" {
+		content = ctxSummary + "\n\n" + content
 	}
 
 	userMsg := &session.MessageInfo{
@@ -339,6 +350,122 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 	s.bus.Publish("message.updated", userMsg)
 	s.startSessionLoop(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, nil)
 	return nil
+}
+
+// buildInterruptedContext inspects the most recent turn. If it was interrupted
+// (last assistant message finished with "aborted" or "error") it returns a compact
+// summary of the original task, completed tool calls, and any partial assistant
+// output — so the model can resume the work. Returns "" when the session is
+// idle/clean or the summary would be empty.
+func (s *Server) buildInterruptedContext(ws *WorkspaceHandle, sessionID session.SessionID) string {
+	messages, err := ws.Store.GetMessages(sessionID, "", 100)
+	if err != nil || len(messages) == 0 {
+		return ""
+	}
+	last := messages[len(messages)-1]
+	if last.Info.Role != session.RoleAssistant || last.Info.Finish == nil {
+		return ""
+	}
+	finish := *last.Info.Finish
+	if finish != "aborted" && finish != "error" {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("# 未完成任务上下文（上一次任务被中断，请从中断处继续，不要重新开始）\n")
+
+	// Walk backwards to the start of the current turn (the last user text message).
+	// Collect the original task instruction and everything after it.
+	turnStart := -1
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Info.Role == session.RoleUser {
+			for _, p := range messages[i].Parts {
+				if p.Type == session.PartText {
+					turnStart = i
+					break
+				}
+			}
+		}
+		if turnStart >= 0 {
+			break
+		}
+	}
+	if turnStart < 0 {
+		turnStart = 0
+	}
+
+	// Original task instruction (the user message that started the interrupted turn).
+	for _, p := range messages[turnStart].Parts {
+		if p.Type == session.PartText {
+			var td session.TextPartData
+			if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
+				b.WriteString("\n## 原始任务\n")
+				b.WriteString(truncateForContext(td.Text, 2000))
+				b.WriteString("\n")
+			}
+		}
+	}
+
+	// Tool call trace + partial assistant output from the interrupted turn.
+	var toolCalls []string
+	var partialText []string
+	for i := turnStart; i < len(messages); i++ {
+		m := messages[i]
+		for _, p := range m.Parts {
+			switch p.Type {
+			case session.PartTool:
+				var td session.ToolPartData
+				if json.Unmarshal(p.Data, &td) == nil {
+					line := td.Tool
+					if td.State.Status == session.ToolCompleted || td.State.Status == session.ToolError {
+						if td.State.Error != nil {
+							line += " (error: " + *td.State.Error + ")"
+						} else if td.State.Output != nil {
+							line += " ✓"
+						}
+					} else {
+						line += " (interrupted)"
+					}
+					toolCalls = append(toolCalls, line)
+				}
+			case session.PartText:
+				if m.Info.Role == session.RoleAssistant {
+					var td session.TextPartData
+					if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
+						partialText = append(partialText, td.Text)
+					}
+				}
+			}
+		}
+	}
+
+	if len(toolCalls) > 0 {
+		b.WriteString("\n## 已进行到的步骤（工具调用）\n")
+		for _, tc := range toolCalls {
+			b.WriteString("- " + tc + "\n")
+		}
+	}
+	if len(partialText) > 0 {
+		b.WriteString("\n## 中断前最后一次部分输出\n")
+		b.WriteString(truncateForContext(strings.Join(partialText, "\n"), 1500))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n请根据以上上下文，继续完成这个被中断的任务。\n")
+
+	summary := b.String()
+	if !strings.Contains(summary, "## 原始任务") && len(toolCalls) == 0 && len(partialText) == 0 {
+		return ""
+	}
+	return summary
+}
+
+// truncateForContext limits a string to maxChars, appending an ellipsis when cut.
+func truncateForContext(s string, maxChars int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxChars {
+		return s
+	}
+	return s[:maxChars] + "\n... (已截断)"
 }
 
 // drainPromptQueueAfterLoop starts the next queued agent prompt after a successful loop exit.
