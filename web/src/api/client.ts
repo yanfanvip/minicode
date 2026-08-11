@@ -304,6 +304,16 @@ export function deletePromptQueueItem(sessionId: string, itemId: string): Promis
   });
 }
 
+export interface SendNowResult {
+  items: PromptQueueItem[];
+}
+
+export function sendNowPromptQueueItem(sessionId: string, itemId: string): Promise<SendNowResult> {
+  return fetchAPI(`/session/${sessionId}/prompt-queue/${encodeURIComponent(itemId)}/send-now`, {
+    method: 'POST',
+  });
+}
+
 export interface UploadResult {
   messageId: string;
   partId: string;

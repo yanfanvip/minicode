@@ -91,6 +91,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Post("/prompt-queue", s.handleEnqueuePrompt)
 				r.Patch("/prompt-queue/{itemID}", s.handleUpdatePromptQueueItem)
 				r.Delete("/prompt-queue/{itemID}", s.handleDeletePromptQueueItem)
+				r.Post("/prompt-queue/{itemID}/send-now", s.handleSendNowPromptQueueItem)
 				r.Post("/upload", s.handleUploadFile)
 				r.Get("/message", s.handleGetMessages)
 				r.Get("/message/user-prompts", s.handleGetUserPrompts)

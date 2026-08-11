@@ -183,6 +183,107 @@ func (s *Server) handleDeletePromptQueueItem(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleSendNowPromptQueueItem aborts the current loop and immediately executes the selected queue item.
+func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	itemID := session.PromptQueueID(chi.URLParam(r, "itemID"))
+	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)
+	if !ok {
+		return
+	}
+
+	// Fetch the queue item first (before deletion) so we can return a clear error.
+	item, err := ws.Store.GetPromptQueueItem(sessionID, itemID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if item == nil {
+		http.Error(w, "queue item not found", http.StatusNotFound)
+		return
+	}
+
+	// --- Abort the current loop (mirrors handleAbortSession core logic) ---
+	s.mu.Lock()
+	cancel, running := s.running[sessionID]
+	if running {
+		delete(s.running, sessionID)
+		delete(s.runningToken, sessionID)
+	}
+	s.mu.Unlock()
+
+	if running {
+		cancel()
+		slog.Info("send-now: aborted session", "session", sessionID)
+	}
+	if s.askUser != nil {
+		s.askUser.CancelSession(string(sessionID))
+	}
+
+	// Mark the last unfinished assistant message as aborted and cancel in-progress tools.
+	if messages, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
+		abortedReason := "aborted"
+		for i := len(messages) - 1; i >= 0; i-- {
+			m := messages[i]
+			if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
+				m.Info.Finish = &abortedReason
+				_ = ws.Store.UpdateMessage(&m.Info)
+				s.bus.Publish("message.updated", &m.Info)
+			}
+			for pi := range m.Parts {
+				part := &m.Parts[pi]
+				if part.Type == session.PartTool {
+					var toolData session.ToolPartData
+					if err := json.Unmarshal(part.Data, &toolData); err == nil {
+						if toolData.State.Status == session.ToolPending || toolData.State.Status == session.ToolRunning {
+							cancelledErr := "Request cancelled by user"
+							toolData.State.Status = session.ToolError
+							toolData.State.Error = &cancelledErr
+							toolData.State.Time.End = session.Now()
+							updatedData, _ := json.Marshal(toolData)
+							part.Data = updatedData
+							part.UpdatedAt = session.Now()
+							_ = ws.Store.UpdatePart(part)
+							s.bus.Publish("message.part.updated", map[string]string{
+								"sessionId": string(sessionID),
+								"messageId": string(m.Info.ID),
+								"partId":    string(part.ID),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// --- Remove the selected item from the queue and execute it ---
+	if err := ws.Store.DeletePromptQueueItem(sessionID, item.ID); err != nil {
+		slog.Error("send-now: delete queue item", "session", sessionID, "err", err)
+		http.Error(w, "failed to remove item from queue", http.StatusInternalServerError)
+		return
+	}
+	s.publishPromptQueueUpdated(sessionID)
+
+	agent := item.Agent
+	if agent == "" {
+		agent = "build"
+	}
+	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode); err != nil {
+		slog.Error("send-now: submit prompt failed", "session", sessionID, "err", err)
+		// Re-enqueue on failure so the item is not lost.
+		item.ID = ""
+		_ = ws.Store.EnqueuePrompt(item)
+		s.publishPromptQueueUpdated(sessionID)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	items, _ := ws.Store.ListPromptQueue(sessionID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items,
+	})
+}
+
 func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 	s.bus.Publish("prompt_queue.updated", map[string]string{
 		"sessionId": string(sessionID),

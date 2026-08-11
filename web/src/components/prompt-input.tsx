@@ -214,6 +214,16 @@ export default function PromptInput() {
                       </Show>
                       <button
                         type="button"
+                        class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent)]/10 transition"
+                        title="立即发送（暂停当前任务）"
+                        onClick={() => session.sendNowQueuedPrompt(item.id)}
+                      >
+                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
                         class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition"
                         title="从队列移除"
                         onClick={() => session.removeQueuedPrompt(item.id)}

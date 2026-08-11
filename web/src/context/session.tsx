@@ -25,6 +25,7 @@ import {
   enqueuePrompt,
   updatePromptQueueItem,
   deletePromptQueueItem,
+  sendNowPromptQueueItem,
   type PromptQueueItem,
 } from '../api/client';
 import { useServer } from './server';
@@ -104,6 +105,7 @@ interface SessionContextValue {
   refreshPromptQueue: () => Promise<void>;
   updateQueuedPrompt: (itemId: string, content: string) => Promise<void>;
   removeQueuedPrompt: (itemId: string) => Promise<void>;
+  sendNowQueuedPrompt: (itemId: string) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   abort: () => Promise<void>;
   refreshModels: () => Promise<void>;
@@ -668,6 +670,25 @@ export const SessionProvider: ParentComponent = (props) => {
     if (!sess) return;
     await deletePromptQueueItem(sess.id, itemId);
     setPromptQueue((prev) => prev.filter((p) => p.id !== itemId));
+  }
+
+  async function sendNowQueuedPrompt(itemId: string) {
+    const sess = activeSession();
+    if (!sess) return;
+    try {
+      stopFastPoll();
+      stopBgPoll();
+      const result = await sendNowPromptQueueItem(sess.id, itemId);
+      if (activeSession()?.id !== sess.id) return;
+      setPromptQueue(result.items || []);
+      setLoadingSessionId(sess.id);
+      startBgPoll(sess.id);
+      startPolling(sess.id);
+      await refreshCurrentMessageWindow(sess.id);
+    } catch (e) {
+      console.error('send-now queued prompt failed:', e);
+      setLoadingSessionId('');
+    }
   }
 
   async function loadMoreOlderMessages() {
@@ -1261,6 +1282,7 @@ export const SessionProvider: ParentComponent = (props) => {
     refreshPromptQueue,
     updateQueuedPrompt,
     removeQueuedPrompt,
+    sendNowQueuedPrompt,
     retryMessage,
     abort,
     refreshModels,
