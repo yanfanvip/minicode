@@ -265,22 +265,12 @@ export default function TerminalPanel() {
   return (
     <Show when={terminal.visible()}>
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
-        <div class="terminal-panel-header">
-          <span class="terminal-panel-title">终端</span>
-          <Show when={status()}>
-            <span class="terminal-panel-status">{status()}</span>
-          </Show>
-          <button
-            class="terminal-panel-resize-handle"
-            onmousedown={startResize}
-            title="拖拽调整高度"
-          >
-            ⠿
-          </button>
-          <button class="terminal-panel-close" onClick={() => terminal.close()} title="关闭终端">
-            ×
-          </button>
-        </div>
+        {/* 顶部拖拽条：整个顶部边缘都可拖拽 */}
+        <div
+          class="terminal-panel-drag-bar"
+          onmousedown={startResize}
+          title="拖拽调整高度"
+        />
         <div ref={containerRef} class="terminal-panel-body" />
       </div>
     </Show>

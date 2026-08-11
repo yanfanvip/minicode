@@ -487,7 +487,44 @@ textarea.auto-resize {
   display: block;
 }
 
-/* Terminal panel (xterm.js) */
+/* ============================================================
+   Terminal panel (xterm.js)
+   ============================================================ */
+.terminal-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-default);
+}
+
+.terminal-panel-drag-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 10;
+  /* 视觉指示：显示一个半透明的细条 */
+  background: linear-gradient(
+    to bottom,
+    var(--border-strong) 0%,
+    transparent 100%
+  );
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+.terminal-panel-drag-bar:hover {
+  opacity: 1;
+}
+
+.terminal-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .terminal-xterm-host {
   width: 100%;
   height: 100%;
