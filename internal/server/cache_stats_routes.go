@@ -153,6 +153,12 @@ func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 
+		// 优先使用消息记录的实际模型；旧消息无 model 字段时回退到会话最终模型
+		msgModel := msg.Info.Model
+		if msgModel == "" {
+			msgModel = sess.Model
+		}
+
 		tokens := msg.Info.Tokens
 		cacheHitRate := 0.0
 		if tokens.Input > 0 {
@@ -161,7 +167,7 @@ func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Reque
 
 		stats = append(stats, CacheStats{
 			SessionID:    string(msg.Info.SessionID),
-			Model:        sess.Model,
+			Model:        msgModel,
 			Timestamp:    msg.Info.CreatedAt,
 			InputTokens:  tokens.Input,
 			OutputTokens: tokens.Output,
@@ -351,16 +357,20 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 				sessUsage.LastRequestAt = msg.Info.CreatedAt
 			}
 
-			// 按模型统计
-			if _, exists := modelStats[sess.Model]; !exists {
-				winTokens, winSource := s.resolveModelContextWindow(sess.Model)
-				modelStats[sess.Model] = &ModelUsage{
-					Model:               sess.Model,
+			// 按模型统计：优先使用消息记录的实际模型，旧消息回退到会话最终模型
+			msgModel := msg.Info.Model
+			if msgModel == "" {
+				msgModel = sess.Model
+			}
+			if _, exists := modelStats[msgModel]; !exists {
+				winTokens, winSource := s.resolveModelContextWindow(msgModel)
+				modelStats[msgModel] = &ModelUsage{
+					Model:               msgModel,
 					ContextWindowTokens: winTokens,
 					ContextWindowSource: winSource,
 				}
 			}
-			ms := modelStats[sess.Model]
+			ms := modelStats[msgModel]
 			ms.RequestCount++
 			ms.TotalInputTokens += tokens.Input
 			ms.TotalOutputTokens += tokens.Output

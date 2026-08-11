@@ -32,6 +32,7 @@ type MessageInfo struct {
 	SessionID SessionID   `json:"sessionId"`
 	Role      MessageRole `json:"role"`
 	Agent     string      `json:"agent,omitempty"`
+	Model     string      `json:"model,omitempty"` // 实际使用的模型（用户可能在会话中切换模型）
 	ParentID  *MessageID  `json:"parentId,omitempty"`
 	Finish    *string     `json:"finish,omitempty"`
 	Cost      float64     `json:"cost,omitempty"`
