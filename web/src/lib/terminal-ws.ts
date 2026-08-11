@@ -7,6 +7,7 @@ export type TerminalConnection = {
   onData: (handler: (data: Uint8Array) => void) => () => void;
   onExit: (handler: (code: number) => void) => () => void;
   onError: (handler: (message: string) => void) => () => void;
+  onClose: (handler: () => void) => () => void;
 };
 
 function wsURL(directory: string): string {
@@ -33,6 +34,7 @@ export function connectTerminal(directory: string): TerminalConnection {
   const dataHandlers = new Set<(data: Uint8Array) => void>();
   const exitHandlers = new Set<(code: number) => void>();
   const errorHandlers = new Set<(message: string) => void>();
+  const closeHandlers = new Set<() => void>();
 
   ws.addEventListener('message', (ev) => {
     if (typeof ev.data === 'string') {
@@ -55,6 +57,10 @@ export function connectTerminal(directory: string): TerminalConnection {
 
   ws.addEventListener('error', () => {
     errorHandlers.forEach(h => h('WebSocket 连接失败'));
+  });
+
+  ws.addEventListener('close', () => {
+    closeHandlers.forEach(h => h());
   });
 
   return {
@@ -84,6 +90,10 @@ export function connectTerminal(directory: string): TerminalConnection {
     onError(handler) {
       errorHandlers.add(handler);
       return () => errorHandlers.delete(handler);
+    },
+    onClose(handler) {
+      closeHandlers.add(handler);
+      return () => closeHandlers.delete(handler);
     },
   };
 }

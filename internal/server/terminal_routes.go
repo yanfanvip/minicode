@@ -3,6 +3,7 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
@@ -63,6 +64,29 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Start a ping goroutine to keep the connection alive through proxies.
+	// coder/websocket.Ping sends a ping frame and waits for pong via the
+	// concurrent Read loop, so this must run alongside the readDone loop.
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := conn.Ping(ctx); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(pingDone) }()
+
 	select {
 	case code := <-sess.ExitCode:
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
@@ -70,6 +94,4 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	case <-writeDone:
 	case <-readDone:
 	}
-
-	conn.Close(websocket.StatusNormalClosure, "session ended")
 }

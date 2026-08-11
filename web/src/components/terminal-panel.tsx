@@ -36,6 +36,10 @@ function resolveVendorCtor(mod: unknown, name: string): AnyCtor | null {
   return null;
 }
 
+const MAX_RECONNECT_ATTEMPTS = 5;
+const RECONNECT_BASE_DELAY_MS = 1000;
+const RECONNECT_MAX_DELAY_MS = 10000;
+
 export default function TerminalPanel() {
   const terminal = useTerminal();
   const directory = useTerminalDirectory();
@@ -48,8 +52,77 @@ export default function TerminalPanel() {
     const dir = directory();
     let disposed = false;
     let cleanup: (() => void) | null = null;
+    let reconnectAttempts = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    void (async () => {
+    function attemptReconnect() {
+      if (disposed || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        if (!disposed) setStatus('连接断开，请按 Ctrl+` 重新打开终端');
+        return;
+      }
+      reconnectAttempts++;
+      const delay = Math.min(
+        RECONNECT_MAX_DELAY_MS,
+        RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1),
+      );
+      if (!disposed) setStatus(`连接断开，${Math.round(delay / 1000)}秒后重连 (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})…`);
+      reconnectTimer = setTimeout(() => {
+        if (disposed) return;
+        connectSession(dir);
+      }, delay);
+    }
+
+    function connectSession(terminalDir: string) {
+      if (disposed || !containerRef) return;
+
+      const termInstance = (containerRef as any).__xterm as XtermTerminal | undefined;
+      if (!termInstance) {
+        // First connection — load xterm and create terminal.
+        void initTerminal(terminalDir);
+        return;
+      }
+
+      // Reconnect with existing xterm instance.
+      if (!disposed) setStatus('重新连接中…');
+      const conn = connectTerminal(terminalDir);
+
+      const offData = conn.onData((data) => {
+        termInstance.write(data);
+        reconnectAttempts = 0;
+        setStatus('');
+      });
+      const offExit = conn.onExit((code) => {
+        termInstance.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
+        setStatus('');
+      });
+      const offError = conn.onError((msg) => {
+        termInstance.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
+        setStatus(msg);
+      });
+      const offClose = conn.onClose(() => {
+        offData();
+        offExit();
+        offError();
+        offClose();
+        attemptReconnect();
+      });
+
+      // Wire terminal input to new connection.
+      termInstance.onData((data: string) => conn.sendInput(data));
+
+      // Update cleanup to close only the latest connection.
+      const prevCleanup = cleanup;
+      cleanup = () => {
+        offData();
+        offExit();
+        offError();
+        offClose();
+        conn.close();
+        prevCleanup?.();
+      };
+    }
+
+    async function initTerminal(terminalDir: string) {
       if (!containerRef) return;
       const { Terminal, FitAddon } = await loadXterm();
       if (disposed || !containerRef) return;
@@ -69,8 +142,10 @@ export default function TerminalPanel() {
       const fitAddon = new FitAddon() as XtermFitAddon;
       term.loadAddon(fitAddon);
       term.open(containerRef);
+      // Store xterm instance on the DOM element for reconnection.
+      (containerRef as any).__xterm = term;
 
-      const conn = connectTerminal(dir);
+      const conn = connectTerminal(terminalDir);
       setStatus('连接中…');
 
       const fitAndResize = () => {
@@ -84,6 +159,7 @@ export default function TerminalPanel() {
 
       const offData = conn.onData((data) => {
         term.write(data);
+        reconnectAttempts = 0;
         setStatus('');
       });
       const offExit = conn.onExit((code) => {
@@ -93,6 +169,14 @@ export default function TerminalPanel() {
       const offError = conn.onError((msg) => {
         term.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
         setStatus(msg);
+      });
+      const offClose = conn.onClose(() => {
+        offData();
+        offExit();
+        offError();
+        offClose();
+        resizeObserver.disconnect();
+        attemptReconnect();
       });
 
       term.onData((data) => conn.sendInput(data));
@@ -108,17 +192,25 @@ export default function TerminalPanel() {
         offData();
         offExit();
         offError();
+        offClose();
         resizeObserver.disconnect();
         conn.close();
         term.dispose();
+        if ((containerRef as any)?.__xterm) {
+          delete (containerRef as any).__xterm;
+        }
       };
-    })().catch((err) => {
-      console.error('terminal init failed:', err);
-      setStatus('终端初始化失败');
-    });
+    }
+
+    // Start initial connection.
+    connectSession(dir);
 
     onCleanup(() => {
       disposed = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       cleanup?.();
       cleanup = null;
     });
@@ -142,38 +234,24 @@ export default function TerminalPanel() {
 
   return (
     <Show when={terminal.visible()}>
-      <div
-        class="terminal-panel shrink-0 flex flex-col border-t border-[color:var(--border-subtle)] bg-[#0d0d10]"
-        style={{ height: `${terminal.height()}px` }}
-      >
-        <div
-          class="terminal-resize-handle h-1 cursor-row-resize hover:bg-[color:var(--accent)]/40 active:bg-[color:var(--accent)]/60"
-          onMouseDown={startResize}
-          title="拖动调整高度"
-        />
-        <div class="flex items-center justify-between px-3 py-1.5 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
-          <div class="flex items-center gap-2 text-xs text-zinc-400">
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <polyline points="4 17 10 11 4 5" />
-              <line x1="12" y1="19" x2="20" y2="19" />
-            </svg>
-            <span class="font-medium text-zinc-300">控制台</span>
-            <Show when={status()}>
-              <span class="text-zinc-500">— {status()}</span>
-            </Show>
-          </div>
+      <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
+        <div class="terminal-panel-header">
+          <span class="terminal-panel-title">终端</span>
+          <Show when={status()}>
+            <span class="terminal-panel-status">{status()}</span>
+          </Show>
           <button
-            type="button"
-            class="p-1 rounded text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]"
-            title="关闭 (Ctrl+`)"
-            onClick={() => terminal.close()}
+            class="terminal-panel-resize-handle"
+            onmousedown={startResize}
+            title="拖拽调整高度"
           >
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            ⠿
+          </button>
+          <button class="terminal-panel-close" onClick={() => terminal.close()} title="关闭终端">
+            ×
           </button>
         </div>
-        <div class="flex-1 min-h-0 p-1 terminal-xterm-host" ref={containerRef} />
+        <div ref={containerRef} class="terminal-panel-body" />
       </div>
     </Show>
   );
