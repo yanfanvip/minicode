@@ -371,20 +371,26 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	if syncWiring != nil && syncWiring.hasSync {
 		ctx = withSyncWiring(ctx, syncWiring)
 
-		// Layer 2: file system watcher — catches edits made outside the Agent
-		// session (another editor, terminal, git operation).
-		if fw, err := tool.NewFsNotifyWatcher(syncWiring.dir, syncWiring.syncBatch); err == nil {
-			go fw.Run(ctx)
-			defer fw.Close()
-		} else {
-			slog.Warn("callgraph: fsnotify watcher not started", "dir", syncWiring.dir, "err", err)
-		}
+		// Only the build agent actually writes code and benefits from observing
+		// external file changes. Read-only sessions (chat/plan/note/search) and
+		// breakdown/index don't need to watch the project — skip the background
+		// watcher and health check to avoid wasting resources on inactive work.
+		if agentName == "build" {
+			// Layer 2: file system watcher — catches edits made outside the Agent
+			// session (another editor, terminal, git operation).
+			if fw, err := tool.NewFsNotifyWatcher(syncWiring.dir, syncWiring.syncBatch); err == nil {
+				go fw.Run(ctx)
+				defer fw.Close()
+			} else {
+				slog.Warn("callgraph: fsnotify watcher not started", "dir", syncWiring.dir, "err", err)
+			}
 
-		// Layer 3: periodic health check — reconciles anything the watcher or
-		// tool-inline sync missed (failures, missed events, pre-watch edits).
-		hc := tool.NewCallGraphHealthCheck(syncWiring.syncChanged)
-		go hc.Run(ctx)
-		defer hc.Close()
+			// Layer 3: periodic health check — reconciles anything the watcher or
+			// tool-inline sync missed (failures, missed events, pre-watch edits).
+			hc := tool.NewCallGraphHealthCheck(syncWiring.syncChanged)
+			go hc.Run(ctx)
+			defer hc.Close()
+		}
 	}
 
 	for step := 1; step <= maxSteps; step++ {
