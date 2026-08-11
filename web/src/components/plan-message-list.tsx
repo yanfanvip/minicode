@@ -152,7 +152,7 @@ export default function PlanMessageList() {
   };
 
   return (
-    <div ref={scrollRef} class="flex-1 overflow-y-auto relative">
+    <div ref={scrollRef} class="flex-1 overflow-y-auto overflow-x-hidden relative">
         {/* Load-more button at the top */}
         <Show when={visibleMessages().length > 0}>
           <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pt-4">

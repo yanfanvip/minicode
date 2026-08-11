@@ -283,7 +283,12 @@ textarea.auto-resize {
   overflow-wrap: anywhere;
   word-break: break-word;
   max-width: 100%;
-  overflow-x: auto;
+  min-width: 0;
+  /* Do NOT set overflow-x here: making the prose container a scroll container
+     pushes the horizontal scrollbar up to the prose level (and can leak to the
+     page) instead of letting each block-level child (pre/table/katex) scroll
+     internally at 100% width. The pre/table blocks below handle their own
+     overflow-x. */
 }
 .prose-chat > :first-child { margin-top: 0; }
 .prose-chat > :last-child  { margin-bottom: 0; }
