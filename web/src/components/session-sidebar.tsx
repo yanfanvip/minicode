@@ -114,13 +114,6 @@ export default function SessionSidebar() {
             </svg>
           </button>
           <div class="flex-1" />
-          <Show when={plan.hasRunningTasks() || server.hasRunningSessions()}>
-            <div class="w-8 h-8 flex items-center justify-center" title="工程有任务执行中">
-              <svg class="w-3.5 h-3.5 text-[color:var(--accent)] animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
-              </svg>
-            </div>
-          </Show>
           <button
             onClick={() => navTo('/')}
             title="编码"
@@ -130,7 +123,7 @@ export default function SessionSidebar() {
                 : 'text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]'
               }`}
           >
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg class={`w-4 h-4 ${(plan.hasRunningTasks() || server.hasRunningSessions()) ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </button>
@@ -248,16 +241,14 @@ export default function SessionSidebar() {
           title="首页"
           class="flex items-center gap-2 flex-1 min-w-0 group"
         >
-          <span class="w-6 h-6 rounded-md bg-[color:var(--accent)] flex items-center justify-center shadow-sm ring-1 ring-white/10 shrink-0">
+          <span class={`w-6 h-6 rounded-md bg-[color:var(--accent)] flex items-center justify-center shadow-sm ring-1 ring-white/10 shrink-0 ${(plan.hasRunningTasks() || server.hasRunningSessions()) ? 'animate-spin' : ''}`}>
             <svg class="w-3 h-3 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.6">
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </span>
           <span class="text-[13px] font-semibold text-zinc-100 group-hover:text-white truncate">MiniCode</span>
           <Show when={plan.hasRunningTasks() || server.hasRunningSessions()}>
-            <svg class="w-3 h-3 text-[color:var(--accent)] animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
-            </svg>
+            <span class="text-[10px] font-medium text-[color:var(--accent)] shrink-0 animate-pulse">运行中</span>
           </Show>
         </button>
         <button
@@ -330,10 +321,7 @@ export default function SessionSidebar() {
                   }`}
               >
                 <div class="flex items-center gap-2">
-                  <Show when={isActive()}>
-                    <span class="w-1 h-1 rounded-full bg-[color:var(--accent)] shrink-0" />
-                  </Show>
-                  <Show when={!isActive() && isRunning()}>
+                  <Show when={isRunning()}>
                     <svg class="w-3 h-3 text-[color:var(--accent)] animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
                     </svg>

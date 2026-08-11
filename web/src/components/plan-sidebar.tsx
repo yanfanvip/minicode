@@ -257,16 +257,14 @@ export default function PlanSidebar() {
           title="计划"
           class="flex items-center gap-2 flex-1 min-w-0 group"
         >
-          <span class="w-6 h-6 rounded-md bg-[color:var(--accent)] flex items-center justify-center shadow-sm ring-1 ring-white/10 shrink-0">
+          <span class={`w-6 h-6 rounded-md bg-[color:var(--accent)] flex items-center justify-center shadow-sm ring-1 ring-white/10 shrink-0 ${(plan.hasRunningTasks() || server.hasRunningSessions()) ? 'animate-spin' : ''}`}>
             <svg class="w-3 h-3 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.6">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
           </span>
           <span class="text-[13px] font-semibold text-zinc-100 group-hover:text-white truncate">计划</span>
           <Show when={plan.hasRunningTasks() || server.hasRunningSessions()}>
-            <svg class="w-3 h-3 text-blue-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
-            </svg>
+            <span class="text-[10px] font-medium text-blue-400 shrink-0 animate-pulse">运行中</span>
           </Show>
         </button>
         <button

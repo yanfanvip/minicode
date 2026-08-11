@@ -749,6 +749,11 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 mb-1">
           <span class="text-[12px] font-semibold text-[color:var(--accent)]">MiniCode</span>
+          <Show when={isStreaming()}>
+            <svg class="w-3 h-3 text-[color:var(--accent)] animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+            </svg>
+          </Show>
           <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">
             {timestamp()}
           </span>
