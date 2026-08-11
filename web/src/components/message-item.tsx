@@ -754,7 +754,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
           </span>
         </div>
 
-        <div class="space-y-1 min-w-0 overflow-hidden">
+        <div class="space-y-1 min-w-0">
           <Index each={messageParts(props.msg)}>
             {(part) => <PartDisplay part={part()} typewriter={isStreaming()} />}
           </Index>

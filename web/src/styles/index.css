@@ -316,6 +316,8 @@ textarea.auto-resize {
   line-height: 1.55;
   box-shadow: var(--shadow-sm);
   max-width: 100%;
+  width: 100%;
+  min-width: 0;
 }
 .prose-chat pre code {
   background: none;
