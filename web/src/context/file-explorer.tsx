@@ -8,6 +8,8 @@ import {
   getFileStat,
   saveFileContent,
   searchFiles,
+  deleteFile,
+  moveFile,
 } from '../api/client';
 import { useServer } from './server';
 
@@ -42,7 +44,10 @@ interface FileExplorerContextValue {
   refreshContent: () => Promise<void>;
   runSearch: (q: string) => Promise<void>;
   clearSearch: () => void;
+  clearError: () => void;
   clearCache: () => void;
+  deleteEntry: (path: string) => Promise<void>;
+  moveEntry: (source: string, destination: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -327,9 +332,117 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     setSearchResults(null);
   }
 
+  function clearError() {
+    setError(null);
+  }
+
   function clearCache() {
     setEntriesCache(new Map());
     setExpandedPaths(new Set<string>(['']));
+  }
+
+  function invalidateParentCache(childPath: string) {
+    const parts = childPath.split('/');
+    parts.pop();
+    const parent = parts.join('/');
+    setEntriesCache((prev) => {
+      const next = new Map(prev);
+      next.delete(parent);
+      return next;
+    });
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      next.delete(parent);
+      return next;
+    });
+  }
+
+  async function deleteEntry(path: string) {
+    setError(null);
+    try {
+      await deleteFile(path);
+      // If the deleted path is currently selected, clear selection.
+      if (selectedPath() === path || selectedPath()?.startsWith(path + '/')) {
+        setSelectedPath(null);
+        setContent(null);
+        setEditorValue('');
+        setPreviewPanelOpen(false);
+      }
+      invalidateParentCache(path);
+      // Reload root if parent cache cleared.
+      await loadRoot();
+      // If a parent path is expanded, re-fetch its entries.
+      const parts = path.split('/');
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc = acc ? `${acc}/${parts[i]}` : parts[i];
+        if (expandedPaths().has(acc)) {
+          setEntriesCache((prev) => {
+            const next = new Map(prev);
+            next.delete(acc);
+            return next;
+          });
+          await fetchEntries(acc);
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      throw e;
+    }
+  }
+
+  async function moveEntry(source: string, destination: string) {
+    setError(null);
+    try {
+      await moveFile(source, destination);
+      // If the moved path is currently selected, update selection.
+      if (selectedPath() === source || selectedPath()?.startsWith(source + '/')) {
+        setSelectedPath(null);
+        setContent(null);
+        setEditorValue('');
+        setPreviewPanelOpen(false);
+      }
+      invalidateParentCache(source);
+      // Also invalidate destination parent in case it differs.
+      const dstParts = destination.split('/');
+      dstParts.pop();
+      const dstParent = dstParts.join('/');
+      if (dstParent !== source.split('/').slice(0, -1).join('/')) {
+        invalidateParentCache(destination);
+      }
+      await loadRoot();
+      // Re-expand affected paths.
+      const allParents = new Set<string>();
+      const srcParts = source.split('/');
+      srcParts.pop();
+      let acc = '';
+      for (const part of srcParts) {
+        acc = acc ? `${acc}/${part}` : part;
+        allParents.add(acc);
+      }
+      const dstParentParts = destination.split('/');
+      dstParentParts.pop();
+      acc = '';
+      for (const part of dstParentParts) {
+        acc = acc ? `${acc}/${part}` : part;
+        allParents.add(acc);
+      }
+      for (const p of allParents) {
+        if (expandedPaths().has(p)) {
+          setEntriesCache((prev) => {
+            const next = new Map(prev);
+            next.delete(p);
+            return next;
+          });
+          await fetchEntries(p);
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      throw e;
+    }
   }
 
   // Poll open file for external changes every second.
@@ -406,7 +519,10 @@ export const FileExplorerProvider: ParentComponent = (props) => {
     refreshContent,
     runSearch,
     clearSearch,
+    clearError,
     clearCache,
+    deleteEntry,
+    moveEntry,
     reset,
   };
 

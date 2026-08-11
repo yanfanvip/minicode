@@ -180,6 +180,8 @@ func (s *Server) routesHandler() http.Handler {
 			r.Get("/stat", s.handleGetFileStat)
 			r.Get("/content", s.handleGetFileContent)
 			r.Put("/content", s.handleSaveFileContent)
+			r.Delete("/entry", s.handleDeleteFile)
+			r.Post("/move", s.handleMoveFile)
 			r.Get("/search", s.handleSearchFiles)
 		})
 

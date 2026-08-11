@@ -1392,6 +1392,20 @@ export function searchFiles(q: string, limit?: number): Promise<FileEntry[]> {
   return fetchAPI(`/files/search?${params.toString()}`);
 }
 
+export function deleteFile(path: string): Promise<void> {
+  return fetchAPI('/files/entry', {
+    method: 'DELETE',
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function moveFile(source: string, destination: string): Promise<{ source: string; destination: string }> {
+  return fetchAPI('/files/move', {
+    method: 'POST',
+    body: JSON.stringify({ source, destination }),
+  });
+}
+
 // Cache Monitoring API
 export interface CacheStats {
   sessionId: string;
