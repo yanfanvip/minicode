@@ -57,6 +57,14 @@ type Server struct {
 	loopRunner  *agent.LoopRunner
 	mcpManager  *mcpManager
 
+	// cachedEmbedder caches the docindex.Embedder to avoid repeated
+	// creation of LocalEmbedder instances (which trigger model downloads).
+	cachedEmbedder   docindex.Embedder
+	cachedEmbedderMu sync.Mutex
+
+	// vacuumCancel stops the periodic VACUUM goroutine on shutdown.
+	vacuumCancel context.CancelFunc
+
 	// Track running agent loops so they can be cancelled on abort
 	mu           sync.Mutex
 	running      map[session.SessionID]context.CancelFunc
@@ -241,6 +249,11 @@ func (s *Server) Start() error {
 	}
 	s.acceptingRequests = true
 
+	// Start periodic VACUUM to keep database files from growing unboundedly.
+	vacuumCtx, vacuumCancel := context.WithCancel(context.Background())
+	s.vacuumCancel = vacuumCancel
+	go s.globalDB.ScheduledVacuum(vacuumCtx, 24*time.Hour)
+
 	r := s.routes()
 
 	var listener net.Listener
@@ -315,6 +328,11 @@ func (s *Server) Start() error {
 	// Graceful shutdown with timeout; force-close if connections linger (e.g. SSE).
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Stop periodic VACUUM before closing databases.
+	if s.vacuumCancel != nil {
+		s.vacuumCancel()
+	}
 
 	logLifecycle("正在关闭 HTTP 服务…")
 	if err := srv.Shutdown(ctx); err != nil {
@@ -396,6 +414,7 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 // preserved, and custom-model routing survives the swap.
 func (s *Server) reloadProviders() {
 	s.registry.ReplaceProviders(s.loadProviderMap())
+	s.invalidateCachedEmbedder()
 	slog.Info("reloaded provider registry", "providers", s.registry.List())
 }
 
@@ -498,16 +517,36 @@ func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
 
 // docEmbedder returns the embedding provider for document semantic search.
 // Falls back to the built-in local model when memory settings are unavailable.
+// docEmbedder returns a cached Embedder instance, creating one only when needed.
+// This avoids repeated creation of LocalEmbedder (which writes model files).
 func (s *Server) docEmbedder() (docindex.Embedder, error) {
+	s.cachedEmbedderMu.Lock()
+	defer s.cachedEmbedderMu.Unlock()
+
+	if s.cachedEmbedder != nil {
+		return s.cachedEmbedder, nil
+	}
+
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err == nil && cfg != nil {
 		if p, err := provider.BuildEmbedder(cfg, s.providerConfigMap()); err == nil {
 			if e, ok := p.(provider.Embedder); ok {
+				s.cachedEmbedder = e
 				return e, nil
 			}
 		}
 	}
-	return provider.NewLocalEmbedder(""), nil
+	e := provider.NewLocalEmbedder("")
+	s.cachedEmbedder = e
+	return e, nil
+}
+
+// invalidateCachedEmbedder clears the cached embedder so the next docEmbedder()
+// call re-creates it. Should be called when provider or memory config changes.
+func (s *Server) invalidateCachedEmbedder() {
+	s.cachedEmbedderMu.Lock()
+	defer s.cachedEmbedderMu.Unlock()
+	s.cachedEmbedder = nil
 }
 
 func (s *Server) storeForDir(dir string) *session.Store {

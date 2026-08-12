@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"log/slog"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -44,4 +45,38 @@ func Open(path string) (*DB, error) {
 
 	slog.Info("database opened", "path", path)
 	return &DB{DB: db}, nil
+}
+
+// Vacuum reclaims unused space in the database.
+// It first checkpoints the WAL to flush all pending writes, then runs VACUUM
+// to rebuild the file. This shrinks the .db file after heavy insert/delete
+// cycles (e.g. session/message rotation).
+func (d *DB) Vacuum() error {
+	if _, err := d.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return fmt.Errorf("wal checkpoint: %w", err)
+	}
+	if _, err := d.Exec("VACUUM"); err != nil {
+		return fmt.Errorf("vacuum: %w", err)
+	}
+	return nil
+}
+
+// ScheduledVacuum runs VACUUM periodically on the given interval.
+// It blocks until ctx is cancelled and logs each run's duration.
+func (d *DB) ScheduledVacuum(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			t0 := time.Now()
+			if err := d.Vacuum(); err != nil {
+				slog.Warn("scheduled vacuum failed", "err", err)
+			} else {
+				slog.Info("scheduled vacuum completed", "duration", time.Since(t0))
+			}
+		}
+	}
 }
