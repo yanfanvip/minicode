@@ -1,0 +1,309 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/prasenjeet-symon/minicode/internal/session"
+)
+
+// HistoryTool lets the LLM query conversation history for the current project.
+type HistoryTool struct {
+	Store     *session.Store
+	IsRunning func(session.SessionID) bool // injected from server.running map
+}
+
+// NewHistoryTool creates a HistoryTool. Call SetIsRunning before execution
+// to enable the "running" status indicator.
+func NewHistoryTool(store *session.Store) *HistoryTool {
+	return &HistoryTool{Store: store}
+}
+
+// SetIsRunning sets the callback used to check if a session's agent loop is active.
+func (t *HistoryTool) SetIsRunning(fn func(session.SessionID) bool) {
+	t.IsRunning = fn
+}
+
+func (t *HistoryTool) ID() string { return "history" }
+func (t *HistoryTool) Description() string {
+	return "查询当前工程的历史对话记录。支持列出对话列表、查看历史任务、查看对话详情、按关键词搜索。"
+}
+
+func (t *HistoryTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"action": {
+				"type": "string",
+				"enum": ["list", "tasks", "detail", "search"],
+				"description": "操作类型：list=对话列表, tasks=历史任务, detail=对话详情, search=关键词搜索"
+			},
+			"session_id": {
+				"type": "string",
+				"description": "限定对话ID（tasks/detail/search 可用）"
+			},
+			"query": {
+				"type": "string",
+				"description": "搜索关键词（search 时必填）"
+			},
+			"cross_session": {
+				"type": "boolean",
+				"description": "是否跨会话搜索（search 时可选，默认 false）"
+			},
+			"limit": {
+				"type": "integer",
+				"description": "返回条数（默认 10，最大 20）"
+			}
+		}
+	}`)
+}
+
+func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	if t.Store == nil {
+		return Result{Title: "历史查询", Output: "会话存储不可用。"}, nil
+	}
+
+	var params struct {
+		Action       string `json:"action"`
+		SessionID    string `json:"session_id"`
+		Query        string `json:"query"`
+		CrossSession bool   `json:"cross_session"`
+		Limit        int    `json:"limit"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil {
+		return Result{}, err
+	}
+
+	directory := tctx.ProjectDir
+	if directory == "" {
+		directory = tctx.SessionDir
+	}
+
+	limit := params.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 20 {
+		limit = 20
+	}
+
+	switch params.Action {
+	case "list", "":
+		return t.actionList(directory, limit, tctx)
+	case "tasks":
+		return t.actionTasks(directory, params.SessionID, limit, tctx)
+	case "detail":
+		if params.SessionID == "" {
+			params.SessionID = string(tctx.SessionID)
+		}
+		return t.actionDetail(session.SessionID(params.SessionID), tctx)
+	case "search":
+		if params.Query == "" {
+			return Result{Title: "历史搜索", Output: "请提供搜索关键词（query 参数）。"}, nil
+		}
+		sessionID := session.SessionID(params.SessionID)
+		if !params.CrossSession && sessionID == "" {
+			sessionID = tctx.SessionID
+		}
+		return t.actionSearch(directory, params.Query, sessionID, limit, tctx)
+	default:
+		return Result{Title: "历史查询", Output: fmt.Sprintf("未知操作: %s。支持: list, tasks, detail, search", params.Action)}, nil
+	}
+}
+
+func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Result, error) {
+	sessions, err := t.Store.ListSessions(directory, limit)
+	if err != nil {
+		return Result{Title: "对话列表", Output: "查询失败: " + err.Error()}, nil
+	}
+	if len(sessions) == 0 {
+		return Result{Title: "对话列表", Output: "当前工程暂无对话记录。"}, nil
+	}
+
+	if t.IsRunning != nil {
+		for _, s := range sessions {
+			s.Running = t.IsRunning(s.ID)
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("# 对话列表\n\n")
+	sb.WriteString("| # | 标题 | 状态 | 最后活跃 |\n")
+	sb.WriteString("|---|------|------|----------|\n")
+	for i, s := range sessions {
+		status := "✓ 正常"
+		if s.Running {
+			status = "⏳ 执行中"
+		} else if s.Interrupted {
+			status = "⚠ 中断"
+		}
+		title := s.Title
+		if title == "" {
+			title = "(无标题)"
+		}
+		if len(title) > 40 {
+			title = title[:40] + "..."
+		}
+		prefix := ""
+		if s.ID == tctx.SessionID {
+			prefix = "👉 "
+		}
+		sb.WriteString(fmt.Sprintf("| %d | %s%s | %s | %s |\n",
+			i+1, prefix, title, status, formatTime(s.UpdatedAt)))
+	}
+
+	return Result{Title: "对话列表", Output: sb.String()}, nil
+}
+
+func (t *HistoryTool) actionTasks(directory string, sessionID string, limit int, tctx Context) (Result, error) {
+	sid := session.SessionID(sessionID)
+	tasks, err := t.Store.ListUserTasks(directory, sid, limit)
+	if err != nil {
+		return Result{Title: "历史任务", Output: "查询失败: " + err.Error()}, nil
+	}
+	if len(tasks) == 0 {
+		return Result{Title: "历史任务", Output: "未找到历史任务。"}, nil
+	}
+
+	if t.IsRunning != nil {
+		for _, tk := range tasks {
+			tk.Running = t.IsRunning(tk.SessionID)
+		}
+	}
+
+	var sb strings.Builder
+	if sessionID != "" {
+		sb.WriteString(fmt.Sprintf("# 对话 %s 的历史任务\n\n", truncate(sessionID, 12)))
+	} else {
+		sb.WriteString("# 历史任务（全部对话）\n\n")
+	}
+	sb.WriteString("| # | 对话 | 状态 | 时间 | 内容 |\n")
+	sb.WriteString("|---|------|------|------|------|\n")
+	for i, tk := range tasks {
+		status := "✓"
+		if tk.Running {
+			status = "⏳"
+		}
+		title := tk.SessionTitle
+		if title == "" {
+			title = "(无标题)"
+		}
+		if len(title) > 20 {
+			title = title[:20] + "..."
+		}
+		text := truncate(tk.Text, 60)
+		sb.WriteString(fmt.Sprintf("| %d | %s | %s | %s | %s |\n",
+			i+1, title, status, formatTime(tk.CreatedAt), text))
+	}
+
+	return Result{Title: "历史任务", Output: sb.String()}, nil
+}
+
+func (t *HistoryTool) actionDetail(sessionID session.SessionID, tctx Context) (Result, error) {
+	detail, err := t.Store.GetConversationDetail(sessionID, 30)
+	if err != nil {
+		return Result{Title: "对话详情", Output: "查询失败: " + err.Error()}, nil
+	}
+	if detail == nil {
+		return Result{Title: "对话详情", Output: "对话不存在。"}, nil
+	}
+
+	if t.IsRunning != nil {
+		detail.Running = t.IsRunning(detail.SessionID)
+	}
+
+	var sb strings.Builder
+	title := detail.Title
+	if title == "" {
+		title = "(无标题)"
+	}
+	sb.WriteString(fmt.Sprintf("# 对话: %s\n\n", title))
+	sb.WriteString(fmt.Sprintf("ID: `%s`\n\n", detail.SessionID))
+
+	status := "✓ 正常"
+	if detail.Running {
+		status = "⏳ 执行中"
+	} else if detail.Interrupted {
+		status = "⚠ 中断"
+	}
+	sb.WriteString(fmt.Sprintf("状态: %s\n\n", status))
+
+	if detail.CompactionSummary != "" {
+		sb.WriteString("## 会话摘要\n\n")
+		sb.WriteString(truncate(detail.CompactionSummary, 500))
+		sb.WriteString("\n\n")
+	}
+
+	if len(detail.Messages) > 0 {
+		sb.WriteString("## 对话内容\n\n")
+		for _, msg := range detail.Messages {
+			role := "👤 用户"
+			if msg.Role == session.RoleAssistant {
+				role = "🤖 助手"
+			}
+			text := truncate(msg.Text, 200)
+			sb.WriteString(fmt.Sprintf("**%s** (%s)\n> %s\n\n", role, formatTime(msg.CreatedAt), text))
+		}
+	}
+
+	return Result{Title: "对话详情", Output: sb.String()}, nil
+}
+
+func (t *HistoryTool) actionSearch(directory string, query string, sessionID session.SessionID, limit int, tctx Context) (Result, error) {
+	results, err := t.Store.SearchMessagesFullText(directory, query, sessionID, limit)
+	if err != nil {
+		return Result{Title: "历史搜索", Output: "搜索失败: " + err.Error()}, nil
+	}
+	if len(results) == 0 {
+		return Result{Title: "历史搜索", Output: "未找到匹配的历史记录。"}, nil
+	}
+
+	var sb strings.Builder
+	scope := "全部对话"
+	if sessionID != "" {
+		scope = fmt.Sprintf("对话 %s", truncate(string(sessionID), 12))
+	}
+	sb.WriteString(fmt.Sprintf("# 搜索: %q（%s）\n\n", query, scope))
+	sb.WriteString("| # | 对话 | 时间 | 内容 |\n")
+	sb.WriteString("|---|------|------|------|\n")
+	for i, r := range results {
+		title := r.SessionTitle
+		if title == "" {
+			title = "(无标题)"
+		}
+		if len(title) > 20 {
+			title = title[:20] + "..."
+		}
+		text := truncate(r.Text, 80)
+		sb.WriteString(fmt.Sprintf("| %d | %s | %s | %s |\n",
+			i+1, title, formatTime(r.CreatedAt), text))
+	}
+
+	return Result{Title: "历史搜索", Output: sb.String()}, nil
+}
+
+// --- helpers ---
+
+func formatTime(ts int64) string {
+	if ts == 0 {
+		return "-"
+	}
+	t := time.UnixMilli(ts)
+	now := time.Now()
+	if t.Year() == now.Year() && t.Month() == now.Month() && t.Day() == now.Day() {
+		return t.Format("15:04")
+	}
+	return t.Format("01-02 15:04")
+}
+
+func truncate(s string, maxLen int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.TrimSpace(s)
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}

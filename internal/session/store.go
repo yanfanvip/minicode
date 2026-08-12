@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
 )
@@ -477,4 +478,249 @@ func (s *Store) GetPart(partID PartID) (*Part, error) {
 		return nil, fmt.Errorf("unmarshal part: %w", err)
 	}
 	return &p, nil
+}
+
+// --- History query types and methods ---
+
+// HistorySession is a lightweight session summary for the history tool.
+type HistorySession struct {
+	ID        SessionID `json:"id"`
+	Title     string    `json:"title"`
+	UpdatedAt int64     `json:"updatedAt"`
+	Running   bool      `json:"running"`
+	Interrupted bool    `json:"interrupted"`
+}
+
+// HistoryTask is a user message summary for the history tool.
+type HistoryTask struct {
+	SessionID   SessionID `json:"sessionId"`
+	SessionTitle string   `json:"sessionTitle"`
+	MessageID   MessageID `json:"messageId"`
+	Text        string    `json:"text"`
+	CreatedAt   int64     `json:"createdAt"`
+	Running     bool      `json:"running"`
+	Interrupted bool      `json:"interrupted"`
+}
+
+// HistoryDetail is the full detail of a conversation for the history tool.
+type HistoryDetail struct {
+	SessionID   SessionID `json:"id"`
+	Title       string    `json:"title"`
+	CompactionSummary string `json:"compactionSummary,omitempty"`
+	Messages    []HistoryMessage `json:"messages"`
+	Running     bool      `json:"running"`
+	Interrupted bool      `json:"interrupted"`
+}
+
+// HistoryMessage is a simplified message in the detail view.
+type HistoryMessage struct {
+	ID        MessageID   `json:"id"`
+	Role      MessageRole `json:"role"`
+	Text      string      `json:"text"`
+	CreatedAt int64       `json:"createdAt"`
+}
+
+// HistorySearchResult is a single search hit.
+type HistorySearchResult struct {
+	SessionID    SessionID `json:"sessionId"`
+	SessionTitle string   `json:"sessionTitle"`
+	MessageID    MessageID `json:"messageId"`
+	Text         string   `json:"text"`
+	CreatedAt    int64    `json:"createdAt"`
+}
+
+// ListSessions returns lightweight session info for the given directory,
+// ordered by most recently updated.
+func (s *Store) ListSessions(directory string, limit int) ([]*HistorySession, error) {
+	rows, err := s.db.Query(
+		`SELECT id, title, time_updated FROM session
+		 WHERE directory = ?
+		   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
+		 ORDER BY time_updated DESC
+		 LIMIT ?`, directory, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*HistorySession
+	for rows.Next() {
+		var h HistorySession
+		if err := rows.Scan(&h.ID, &h.Title, &h.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, &h)
+	}
+	return result, nil
+}
+
+// ListUserTasks returns the latest user messages across sessions,
+// optionally filtered to a specific session.
+func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) ([]*HistoryTask, error) {
+	var rows *sql.Rows
+	var err error
+	if sessionID != "" {
+		rows, err = s.db.Query(
+			`SELECT m.id, m.session_id, s.title, m.time_created,
+			        p.data
+			 FROM message m
+			 JOIN session s ON s.id = m.session_id
+			 JOIN part p ON p.message_id = m.id
+			 WHERE s.directory = ?
+			   AND m.session_id = ?
+			   AND json_extract(m.data, '$.role') = 'user'
+			   AND p.type = 'text'
+			 ORDER BY m.time_created DESC
+			 LIMIT ?`, directory, sessionID, limit,
+		)
+	} else {
+		rows, err = s.db.Query(
+			`SELECT m.id, m.session_id, s.title, m.time_created,
+			        p.data
+			 FROM message m
+			 JOIN session s ON s.id = m.session_id
+			 JOIN part p ON p.message_id = m.id
+			 WHERE s.directory = ?
+			   AND json_extract(m.data, '$.role') = 'user'
+			   AND p.type = 'text'
+			 ORDER BY m.time_created DESC
+			 LIMIT ?`, directory, limit,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list user tasks: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*HistoryTask
+	for rows.Next() {
+		var t HistoryTask
+		var partData string
+		if err := rows.Scan(&t.MessageID, &t.SessionID, &t.SessionTitle, &t.CreatedAt, &partData); err != nil {
+			return nil, err
+		}
+		var td TextPartData
+		if err := json.Unmarshal([]byte(partData), &td); err == nil {
+			t.Text = td.Text
+		}
+		result = append(result, &t)
+	}
+	return result, nil
+}
+
+// GetConversationDetail returns the full conversation for a session,
+// with assistant text only (no tool calls, no reasoning).
+func (s *Store) GetConversationDetail(sessionID SessionID, limit int) (*HistoryDetail, error) {
+	sess, err := s.Get(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
+		return nil, fmt.Errorf("session not found: %s", sessionID)
+	}
+
+	detail := &HistoryDetail{
+		SessionID:         sess.ID,
+		Title:             sess.Title,
+		CompactionSummary: sess.CompactionSummary,
+	}
+
+	// Get recent messages
+	msgs, err := s.GetMessages(sessionID, "", limit)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, mw := range msgs {
+		role := mw.Info.Role
+		if role == "" {
+			continue
+		}
+		var textParts []string
+		for _, p := range mw.Parts {
+			if p.Type == PartText {
+				var td TextPartData
+				if err := json.Unmarshal(p.Data, &td); err == nil && td.Text != "" {
+					textParts = append(textParts, td.Text)
+				}
+			}
+		}
+		if len(textParts) == 0 {
+			continue
+		}
+		detail.Messages = append(detail.Messages, HistoryMessage{
+			ID:        mw.Info.ID,
+			Role:      role,
+			Text:      strings.Join(textParts, "\n"),
+			CreatedAt: mw.Info.CreatedAt,
+		})
+	}
+
+	// Determine interruption state from last assistant message
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Info.Role == RoleAssistant {
+			finish := msgs[i].Info.Finish
+			if finish == nil || (*finish != "stop" && *finish != "") {
+				detail.Interrupted = true
+			}
+			break
+		}
+	}
+
+	return detail, nil
+}
+
+// SearchMessagesFullText performs text search on user message content using LIKE,
+// optionally scoped to a single session.
+func (s *Store) SearchMessagesFullText(directory string, query string, sessionID SessionID, limit int) ([]*HistorySearchResult, error) {
+	likePattern := "%" + query + "%"
+	var rows *sql.Rows
+	var err error
+	if sessionID != "" {
+		rows, err = s.db.Query(
+			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+			 FROM message m
+			 JOIN session s ON s.id = m.session_id
+			 JOIN part p ON p.message_id = m.id
+			 WHERE m.session_id = ?
+			   AND json_extract(m.data, '$.role') = 'user'
+			   AND p.type = 'text'
+			   AND json_extract(p.data, '$.text') LIKE ?
+			 ORDER BY m.time_created DESC
+			 LIMIT ?`, sessionID, likePattern, limit,
+		)
+	} else {
+		rows, err = s.db.Query(
+			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+			 FROM message m
+			 JOIN session s ON s.id = m.session_id
+			 JOIN part p ON p.message_id = m.id
+			 WHERE s.directory = ?
+			   AND json_extract(m.data, '$.role') = 'user'
+			   AND p.type = 'text'
+			   AND json_extract(p.data, '$.text') LIKE ?
+			 ORDER BY m.time_created DESC
+			 LIMIT ?`, directory, likePattern, limit,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("search messages: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*HistorySearchResult
+	for rows.Next() {
+		var r HistorySearchResult
+		var partData string
+		if err := rows.Scan(&r.MessageID, &r.SessionID, &r.SessionTitle, &r.CreatedAt, &partData); err != nil {
+			return nil, err
+		}
+		var td TextPartData
+		if err := json.Unmarshal([]byte(partData), &td); err == nil {
+			r.Text = td.Text
+		}
+		result = append(result, &r)
+	}
+	return result, nil
 }

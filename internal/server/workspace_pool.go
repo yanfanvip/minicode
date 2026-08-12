@@ -36,6 +36,7 @@ type WorkspaceHandle struct {
 	Semantic       *semantic.Service
 	DocindexStore  *docindex.Store
 	Tools          *tool.Registry
+	HistoryTool    *tool.HistoryTool
 
 	memMu sync.Mutex
 	mem   *memory.Memory
@@ -228,6 +229,9 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore, h.Semantic))
 	}
 	reg.Register(tool.NewSaveInsightTool(h.NoteStore))
+	hist := tool.NewHistoryTool(h.Store)
+	h.HistoryTool = hist
+	reg.Register(hist)
 	return reg
 }
 
@@ -255,6 +259,7 @@ func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
 	}
 	s.scheduleCallGraphEnsureOnce(dir)
 	s.scheduleDocIndexEnsureOnce(dir)
+	s.ensureHistoryTool(h)
 	return h, nil
 }
 
@@ -335,4 +340,18 @@ func (p *WorkspacePool) refreshAllMemories(ctx context.Context) error {
 		}
 	}
 	return firstErr
+}
+
+// ensureHistoryTool injects the IsRunning callback into the HistoryTool
+// so it can report which sessions are actively running their agent loops.
+func (s *Server) ensureHistoryTool(h *WorkspaceHandle) {
+	if h.HistoryTool == nil {
+		return
+	}
+	h.HistoryTool.SetIsRunning(func(sid session.SessionID) bool {
+		s.mu.Lock()
+		_, running := s.running[sid]
+		s.mu.Unlock()
+		return running
+	})
 }
