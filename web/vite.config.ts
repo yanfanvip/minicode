@@ -3,7 +3,7 @@ import solidPlugin from 'vite-plugin-solid';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  base: './',
+  base: '/',
   plugins: [solidPlugin(), tailwindcss()],
   build: {
     outDir: 'dist',
