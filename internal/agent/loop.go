@@ -252,6 +252,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			} else {
 				memoryText = "### Last Question\n" + lastText
 			}
+
+			// Persist the latest user question into the memory graph as a special
+			// fact node (fixed key, no LLM call). This ensures RecallMemory can
+			// also surface the last question via semantic search.
+			mem.UpdateLastQuestion(ctx, string(sessionID), lastText)
 		}
 
 		// Calculate net token savings: without memory the full history is sent every turn,

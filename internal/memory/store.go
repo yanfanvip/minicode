@@ -383,6 +383,45 @@ func (s *Store) DeleteEdge(sessionID, fromKey, toKey string) error {
 	return err
 }
 
+// LastQuestionKey is the fixed key used to store/retrieve the "last user question"
+// as a special fact node. Using a fixed key (rather than string parsing) ensures
+// updates are safe regardless of user input content.
+const LastQuestionKey = "__last_question__"
+
+// LastQuestionHeader is the markdown header prepended to the content for display
+// consistency with the dynamic `### Last Question` section in prompts.
+const LastQuestionHeader = "### Last Question\n"
+
+// UpsertSpecialFact inserts or updates a special-purpose fact node with a fixed key.
+// Unlike AddNode, it does NOT auto-increment order — order is set to 0 so the
+// special fact does not pollute the conversation-order sequence.
+func (s *Store) UpsertSpecialFact(sessionID, key, content, topicName string) (*Node, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UnixMilli()
+	_, err := s.db.Exec(`
+		INSERT INTO nodes (session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at)
+		VALUES (?, 'fact', ?, ?, '', '', ?, '', '[]', 0, ?, ?)
+		ON CONFLICT(session_id, key) DO UPDATE SET
+			content = excluded.content,
+			topic_name = excluded.topic_name,
+			accessed_at = excluded.accessed_at
+	`, sessionID, key, content, topicName, now, now)
+	if err != nil {
+		return nil, err
+	}
+	row := s.db.QueryRow(`SELECT id FROM nodes WHERE session_id = ? AND key = ?`, sessionID, key)
+	var id int64
+	if err := row.Scan(&id); err != nil {
+		return nil, err
+	}
+	return &Node{
+		ID: id, SessionID: sessionID, Type: TypeFact,
+		Key: key, Content: content, TopicName: topicName,
+		Order: 0, CreatedAt: now, AccessedAt: now,
+	}, nil
+}
+
 // UpdateNodeEnrichment updates labels and summary for a fact node.
 func (s *Store) UpdateNodeEnrichment(sessionID, key, summary string, labels []string) error {
 	s.mu.Lock()

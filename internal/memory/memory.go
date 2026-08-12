@@ -161,6 +161,41 @@ func (m *Memory) WriteMemory(ctx context.Context, sessionID, question, response 
 	}()
 }
 
+// UpdateLastQuestion upserts a special fact node whose key is LastQuestionKey.
+// The content is stored with a fixed header (LastQuestionHeader) so downstream
+// consumers can locate and replace it purely by key — no string parsing of user
+// content is needed. The key is a stable constant, so user input (which may
+// contain any characters including markdown headers) cannot interfere with
+// lookup or replacement.
+//
+// This method does NOT call any LLM — it writes directly to the store and
+// generates an embedding for semantic search.
+func (m *Memory) UpdateLastQuestion(ctx context.Context, sessionID, questionText string) {
+	if m == nil || !m.Enabled() || m.Store == nil || questionText == "" {
+		return
+	}
+	if err := m.Store.EnsureSession(sessionID); err != nil {
+		slog.Warn("UpdateLastQuestion: ensure session failed", "err", err)
+		return
+	}
+
+	content := LastQuestionHeader + questionText
+	node, err := m.Store.UpsertSpecialFact(sessionID, LastQuestionKey, content, "General")
+	if err != nil {
+		slog.Warn("UpdateLastQuestion: upsert failed", "err", err)
+		return
+	}
+
+	// Generate embedding so the fact is discoverable via semantic search.
+	if m.Graph != nil && m.Graph.Embed != nil {
+		vecs, err := m.Graph.Embed.Embed(ctx, []string{content})
+		if err == nil && len(vecs) > 0 {
+			_ = m.Store.SetEmbedding(sessionID, node.Key, vecs[0])
+		}
+	}
+	slog.Debug("UpdateLastQuestion: saved", "session", sessionID, "len", len(questionText))
+}
+
 // DefaultDBPath returns the memory database path for a workspace.
 func DefaultDBPath(workspace string) string {
 	return paths.MemoryDB(workspace)
