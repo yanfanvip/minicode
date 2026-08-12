@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
@@ -293,9 +294,9 @@ func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 // submitUserPrompt creates the user message and starts a session loop (shared by /prompt and drain).
 //
 // Continuity: when the previous turn was interrupted (aborted by user or failed
-// with an error), the partial work is compressed into a Task Context summary and
-// prepended to the new user message. This lets the model pick up where it left
-// off when the user sends "继续" instead of treating it as a fresh task.
+// with an error), the task context is persisted into the agentic memory graph so
+// the model can recall it on demand via memory_recall or through the L1 session
+// summary — without modifying the user's message content.
 func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string) error {
 	sess, err := ws.Store.Get(sessionID)
 	if err != nil {
@@ -318,10 +319,11 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		go s.generateTitle(ws.Dir, sessionID, content, model)
 	}
 
-	// If the previous turn was interrupted, attach the partial task context so the
-	// model can continue the unfinished work.
+	// If the previous turn was interrupted, persist the task context into agentic
+	// memory so the model can recall it on demand (via memory_recall tool or L1
+	// session summary) without modifying the user's message content.
 	if ctxSummary := s.buildInterruptedContext(ws, sessionID); ctxSummary != "" {
-		content = ctxSummary + "\n\n" + content
+		s.persistInterruptedContextToMemory(ws, sessionID, ctxSummary)
 	}
 
 	userMsg := &session.MessageInfo{
@@ -457,6 +459,39 @@ func (s *Server) buildInterruptedContext(ws *WorkspaceHandle, sessionID session.
 		return ""
 	}
 	return summary
+}
+
+// persistInterruptedContextToMemory writes the interrupted task context into the
+// agentic memory graph as a fact node. This allows the model to recall it via
+// memory_recall or see it in the L1 session summary — without modifying the
+// user's original message content. The fact uses a fixed key so each new
+// interruption overwrites the previous one.
+func (s *Server) persistInterruptedContextToMemory(ws *WorkspaceHandle, sessionID session.SessionID, ctxSummary string) {
+	if s.loopRunner == nil || s.loopRunner.Memory == nil || !s.loopRunner.Memory.Enabled() {
+		return
+	}
+	mem := s.loopRunner.Memory
+	if mem.Store == nil {
+		return
+	}
+	if err := mem.Store.EnsureSession(string(sessionID)); err != nil {
+		slog.Warn("persist interrupted context: ensure session failed", "err", err)
+		return
+	}
+	const factKey = "interrupted-task-context"
+	if _, err := mem.Store.AddNode(memory.Node{
+		SessionID: string(sessionID),
+		Type:      memory.TypeFact,
+		Key:       factKey,
+		Question:  "上次未完成的任务上下文",
+		Response:  ctxSummary,
+		Content:   "上次未完成的任务上下文 [ANSWER] " + ctxSummary,
+		Labels:    []string{"interrupted-task", "task-context", "recovery"},
+	}); err != nil {
+		slog.Warn("persist interrupted context: add node failed", "err", err)
+		return
+	}
+	slog.Debug("persisted interrupted task context to memory", "session", sessionID, "len", len(ctxSummary))
 }
 
 // truncateForContext limits a string to maxChars, appending an ellipsis when cut.
