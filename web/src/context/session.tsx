@@ -1183,10 +1183,16 @@ export const SessionProvider: ParentComponent = (props) => {
       return;
     }
 
-    // When a session is updated (e.g. title generation), refresh the session
-    // list so the sidebar reflects the new title even for non-active sessions.
+    // When a session is updated (e.g. title generation), update only the
+    // changed fields instead of re-fetching the entire session list.
     if (last.type === 'session.updated') {
-      void refresh();
+      const updatedId = last.properties?.id as string | undefined;
+      const updatedTitle = last.properties?.title as string | undefined;
+      if (updatedId && updatedTitle) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === updatedId ? { ...s, title: updatedTitle } : s))
+        );
+      }
       return;
     }
 
