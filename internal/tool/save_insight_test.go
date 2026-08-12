@@ -3,7 +3,6 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,7 +119,7 @@ func TestNormalizeInsightContent_Bullets(t *testing.T) {
 	}
 }
 
-func TestSaveInsight_WritesFile(t *testing.T) {
+func TestSaveInsight_SavesToDatabase(t *testing.T) {
 	dir := t.TempDir()
 	database, err := db.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -143,8 +142,12 @@ func TestSaveInsight_WritesFile(t *testing.T) {
 	if len(notes) != 1 {
 		t.Fatalf("expected 1 note, got %d", len(notes))
 	}
-	path := filepath.Join(dir, ".minicode", "notes", notes[0].ID+".md")
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("note file missing: %v", err)
+	// Verify note content is persisted in database
+	nt, err := store.Get(notes[0].ID)
+	if err != nil || nt == nil {
+		t.Fatalf("note not found in db: %v", err)
+	}
+	if !contains(nt.Content, "冲突裁决") {
+		t.Fatalf("note content missing expected text: %s", nt.Content)
 	}
 }

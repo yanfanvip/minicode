@@ -4,13 +4,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/id"
-	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
 type Store struct {
@@ -42,7 +39,7 @@ func (s *Store) Create(note *Note) error {
 		return err
 	}
 	note.Source = src
-	return s.writeFile(note)
+	return nil
 }
 
 func (s *Store) Get(id string) (*Note, error) {
@@ -157,14 +154,7 @@ func (s *Store) UpdateContent(id, title, content, status string, version int) er
 		`UPDATE note SET title = ?, content = ?, status = ?, version = ?, time_updated = ? WHERE id = ?`,
 		title, content, status, version, now, id,
 	)
-	if err != nil {
-		return err
-	}
-	n, err := s.Get(id)
-	if err != nil || n == nil {
-		return err
-	}
-	return s.writeFile(n)
+	return err
 }
 
 // FinalizeBySession is called when the note agent loop completes. It increments
@@ -293,18 +283,13 @@ func (s *Store) RecoverStuckNotes() ([]*Note, error) {
 		n.Title = title
 		n.Content = content
 		n.UpdatedAt = now
-		_ = s.writeFile(n)
 	}
 
 	return stuck, nil
 }
 
 func (s *Store) Delete(id string) error {
-	n, err := s.Get(id)
-	if err == nil && n != nil {
-		_ = s.removeFile(n)
-	}
-	_, err = s.db.Exec(`DELETE FROM note WHERE id = ?`, id)
+	_, err := s.db.Exec(`DELETE FROM note WHERE id = ?`, id)
 	return err
 }
 
@@ -325,27 +310,6 @@ func (s *Store) DeleteIndexNotes(directory string) (int, error) {
 		deleted++
 	}
 	return deleted, nil
-}
-
-func (s *Store) writeFile(n *Note) error {
-	dir := paths.NotesDir(n.Directory)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create notes dir: %w", err)
-	}
-	path := filepath.Join(dir, n.ID+".md")
-	content := n.Content
-	if content == "" {
-		content = "# " + n.Title + "\n\n> Generating...\n\n**Query:** " + n.Query + "\n"
-	}
-	return os.WriteFile(path, []byte(content), 0o644)
-}
-
-func (s *Store) removeFile(n *Note) error {
-	path := filepath.Join(paths.NotesDir(n.Directory), n.ID+".md")
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
 }
 
 func scanNote(row *sql.Row) (*Note, error) {
