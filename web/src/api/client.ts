@@ -386,6 +386,14 @@ export function getSessionStatus(sessionId: string): Promise<SessionStatus> {
   return fetchAPI(`/session/${sessionId}/status`);
 }
 
+export interface RunningSessionsResponse {
+  sessionIds: string[];
+}
+
+export function getRunningSessions(): Promise<RunningSessionsResponse> {
+  return fetchAPI('/running-sessions');
+}
+
 // Config API
 export interface ConfigInfo {
   directory: string;

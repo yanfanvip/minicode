@@ -1,6 +1,6 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal } from 'solid-js';
-import { getPath, getConfig, getVCS, getMode } from '../api/client';
+import { getPath, getConfig, getVCS, getMode, getRunningSessions } from '../api/client';
 import { createSSE, type SSEEvent } from '../api/sse';
 import { createEventWS } from '../api/event-ws';
 import { getActiveWorkspace, setPersistedWorkspace } from '../lib/workspace';
@@ -58,6 +58,14 @@ export const ServerProvider: ParentComponent = (props) => {
   const [runningSessions, setRunningSessions] = createSignal<Set<string>>(new Set());
   const hasRunningSessions = () => runningSessions().size > 0;
 
+  /** Fetch authoritative running-session set from the backend. */
+  async function syncRunningSessionsFromServer() {
+    try {
+      const resp = await getRunningSessions();
+      setRunningSessions(new Set(resp.sessionIds || []));
+    } catch { /* non-critical */ }
+  }
+
   const markPush = () => setLastPushAt(Date.now());
   let lastBizKey = '';
   let lastBizAt = 0;
@@ -95,6 +103,9 @@ export const ServerProvider: ParentComponent = (props) => {
     setSearchRunning((config as any).searchRunning ?? false);
   }).catch(() => { /* ignore */ });
 
+  // Bootstrap running-session state from the backend on startup.
+  syncRunningSessionsFromServer();
+
   const handlePushEvent = (event: SSEEvent, source: 'sse' | 'ws') => {
     if (event.type === 'server.connected') {
       // Only bump epoch when leaving fully-disconnected → connected.
@@ -103,7 +114,11 @@ export const ServerProvider: ParentComponent = (props) => {
       if (source === 'sse') setSseUp(true);
       else setWsUp(true);
       syncConnected();
-      if (wasDown) setConnectionEpoch((n) => n + 1);
+      if (wasDown) {
+        setConnectionEpoch((n) => n + 1);
+        // Resync running sessions from the backend after reconnection.
+        syncRunningSessionsFromServer();
+      }
       return;
     }
     if (event.type === 'server.disconnected') {

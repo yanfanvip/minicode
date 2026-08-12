@@ -201,6 +201,24 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleRunningSessions returns the set of session IDs with active agent loops
+// in the current workspace.  The frontend uses this to bootstrap / resync the
+// running-session indicator after page load or SSE reconnection.
+func (s *Server) handleRunningSessions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requestWorkspace(w, r); !ok {
+		return
+	}
+	s.mu.Lock()
+	ids := make([]string, 0, len(s.running))
+	for id := range s.running {
+		ids = append(ids, string(id))
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessionIds": ids,
+	})
+}
+
 // handleSessionStatus reports whether an agent loop is currently running for the session.
 // Frontend uses this as the authoritative busy signal (not message finish heuristics).
 func (s *Server) handleSessionStatus(w http.ResponseWriter, r *http.Request) {

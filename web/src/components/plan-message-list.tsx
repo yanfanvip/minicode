@@ -308,11 +308,6 @@ export default function PlanMessageList() {
             <Show when={plan.hasMoreNewerMessages()} fallback={<>跳到最新</>}>
               有新消息 · 跳到最新
             </Show>
-            <Show when={unreadCount() > 0}>
-              <span class="ml-1 px-2 py-0.5 bg-red-500 rounded-full text-xs font-bold">
-                {unreadCount()}
-              </span>
-            </Show>
           </button>
         </Show>
       </div>

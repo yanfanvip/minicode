@@ -1,7 +1,5 @@
 import { createEffect } from 'solid-js';
 import { useServer } from '../context/server';
-import { useSession } from '../context/session';
-import { usePlan } from '../context/plan';
 
 /** Extract the last folder name from a workspace path (works for both Windows and Unix). */
 function getFolderName(dir: string): string {
@@ -18,30 +16,32 @@ const GENERATING_FAVICON =
 
 /**
  * Reactive component that keeps the browser tab title and favicon in sync
- * with the current workspace name and generation status.
+ * with the current workspace name and running status.
  *
  * - Title: `[🔄 ]<folderName> - MiniCode`
- *   - 🔄 prefix appears while the agent is generating or tools are running.
- * - Favicon: swaps between blue (idle) and amber (generating).
+ *   - 🔄 prefix appears while any session in the workspace has an active agent loop.
+ * - Favicon: swaps between blue (idle) and amber (running).
+ *
+ * Running status is derived from the authoritative `hasRunningSessions` signal
+ * (server-backed via SSE loop.started/loop.done + initial sync), not from
+ * per-session message heuristics.
  */
 export default function DocumentTitle() {
   const server = useServer();
-  const session = useSession();
-  const plan = usePlan();
 
   createEffect(() => {
     const folderName = getFolderName(server.directory());
-    const isGenerating = session.loading() || session.hasRunningTools() || plan.planning();
+    const isRunning = server.hasRunningSessions();
 
-    const prefix = isGenerating ? '🔄 ' : '';
+    const prefix = isRunning ? '🔄 ' : '';
     document.title = folderName
       ? `${prefix}${folderName} - MiniCode`
       : `${prefix}MiniCode`;
 
-    // Swap favicon to reflect generation status
+    // Swap favicon to reflect running status
     const link = document.querySelector("link[rel='icon']") as HTMLLinkElement | null;
     if (link) {
-      link.href = isGenerating ? GENERATING_FAVICON : NORMAL_FAVICON;
+      link.href = isRunning ? GENERATING_FAVICON : NORMAL_FAVICON;
     }
   });
 
