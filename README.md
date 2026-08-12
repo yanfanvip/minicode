@@ -4,7 +4,7 @@
 
 单个 Go 二进制 + 内嵌 Web UI，代码留在本机。支持 Claude、GPT、OpenRouter、Ollama 及 20+ 国内模型提供商，可在设置中随时切换。
 
-![Agent 编码助手](documents/img/主agent.png)
+![Agent 编码助手](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/主agent.png)
 
 *Agent 模式：流式对话、工具调用、Token 用量实时可见*
 
@@ -44,50 +44,50 @@ go run . serve --port 9595 --webroot /app/minicode
 
 Chat / Agent 双模式切换，支持多会话历史、实时 Token 统计与工具执行审批。移动端自适应布局。
 
-![桌面端 Agent](documents/img/主agent.png)
-![移动端 Agent](documents/img/mobile_agent.png)
+![桌面端 Agent](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/主agent.png)
+![移动端 Agent](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mobile_agent.png)
 
 ### Plan 并行交付
 
 在 **Plan** 页面描述目标，与规划 Agent 讨论方案后锁定计划；系统自动拆解任务并在 Kanban 看板上并行执行，完成后自动 commit、push 并创建 PR。
 
-![Plan 计划看板](documents/img/计划看板.png)
+![Plan 计划看板](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/计划看板.png)
 
 ### 调用图
 
 函数级调用关系可视化，支持包/类型筛选、节点详情与源码跳转。大型项目可展示上千节点。
 
-![桌面端调用图](documents/img/调用图.png)
-![移动端调用图](documents/img/mobile_调用图.png)
+![桌面端调用图](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/调用图.png)
+![移动端调用图](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mobile_调用图.png)
 
 ### 文件浏览器
 
 内置 Monaco 编辑器，左侧目录树 + 右侧 Markdown/代码预览，Agent 可直接读写工作区文件。
 
-![桌面端文件浏览](documents/img/文件浏览.png)
-![移动端文件浏览](documents/img/mobile_文件浏览.png)
+![桌面端文件浏览](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/文件浏览.png)
+![移动端文件浏览](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mobile_文件浏览.png)
 
 ### 缓存与 Token 监控
 
 KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计，便于评估上下文工程效果。
 
-![桌面端缓存监控](documents/img/缓存监控.png)
-![移动端缓存监控](documents/img/mobile_缓存监控.png)
+![桌面端缓存监控](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/缓存监控.png)
+![移动端缓存监控](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mobile_缓存监控.png)
 
 ### 设置中心
 
 **常规**：Agent 记忆、调用图指令、Web 搜索等工作区级开关。
 
-![通用设置](documents/img/设置1.png)
+![通用设置](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/设置1.png)
 
 **模型**：内置 20+ 国内提供商预设（阿里云百炼、小米 MiMo、智谱、阶跃星辰等），支持 OpenAI 兼容自定义端点，保存后热重载。
 
-![模型提供商列表](documents/img/模型提供商.png)
-![添加模型提供商](documents/img/模型设置.png)
+![模型提供商列表](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/模型提供商.png)
+![添加模型提供商](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/模型设置.png)
 
 **MCP**：与 Cursor 格式兼容，支持本地 stdio 与远程 SSE/HTTP，可视化编辑器 + 高级 JSON 双模式。
 
-![MCP 工具配置](documents/img/mcp工具.png)
+![MCP 工具配置](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mcp工具.png)
 
 ---
 
