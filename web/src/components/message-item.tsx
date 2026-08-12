@@ -293,7 +293,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
   };
 
   return (
-    <div class="my-2">
+    <div class="my-2 overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded(!expanded())}
@@ -325,7 +325,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
             <div class="w-3.5 h-3.5 border-[1.5px] border-current rounded-full opacity-60" />
           </Show>
         </div>
-        <span class="text-zinc-300 font-medium shrink-0">{title()}</span>
+        <span class="text-zinc-300 font-medium shrink-0 truncate">{title()}</span>
         <Show when={props.data.tool && title() && props.data.tool !== title()}>
           <span class="text-[10px] text-zinc-600 font-mono shrink-0">{props.data.tool}</span>
         </Show>
@@ -464,7 +464,7 @@ function ReasoningPartDisplay(props: { data: ReasoningPartData }) {
   const preview = () => isLong() ? props.data.text.slice(0, 300) + '…' : props.data.text;
 
   return (
-    <div class="my-2">
+    <div class="my-2 overflow-x-auto">
       <button
         type="button"
         onClick={() => setExpanded(!expanded())}
