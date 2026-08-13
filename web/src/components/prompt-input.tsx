@@ -214,7 +214,7 @@ export default function PromptInput() {
                       </Show>
                       <button
                         type="button"
-                        class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent)]/10 transition"
+                        class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent)]/10 transition"
                         title="立即发送（暂停当前任务）"
                         onClick={() => session.sendNowQueuedPrompt(item.id)}
                       >
@@ -224,7 +224,7 @@ export default function PromptInput() {
                       </button>
                       <button
                         type="button"
-                        class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition"
+                        class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 sm:opacity-0 sm:group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition"
                         title="从队列移除"
                         onClick={() => session.removeQueuedPrompt(item.id)}
                       >
