@@ -6,26 +6,26 @@ import (
 
 func TestInjectWebRootHTML_WithWebRoot(t *testing.T) {
 	s := &Server{webRoot: "/app/minicode"}
-	
+
 	indexHTML := []byte(`<!DOCTYPE html>
 <html>
 <head>
-  <link rel="icon" type="image/svg+xml" href="{webroot}/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 </head>
 <body>
-  <script type="module" src="{webroot}/src/index.tsx"></script>
+  <script type="module" src="/assets/index-D1vmfY31.js"></script>
 </body>
 </html>`)
 
 	result := s.injectWebRootHTML(indexHTML)
 	resultStr := string(result)
 
-	// Check that {webroot} placeholders are replaced
+	// Check that root-absolute paths are prefixed with webroot
 	if !containsString(resultStr, `href="/app/minicode/favicon.svg"`) {
-		t.Errorf("Expected href to be replaced with webroot prefix, got: %s", resultStr)
+		t.Errorf("Expected href to be prefixed with webroot, got: %s", resultStr)
 	}
-	if !containsString(resultStr, `src="/app/minicode/src/index.tsx"`) {
-		t.Errorf("Expected src to be replaced with webroot prefix, got: %s", resultStr)
+	if !containsString(resultStr, `src="/app/minicode/assets/index-D1vmfY31.js"`) {
+		t.Errorf("Expected src to be prefixed with webroot, got: %s", resultStr)
 	}
 
 	// Check that base href is injected
@@ -41,26 +41,26 @@ func TestInjectWebRootHTML_WithWebRoot(t *testing.T) {
 
 func TestInjectWebRootHTML_WithoutWebRoot(t *testing.T) {
 	s := &Server{webRoot: ""}
-	
+
 	indexHTML := []byte(`<!DOCTYPE html>
 <html>
 <head>
-  <link rel="icon" type="image/svg+xml" href="{webroot}/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 </head>
 <body>
-  <script type="module" src="{webroot}/src/index.tsx"></script>
+  <script type="module" src="/assets/index-D1vmfY31.js"></script>
 </body>
 </html>`)
 
 	result := s.injectWebRootHTML(indexHTML)
 	resultStr := string(result)
 
-	// Check that {webroot} placeholders are replaced with empty string
+	// Without webroot, HTML should be returned as-is (no prefix added)
 	if !containsString(resultStr, `href="/favicon.svg"`) {
-		t.Errorf("Expected href to be replaced with empty webroot, got: %s", resultStr)
+		t.Errorf("Expected href to remain unchanged, got: %s", resultStr)
 	}
-	if !containsString(resultStr, `src="/src/index.tsx"`) {
-		t.Errorf("Expected src to be replaced with empty webroot, got: %s", resultStr)
+	if !containsString(resultStr, `src="/assets/index-D1vmfY31.js"`) {
+		t.Errorf("Expected src to remain unchanged, got: %s", resultStr)
 	}
 
 	// Check that base href is NOT injected (no webroot)
@@ -71,7 +71,7 @@ func TestInjectWebRootHTML_WithoutWebRoot(t *testing.T) {
 
 func TestInjectWebRootHTML_RootAbsolutePaths(t *testing.T) {
 	s := &Server{webRoot: "/app/minicode"}
-	
+
 	indexHTML := []byte(`<!DOCTYPE html>
 <html>
 <head>
