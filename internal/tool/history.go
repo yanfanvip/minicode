@@ -43,7 +43,7 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 			},
 			"session_id": {
 				"type": "string",
-				"description": "限定对话ID（tasks/detail/search 可用）"
+				"description": "限定对话ID（tasks/detail/search 可用）。detail 可省略，默认为当前对话；tasks/search 可省略，默认不限定对话。list 的 ID 见返回的「对话 ID 索引」表。"
 			},
 			"query": {
 				"type": "string",
@@ -51,7 +51,7 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 			},
 			"cross_session": {
 				"type": "boolean",
-				"description": "是否跨会话搜索（search 时可选，默认 false）"
+				"description": "是否跨会话搜索（search 时可选，默认 false）。省略 session_id 且 cross_session=false 时，搜索限定为当前对话。"
 			},
 			"limit": {
 				"type": "integer",
@@ -131,9 +131,9 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 
 	var sb strings.Builder
 	sb.WriteString("# 对话列表\n\n")
-	sb.WriteString("| # | 标题 | 状态 | 最后活跃 |\n")
-	sb.WriteString("|---|------|------|----------|\n")
-	for i, s := range sessions {
+	sb.WriteString("| 标题 | 状态 | 最后活跃 |\n")
+	sb.WriteString("|------|------|----------|\n")
+	for _, s := range sessions {
 		status := "✓ 正常"
 		if s.Running {
 			status = "⏳ 执行中"
@@ -151,8 +151,22 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 		if s.ID == tctx.SessionID {
 			prefix = "👉 "
 		}
-		sb.WriteString(fmt.Sprintf("| %d | %s%s | %s | %s |\n",
-			i+1, prefix, title, status, formatTime(s.UpdatedAt)))
+		sb.WriteString(fmt.Sprintf("| %s%s | %s | %s |\n",
+			prefix, title, status, formatTime(s.UpdatedAt)))
+	}
+
+	sb.WriteString("\n### 对话 ID 索引\n\n")
+	sb.WriteString("| 标题 | ID |\n")
+	sb.WriteString("|------|----|\n")
+	for _, s := range sessions {
+		title := s.Title
+		if title == "" {
+			title = "(无标题)"
+		}
+		if len(title) > 30 {
+			title = title[:30] + "..."
+		}
+		sb.WriteString(fmt.Sprintf("| %s | `%s` |\n", title, s.ID))
 	}
 
 	return Result{Title: "对话列表", Output: sb.String()}, nil

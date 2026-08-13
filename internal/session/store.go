@@ -562,30 +562,30 @@ func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) 
 	var err error
 	if sessionID != "" {
 		rows, err = s.db.Query(
-			`SELECT m.id, m.session_id, s.title, m.time_created,
-			        p.data
-			 FROM message m
-			 JOIN session s ON s.id = m.session_id
-			 JOIN part p ON p.message_id = m.id
-			 WHERE s.directory = ?
-			   AND m.session_id = ?
-			   AND json_extract(m.data, '$.role') = 'user'
-			   AND p.type = 'text'
-			 ORDER BY m.time_created DESC
-			 LIMIT ?`, directory, sessionID, limit,
+					`SELECT m.id, m.session_id, s.title, m.time_created,
+				        p.data
+				 FROM message m
+				 JOIN session s ON s.id = m.session_id
+				 JOIN part p ON p.message_id = m.id
+				 WHERE s.directory = ?
+				   AND m.session_id = ?
+				   AND json_extract(m.data, '$.role') = 'user'
+				   AND json_extract(p.data, '$.type') = 'text'
+				 ORDER BY m.time_created DESC
+				 LIMIT ?`, directory, sessionID, limit,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT m.id, m.session_id, s.title, m.time_created,
-			        p.data
-			 FROM message m
-			 JOIN session s ON s.id = m.session_id
-			 JOIN part p ON p.message_id = m.id
-			 WHERE s.directory = ?
-			   AND json_extract(m.data, '$.role') = 'user'
-			   AND p.type = 'text'
-			 ORDER BY m.time_created DESC
-			 LIMIT ?`, directory, limit,
+					`SELECT m.id, m.session_id, s.title, m.time_created,
+				        p.data
+				 FROM message m
+				 JOIN session s ON s.id = m.session_id
+				 JOIN part p ON p.message_id = m.id
+				 WHERE s.directory = ?
+				   AND json_extract(m.data, '$.role') = 'user'
+				   AND json_extract(p.data, '$.type') = 'text'
+				 ORDER BY m.time_created DESC
+				 LIMIT ?`, directory, limit,
 		)
 	}
 	if err != nil {
@@ -679,29 +679,29 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 	var err error
 	if sessionID != "" {
 		rows, err = s.db.Query(
-			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
-			 FROM message m
-			 JOIN session s ON s.id = m.session_id
-			 JOIN part p ON p.message_id = m.id
-			 WHERE m.session_id = ?
-			   AND json_extract(m.data, '$.role') = 'user'
-			   AND p.type = 'text'
-			   AND json_extract(p.data, '$.text') LIKE ?
-			 ORDER BY m.time_created DESC
-			 LIMIT ?`, sessionID, likePattern, limit,
+					`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+				 FROM message m
+				 JOIN session s ON s.id = m.session_id
+				 JOIN part p ON p.message_id = m.id
+				 WHERE m.session_id = ?
+				   AND json_extract(m.data, '$.role') = 'user'
+				   AND json_extract(p.data, '$.type') = 'text'
+				   AND json_extract(p.data, '$.text') LIKE ?
+				 ORDER BY m.time_created DESC
+				 LIMIT ?`, sessionID, likePattern, limit,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
-			 FROM message m
-			 JOIN session s ON s.id = m.session_id
-			 JOIN part p ON p.message_id = m.id
-			 WHERE s.directory = ?
-			   AND json_extract(m.data, '$.role') = 'user'
-			   AND p.type = 'text'
-			   AND json_extract(p.data, '$.text') LIKE ?
-			 ORDER BY m.time_created DESC
-			 LIMIT ?`, directory, likePattern, limit,
+					`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+				 FROM message m
+				 JOIN session s ON s.id = m.session_id
+				 JOIN part p ON p.message_id = m.id
+				 WHERE s.directory = ?
+				   AND json_extract(m.data, '$.role') = 'user'
+				   AND json_extract(p.data, '$.type') = 'text'
+				   AND json_extract(p.data, '$.text') LIKE ?
+				 ORDER BY m.time_created DESC
+				 LIMIT ?`, directory, likePattern, limit,
 		)
 	}
 	if err != nil {
