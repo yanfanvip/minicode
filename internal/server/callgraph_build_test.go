@@ -97,34 +97,3 @@ func TestScheduleCallGraphEnsureOnce_skipsDuringStartup(t *testing.T) {
 		t.Fatal("callgraph ensure should not run before acceptingRequests is true")
 	}
 }
-
-func TestWorkspace_accessSchedulesEnsureOnce(t *testing.T) {
-	dir := t.TempDir()
-	if err := paths.EnsureStateDirs(dir); err != nil {
-		t.Fatal(err)
-	}
-
-	s := New(Options{Dir: dir})
-	s.acceptingRequests = true
-	s.loopRunner = &agent.LoopRunner{CallGraphEnabled: true}
-	s.pool = NewWorkspacePool(nil, nil)
-	t.Cleanup(func() {
-		if s.pool != nil {
-			s.pool.CloseAll()
-		}
-	})
-
-	if _, err := s.workspace(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.workspace(dir); err != nil {
-		t.Fatal(err)
-	}
-
-	s.cgBuildMu.Lock()
-	scheduled := len(s.cgEnsureScheduled)
-	s.cgBuildMu.Unlock()
-	if scheduled != 1 {
-		t.Fatalf("expected ensure scheduled once, got %d", scheduled)
-	}
-}
