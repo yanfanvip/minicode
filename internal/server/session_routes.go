@@ -629,9 +629,16 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		content = content[:500]
 	}
 
-	// Attempt LLM-based title generation; fall back to local truncation on failure.
+	// Attempt LLM-based title generation; fall back to local truncation only
+	// on first prompt (force=false). When force=true (post-loop regeneration),
+	// a failed LLM call means we keep the existing title rather than degrading
+	// to a raw content truncation.
 	generated := s.generateTitleViaLLM(model, content)
 	if generated == "" {
+		if force {
+			slog.Debug("generateTitle: LLM failed in forced mode, keeping existing title", "session", sessionID)
+			return
+		}
 		generated = fallbackTitleFromContent(firstMessage)
 		slog.Debug("generateTitle: using fallback title", "session", sessionID, "title", generated)
 	}
