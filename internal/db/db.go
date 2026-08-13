@@ -25,7 +25,21 @@ func Open(path string) (*DB, error) {
 	// fsyncing the log and only the periodic checkpoint does. A power loss can cost
 	// the last few transactions, never the database itself — the trade the index
 	// build wants, since every batch commit was paying a flush.
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	//
+	// Performance pragmas:
+	//   - cache_size: 10000 pages (~40MB) for better read caching
+	//   - mmap_size: 256MB for memory-mapped I/O on reads
+	//   - wal_autocheckpoint: 1000 pages to keep WAL file bounded
+	//   - temp_store: MEMORY for temp tables/indexes (faster)
+	db, err := sql.Open("sqlite", path+
+		"?_pragma=journal_mode(WAL)"+
+		"&_pragma=synchronous(NORMAL)"+
+		"&_pragma=foreign_keys(1)"+
+		"&_pragma=busy_timeout(5000)"+
+		"&_pragma=cache_size(-10000)"+
+		"&_pragma=mmap_size(268435456)"+
+		"&_pragma=wal_autocheckpoint(1000)"+
+		"&_pragma=temp_store(MEMORY)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

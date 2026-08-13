@@ -5,12 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 // NodeType distinguishes the three levels in the hierarchy.
@@ -64,17 +60,29 @@ type SessionMeta struct {
 
 // Store is the SQLite-backed knowledge graph. All methods are
 // safe for concurrent use; writes are serialized through a mutex.
+//
+// Tables use the "memory_" prefix to coexist in the shared workspace DB:
+//   - memory_session (was: sessions)
+//   - memory_node    (was: nodes)
+//   - memory_edge    (was: edges)
+//   - memory_collection
+//   - memory_document
 type Store struct {
 	db *sql.DB
 	mu sync.Mutex
 }
 
-// Open opens (or creates) the memory database at path.
+// OpenDB wraps an existing *sql.DB (from the shared workspace database).
+// The memory tables must already exist — they are created by goose migration 051.
+func OpenDB(database *sql.DB) (*Store, error) {
+	return &Store{db: database}, nil
+}
+
+// Open opens (or creates) a standalone memory database at path.
+// This is kept for backward compatibility and tests. For production use,
+// prefer OpenDB with the shared workspace database handle.
 func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("memory: mkdir: %w", err)
-	}
-	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_busy_timeout=5000")
+	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("memory: open: %w", err)
 	}
@@ -106,7 +114,7 @@ func (s *Store) EnsureSession(sessionID string) error {
 	defer s.mu.Unlock()
 	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(`
-		INSERT INTO sessions (id, name, created_at, last_accessed_at)
+		INSERT INTO memory_session (id, name, created_at, last_accessed_at)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET last_accessed_at = ?
 	`, sessionID, "", now, now, now)
@@ -117,10 +125,10 @@ func (s *Store) EnsureSession(sessionID string) error {
 func (s *Store) DeleteSession(sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE id = ?`, sessionID)
+	_, err := s.db.Exec(`DELETE FROM memory_session WHERE id = ?`, sessionID)
 	// Also clean up orphaned nodes and edges.
-	_, _ = s.db.Exec(`DELETE FROM nodes WHERE session_id = ?`, sessionID)
-	_, _ = s.db.Exec(`DELETE FROM edges WHERE session_id = ?`, sessionID)
+	_, _ = s.db.Exec(`DELETE FROM memory_node WHERE session_id = ?`, sessionID)
+	_, _ = s.db.Exec(`DELETE FROM memory_edge WHERE session_id = ?`, sessionID)
 	return err
 }
 
@@ -134,8 +142,8 @@ func (s *Store) ListSessions() ([]SessionMeta, error) {
 			   SUM(CASE WHEN n.type = 'topic' THEN 1 ELSE 0 END) as topic_count,
 			   SUM(CASE WHEN n.type = 'concept' THEN 1 ELSE 0 END) as concept_count,
 			   SUM(CASE WHEN n.type = 'fact' THEN 1 ELSE 0 END) as fact_count
-		FROM sessions s
-		LEFT JOIN nodes n ON n.session_id = s.id
+		FROM memory_session s
+		LEFT JOIN memory_node n ON n.session_id = s.id
 		GROUP BY s.id
 		ORDER BY s.last_accessed_at DESC
 	`)
@@ -167,13 +175,13 @@ func (s *Store) AddNode(n Node) (*Node, error) {
 
 	order := n.Order
 	if n.Type == TypeFact && order == 0 {
-		row := s.db.QueryRow(`SELECT COALESCE(MAX("order"), 0) FROM nodes WHERE session_id = ? AND type = 'fact'`, n.SessionID)
+		row := s.db.QueryRow(`SELECT COALESCE(MAX("order"), 0) FROM memory_node WHERE session_id = ? AND type = 'fact'`, n.SessionID)
 		_ = row.Scan(&order)
 		order++
 	}
 
 	_, err := s.db.Exec(`
-		INSERT INTO nodes (session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at)
+		INSERT INTO memory_node (session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id, key) DO UPDATE SET
 			content = excluded.content,
@@ -188,7 +196,7 @@ func (s *Store) AddNode(n Node) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	row := s.db.QueryRow(`SELECT id FROM nodes WHERE session_id = ? AND key = ?`, n.SessionID, n.Key)
+	row := s.db.QueryRow(`SELECT id FROM memory_node WHERE session_id = ? AND key = ?`, n.SessionID, n.Key)
 	var id int64
 	if err := row.Scan(&id); err != nil {
 		return nil, err
@@ -206,7 +214,7 @@ func (s *Store) GetNode(sessionID, key string) (*Node, error) {
 	defer s.mu.Unlock()
 	row := s.db.QueryRow(`
 		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM nodes WHERE session_id = ? AND key = ?
+		FROM memory_node WHERE session_id = ? AND key = ?
 	`, sessionID, key)
 	return s.scanNode(row)
 }
@@ -215,7 +223,7 @@ func (s *Store) GetNode(sessionID, key string) (*Node, error) {
 func (s *Store) DeleteNode(sessionID, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM nodes WHERE session_id = ? AND key = ?`, sessionID, key)
+	_, err := s.db.Exec(`DELETE FROM memory_node WHERE session_id = ? AND key = ?`, sessionID, key)
 	return err
 }
 
@@ -227,11 +235,11 @@ func (s *Store) ListNodes(sessionID string, filterType NodeType) ([]Node, error)
 	var args []any
 	if filterType != "" {
 		query = `SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-				 FROM nodes WHERE session_id = ? AND type = ? ORDER BY topic_name, id`
+				 FROM memory_node WHERE session_id = ? AND type = ? ORDER BY topic_name, id`
 		args = []any{sessionID, string(filterType)}
 	} else {
 		query = `SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-				 FROM nodes WHERE session_id = ? ORDER BY topic_name, id`
+				 FROM memory_node WHERE session_id = ? ORDER BY topic_name, id`
 		args = []any{sessionID}
 	}
 	rows, err := s.db.Query(query, args...)
@@ -291,7 +299,7 @@ func (s *Store) ListNodesFiltered(sessionID string, f NodeFilter) ([]Node, error
 		args = append(args, f.TopicName)
 	}
 	query := fmt.Sprintf(`SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-						 FROM nodes WHERE %s ORDER BY topic_name, "order", id`, clause)
+						 FROM memory_node WHERE %s ORDER BY topic_name, "order", id`, clause)
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -314,7 +322,7 @@ func (s *Store) GetNodeAt(sessionID string, order int) (*Node, error) {
 	defer s.mu.Unlock()
 	row := s.db.QueryRow(`
 		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM nodes WHERE session_id = ? AND type = 'fact' AND "order" = ? ORDER BY id
+		FROM memory_node WHERE session_id = ? AND type = 'fact' AND "order" = ? ORDER BY id
 		`, sessionID, order)
 	return s.scanNode(row)
 }
@@ -324,7 +332,7 @@ func (s *Store) GetFirstFact(sessionID string) (*Node, error) {
 	defer s.mu.Unlock()
 	row := s.db.QueryRow(`
 		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM nodes WHERE session_id = ? AND type = 'fact' ORDER BY "order", id LIMIT 1
+		FROM memory_node WHERE session_id = ? AND type = 'fact' ORDER BY "order", id LIMIT 1
 		`, sessionID)
 	return s.scanNode(row)
 }
@@ -334,7 +342,7 @@ func (s *Store) GetLastFact(sessionID string) (*Node, error) {
 	defer s.mu.Unlock()
 	row := s.db.QueryRow(`
 		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM nodes WHERE session_id = ? AND type = 'fact' ORDER BY "order" DESC, id DESC LIMIT 1
+		FROM memory_node WHERE session_id = ? AND type = 'fact' ORDER BY "order" DESC, id DESC LIMIT 1
 		`, sessionID)
 	return s.scanNode(row)
 }
@@ -345,7 +353,7 @@ func (s *Store) AddEdge(e Edge) error {
 	defer s.mu.Unlock()
 	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(`
-		INSERT INTO edges (session_id, from_key, to_key, rel_type, weight, created_at)
+		INSERT INTO memory_edge (session_id, from_key, to_key, rel_type, weight, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, e.SessionID, e.FromKey, e.ToKey, e.RelType, e.Weight, now)
 	return err
@@ -357,7 +365,7 @@ func (s *Store) ListEdges(sessionID string) ([]Edge, error) {
 	defer s.mu.Unlock()
 	rows, err := s.db.Query(`
 		SELECT id, session_id, from_key, to_key, rel_type, weight, created_at
-		FROM edges WHERE session_id = ? ORDER BY created_at
+		FROM memory_edge WHERE session_id = ? ORDER BY created_at
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -378,7 +386,7 @@ func (s *Store) ListEdges(sessionID string) ([]Edge, error) {
 func (s *Store) DeleteEdge(sessionID, fromKey, toKey string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM edges WHERE session_id = ? AND from_key = ? AND to_key = ?`,
+	_, err := s.db.Exec(`DELETE FROM memory_edge WHERE session_id = ? AND from_key = ? AND to_key = ?`,
 		sessionID, fromKey, toKey)
 	return err
 }
@@ -400,7 +408,7 @@ func (s *Store) UpsertSpecialFact(sessionID, key, content, topicName string) (*N
 	defer s.mu.Unlock()
 	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(`
-		INSERT INTO nodes (session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at)
+		INSERT INTO memory_node (session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at)
 		VALUES (?, 'fact', ?, ?, '', '', ?, '', '[]', 0, ?, ?)
 		ON CONFLICT(session_id, key) DO UPDATE SET
 			content = excluded.content,
@@ -410,7 +418,7 @@ func (s *Store) UpsertSpecialFact(sessionID, key, content, topicName string) (*N
 	if err != nil {
 		return nil, err
 	}
-	row := s.db.QueryRow(`SELECT id FROM nodes WHERE session_id = ? AND key = ?`, sessionID, key)
+	row := s.db.QueryRow(`SELECT id FROM memory_node WHERE session_id = ? AND key = ?`, sessionID, key)
 	var id int64
 	if err := row.Scan(&id); err != nil {
 		return nil, err
@@ -427,7 +435,7 @@ func (s *Store) UpdateNodeEnrichment(sessionID, key, summary string, labels []st
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lbytes, _ := json.Marshal(labels)
-	_, err := s.db.Exec(`UPDATE nodes SET summary = ?, labels = ? WHERE session_id = ? AND key = ?`,
+	_, err := s.db.Exec(`UPDATE memory_node SET summary = ?, labels = ? WHERE session_id = ? AND key = ?`,
 		summary, string(lbytes), sessionID, key)
 	return err
 }
@@ -436,7 +444,7 @@ func (s *Store) UpdateNodeEnrichment(sessionID, key, summary string, labels []st
 func (s *Store) Embeddings(sessionID string) (map[string][]float32, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT key, embedding FROM nodes WHERE session_id = ? AND embedding IS NOT NULL`, sessionID)
+	rows, err := s.db.Query(`SELECT key, embedding FROM memory_node WHERE session_id = ? AND embedding IS NOT NULL`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -448,11 +456,12 @@ func (s *Store) Embeddings(sessionID string) (map[string][]float32, error) {
 		if err := rows.Scan(&key, &raw); err != nil {
 			return nil, err
 		}
-		var emb []float32
 		if len(raw) > 0 {
-			_ = json.Unmarshal(raw, &emb)
+			var emb []float32
+			if err := json.Unmarshal(raw, &emb); err == nil {
+				m[key] = emb
+			}
 		}
-		m[key] = emb
 	}
 	return m, rows.Err()
 }
@@ -462,7 +471,7 @@ func (s *Store) SetEmbedding(sessionID, key string, emb []float32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	raw, _ := json.Marshal(emb)
-	_, err := s.db.Exec(`UPDATE nodes SET embedding = ? WHERE session_id = ? AND key = ?`, raw, sessionID, key)
+	_, err := s.db.Exec(`UPDATE memory_node SET embedding = ? WHERE session_id = ? AND key = ?`, raw, sessionID, key)
 	return err
 }
 
@@ -475,10 +484,75 @@ func (s *Store) Stats(sessionID string) (topics, concepts, facts int, err error)
 			SUM(CASE WHEN type = 'topic' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN type = 'concept' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN type = 'fact' THEN 1 ELSE 0 END)
-		FROM nodes WHERE session_id = ?
+		FROM memory_node WHERE session_id = ?
 	`, sessionID)
 	err = row.Scan(&topics, &concepts, &facts)
 	return
+}
+
+// ──── Document CRUD ────
+
+// AddDocument inserts a document into a collection.
+func (s *Store) AddDocument(doc *Document) (*Document, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UnixMilli()
+	res, err := s.db.Exec(`
+		INSERT INTO memory_document (collection, content, created_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(collection, content) DO UPDATE SET created_at = excluded.created_at
+	`, doc.Collection, doc.Content, now)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	doc.ID = id
+	doc.CreatedAt = now
+	return doc, nil
+}
+
+// ListDocuments returns all documents for a collection.
+func (s *Store) ListDocuments(collection string, limit, offset int) ([]Document, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`
+		SELECT id, collection, content, created_at
+		FROM memory_document WHERE collection = ?
+		ORDER BY id DESC LIMIT ? OFFSET ?
+	`, collection, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Document
+	for rows.Next() {
+		var d Document
+		if err := rows.Scan(&d.ID, &d.Collection, &d.Content, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// DeleteDocument removes a document by ID.
+func (s *Store) DeleteDocument(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM memory_document WHERE id = ?`, id)
+	return err
+}
+
+// CountDocuments returns the number of documents in a collection.
+func (s *Store) CountDocuments(collection string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM memory_document WHERE collection = ?`, collection).Scan(&count)
+	return count, err
 }
 
 // ──── Internal helpers ────
@@ -524,16 +598,17 @@ func (s *Store) scanNodeRows(rows *sql.Rows) (*Node, error) {
 
 var errNotFound = errors.New("memory: not found")
 
+// migrate creates the memory tables for a standalone database (backward compat / tests).
 func migrate(db *sql.DB) error {
 	_, err := db.Exec(`
-	CREATE TABLE IF NOT EXISTS sessions (
+	CREATE TABLE IF NOT EXISTS memory_session (
 		id                  TEXT PRIMARY KEY,
 		name                TEXT NOT NULL DEFAULT '',
 		created_at          INTEGER NOT NULL,
 		last_accessed_at    INTEGER NOT NULL
 	);
 
-	CREATE TABLE IF NOT EXISTS nodes (
+	CREATE TABLE IF NOT EXISTS memory_node (
 		id          INTEGER PRIMARY KEY AUTOINCREMENT,
 		session_id  TEXT NOT NULL,
 		type        TEXT NOT NULL,
@@ -550,13 +625,13 @@ func migrate(db *sql.DB) error {
 		accessed_at INTEGER NOT NULL,
 		UNIQUE(session_id, key)
 	);
-	CREATE INDEX IF NOT EXISTS idx_nodes_session ON nodes(session_id);
-	CREATE INDEX IF NOT EXISTS idx_nodes_session_type ON nodes(session_id, type);
-	CREATE INDEX IF NOT EXISTS idx_nodes_topic ON nodes(session_id, topic_name);
-	CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(session_id, "order");
-	CREATE INDEX IF NOT EXISTS idx_nodes_created ON nodes(session_id, created_at);
+	CREATE INDEX IF NOT EXISTS idx_mnode_session ON memory_node(session_id);
+	CREATE INDEX IF NOT EXISTS idx_mnode_session_type ON memory_node(session_id, type);
+	CREATE INDEX IF NOT EXISTS idx_mnode_topic ON memory_node(session_id, topic_name);
+	CREATE INDEX IF NOT EXISTS idx_mnode_order ON memory_node(session_id, "order");
+	CREATE INDEX IF NOT EXISTS idx_mnode_created ON memory_node(session_id, created_at);
 
-	CREATE TABLE IF NOT EXISTS edges (
+	CREATE TABLE IF NOT EXISTS memory_edge (
 		id          INTEGER PRIMARY KEY AUTOINCREMENT,
 		session_id  TEXT NOT NULL,
 		from_key    TEXT NOT NULL,
@@ -565,7 +640,7 @@ func migrate(db *sql.DB) error {
 		weight      REAL NOT NULL DEFAULT 1.0,
 		created_at  INTEGER NOT NULL
 	);
-	CREATE INDEX IF NOT EXISTS idx_edges_session ON edges(session_id);
+	CREATE INDEX IF NOT EXISTS idx_medge_session ON memory_edge(session_id);
 
 	CREATE TABLE IF NOT EXISTS memory_collection (
 		id          INTEGER PRIMARY KEY AUTOINCREMENT,

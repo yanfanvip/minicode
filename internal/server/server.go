@@ -441,7 +441,7 @@ func embedModelName(p provider.Provider) string {
 }
 
 // applyAgenticMemory (re)initializes agentic memory from the given config.
-// Memory databases are per-workspace under <project>/.minicode/memory.db.
+// Memory databases are now merged into the workspace database (minicode.db).
 func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
 	if cfg == nil || !cfg.Enabled {
 		if s.loopRunner != nil {
@@ -495,7 +495,7 @@ func (s *Server) memoryRuntimeEnabled() bool {
 	return false
 }
 
-func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
+func (s *Server) openWorkspaceMemory(dir string, workspaceDB *db.DB) (*memory.Memory, error) {
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err != nil || cfg == nil {
 		return nil, nil
@@ -504,7 +504,7 @@ func (s *Server) openWorkspaceMemory(dir string) (*memory.Memory, error) {
 	if err != nil {
 		return nil, err
 	}
-	memStore, err := memory.Open(paths.MemoryDB(dir))
+	memStore, err := memory.OpenDB(workspaceDB.DB)
 	if err != nil {
 		return nil, err
 	}

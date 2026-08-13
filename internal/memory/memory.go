@@ -196,9 +196,9 @@ func (m *Memory) UpdateLastQuestion(ctx context.Context, sessionID, questionText
 	slog.Debug("UpdateLastQuestion: saved", "session", sessionID, "len", len(questionText))
 }
 
-// DefaultDBPath returns the memory database path for a workspace.
+// DefaultDBPath returns the workspace database path (memory is now merged into minicode.db).
 func DefaultDBPath(workspace string) string {
-	return paths.MemoryDB(workspace)
+	return paths.WorkspaceDB(workspace)
 }
 
 // DocumentDefaultCollection is the fallback collection name.

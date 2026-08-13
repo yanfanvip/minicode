@@ -67,12 +67,14 @@ func WorkspaceDB(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "minicode.db")
 }
 
-// MemoryDB returns the agentic memory database for a workspace.
+// MemoryDB returns the agentic memory database path for a workspace.
+// Since memory tables are now merged into the workspace database, this returns
+// the same path as WorkspaceDB.
 func MemoryDB(workspace string) string {
 	if p := strings.TrimSpace(os.Getenv("MINICODE_MEMORY_DB_PATH")); p != "" {
 		return p
 	}
-	return filepath.Join(StateRoot(workspace), "memory.db")
+	return WorkspaceDB(workspace)
 }
 
 // NotesDir returns the directory for note markdown files.
