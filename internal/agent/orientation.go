@@ -40,7 +40,7 @@ func (lr *LoopRunner) docSearchAvailable(ctx context.Context) bool {
 	if reg == nil {
 		return false
 	}
-	return reg.Get("doc_retrieve") != nil || reg.Get("doc_search") != nil
+	return reg.Get("doc_retrieve") != nil
 }
 
 func (lr *LoopRunner) memoryEmbedAvailable(ctx context.Context) bool {

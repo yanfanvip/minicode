@@ -26,8 +26,7 @@ var ChatAgent = Agent{
 ` + projectIndexPrompt("chat") + `
 
 ` + parallelToolCallsPrompt() + `
-` + noPackageManagerDirsPrompt() + `
-` + projectNotesPrompt(false),
+` + noPackageManagerDirsPrompt(),
 }
 
 // BuildAgent is the default full-access coding agent.
@@ -44,8 +43,7 @@ var BuildAgent = Agent{
 ` + projectIndexPrompt("build") + `
 
 ` + parallelToolCallsPrompt() + `
-` + noPackageManagerDirsPrompt() + `
-` + projectNotesPrompt(true),
+` + noPackageManagerDirsPrompt(),
 }
 
 // PlanAgent is the read-only planning agent.
@@ -64,8 +62,7 @@ var PlanAgent = Agent{
 修订：read_plan → edit_plan（小改）或 submit_plan（大改）。聊天只写摘要。
 
 ` + parallelToolCallsPrompt() + `
-` + noPackageManagerDirsPrompt() + `
-` + projectNotesPrompt(false),
+` + noPackageManagerDirsPrompt(),
 }
 
 // BreakdownAgent produces structured task definitions from a locked plan conversation.

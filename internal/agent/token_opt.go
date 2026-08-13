@@ -594,9 +594,9 @@ func isWriteTool(name string) bool {
 func isReadTool(name string) bool {
 	switch name {
 	case "read", "grep", "glob", "bash", "web_search",
-		"callgraph", "doc_retrieve", "doc_search", "codebase_map",
-		"project_overview", "memory_recall", "dir_tree", "read_plan",
-		"ls", "find":
+		"callgraph", "doc_retrieve", "codebase_map",
+		"project_overview", "memory_recall", "read_plan",
+		"history":
 		return true
 	default:
 		return false
@@ -606,7 +606,7 @@ func isReadTool(name string) bool {
 // isOrientationTool returns true for tools that should never be compressed.
 func isOrientationTool(name string) bool {
 	switch name {
-	case "project_overview", "doc_search", "doc_retrieve", "save_insight",
+	case "project_overview", "doc_retrieve", "save_insight",
 		"codebase_map", "callgraph", "memory_recall":
 		return true
 	default:

@@ -12,6 +12,9 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/semantic"
 )
 
+// DocEmbedder lazily opens the embedding provider for semantic doc search.
+type DocEmbedder func() (docindex.Embedder, error)
+
 // DocRetrieveTool performs semantic doc search and returns inline excerpts
 // with optional callgraph symbol verification.
 type DocRetrieveTool struct {

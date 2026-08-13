@@ -17,7 +17,6 @@ var allRegisteredToolIDs = map[string]string{
 	"glob":                  "GlobTool",
 	"grep":                  "GrepTool",
 	"callgraph":             "CallGraphTool",
-	"doc_search":            "DocSearchTool",
 	"doc_retrieve":          "DocRetrieveTool",
 	"save_insight":          "SaveInsightTool",
 	"codebase_map":          "ProjectIndexTool",
@@ -30,6 +29,7 @@ var allRegisteredToolIDs = map[string]string{
 	"submit_task_breakdown": "BreakdownTool",
 	"submit_doc_index":      "SubmitDocIndexTool",
 	"ask_user":              "AskUserTool",
+	"history":               "HistoryTool",
 }
 
 // allAgents returns all defined agents for testing.
@@ -58,7 +58,7 @@ func TestPrintAgentToolMatrix(t *testing.T) {
 
 	// Build sorted tool list
 	var toolIDs []string
-	for tid := range allRegisteredToolIDs {
+	for tid := range toolSet {
 		toolIDs = append(toolIDs, tid)
 	}
 
@@ -68,12 +68,12 @@ func TestPrintAgentToolMatrix(t *testing.T) {
 	// Header
 	header := fmt.Sprintf("%-12s", "Agent")
 	for _, a := range allAgents() {
-		header += fmt.Sprintf(" | %-10s", a.ID)
+		header += fmt.Sprintf(" | %-12s", a.ID)
 	}
 	t.Log(header)
 	t.Log(strings.Repeat("-", len(header)))
 
-	// Each tool row
+	// Rows
 	for _, tid := range toolIDs {
 		row := fmt.Sprintf("%-12s", tid)
 		for _, a := range allAgents() {
@@ -81,7 +81,7 @@ func TestPrintAgentToolMatrix(t *testing.T) {
 			if a.HasTool(tid) {
 				has = "✔"
 			}
-			row += fmt.Sprintf(" | %-10s", has)
+			row += fmt.Sprintf(" | %-12s", has)
 		}
 		t.Log(row)
 	}
@@ -124,7 +124,6 @@ func TestPromptToolsAvailable(t *testing.T) {
 	// Map of tool keywords to check in prompts
 	toolKeywords := map[string]string{
 		"callgraph":             "callgraph",
-		"doc_search":            "doc_search",
 		"doc_retrieve":          "doc_retrieve",
 		"project_overview":      "project_overview",
 		"codebase_map":          "codebase_map",

@@ -38,7 +38,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsync_changed：把索引增量更新到与磁盘一致——重新解析自上次索引以来修改过的文件、加入新文件、移除已删除的文件。当用户要求「检查代码更新」「更新调用图/索引」，或你怀疑图落后于代码（例如用户在会话外手工改过代码、切了分支、拉取了新提交）时，用这个而不是全量重建：它只处理变化的文件。你自己通过 write/edit/bash 做的修改会被自动同步，无需为此调用。\n\ncheck_changed：只报告哪些文件已过期，不做任何写入。用于回答「图是不是最新的」。"
+						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
 					},
 					"directory": {
 						"type": "string",

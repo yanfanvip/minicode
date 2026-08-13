@@ -52,9 +52,8 @@ func projectIndexPrompt(role string) string {
 }
 
 // stripRedundantExplorationPrompts removes blocks already covered by AGENT.md (L0 dedup).
-// When AGENT.md is present, projectNotesPrompt and exploration budget blocks are
-// skipped during assembly instead of being stripped here. This function now only
-// handles edge cases where the old strip logic is still needed.
+// projectNotesPrompt is now injected only when AGENT.md is absent (see buildSystemPrompt),
+// so the strip logic below is a defensive fallback for any stale concatenation.
 func stripRedundantExplorationPrompts(system string, role string, hasAgentMD bool) string {
 	if !hasAgentMD || !isUnifiedExplorationRole(role) {
 		return system

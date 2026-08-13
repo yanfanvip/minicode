@@ -2298,6 +2298,7 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 	// Only inject as fallback when AGENT.md is absent.
 	if agentMDContent == "" {
 		prompt += "\n\n" + explorationBudgetPrompt()
+		prompt += "\n\n" + projectNotesPrompt(canWriteFiles)
 	}
 
 	if a.ID == "note" {
