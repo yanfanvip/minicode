@@ -201,16 +201,22 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 	for _, tk := range tasks {
 		// 任务状态
 		var status string
-		if tk.Running {
+		switch {
+		case tk.Running && (tk.Finish == "tool_calls" || tk.Finish == ""):
 			status = "⏳ 执行中"
-		} else if tk.Interrupted || tk.Finish == "interrupt" {
+		case tk.Interrupted || tk.Finish == "interrupt" || tk.Finish == "aborted":
 			status = "⚠ 中断"
-		} else if tk.Finish == "stop" {
+		case tk.Finish == "error":
+			status = "✗ 失败"
+		case tk.Finish == "tool_calls":
+			// Session is not running but last assistant was tool_calls → interrupted
+			status = "⚠ 中断"
+		case tk.Finish == "length":
+			status = "⚠ 截断"
+		case tk.Finish == "stop" || tk.Finish == "":
 			status = "✓ 完成"
-		} else if tk.Finish != "" {
+		default:
 			status = "⚠ " + tk.Finish
-		} else {
-			status = "✓ 完成"
 		}
 
 		// 用户输入

@@ -562,24 +562,43 @@ func (s *Store) ListSessions(directory string, limit int) ([]*HistorySession, er
 func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) ([]*HistoryTask, error) {
 	var rows *sql.Rows
 	var err error
-	// Subquery: for each user message, find the next assistant message's first text part and finish reason.
+	// Subquery: for each user message, find the FINAL assistant response's text and finish reason.
+	// Find the last assistant message (with text) in the same conversational turn.
+	// A "turn" is the span between two user messages that have text parts (real user input),
+	// as opposed to user messages that only carry tool results.
+	// We identify the next "real" user message via a subquery that also checks for text parts.
+	// part.data is the full Part JSON, so text lives at $.data.text.
 	const baseQuery = `SELECT m.id, m.session_id, s.title, m.time_created,
-	                          p.data,
-	                          (SELECT json_extract(ap.data, '$.text')
+	                          json_extract(p.data, '$.data.text'),
+	                          (SELECT json_extract(ap.data, '$.data.text')
 	                           FROM part ap
 	                           JOIN message am ON am.id = ap.message_id
 	                           WHERE am.session_id = m.session_id
 	                             AND am.id > m.id
+	                             AND am.id < (SELECT COALESCE(min(nm.id), 9223372036854775807)
+	                                          FROM message nm
+	                                          JOIN part np ON np.message_id = nm.id
+	                                          WHERE nm.session_id = m.session_id
+	                                            AND nm.id > m.id
+	                                            AND json_extract(nm.data, '$.role') = 'user'
+	                                            AND json_extract(np.data, '$.type') = 'text')
 	                             AND json_extract(am.data, '$.role') = 'assistant'
 	                             AND json_extract(ap.data, '$.type') = 'text'
-	                           ORDER BY am.id ASC
+	                           ORDER BY am.id DESC
 	                           LIMIT 1) AS reply_text,
 	                          (SELECT json_extract(am.data, '$.finish')
 	                           FROM message am
 	                           WHERE am.session_id = m.session_id
 	                             AND am.id > m.id
+	                             AND am.id < (SELECT COALESCE(min(nm.id), 9223372036854775807)
+	                                          FROM message nm
+	                                          JOIN part np ON np.message_id = nm.id
+	                                          WHERE nm.session_id = m.session_id
+	                                            AND nm.id > m.id
+	                                            AND json_extract(nm.data, '$.role') = 'user'
+	                                            AND json_extract(np.data, '$.type') = 'text')
 	                             AND json_extract(am.data, '$.role') = 'assistant'
-	                           ORDER BY am.id ASC
+	                           ORDER BY am.id DESC
 	                           LIMIT 1) AS finish
 	                   FROM message m
 	                   JOIN session s ON s.id = m.session_id
@@ -605,17 +624,16 @@ func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) 
 	}
 	defer rows.Close()
 
-	var result []*HistoryTask
+			var result []*HistoryTask
 	for rows.Next() {
 		var t HistoryTask
-		var partData string
+		var userText sql.NullString
 		var replyText, finish sql.NullString
-		if err := rows.Scan(&t.MessageID, &t.SessionID, &t.SessionTitle, &t.CreatedAt, &partData, &replyText, &finish); err != nil {
+		if err := rows.Scan(&t.MessageID, &t.SessionID, &t.SessionTitle, &t.CreatedAt, &userText, &replyText, &finish); err != nil {
 			return nil, err
 		}
-		var td TextPartData
-		if err := json.Unmarshal([]byte(partData), &td); err == nil {
-			t.Text = td.Text
+		if userText.Valid {
+			t.Text = userText.String
 		}
 		if replyText.Valid {
 			t.Summary = replyText.String
