@@ -325,7 +325,9 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		_ = ws.Store.Update(sess)
 		s.bus.Publish("session.updated", sess)
 		// Fire-and-forget: generate a richer LLM title in the background.
-		go s.generateTitle(ws.Dir, sessionID, content, model, false)
+		// Use force=true so the LLM title overwrites the preview; if LLM fails,
+		// the preview title is preserved (force=true preserves existing title on failure).
+		go s.generateTitle(ws.Dir, sessionID, content, model, true)
 	}
 
 	// If the previous turn was interrupted, persist the task context into agentic
