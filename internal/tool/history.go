@@ -230,7 +230,7 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 }
 
 func (t *HistoryTool) actionDetail(sessionID session.SessionID, tctx Context) (Result, error) {
-	detail, err := t.Store.GetConversationDetail(sessionID, 30)
+	detail, err := t.Store.GetConversationDetail(sessionID, 100)
 	if err != nil {
 		return Result{Title: "对话详情", Output: "查询失败: " + err.Error()}, nil
 	}
@@ -266,17 +266,83 @@ func (t *HistoryTool) actionDetail(sessionID session.SessionID, tctx Context) (R
 
 	if len(detail.Messages) > 0 {
 		sb.WriteString("## 对话内容\n\n")
-		for _, msg := range detail.Messages {
+		filtered := filterDetailMessages(detail.Messages)
+		for _, msg := range filtered {
 			role := "👤 用户"
 			if msg.Role == session.RoleAssistant {
 				role = "🤖 助手"
 			}
-			text := truncate(msg.Text, 200)
+			text := truncate(msg.Text, 500)
 			sb.WriteString(fmt.Sprintf("**%s** (%s)\n> %s\n\n", role, formatTime(msg.CreatedAt), text))
 		}
 	}
 
-	return Result{Title: "对话详情", Output: sb.String()}, nil
+	// 最终截取最后 5K
+	output := sb.String()
+	if len(output) > 5120 {
+		output = output[len(output)-5120:]
+	}
+
+	return Result{Title: "对话详情", Output: output}, nil
+}
+
+// filterDetailMessages filters out tool-call-only, ask, and meaningless messages,
+// then returns the cleaned list.
+func filterDetailMessages(msgs []session.HistoryMessage) []session.HistoryMessage {
+	var result []session.HistoryMessage
+	for _, msg := range msgs {
+		text := strings.TrimSpace(msg.Text)
+		if text == "" {
+			continue
+		}
+		// 跳过极短的无意义内容（如单字回复、空白确认）
+		if len([]rune(text)) < 4 {
+			continue
+		}
+		// 跳过纯 JSON 工具调用块（通常是工具调用残留）
+		if isToolCallJSON(text) {
+			continue
+		}
+		// 跳过 ask_user 工具输出（以 "##" 开头的提问格式 或用户简单的确认）
+		if isAskContent(text) {
+			continue
+		}
+		result = append(result, msg)
+	}
+	return result
+}
+
+// isToolCallJSON returns true if the text looks like a raw tool-call JSON blob.
+func isToolCallJSON(text string) bool {
+	t := strings.TrimSpace(text)
+	// 完整 JSON 对象或数组
+	if (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) ||
+		(strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]")) {
+		// 检查是否包含典型的工具调用字段
+		if strings.Contains(t, "\"tool\"") || strings.Contains(t, "\"name\"") ||
+			strings.Contains(t, "\"input\"") || strings.Contains(t, "\"function\"") {
+			return true
+		}
+	}
+	return false
+}
+
+// isAskContent returns true if the text appears to be a permission/ask prompt or
+// a trivial user confirmation that adds no context.
+func isAskContent(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	// 常见的无意义确认回复
+	trivial := []string{"y", "yes", "ok", "好", "是", "允许", "同意", "确认", "继续", "proceed", "allow", "approve", "deny", "reject", "once", "always"}
+	for _, t := range trivial {
+		if lower == t {
+			return true
+		}
+	}
+	// 权限请求提示（以 PermissionRequest 或工具名开头的 ask 模式）
+	if strings.HasPrefix(lower, "permission request") || strings.HasPrefix(lower, "权限请求") {
+		return true
+	}
+	return false
 }
 
 func (t *HistoryTool) actionSearch(directory string, query string, sessionID session.SessionID, limit int, tctx Context) (Result, error) {
