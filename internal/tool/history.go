@@ -84,7 +84,11 @@ func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 	limit := params.Limit
 	if limit <= 0 {
-		limit = 10
+		if params.Action == "task" || params.Action == "" {
+			limit = 5
+		} else {
+			limit = 10
+		}
 	}
 	if limit > 20 {
 		limit = 20
@@ -134,9 +138,9 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 
 	var sb strings.Builder
 	sb.WriteString("# 对话列表\n\n")
-	sb.WriteString("| # | 标题 | 状态 | 最后活跃 | ID |\n")
-	sb.WriteString("|---|------|------|----------|----|\n")
-	for i, s := range sessions {
+	sb.WriteString("| ID | 标题 | 状态 | 最后活跃 |\n")
+	sb.WriteString("|---|------|------|----------|\n")
+	for _, s := range sessions {
 		status := "✓ 正常"
 		if s.Running {
 			status = "⏳ 执行中"
@@ -154,8 +158,8 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 		if s.ID == tctx.SessionID {
 			prefix = "👉 "
 		}
-		sb.WriteString(fmt.Sprintf("| %d | %s%s | %s | %s | `%s` |\n",
-			i+1, prefix, title, status, formatTime(s.UpdatedAt), s.ID))
+		sb.WriteString(fmt.Sprintf("| `%s` | %s%s | %s | %s |\n",
+			s.ID, prefix, title, status, formatTime(s.UpdatedAt)))
 	}
 
 	return Result{Title: "对话列表", Output: sb.String()}, nil
@@ -217,7 +221,7 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 
 		sb.WriteString(fmt.Sprintf("## %d. %s  %s\n\n", i+1, formatTime(tk.CreatedAt), status))
 		sb.WriteString(fmt.Sprintf("**用户输入:** %s\n\n", truncate(userText, 200)))
-		sb.WriteString(fmt.Sprintf("**总结:** %s\n\n", truncate(summary, 300)))
+		sb.WriteString(fmt.Sprintf("**总结:** %s\n\n", truncate(summary, 1000)))
 		sb.WriteString("---\n\n")
 	}
 
