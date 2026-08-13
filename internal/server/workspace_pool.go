@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -41,6 +42,8 @@ type WorkspaceHandle struct {
 
 	memMu sync.Mutex
 	mem   *memory.Memory
+
+	lastAccess time.Time // 最近一次被访问的时间
 }
 
 // MemoryOpener opens agentic memory for a workspace when enabled.
@@ -57,14 +60,25 @@ type WorkspacePool struct {
 	loading     map[string]chan struct{} // signals when an in-progress open completes
 	openMem     MemoryOpener
 	docEmbedder DocEmbedderOpener
+
+	idleTimeout time.Duration     // 不活跃超时时长，0 表示不自动关闭
+	stopCh      chan struct{}      // 停止后台清理 goroutine
+	closed      bool              // pool 是否已关闭
 }
 
+// defaultIdleTimeout 是 workspace 不活跃超时的默认值。
+const defaultIdleTimeout = 10 * time.Minute
+
 func NewWorkspacePool(openMem MemoryOpener, docEmbedder DocEmbedderOpener) *WorkspacePool {
-	return &WorkspacePool{
+	p := &WorkspacePool{
 		handles:     make(map[string]*WorkspaceHandle),
 		openMem:     openMem,
 		docEmbedder: docEmbedder,
+		idleTimeout: defaultIdleTimeout,
+		stopCh:      make(chan struct{}),
 	}
+	go p.idleReaper()
+	return p
 }
 
 func (p *WorkspacePool) Open(dir string) (*WorkspaceHandle, error) {
@@ -75,6 +89,7 @@ func (p *WorkspacePool) Open(dir string) (*WorkspaceHandle, error) {
 
 	p.mu.Lock()
 	if h, ok := p.handles[dir]; ok {
+		h.lastAccess = time.Now()
 		p.mu.Unlock()
 		return h, nil
 	}
@@ -137,8 +152,10 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	defer p.mu.Unlock()
 	if existing, ok := p.handles[dir]; ok {
 		_ = database.Close()
+		existing.lastAccess = time.Now()
 		return existing, nil
 	}
+	h.lastAccess = time.Now()
 	p.handles[dir] = h
 	slog.Info("workspace opened", "dir", dir, "db", dbPath)
 	return h, nil
@@ -191,6 +208,11 @@ func (p *WorkspacePool) MemoryEnabled(dir string) bool {
 func (p *WorkspacePool) CloseAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.closed = true
+	close(p.stopCh)
 	for dir, h := range p.handles {
 		h.memMu.Lock()
 		if h.mem != nil && h.mem.Store != nil {
@@ -203,6 +225,78 @@ func (p *WorkspacePool) CloseAll() {
 		}
 		delete(p.handles, dir)
 	}
+}
+
+// SetIdleTimeout 设置 workspace 不活跃超时时长。设为 0 禁用自动关闭。
+func (p *WorkspacePool) SetIdleTimeout(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.idleTimeout = d
+}
+
+// idleReaper 定期检查并关闭超过 idleTimeout 未被访问的 workspace 连接。
+func (p *WorkspacePool) idleReaper() {
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-ticker.C:
+			p.reapIdle()
+		}
+	}
+}
+
+// reapIdle 关闭所有不活跃超时的 workspace 连接。
+func (p *WorkspacePool) reapIdle() {
+	p.mu.Lock()
+	timeout := p.idleTimeout
+	if timeout <= 0 {
+		p.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	var idleDirs []string
+	for dir, h := range p.handles {
+		if now.Sub(h.lastAccess) >= timeout {
+			idleDirs = append(idleDirs, dir)
+		}
+	}
+	p.mu.Unlock()
+
+	if len(idleDirs) == 0 {
+		return
+	}
+
+	// 逐个关闭，避免长时间持有锁
+	for _, dir := range idleDirs {
+		p.closeOne(dir)
+	}
+}
+
+// closeOne 关闭并移除指定 workspace 的数据库连接。
+func (p *WorkspacePool) closeOne(dir string) {
+	p.mu.Lock()
+	h, ok := p.handles[dir]
+	if !ok || h == nil {
+		p.mu.Unlock()
+		return
+	}
+	delete(p.handles, dir)
+	p.mu.Unlock()
+
+	h.memMu.Lock()
+	if h.mem != nil && h.mem.Store != nil {
+		_ = h.mem.Store.Close()
+	}
+	h.mem = nil
+	h.memMu.Unlock()
+	if h.DB != nil {
+		_ = h.DB.Close()
+	}
+	slog.Info("workspace closed due to idle timeout", "dir", dir)
 }
 
 func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.DocEmbedder) *tool.Registry {
