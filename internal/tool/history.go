@@ -134,9 +134,9 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 
 	var sb strings.Builder
 	sb.WriteString("# 对话列表\n\n")
-	sb.WriteString("| 标题 | 状态 | 最后活跃 |\n")
-	sb.WriteString("|------|------|----------|\n")
-	for _, s := range sessions {
+	sb.WriteString("| # | 标题 | 状态 | 最后活跃 | ID |\n")
+	sb.WriteString("|---|------|------|----------|----|\n")
+	for i, s := range sessions {
 		status := "✓ 正常"
 		if s.Running {
 			status = "⏳ 执行中"
@@ -147,29 +147,15 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 		if title == "" {
 			title = "(无标题)"
 		}
-		if len(title) > 40 {
-			title = title[:40] + "..."
+		if len(title) > 30 {
+			title = title[:30] + "..."
 		}
 		prefix := ""
 		if s.ID == tctx.SessionID {
 			prefix = "👉 "
 		}
-		sb.WriteString(fmt.Sprintf("| %s%s | %s | %s |\n",
-			prefix, title, status, formatTime(s.UpdatedAt)))
-	}
-
-	sb.WriteString("\n### 对话 ID 索引\n\n")
-	sb.WriteString("| 标题 | ID |\n")
-	sb.WriteString("|------|----|\n")
-	for _, s := range sessions {
-		title := s.Title
-		if title == "" {
-			title = "(无标题)"
-		}
-		if len(title) > 30 {
-			title = title[:30] + "..."
-		}
-		sb.WriteString(fmt.Sprintf("| %s | `%s` |\n", title, s.ID))
+		sb.WriteString(fmt.Sprintf("| %d | %s%s | %s | %s | `%s` |\n",
+			i+1, prefix, title, status, formatTime(s.UpdatedAt), s.ID))
 	}
 
 	return Result{Title: "对话列表", Output: sb.String()}, nil
@@ -192,13 +178,11 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 	}
 
 	var sb strings.Builder
-	sb.WriteString("# 当前对话历史任务\n\n")
+	sb.WriteString("# 历史任务\n\n")
 	if tctx.SessionID == session.SessionID(sessionID) {
 		sb.WriteString("范围: 当前对话\n\n")
 	}
-	sb.WriteString("| 时间 | 用户输入 | 总结 | 状态 |\n")
-	sb.WriteString("|------|----------|------|------|\n")
-	for _, tk := range tasks {
+	for i, tk := range tasks {
 		// 任务状态
 		var status string
 		switch {
@@ -220,19 +204,21 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 		}
 
 		// 用户输入
-		userText := truncate(tk.Text, 60)
+		userText := tk.Text
 		if userText == "" {
 			userText = "(空)"
 		}
 
 		// 总结
-		summary := truncate(tk.Summary, 80)
+		summary := tk.Summary
 		if summary == "" {
 			summary = "-"
 		}
 
-		sb.WriteString(fmt.Sprintf("| %s | %s | %s | %s |\n",
-			formatTime(tk.CreatedAt), userText, summary, status))
+		sb.WriteString(fmt.Sprintf("## %d. %s  %s\n\n", i+1, formatTime(tk.CreatedAt), status))
+		sb.WriteString(fmt.Sprintf("**用户输入:** %s\n\n", truncate(userText, 200)))
+		sb.WriteString(fmt.Sprintf("**总结:** %s\n\n", truncate(summary, 300)))
+		sb.WriteString("---\n\n")
 	}
 
 	return Result{Title: "历史任务", Output: sb.String()}, nil
