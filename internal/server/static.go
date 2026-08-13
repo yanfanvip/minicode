@@ -244,11 +244,16 @@ func staticFilePath(urlPath string) string {
 
 func (s *Server) injectWebRootHTML(indexHTML []byte) []byte {
 	if s.webRoot == "" {
-		return indexHTML
+		// Even without webroot, replace {webroot} placeholders with empty string
+		html := string(indexHTML)
+		html = strings.ReplaceAll(html, "{webroot}", "")
+		return []byte(html)
 	}
 	prefix := s.webRoot
 	inject := `<base href="` + prefix + `/"><script>window.__MINICODE_WEBROOT__="` + prefix + `";</script>`
 	html := string(indexHTML)
+	// Replace {webroot} placeholders with the actual webroot prefix
+	html = strings.ReplaceAll(html, "{webroot}", prefix)
 	if strings.Contains(html, "<head>") {
 		html = strings.Replace(html, "<head>", "<head>"+inject, 1)
 	}
