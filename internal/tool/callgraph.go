@@ -28,14 +28,7 @@ const validNodeKindList = "function, method, constructor, init, type, interface,
 const validCallTypeList = "direct, dynamic, interface, callback, async, implements, extends, overrides, instantiates, contains, aliases, imports, uses, reads, writes, decorates, throws"
 
 func (CallGraphTool) Description() string {
-	return `读取或更新持久化的代码知识图谱（符号和关系）。` +
-		`操作：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_file、` +
-		`upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear。` +
-		`定位优先 lookup/search（compact）；关系用 callers/callees（需 node_id）；` +
-		`"某功能涉及哪些文件" 用 module；"谁引用了它" 用 refs（区分测试/生产）；` +
-		`接口实现用 implementations；读写分布用 accesses；包依赖与环用 architecture；` +
-		`语法可判定的安全线索用 scan_rules（线索非判定）；可疑无用代码用 unreferenced（仅候选）。` +
-		`禁止无过滤的 edges/nodes 全量 dump。完整构建由 tree-sitter 并行索引。`
+	return `读取或更新持久化的代码知识图谱（符号和关系）。定位用 lookup/search；关系用 callers/callees/reachable；包依赖用 architecture。详细 action 说明见 Parameters。`
 }
 
 func (t CallGraphTool) Parameters() json.RawMessage {

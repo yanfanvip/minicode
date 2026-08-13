@@ -10,34 +10,20 @@ func isUnifiedExplorationRole(role string) bool {
 	return role == "chat" || role == "build" || role == "plan"
 }
 
-// unifiedExplorationWorkflowPrompt is the shared exploration workflow for chat, build, and plan.
-func unifiedExplorationWorkflowPrompt() string {
-	return `## 探索工作流（Chat / Build / Plan 统一）
+// projectIndexRefWhenAgentMD is a short pointer to AGENT.md, replacing the full
+// embedded workflow block when AGENT.md is loaded. Avoids duplicating the
+// exploration workflow, budget, and notes sections already in AGENT.md.
+const projectIndexRefWhenAgentMD = `## 探索工作流
 
-信息源分工：
-- 文档/笔记 — 架构背景与设计意图（doc_retrieve 内联摘录；不优先 read documents/ 全文）
-- callgraph — 符号是否存在、路径、行号、签名、调用关系（来自当前源码）
-- read 源码 — 实现细节与行为验证；文档或笔记与 callgraph 冲突时以源码为准
+Chat / Build / Plan 统一流程见 AGENT.md。禁止 glob **/*.go 摸底。
+允许 read 源码验证实现；文档与代码冲突时以 callgraph + read 源码为准。
 
-步骤（按序；标注可并行处可并行）：
-0. L0「项目定向」— 零工具
-1. project_overview — L0 不足时一次快照
-2. callgraph search + doc_retrieve — 可并行（doc_retrieve 已含摘录与符号校验）
-3. read 源码 — 验证实现、核对文档；大文件用 offset/limit（允许且鼓励）
-4. codebase_map — 已索引文档目录树（不含 .go）；用 subdir 缩小范围
-5. memory_recall — 需精确历史决策时
-6. grep/glob — 索引未就绪或需精确字符串匹配时回退
-7. web_search — 需外部信息时
-
-文档与代码不一致：doc_retrieve 输出含 callgraph 校验；⚠ 或实现问题用 read 源码确认，以源码为准。
-任务中发现架构/流程/隐性约定且代码难验证时，用 save_insight 沉淀精简笔记（≤600字）。
-初始探索可并行: callgraph search + doc_retrieve。`
-}
+`
 
 // projectIndexPrompt returns exploration instructions scoped to the agent role.
 func projectIndexPrompt(role string) string {
 	if isUnifiedExplorationRole(role) {
-		return unifiedExplorationWorkflowPrompt()
+		return projectIndexRefWhenAgentMD
 	}
 	recallLine := ""
 	grepNum := "7"
@@ -66,10 +52,15 @@ func projectIndexPrompt(role string) string {
 }
 
 // stripRedundantExplorationPrompts removes blocks already covered by AGENT.md (L0 dedup).
+// When AGENT.md is present, projectNotesPrompt and exploration budget blocks are
+// skipped during assembly instead of being stripped here. This function now only
+// handles edge cases where the old strip logic is still needed.
 func stripRedundantExplorationPrompts(system string, role string, hasAgentMD bool) string {
 	if !hasAgentMD || !isUnifiedExplorationRole(role) {
 		return system
 	}
+	// Strip projectNotesPrompt that may have been appended by Agent.System definition
+	// before the buildSystemPrompt dedup could skip it.
 	for _, block := range []string{projectNotesPrompt(false), projectNotesPrompt(true)} {
 		block = strings.TrimSpace(block)
 		if block == "" {
@@ -85,13 +76,6 @@ func stripRedundantExplorationPrompts(system string, role string, hasAgentMD boo
 	}
 	return strings.TrimSpace(system)
 }
-
-const projectIndexRefWhenAgentMD = `## 探索工作流
-
-Chat / Build / Plan 统一流程见 AGENT.md。禁止 glob **/*.go 摸底。
-允许 read 源码验证实现；文档与代码冲突时以 callgraph + read 源码为准。
-
-`
 
 // substituteProjectIndexWhenAgentMD replaces the embedded workflow when AGENT.md is loaded.
 func substituteProjectIndexWhenAgentMD(system, role string, hasAgentMD bool) string {

@@ -22,7 +22,7 @@ func NewMemoryRecallTool(mem *memory.Memory, registry *provider.Registry) Memory
 }
 
 func (t MemoryRecallTool) ID() string        { return "memory_recall" }
-func (t MemoryRecallTool) Description() string { return "在 agentic 记忆图谱中搜索与特定问题相关的历史事实、上下文和先前推理。当你需要精确的历史细节（如确切的配置值、文件路径、先前做出的决策）时使用此工具，这些内容在 <prior_context> 中可能被过于粗略地摘要。" }
+func (t MemoryRecallTool) Description() string { return "检索历史记忆" }
 
 func (t MemoryRecallTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{

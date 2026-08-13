@@ -526,18 +526,8 @@ func formatToolSchemaForL0(tools []provider.ToolDefinition) string {
 	var b strings.Builder
 	b.WriteString("## Available Tools\n")
 	for _, t := range sorted {
-		name := tool.CanonicalName(t.Name)
-		desc := strings.TrimSpace(t.Description)
-		if short, ok := compactToolDescriptions[name]; ok {
-			desc = short
-		}
-		if desc == "" {
-			desc = name
-		}
 		b.WriteString("- ")
-		b.WriteString(name)
-		b.WriteString(": ")
-		b.WriteString(desc)
+		b.WriteString(tool.CanonicalName(t.Name))
 		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n")
@@ -696,7 +686,6 @@ var compactToolDescriptions = map[string]string{
 	"grep":         "正则搜索文件内容",
 	"callgraph":    "查询调用图",
 	"codebase_map": "代码库结构图",
-	"doc_search":          "文档语义搜索",
 	"doc_retrieve":        "文档检索+摘录",
 	"save_insight":        "沉淀精简任务笔记",
 	"project_overview": "项目全能力定向快照",

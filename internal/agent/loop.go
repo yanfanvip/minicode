@@ -2294,7 +2294,9 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 		}
 	}
 
-	if !(agentMDContent != "" && isUnifiedExplorationRole(a.ID)) {
+	// Exploration budget: skip when AGENT.md is present (it contains the budget section).
+	// Only inject as fallback when AGENT.md is absent.
+	if agentMDContent == "" {
 		prompt += "\n\n" + explorationBudgetPrompt()
 	}
 

@@ -442,7 +442,7 @@ func TestFormatToolSchemaForL0(t *testing.T) {
 		{Name: "bash", Description: "long bash"},
 	}
 	s := formatToolSchemaForL0(tools)
-	if !strings.Contains(s, "## Available Tools") || !strings.Contains(s, "- bash:") || !strings.Contains(s, "- read:") {
+	if !strings.Contains(s, "## Available Tools") || !strings.Contains(s, "- bash") || !strings.Contains(s, "- read") {
 		t.Fatalf("unexpected schema block: %q", s)
 	}
 }
