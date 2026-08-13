@@ -53,9 +53,9 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 				"type": "boolean",
 				"description": "是否跨会话搜索（search 时可选，默认 false）。省略 session_id 且 cross_session=false 时，搜索限定为当前对话。"
 			},
-			"limit": {
+										"limit": {
 				"type": "integer",
-				"description": "返回条数（默认 5，最大 20）"
+				"description": "返回条数（默认 10，最大 20）"
 			}
 		}
 	}`)
@@ -84,7 +84,7 @@ func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 	limit := params.Limit
 	if limit <= 0 {
-		limit = 5
+		limit = 10
 	}
 	if limit > 20 {
 		limit = 20
@@ -192,8 +192,13 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 	}
 
 	var sb strings.Builder
-	sb.WriteString("# 历史任务\n\n")
-	for i, tk := range tasks {
+	sb.WriteString("# 当前对话历史任务\n\n")
+	if tctx.SessionID == session.SessionID(sessionID) {
+		sb.WriteString("范围: 当前对话\n\n")
+	}
+	sb.WriteString("| 时间 | 用户输入 | 总结 | 状态 |\n")
+	sb.WriteString("|------|----------|------|------|\n")
+	for _, tk := range tasks {
 		// 任务状态
 		var status string
 		if tk.Running {
@@ -209,21 +214,19 @@ func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, 
 		}
 
 		// 用户输入
-		userText := truncate(tk.Text, 200)
+		userText := truncate(tk.Text, 60)
 		if userText == "" {
 			userText = "(空)"
 		}
 
-		sb.WriteString(fmt.Sprintf("## %d. %s\n\n", i+1, userText))
-		sb.WriteString(fmt.Sprintf("- **状态**: %s\n", status))
-
-		// 任务摘要
-		if tk.Summary != "" {
-			summary := truncate(tk.Summary, 300)
-			sb.WriteString(fmt.Sprintf("- **摘要**: %s\n", summary))
+		// 总结
+		summary := truncate(tk.Summary, 80)
+		if summary == "" {
+			summary = "-"
 		}
 
-		sb.WriteString("\n")
+		sb.WriteString(fmt.Sprintf("| %s | %s | %s | %s |\n",
+			formatTime(tk.CreatedAt), userText, summary, status))
 	}
 
 	return Result{Title: "历史任务", Output: sb.String()}, nil
