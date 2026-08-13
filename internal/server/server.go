@@ -69,6 +69,7 @@ type Server struct {
 	mu           sync.Mutex
 	running      map[session.SessionID]context.CancelFunc
 	runningToken map[session.SessionID]uint64 // prevents goroutine from deleting a newer cancel
+	runningDir   map[session.SessionID]string // workspace directory for each running session
 	nextToken    uint64
 
 	// Track the active call graph build (protected by cgBuildMu)
@@ -116,6 +117,7 @@ func New(opts Options) *Server {
 		webRoot:    normalizeWebRoot(opts.WebRoot),
 		running:      make(map[session.SessionID]context.CancelFunc),
 		runningToken: make(map[session.SessionID]uint64),
+		runningDir:   make(map[session.SessionID]string),
 		cgAutoQueued: make(map[string]struct{}),
 		cgEnsureScheduled: make(map[string]struct{}),
 		docEnsureScheduled: make(map[string]struct{}),

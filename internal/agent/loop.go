@@ -68,6 +68,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		maxSteps = 1000
 	}
 
+	// Resolve workspace-scoped stores. Server mode leaves LoopRunner.Store nil and
+	// uses StoreFor; callers should pass WithWorkspace(ctx, workDir) when known.
+	workDir := lr.Dir
+
 	// Always notify the frontend when the loop exits, regardless of reason.
 	// Without this, any early return (DB error, stream error, panic recovery)
 	// leaves the client in a permanently-stuck loading state.
@@ -76,12 +80,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		lr.Bus.Publish("loop.done", map[string]string{
 			"sessionId": string(sessionID),
 			"reason":    exitReason,
+			"directory": workDir,
 		})
 	}()
 
-	// Resolve workspace-scoped stores. Server mode leaves LoopRunner.Store nil and
-	// uses StoreFor; callers should pass WithWorkspace(ctx, workDir) when known.
-	workDir := lr.Dir
 	if _, ok := ctx.Value(loopScopeKey{}).(loopScope); !ok {
 		ctx = lr.bindScope(ctx, workDir)
 	}

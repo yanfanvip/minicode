@@ -25,9 +25,9 @@ interface ServerContextValue {
   lastPushAt: () => number;
   /** Mark that a push was received (also used by session after applying updates). */
   markPush: () => void;
-  /** Set of session IDs that currently have an active agent loop running. */
-  runningSessions: () => Set<string>;
-  /** True when any session in the project has an active agent loop. */
+  /** Map of session ID → directory for sessions with an active agent loop. */
+  runningSessions: () => Map<string, string>;
+  /** True when any session in the current workspace has an active agent loop. */
   hasRunningSessions: () => boolean;
 }
 
@@ -55,14 +55,33 @@ export const ServerProvider: ParentComponent = (props) => {
   const [lastPushAt, setLastPushAt] = createSignal(0);
   const [sseUp, setSseUp] = createSignal(false);
   const [wsUp, setWsUp] = createSignal(false);
-  const [runningSessions, setRunningSessions] = createSignal<Set<string>>(new Set());
-  const hasRunningSessions = () => runningSessions().size > 0;
+  const [runningSessions, setRunningSessions] = createSignal<Map<string, string>>(new Map());
+  const hasRunningSessions = () => {
+    const dir = directory();
+    if (!dir) return runningSessions().size > 0;
+    for (const [, sessionDir] of runningSessions()) {
+      if (sessionDir === dir) return true;
+    }
+    return false;
+  };
 
-  /** Fetch authoritative running-session set from the backend. */
+  /** Fetch authoritative running-session set from the backend (workspace-scoped). */
   async function syncRunningSessionsFromServer() {
     try {
       const resp = await getRunningSessions();
-      setRunningSessions(new Set(resp.sessionIds || []));
+      const dir = directory();
+      setRunningSessions((prev) => {
+        const next = new Map(prev);
+        // Remove sessions from this workspace that are no longer running
+        for (const [sid, sessionDir] of next) {
+          if (sessionDir === dir) next.delete(sid);
+        }
+        // Add sessions reported as running in this workspace
+        for (const sid of (resp.sessionIds || [])) {
+          next.set(sid, dir);
+        }
+        return next;
+      });
     } catch { /* non-critical */ }
   }
 
@@ -143,10 +162,11 @@ export const ServerProvider: ParentComponent = (props) => {
     // Track running sessions via loop.started / loop.done
     if (event.type === 'loop.started') {
       const sid = event.properties?.sessionId;
+      const dir = event.properties?.directory || directory();
       if (sid) {
         setRunningSessions((prev) => {
-          const next = new Set(prev);
-          next.add(sid);
+          const next = new Map(prev);
+          next.set(sid, dir);
           return next;
         });
       }
@@ -156,7 +176,7 @@ export const ServerProvider: ParentComponent = (props) => {
       const sid = event.properties?.sessionId;
       if (sid) {
         setRunningSessions((prev) => {
-          const next = new Set(prev);
+          const next = new Map(prev);
           next.delete(sid);
           return next;
         });

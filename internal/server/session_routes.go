@@ -160,6 +160,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		delete(s.running, id)
 		delete(s.runningToken, id)
+		delete(s.runningDir, id)
 	}
 	s.mu.Unlock()
 
@@ -205,13 +206,16 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 // in the current workspace.  The frontend uses this to bootstrap / resync the
 // running-session indicator after page load or SSE reconnection.
 func (s *Server) handleRunningSessions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requestWorkspace(w, r); !ok {
+	ws, ok := s.requestWorkspace(w, r)
+	if !ok {
 		return
 	}
 	s.mu.Lock()
-	ids := make([]string, 0, len(s.running))
-	for id := range s.running {
-		ids = append(ids, string(id))
+	ids := make([]string, 0)
+	for id, dir := range s.runningDir {
+		if dir == ws.Dir {
+			ids = append(ids, string(id))
+		}
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -247,6 +251,7 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 	if running {
 		delete(s.running, sessionID)
 		delete(s.runningToken, sessionID)
+		delete(s.runningDir, sessionID)
 	}
 	s.mu.Unlock()
 
@@ -566,10 +571,12 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	token := s.nextToken
 	s.running[sessionID] = cancel
 	s.runningToken[sessionID] = token
+	s.runningDir[sessionID] = ws.Dir
 	s.mu.Unlock()
 
 	s.bus.Publish("loop.started", map[string]string{
 		"sessionId": string(sessionID),
+		"directory": ws.Dir,
 	})
 
 	go func() {
@@ -588,8 +595,15 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 		if stillCurrent {
 			delete(s.running, sessionID)
 			delete(s.runningToken, sessionID)
+			delete(s.runningDir, sessionID)
 		}
 		s.mu.Unlock()
+
+		// After a successful loop, regenerate the session title via LLM so it
+		// reflects the full conversation rather than just the first message.
+		if stillCurrent && loopErr == nil {
+			go s.regenerateTitleAfterLoop(ws.Dir, sessionID, agentName)
+		}
 
 		if stillCurrent && loopErr == nil && agentName == "build" {
 			s.drainPromptQueueAfterLoop(ws, sessionID)
@@ -600,7 +614,10 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 // generateTitle uses the LLM to generate a short title from the first message
 // content and updates the session. Runs in a goroutine — failures are logged
 // but never block the user's prompt.
-func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMessage string, model string) {
+// When force is true, it overwrites any existing title (used for post-loop
+// regeneration). When force is false, it only sets the title if it is still
+// the default "新会话" (used for first-prompt generation).
+func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMessage string, model string, force bool) {
 	store := s.storeForDir(dir)
 	if store == nil {
 		slog.Warn("generateTitle: workspace store unavailable", "dir", dir)
@@ -625,8 +642,9 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		slog.Warn("generateTitle: session not found", "err", err)
 		return
 	}
-	// Only update if the title is still the default — don't overwrite a user-set title
-	if sess.Title != "新会话" {
+	// When not forced, only update if the title is still the default — don't
+	// overwrite a user-set title or a previously generated title.
+	if !force && sess.Title != "新会话" {
 		slog.Debug("generateTitle: title was manually changed, skipping", "session", sessionID)
 		return
 	}
@@ -640,6 +658,49 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 
 	s.bus.Publish("session.updated", sess)
 	slog.Debug("generateTitle: updated session title", "session", sessionID, "title", generated)
+}
+
+// regenerateTitleAfterLoop is called after a successful agent loop to
+// regenerate the session title using the full conversation context. It
+// collects the first user message and sends it to generateTitle with
+// force=true so the title always reflects the latest execution.
+func (s *Server) regenerateTitleAfterLoop(dir string, sessionID session.SessionID, agentName string) {
+	store := s.storeForDir(dir)
+	if store == nil {
+		return
+	}
+	msgs, err := store.GetMessages(sessionID, "", 100)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+	// Find the first user message to base the title on.
+	var firstUserText string
+	for _, m := range msgs {
+		if m.Info.Role != session.RoleUser {
+			continue
+		}
+		for _, p := range m.Parts {
+			if p.Type == session.PartText {
+				var td session.TextPartData
+				if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
+					firstUserText = td.Text
+					break
+				}
+			}
+		}
+		if firstUserText != "" {
+			break
+		}
+	}
+	if firstUserText == "" {
+		return
+	}
+	// Resolve model from session for LLM title generation.
+	sess, err := store.Get(sessionID)
+	if err != nil || sess == nil {
+		return
+	}
+	s.generateTitle(dir, sessionID, firstUserText, sess.Model, true)
 }
 
 // generateTitleViaLLM attempts to generate a title using the LLM provider.
@@ -715,6 +776,26 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 		generated = generated[:100] + "…"
 	}
 	return generated
+}
+
+// fallbackTitlePreview creates an immediate short preview title from user input,
+// used as the initial title before LLM generation completes.
+func fallbackTitlePreview(content string) string {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "新会话"
+	}
+	// Use first line only
+	if idx := strings.IndexByte(content, '\n'); idx > 0 {
+		content = content[:idx]
+	}
+	content = strings.TrimLeft(content, "# ")
+	const maxLen = 10
+	runes := []rune(content)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "..."
+	}
+	return content
 }
 
 // fallbackTitleFromContent creates a simple title by truncating the first message.

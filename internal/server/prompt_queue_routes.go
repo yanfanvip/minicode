@@ -210,6 +210,7 @@ func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Req
 	if running {
 		delete(s.running, sessionID)
 		delete(s.runningToken, sessionID)
+		delete(s.runningDir, sessionID)
 	}
 	s.mu.Unlock()
 
@@ -316,7 +317,15 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		_ = ws.Store.Update(sess)
 	}
 	if sess.Title == "新会话" && strings.TrimSpace(content) != "" {
-		go s.generateTitle(ws.Dir, sessionID, content, model)
+		// Set an immediate preview title from the first 10 characters so the
+		// sidebar shows something meaningful before the LLM title arrives.
+		preview := fallbackTitlePreview(content)
+		sess.Title = preview
+		sess.UpdatedAt = session.Now()
+		_ = ws.Store.Update(sess)
+		s.bus.Publish("session.updated", sess)
+		// Fire-and-forget: generate a richer LLM title in the background.
+		go s.generateTitle(ws.Dir, sessionID, content, model, false)
 	}
 
 	// If the previous turn was interrupted, persist the task context into agentic

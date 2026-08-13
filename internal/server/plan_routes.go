@@ -484,6 +484,7 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 	if ok {
 		delete(s.running, sessionID)
 		delete(s.runningToken, sessionID)
+		delete(s.runningDir, sessionID)
 	}
 	s.mu.Unlock()
 

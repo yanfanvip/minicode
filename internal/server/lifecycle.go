@@ -18,6 +18,7 @@ func (s *Server) cancelAllRunningLoops() int {
 		}
 		delete(s.running, id)
 		delete(s.runningToken, id)
+		delete(s.runningDir, id)
 	}
 	return n
 }

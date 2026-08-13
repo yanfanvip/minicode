@@ -408,10 +408,12 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 	token := s.nextToken
 	s.running[sess.ID] = cancel
 	s.runningToken[sess.ID] = token
+	s.runningDir[sess.ID] = ws.Dir
 	s.mu.Unlock()
 
 	s.bus.Publish("loop.started", map[string]string{
 		"sessionId": string(sess.ID),
+		"directory": ws.Dir,
 	})
 
 	taskSnapshot := *t
@@ -430,6 +432,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 			if s.runningToken[sess.ID] == token {
 				delete(s.running, sess.ID)
 				delete(s.runningToken, sess.ID)
+				delete(s.runningDir, sess.ID)
 			}
 			s.mu.Unlock()
 			cancel()

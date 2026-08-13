@@ -187,10 +187,12 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		token := s.nextToken
 		s.running[sess.ID] = cancel
 		s.runningToken[sess.ID] = token
+		s.runningDir[sess.ID] = ws.Dir
 		s.mu.Unlock()
 
 		s.bus.Publish("loop.started", map[string]string{
 			"sessionId": string(sess.ID),
+			"directory": ws.Dir,
 		})
 
 		defer func() {
@@ -198,6 +200,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 			if s.runningToken[sess.ID] == token {
 				delete(s.running, sess.ID)
 				delete(s.runningToken, sess.ID)
+				delete(s.runningDir, sess.ID)
 			}
 			s.mu.Unlock()
 		}()
