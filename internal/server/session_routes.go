@@ -612,7 +612,39 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		content = content[:500]
 	}
 
-	// Resolve the provider for the session's model
+	// Attempt LLM-based title generation; fall back to local truncation on failure.
+	generated := s.generateTitleViaLLM(model, content)
+	if generated == "" {
+		generated = fallbackTitleFromContent(firstMessage)
+		slog.Debug("generateTitle: using fallback title", "session", sessionID, "title", generated)
+	}
+
+	// Re-fetch the session to avoid stale data (title may have been manually changed)
+	sess, err := store.Get(sessionID)
+	if err != nil || sess == nil {
+		slog.Warn("generateTitle: session not found", "err", err)
+		return
+	}
+	// Only update if the title is still the default — don't overwrite a user-set title
+	if sess.Title != "新会话" {
+		slog.Debug("generateTitle: title was manually changed, skipping", "session", sessionID)
+		return
+	}
+
+	sess.Title = generated
+	sess.UpdatedAt = session.Now()
+	if err := store.Update(sess); err != nil {
+		slog.Error("generateTitle: failed to update session title", "err", err)
+		return
+	}
+
+	s.bus.Publish("session.updated", sess)
+	slog.Debug("generateTitle: updated session title", "session", sessionID, "title", generated)
+}
+
+// generateTitleViaLLM attempts to generate a title using the LLM provider.
+// Returns empty string on any failure (provider unavailable, stream error, etc.).
+func (s *Server) generateTitleViaLLM(model string, content string) string {
 	var p provider.Provider
 	if model != "" {
 		p = s.registry.ResolveProvider(model)
@@ -621,8 +653,8 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		p = s.defaultProvider
 	}
 	if p == nil {
-		slog.Warn("generateTitle: no provider available, skipping title generation")
-		return
+		slog.Warn("generateTitle: no provider available, using fallback")
+		return ""
 	}
 
 	// Use a fast model for title generation to minimize latency and cost.
@@ -656,8 +688,8 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 
 	ch, err := p.StreamChat(ctx, req)
 	if err != nil {
-		slog.Warn("generateTitle: stream failed", "err", err)
-		return
+		slog.Warn("generateTitle: stream failed, will use fallback", "err", err)
+		return ""
 	}
 
 	var title strings.Builder
@@ -666,8 +698,8 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 			title.WriteString(evt.Text)
 		}
 		if evt.Type == provider.EventError {
-			slog.Warn("generateTitle: stream error", "err", evt.Error)
-			return
+			slog.Warn("generateTitle: stream error, will use fallback", "err", evt.Error)
+			return ""
 		}
 	}
 
@@ -675,35 +707,37 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 	// Strip surrounding quotes if the model adds them
 	generated = strings.Trim(generated, "\"'`")
 	if generated == "" {
-		slog.Warn("generateTitle: empty title generated, skipping")
-		return
+		slog.Warn("generateTitle: empty title from LLM, will use fallback")
+		return ""
 	}
 	// Cap title length
 	if len(generated) > 100 {
 		generated = generated[:100] + "…"
 	}
+	return generated
+}
 
-	// Re-fetch the session to avoid stale data (title may have been manually changed)
-	sess, err := store.Get(sessionID)
-	if err != nil || sess == nil {
-		slog.Warn("generateTitle: session not found", "err", err)
-		return
+// fallbackTitleFromContent creates a simple title by truncating the first message.
+// Used when LLM-based title generation is unavailable.
+func fallbackTitleFromContent(content string) string {
+	// Take first line, strip leading/trailing whitespace
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "新会话"
 	}
-	// Only update if the title is still the default — don't overwrite a user-set title
-	if sess.Title != "新会话" {
-		slog.Debug("generateTitle: title was manually changed, skipping", "session", sessionID)
-		return
+	// Use first line only
+	if idx := strings.IndexByte(content, '\n'); idx > 0 {
+		content = content[:idx]
 	}
-
-	sess.Title = generated
-	sess.UpdatedAt = session.Now()
-	if err := store.Update(sess); err != nil {
-		slog.Error("generateTitle: failed to update session title", "err", err)
-		return
+	// Remove markdown headings prefix
+	content = strings.TrimLeft(content, "# ")
+	// Trim to reasonable title length
+	const maxLen = 30
+	runes := []rune(content)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "…"
 	}
-
-	s.bus.Publish("session.updated", sess)
-	slog.Debug("generateTitle: updated session title", "session", sessionID, "title", generated)
+	return content
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

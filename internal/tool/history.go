@@ -41,10 +41,10 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 				"enum": ["list", "tasks", "detail", "search"],
 				"description": "操作类型：list=对话列表, tasks=历史任务, detail=对话详情, search=关键词搜索"
 			},
-			"session_id": {
-				"type": "string",
-				"description": "限定对话ID（tasks/detail/search 可用）。detail 可省略，默认为当前对话；tasks/search 可省略，默认不限定对话。list 的 ID 见返回的「对话 ID 索引」表。"
-			},
+							"session_id": {
+					"type": "string",
+					"description": "限定对话ID（tasks/detail/search 可用）。detail 可省略，默认为当前对话；tasks 默认为当前对话，传空字符串可查询全部对话；search 可省略，默认不限定对话。list 的 ID 见返回的「对话 ID 索引」表。"
+				},
 			"query": {
 				"type": "string",
 				"description": "搜索关键词（search 时必填）"
@@ -94,6 +94,9 @@ func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 	case "list", "":
 		return t.actionList(directory, limit, tctx)
 	case "tasks":
+		if params.SessionID == "" {
+			params.SessionID = string(tctx.SessionID)
+		}
 		return t.actionTasks(directory, params.SessionID, limit, tctx)
 	case "detail":
 		if params.SessionID == "" {
