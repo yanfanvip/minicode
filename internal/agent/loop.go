@@ -1330,15 +1330,19 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				updatedData, _ := json.Marshal(toolData)
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
-				if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
-					slog.Error("update tool part", "err", err)
-				}
-
-				lr.Bus.Publish("message.part.updated", map[string]string{
-					"messageId": string(assistantID),
-					"sessionId": string(sessionID),
-					"partId":    string(part.ID),
-				})
+				partCopy := *part
+				assistantIDCopy := assistantID
+				sessionIDCopy := sessionID
+				go func() {
+					if err := lr.storeOf(ctx).UpdatePart(&partCopy); err != nil {
+						slog.Error("update tool part", "err", err)
+					}
+					lr.Bus.Publish("message.part.updated", map[string]string{
+						"messageId": string(assistantIDCopy),
+						"sessionId": string(sessionIDCopy),
+						"partId":    string(partCopy.ID),
+					})
+				}()
 			}
 
 			// If context was cancelled during execution, bail out now. The
@@ -1663,23 +1667,28 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			updated, _ := json.Marshal(toolData)
 			part.Data = updated
 			part.UpdatedAt = session.Now()
-			if err := store.UpdatePart(part); err != nil {
-				return err
-			}
-			if lr.Bus != nil {
-				lr.Bus.Publish("message.part.updated", map[string]string{
-					"messageId": string(assistantMsgID),
-					"sessionId": string(sessID),
-					"partId":    string(part.ID),
-				})
-				if shouldPublishAskUserWaiting(toolName) {
-					lr.Bus.Publish("ask_user.waiting", map[string]string{
-						"sessionId": string(sessID),
-						"callId":    tc.CallID,
-						"partId":    string(part.ID),
-					})
+			partCopy := *part
+			askUserWaiting := shouldPublishAskUserWaiting(toolName)
+			callID := tc.CallID
+			go func() {
+				if err := store.UpdatePart(&partCopy); err != nil {
+					slog.Warn("metadata update part failed", "err", err)
 				}
-			}
+				if lr.Bus != nil {
+					lr.Bus.Publish("message.part.updated", map[string]string{
+						"messageId": string(assistantMsgID),
+						"sessionId": string(sessID),
+						"partId":    string(partCopy.ID),
+					})
+					if askUserWaiting {
+						lr.Bus.Publish("ask_user.waiting", map[string]string{
+							"sessionId": string(sessID),
+							"callId":    callID,
+							"partId":    string(partCopy.ID),
+						})
+					}
+				}
+			}()
 			return nil
 		}
 		if syncWiring := lr.syncWiringFor(ctx, dataDir); syncWiring != nil && syncWiring.hasSync {
