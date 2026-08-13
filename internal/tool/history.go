@@ -38,12 +38,12 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["list", "tasks", "detail", "search"],
-				"description": "操作类型：list=对话列表, tasks=历史任务, detail=对话详情, search=关键词搜索"
+				"enum": ["task", "list", "detail", "search"],
+				"description": "操作类型：task=当前对话历史任务（默认）, list=对话列表, detail=对话详情, search=关键词搜索"
 			},
 							"session_id": {
 					"type": "string",
-					"description": "限定对话ID（tasks/detail/search 可用）。detail 可省略，默认为当前对话；tasks 默认为当前对话，传空字符串可查询全部对话；search 可省略，默认不限定对话。list 的 ID 见返回的「对话 ID 索引」表。"
+					"description": "限定对话ID（task/detail/search 可用）。detail 可省略，默认为当前对话；task 默认为当前对话，传空字符串可查询全部对话；search 可省略，默认不限定对话。list 的 ID 见返回的「对话 ID 索引」表。"
 				},
 			"query": {
 				"type": "string",
@@ -55,7 +55,7 @@ func (t *HistoryTool) Parameters() json.RawMessage {
 			},
 			"limit": {
 				"type": "integer",
-				"description": "返回条数（默认 10，最大 20）"
+				"description": "返回条数（默认 5，最大 20）"
 			}
 		}
 	}`)
@@ -84,20 +84,20 @@ func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 	limit := params.Limit
 	if limit <= 0 {
-		limit = 10
+		limit = 5
 	}
 	if limit > 20 {
 		limit = 20
 	}
 
 	switch params.Action {
-	case "list", "":
-		return t.actionList(directory, limit, tctx)
-	case "tasks":
+	case "task", "":
 		if params.SessionID == "" {
 			params.SessionID = string(tctx.SessionID)
 		}
-		return t.actionTasks(directory, params.SessionID, limit, tctx)
+		return t.actionTask(directory, params.SessionID, limit, tctx)
+	case "list":
+		return t.actionList(directory, limit, tctx)
 	case "detail":
 		if params.SessionID == "" {
 			params.SessionID = string(tctx.SessionID)
@@ -113,7 +113,7 @@ func (t *HistoryTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 		}
 		return t.actionSearch(directory, params.Query, sessionID, limit, tctx)
 	default:
-		return Result{Title: "历史查询", Output: fmt.Sprintf("未知操作: %s。支持: list, tasks, detail, search", params.Action)}, nil
+		return Result{Title: "历史查询", Output: fmt.Sprintf("未知操作: %s。支持: task, list, detail, search", params.Action)}, nil
 	}
 }
 
@@ -175,7 +175,7 @@ func (t *HistoryTool) actionList(directory string, limit int, tctx Context) (Res
 	return Result{Title: "对话列表", Output: sb.String()}, nil
 }
 
-func (t *HistoryTool) actionTasks(directory string, sessionID string, limit int, tctx Context) (Result, error) {
+func (t *HistoryTool) actionTask(directory string, sessionID string, limit int, tctx Context) (Result, error) {
 	sid := session.SessionID(sessionID)
 	tasks, err := t.Store.ListUserTasks(directory, sid, limit)
 	if err != nil {
@@ -192,28 +192,38 @@ func (t *HistoryTool) actionTasks(directory string, sessionID string, limit int,
 	}
 
 	var sb strings.Builder
-	if sessionID != "" {
-		sb.WriteString(fmt.Sprintf("# 对话 %s 的历史任务\n\n", truncate(sessionID, 12)))
-	} else {
-		sb.WriteString("# 历史任务（全部对话）\n\n")
-	}
-	sb.WriteString("| # | 对话 | 状态 | 时间 | 内容 |\n")
-	sb.WriteString("|---|------|------|------|------|\n")
+	sb.WriteString("# 历史任务\n\n")
 	for i, tk := range tasks {
-		status := "✓"
+		// 任务状态
+		var status string
 		if tk.Running {
-			status = "⏳"
+			status = "⏳ 执行中"
+		} else if tk.Interrupted || tk.Finish == "interrupt" {
+			status = "⚠ 中断"
+		} else if tk.Finish == "stop" {
+			status = "✓ 完成"
+		} else if tk.Finish != "" {
+			status = "⚠ " + tk.Finish
+		} else {
+			status = "✓ 完成"
 		}
-		title := tk.SessionTitle
-		if title == "" {
-			title = "(无标题)"
+
+		// 用户输入
+		userText := truncate(tk.Text, 200)
+		if userText == "" {
+			userText = "(空)"
 		}
-		if len(title) > 20 {
-			title = title[:20] + "..."
+
+		sb.WriteString(fmt.Sprintf("## %d. %s\n\n", i+1, userText))
+		sb.WriteString(fmt.Sprintf("- **状态**: %s\n", status))
+
+		// 任务摘要
+		if tk.Summary != "" {
+			summary := truncate(tk.Summary, 300)
+			sb.WriteString(fmt.Sprintf("- **摘要**: %s\n", summary))
 		}
-		text := truncate(tk.Text, 60)
-		sb.WriteString(fmt.Sprintf("| %d | %s | %s | %s | %s |\n",
-			i+1, title, status, formatTime(tk.CreatedAt), text))
+
+		sb.WriteString("\n")
 	}
 
 	return Result{Title: "历史任务", Output: sb.String()}, nil

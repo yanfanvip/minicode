@@ -493,13 +493,15 @@ type HistorySession struct {
 
 // HistoryTask is a user message summary for the history tool.
 type HistoryTask struct {
-	SessionID   SessionID `json:"sessionId"`
+	SessionID    SessionID `json:"sessionId"`
 	SessionTitle string   `json:"sessionTitle"`
-	MessageID   MessageID `json:"messageId"`
-	Text        string    `json:"text"`
-	CreatedAt   int64     `json:"createdAt"`
-	Running     bool      `json:"running"`
-	Interrupted bool      `json:"interrupted"`
+	MessageID    MessageID `json:"messageId"`
+	Text         string    `json:"text"`
+	Summary      string    `json:"summary,omitempty"`  // assistant reply summary for this task
+	Finish       string    `json:"finish,omitempty"`   // assistant finish reason: "stop", "interrupt", etc.
+	CreatedAt    int64     `json:"createdAt"`
+	Running      bool      `json:"running"`
+	Interrupted  bool      `json:"interrupted"`
 }
 
 // HistoryDetail is the full detail of a conversation for the history tool.
@@ -555,37 +557,47 @@ func (s *Store) ListSessions(directory string, limit int) ([]*HistorySession, er
 	return result, nil
 }
 
-// ListUserTasks returns the latest user messages across sessions,
-// optionally filtered to a specific session.
+// ListUserTasks returns the latest user messages with their assistant reply
+// summary and finish status, optionally filtered to a specific session.
 func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) ([]*HistoryTask, error) {
 	var rows *sql.Rows
 	var err error
+	// Subquery: for each user message, find the next assistant message's first text part and finish reason.
+	const baseQuery = `SELECT m.id, m.session_id, s.title, m.time_created,
+	                          p.data,
+	                          (SELECT json_extract(ap.data, '$.text')
+	                           FROM part ap
+	                           JOIN message am ON am.id = ap.message_id
+	                           WHERE am.session_id = m.session_id
+	                             AND am.id > m.id
+	                             AND json_extract(am.data, '$.role') = 'assistant'
+	                             AND json_extract(ap.data, '$.type') = 'text'
+	                           ORDER BY am.id ASC
+	                           LIMIT 1) AS reply_text,
+	                          (SELECT json_extract(am.data, '$.finish')
+	                           FROM message am
+	                           WHERE am.session_id = m.session_id
+	                             AND am.id > m.id
+	                             AND json_extract(am.data, '$.role') = 'assistant'
+	                           ORDER BY am.id ASC
+	                           LIMIT 1) AS finish
+	                   FROM message m
+	                   JOIN session s ON s.id = m.session_id
+	                   JOIN part p ON p.message_id = m.id
+	                   WHERE s.directory = ?
+	                     AND json_extract(m.data, '$.role') = 'user'
+	                     AND json_extract(p.data, '$.type') = 'text'`
+
 	if sessionID != "" {
 		rows, err = s.db.Query(
-					`SELECT m.id, m.session_id, s.title, m.time_created,
-				        p.data
-				 FROM message m
-				 JOIN session s ON s.id = m.session_id
-				 JOIN part p ON p.message_id = m.id
-				 WHERE s.directory = ?
-				   AND m.session_id = ?
-				   AND json_extract(m.data, '$.role') = 'user'
-				   AND json_extract(p.data, '$.type') = 'text'
-				 ORDER BY m.time_created DESC
-				 LIMIT ?`, directory, sessionID, limit,
+			baseQuery+` AND m.session_id = ?
+			            ORDER BY m.time_created DESC
+			            LIMIT ?`, directory, sessionID, limit,
 		)
 	} else {
 		rows, err = s.db.Query(
-					`SELECT m.id, m.session_id, s.title, m.time_created,
-				        p.data
-				 FROM message m
-				 JOIN session s ON s.id = m.session_id
-				 JOIN part p ON p.message_id = m.id
-				 WHERE s.directory = ?
-				   AND json_extract(m.data, '$.role') = 'user'
-				   AND json_extract(p.data, '$.type') = 'text'
-				 ORDER BY m.time_created DESC
-				 LIMIT ?`, directory, limit,
+			baseQuery+` ORDER BY m.time_created DESC
+			            LIMIT ?`, directory, limit,
 		)
 	}
 	if err != nil {
@@ -597,12 +609,19 @@ func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) 
 	for rows.Next() {
 		var t HistoryTask
 		var partData string
-		if err := rows.Scan(&t.MessageID, &t.SessionID, &t.SessionTitle, &t.CreatedAt, &partData); err != nil {
+		var replyText, finish sql.NullString
+		if err := rows.Scan(&t.MessageID, &t.SessionID, &t.SessionTitle, &t.CreatedAt, &partData, &replyText, &finish); err != nil {
 			return nil, err
 		}
 		var td TextPartData
 		if err := json.Unmarshal([]byte(partData), &td); err == nil {
 			t.Text = td.Text
+		}
+		if replyText.Valid {
+			t.Summary = replyText.String
+		}
+		if finish.Valid {
+			t.Finish = finish.String
 		}
 		result = append(result, &t)
 	}
