@@ -38,17 +38,19 @@ func newShellCommand(ctx context.Context, userCmd string, dir string) *exec.Cmd 
 
 	switch shellBase {
 	case "bash":
-		// Use bash -ic to make it interactive (loads .bashrc)
-		// Also explicitly source .bashrc for reliability
-		shellArgs = []string{"-ic"}
+		// Use non-interactive mode (-c) to avoid job-control ioctl warnings
+		// when no real TTY is attached (e.g., exec.CommandContext).
+		// Source .bashrc explicitly to load user environment.
+		shellArgs = []string{"-c"}
 		wrappedCmd = fmt.Sprintf(
 			"[ -f ~/.bashrc ] && . ~/.bashrc 2>/dev/null; %s",
 			userCmd,
 		)
 	case "zsh":
-		// Use zsh -ic to make it interactive (loads .zshrc)
-		// Also explicitly source .zshrc for reliability
-		shellArgs = []string{"-ic"}
+		// Use non-interactive mode (-c) to avoid job-control ioctl warnings
+		// when no real TTY is attached (e.g., exec.CommandContext).
+		// Source .zshrc explicitly to load user environment.
+		shellArgs = []string{"-c"}
 		wrappedCmd = fmt.Sprintf(
 			"[ -f ~/.zshrc ] && . ~/.zshrc 2>/dev/null; %s",
 			userCmd,
