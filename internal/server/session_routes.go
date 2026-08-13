@@ -741,17 +741,14 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	promptContent, _ := json.Marshal(
-		"请为以下消息开始的对话生成一个非常简短的标题（最多 5-8 个词）。" +
-			"仅输出标题，不要引号、不要末尾标点、不要解释。" +
-			"标题应捕捉主要主题或意图。\n\n消息：" + content,
-	)
-
 	req := provider.StreamRequest{
-		Model:    titleModel,
-		System:   []string{"你生成简体中文的简洁描述性标题。仅输出标题文本，不要其他内容。"},
-		Messages: []provider.ModelMessage{{Role: "user", Content: promptContent}},
-		Abort:    ctx,
+		Model:  titleModel,
+		System: []string{"用简体中文为用户消息生成简短标题（≤10字）。仅输出标题，无引号无标点无解释。"},
+		Messages: []provider.ModelMessage{{
+			Role:    "user",
+			Content: []byte(content),
+		}},
+		Abort: ctx,
 	}
 
 	ch, err := p.StreamChat(ctx, req)
