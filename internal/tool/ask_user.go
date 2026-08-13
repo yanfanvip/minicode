@@ -24,13 +24,28 @@ func (AskUserTool) ID() string { return "ask_user" }
 func (AskUserTool) PermitsParallel() bool { return false }
 
 func (AskUserTool) Description() string {
-	return `向用户提出最多 5 个互斥方案并等待单选决策。
+	return `向用户提出最多 5 个互斥方案并等待单选决策。用户会看到标题列表并点击选择。
 
-在实现路径有多种合理选择、需要用户拍板时调用（架构/库/策略等）。
-提供清晰 question、2–5 个 options（id+label+可选 description），并指定 recommended（超时 10 分钟后自动采用）。
-allow_custom=true 时用户可在末尾自定义方案。
+调用场景：实现路径有多种合理选择、需要用户拍板时（架构/库/策略/风格等决策）。
+禁止场景：不要用来问事实性问题或自己可以查代码/文档确认的问题。
 
-不要用此工具询问事实性或可自行查代码的问题。`
+参数要求：
+- question：简洁明确的问题文本（必填）
+- options：2–5 个互斥方案，每项必须有 id 和 label（必填）。id 用简短稳定的英文标识如 "a" / "redis" / "option_1"
+- recommended：必须是某个 option 的 id 值，表示推荐方案，超时后自动采用（必填）
+- allow_custom：是否允许用户自定义方案（可选，默认 true）
+- timeout_seconds：等待秒数（可选，默认 600）
+
+示例调用：
+{
+  "question": "缓存方案选择",
+  "options": [
+    {"id": "redis", "label": "Redis", "description": "成熟稳定，需部署服务"},
+    {"id": "memcached", "label": "Memcached", "description": "轻量，多线程，功能较少"},
+    {"id": "inmemory", "label": "进程内缓存", "description": "零依赖，重启丢失"}
+  ],
+  "recommended": "redis"
+}`
 }
 
 func (AskUserTool) Parameters() json.RawMessage {
@@ -39,35 +54,32 @@ func (AskUserTool) Parameters() json.RawMessage {
 		"properties": {
 			"question": {
 				"type": "string",
-				"description": "需要用户决策的问题（简洁明确）"
+				"description": "需要用户决策的问题。一句话说清楚，例如「缓存方案选择」或「数据库用哪种 ORM」"
 			},
 			"options": {
 				"type": "array",
-				"description": "可选方案，2–5 项",
-				"minItems": 2,
-				"maxItems": 5,
+				"description": "2到5个互斥方案。每项必须有 id（简短英文标识）和 label（中文标题）。可选 description 说明利弊",
 				"items": {
 					"type": "object",
 					"properties": {
-						"id": { "type": "string", "description": "稳定短 id，如 a / redis / option_1" },
-						"label": { "type": "string", "description": "方案标题" },
-						"description": { "type": "string", "description": "一两句说明利弊" }
+						"id": { "type": "string", "description": "方案的唯一标识，简短英文，如 a / redis / option_1" },
+						"label": { "type": "string", "description": "方案标题，用户看到的文字" },
+						"description": { "type": "string", "description": "一两句说明利弊（可选）" }
 					},
 					"required": ["id", "label"]
 				}
 			},
 			"recommended": {
 				"type": "string",
-				"description": "推荐选项的 id；超时未选时自动采用"
+				"description": "推荐方案的 id，必须与某个 option 的 id 完全一致。超时未选时自动采用此方案"
 			},
 			"allow_custom": {
 				"type": "boolean",
-				"description": "是否允许用户自定义方案（作为最后一项）",
-				"default": true
+				"description": "是否允许用户在选项之外输入自定义方案（可选，默认 true）"
 			},
 			"timeout_seconds": {
 				"type": "integer",
-				"description": "等待秒数，默认 600（10 分钟）"
+				"description": "等待用户选择的超时秒数（可选，默认 600）"
 			}
 		},
 		"required": ["question", "options", "recommended"]
@@ -88,14 +100,17 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 	}
 	var input askUserArgs
 	if err := json.Unmarshal(args, &input); err != nil {
-		return Result{}, fmt.Errorf("invalid ask_user args: %w", err)
+		return Result{}, fmt.Errorf("参数解析失败，请检查 JSON 格式: %w", err)
 	}
 	question := strings.TrimSpace(input.Question)
 	if question == "" {
-		return Result{}, fmt.Errorf("question is required")
+		return Result{}, fmt.Errorf("参数 question 不能为空")
 	}
-	if len(input.Options) < 2 || len(input.Options) > askuser.MaxOptions {
-		return Result{}, fmt.Errorf("options must have 2–%d items", askuser.MaxOptions)
+	if len(input.Options) == 0 {
+		return Result{}, fmt.Errorf("参数 options 不能为空，至少提供 2 个方案")
+	}
+	if len(input.Options) > askuser.MaxOptions {
+		return Result{}, fmt.Errorf("参数 options 最多 %d 项，当前 %d 项", askuser.MaxOptions, len(input.Options))
 	}
 
 	seen := make(map[string]struct{}, len(input.Options))
@@ -103,14 +118,17 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 	for i, o := range input.Options {
 		id := strings.TrimSpace(o.ID)
 		label := strings.TrimSpace(o.Label)
-		if id == "" || label == "" {
-			return Result{}, fmt.Errorf("options[%d] needs id and label", i)
+		if id == "" {
+			return Result{}, fmt.Errorf("options[%d].id 不能为空", i)
+		}
+		if label == "" {
+			return Result{}, fmt.Errorf("options[%d].label 不能为空 (id=%q)", i, id)
 		}
 		if id == askuser.CustomOptionID {
-			return Result{}, fmt.Errorf("option id %q is reserved", askuser.CustomOptionID)
+			return Result{}, fmt.Errorf("option id %q 是保留值，请换一个 id", askuser.CustomOptionID)
 		}
 		if _, dup := seen[id]; dup {
-			return Result{}, fmt.Errorf("duplicate option id %q", id)
+			return Result{}, fmt.Errorf("options 中有重复的 id %q，请确保每个 id 唯一", id)
 		}
 		seen[id] = struct{}{}
 		opts = append(opts, askuser.Option{
@@ -120,8 +138,16 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 		})
 	}
 	recommended := strings.TrimSpace(input.Recommended)
+	if recommended == "" {
+		return Result{}, fmt.Errorf("参数 recommended 不能为空，必须指定一个推荐方案的 id（必须是 options 中某个 id）")
+	}
 	if _, ok := seen[recommended]; !ok {
-		return Result{}, fmt.Errorf("recommended %q is not in options", recommended)
+		// 帮助 LLM 理解错误：列出实际可用的 id
+		ids := make([]string, 0, len(opts))
+		for _, o := range opts {
+			ids = append(ids, o.ID)
+		}
+		return Result{}, fmt.Errorf("recommended=%q 不在 options 中，可选值: %s", recommended, strings.Join(ids, ", "))
 	}
 	allowCustom := true
 	if input.AllowCustom != nil {
