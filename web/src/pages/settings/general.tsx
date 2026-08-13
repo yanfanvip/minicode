@@ -358,7 +358,7 @@ function MemoryConfigForm() {
               <p class="text-[11px] text-zinc-500 mt-1.5">
                 API Key 与 Base URL 请在
                 {' '}
-                <a href="/settings/models" class="text-[color:var(--accent)] hover:underline">模型设置</a>
+                <span class="text-[color:var(--accent)] hover:underline cursor-pointer" onClick={() => navigate('/settings/models')}>模型设置</span>
                 {' '}
                 中配置对应提供商；也可在此单独填写 Base URL 覆盖。
               </p>

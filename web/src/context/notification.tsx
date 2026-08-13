@@ -1,6 +1,7 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal, createEffect, on } from 'solid-js';
 import { useServer } from './server';
+import { joinWebRoot } from '../lib/webroot';
 
 export interface Notification {
   id: string;
@@ -34,7 +35,7 @@ function requestNotificationPermission() {
 function sendDesktopNotification(title: string, body: string) {
   if (!('Notification' in window)) return;
   if (Notification.permission === 'granted') {
-    new Notification(title, { body, icon: '/favicon.ico' });
+    new Notification(title, { body, icon: joinWebRoot('/favicon.ico') });
   }
 }
 
