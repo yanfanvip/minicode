@@ -35,7 +35,7 @@ func RenderDocument(p *Plan, messages []*session.MessageWithParts, tasks []*task
 
 	body := strings.TrimSpace(p.DraftContent)
 	if body == "" && messages != nil {
-		body = strings.TrimSpace(lastAssistantText(messages))
+		body = strings.TrimSpace(LastAssistantText(messages))
 	}
 	if body != "" {
 		md.WriteString(body)
@@ -54,7 +54,9 @@ func RenderDocument(p *Plan, messages []*session.MessageWithParts, tasks []*task
 	return md.String()
 }
 
-func lastAssistantText(messages []*session.MessageWithParts) string {
+// LastAssistantText returns the combined text content of the most recent
+// assistant message. Returns "" if no assistant message with text parts exists.
+func LastAssistantText(messages []*session.MessageWithParts) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
 		if msg.Info.Role != session.RoleAssistant {

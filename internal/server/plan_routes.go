@@ -396,9 +396,12 @@ const finalPlanPrompt = "规划阶段现已完成。" +
 	"需包含目标、需求、技术方案、关键决策、约束与实现细节。" +
 	"该文档是后续实现的唯一依据——请写得详尽且自洽。"
 
-// generateFinalPlanSummary injects a finalization prompt into the plan session and
-// runs the agent loop synchronously (3-minute timeout) so the LLM's response is
-// persisted as the last message before the plan is locked.
+// generateFinalPlanSummary ensures the plan has a persisted DraftContent before
+// locking. If DraftContent is already set (from a submit_plan tool call), it
+// returns immediately. Otherwise it first tries to salvage content from the
+// last assistant message — this avoids injecting a finalization prompt that
+// would re-trigger the agent and confuse the user. Only when no assistant
+// content is found does it fall back to running the agent loop.
 func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 	if strings.TrimSpace(p.DraftContent) != "" {
 		s.syncPlanFile(p)
@@ -410,6 +413,24 @@ func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
 		return err
 	}
 	sessionID := session.SessionID(p.SessionID)
+
+	// Fast path: salvage existing assistant content as the draft so the
+	// breakdown agent can proceed without re-running the planning agent.
+	messages, loadErr := ws.Store.GetMessages(sessionID, "", 1000)
+	if loadErr == nil {
+		if text := strings.TrimSpace(plan.LastAssistantText(messages)); text != "" {
+			p.DraftContent = text + "\n"
+			p.HasDraft = true
+			p.UpdatedAt = plan.Now()
+			if updateErr := ws.PlanStore.Update(p); updateErr != nil {
+				slog.Warn("generateFinalPlanSummary: salvage draft from assistant", "plan", p.ID, "err", updateErr)
+			}
+			s.syncPlanFile(p)
+			return nil
+		}
+	}
+
+	// Slow path: no assistant content available — run the agent to produce one.
 
 	userMsg := &session.MessageInfo{
 		ID:        session.NewMessageID(),
