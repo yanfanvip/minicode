@@ -1193,6 +1193,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 		toolCallsExecuted := len(readyCalls) > 0
+		// completedByCallID holds final tool states in memory so the LLM-facing
+		// tool-result message is built from execution results, not a raced DB read.
+		completedByCallID := make(map[string]session.ToolPartData, len(readyCalls))
 
 		if toolCallsExecuted {
 			var serialCalls, parallelCalls []pendingToolCall
@@ -1327,22 +1330,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					}
 				}
 
+				completedByCallID[tc.CallID] = toolData
+
 				updatedData, _ := json.Marshal(toolData)
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
-				partCopy := *part
-				assistantIDCopy := assistantID
-				sessionIDCopy := sessionID
-				go func() {
-					if err := lr.storeOf(ctx).UpdatePart(&partCopy); err != nil {
-						slog.Error("update tool part", "err", err)
-					}
-					lr.Bus.Publish("message.part.updated", map[string]string{
-						"messageId": string(assistantIDCopy),
-						"sessionId": string(sessionIDCopy),
-						"partId":    string(partCopy.ID),
-					})
-				}()
+				// Persist synchronously so UI and subsequent reads see completed output.
+				// Creating the LLM tool-result message below uses completedByCallID (not DB).
+				if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
+					slog.Error("update tool part", "err", err)
+				}
+				lr.Bus.Publish("message.part.updated", map[string]string{
+					"messageId": string(assistantID),
+					"sessionId": string(sessionID),
+					"partId":    string(part.ID),
+				})
 			}
 
 			// If context was cancelled during execution, bail out now. The
@@ -1366,6 +1368,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		// Create a user message with tool results so the next LLM iteration sees them.
+		// Use in-memory completedByCallID — do not re-read assistant parts from DB,
+		// which previously raced with async UpdatePart and could persist empty outputs.
 		toolResultID := session.MessageID(id.NewMessageID())
 		toolResultMsg := &session.MessageInfo{
 			ID:        toolResultID,
@@ -1381,12 +1385,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if !tc.Ready {
 					continue
 				}
-				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
-				if perr != nil || part == nil {
-					continue
-				}
-				var toolData session.ToolPartData
-				if err := json.Unmarshal(part.Data, &toolData); err != nil {
+				toolData, ok := completedByCallID[tc.CallID]
+				if !ok {
+					slog.Error("missing completed tool result", "callId", tc.CallID, "tool", tc.Name)
 					continue
 				}
 				resultData, _ := json.Marshal(session.ToolPartData{
