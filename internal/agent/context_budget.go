@@ -406,11 +406,6 @@ func ToolCompressionConfigForProfile(profile *ModelContextProfile) ToolCompressi
 func selectSummarizerModel(providerID, chatModelID string) string {
 	id := strings.ToLower(chatModelID)
 	switch providerID {
-	case "anthropic":
-		if strings.Contains(id, "haiku") {
-			return chatModelID
-		}
-		return "claude-haiku-4-5-20251001"
 	case "openai", "openrouter", "openai_compat":
 		if strings.Contains(id, "mini") || strings.Contains(id, "nano") {
 			return chatModelID
