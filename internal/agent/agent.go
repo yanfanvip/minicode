@@ -97,7 +97,7 @@ var TaskAgent = Agent{
 	ID:          "task",
 	Name:        "Task",
 	Description: "任务执行代理——自动执行计划拆分的任务，不允许用户交互",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "history"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "callgraph", "doc_retrieve"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
