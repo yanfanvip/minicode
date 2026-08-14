@@ -14,8 +14,6 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 	switch providerType {
 	case "qwen", "bailian", "minimax", "mimo":
 		return ReasoningUIToggle
-	case "anthropic", WireAnthropicCompat:
-		return ReasoningUIToggle
 	case "deepseek":
 		return ReasoningUIEffort
 	case "volcengine":
@@ -47,9 +45,6 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 	case WireOpenAICompat:
 		return ReasoningUIEffort
 	default:
-		if WireTypeFor(providerType) == WireAnthropicCompat {
-			return ReasoningUIToggle
-		}
 		return ReasoningUIEffort
 	}
 }
@@ -212,18 +207,6 @@ func applyOpenAICompatReasoning(body *oaiRequest, mode string) {
 		return
 	}
 	body.Reasoning = &oaiReasoningEffort{Effort: mode}
-}
-
-func applyAnthropicReasoning(body *anthropicRequest, presetType, mode string) {
-	if mode == "" || mode == "none" {
-		body.Thinking = map[string]string{"type": "disabled"}
-		return
-	}
-	_ = presetType
-	body.Thinking = map[string]any{
-		"type":          "enabled",
-		"budget_tokens": ReasoningBudgetTokens,
-	}
 }
 
 func strPtr(s string) *string { return &s }

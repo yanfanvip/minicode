@@ -1601,7 +1601,7 @@ func loopRetryBackoff(attempt int) time.Duration {
 
 // resolveImageSupport determines whether modelID accepts image input, in order:
 //  1. a persisted capability record (probed once, permanent until manual refresh);
-//  2. the static catalog for Anthropic/OpenAI, which is authoritative (no probe);
+//  2. the static catalog for OpenAI, which is authoritative (no probe);
 //  3. a one-time live probe for dynamic providers (OpenRouter/Ollama), cached on success;
 //  4. the name heuristic as a last resort when the probe is inconclusive (not cached).
 func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provider, modelID string) bool {
@@ -1614,10 +1614,10 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 		return cap.SupportsImages
 	}
 
-	// Anthropic and OpenAI ship a curated catalog with known capabilities — trust
-	// it directly rather than spending a probe call. Dynamic providers fall through.
+	// OpenAI ships a curated catalog with known capabilities — trust it directly
+	// rather than spending a probe call. Dynamic providers fall through.
 	switch p.ID() {
-	case "anthropic", "openai":
+	case "openai":
 		return lr.Registry.ModelSupportsImages(modelID)
 	}
 

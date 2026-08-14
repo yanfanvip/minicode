@@ -6,11 +6,11 @@ import "strings"
 // MODEL CATALOG
 // =============================================================================
 //
-// This file is the single place to add, remove, or update models for Anthropic
-// and OpenAI. No other file needs to change.
+// This file is the single place to add, remove, or update models for OpenAI.
+// No other file needs to change.
 //
 // HOW TO ADD A MODEL
-//   1. Find the right provider section below (AnthropicModels / OpenAIModels).
+//   1. Find the right provider section below (OpenAIModels).
 //   2. Append a CatalogModel entry.
 //   3. Set ActiveByDefault: true only for broadly-useful, stable models.
 //      Keep the active-by-default list small — users can enable others in settings.
@@ -55,12 +55,6 @@ func DefaultContextWindowForModel(modelID string) int {
 		return n
 	}
 	switch {
-	// ── Anthropic ──────────────────────────────────────────────────────────
-	case strings.Contains(id, "claude"):
-		if strings.Contains(id, "1m") || strings.Contains(id, "1000k") {
-			return 1000000
-		}
-		return 200000
 	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
 	case strings.Contains(id, "gpt-4.1"):
 		return 1000000
@@ -205,26 +199,6 @@ func DefaultContextWindowForModel(modelID string) int {
 	default:
 		return 128000
 	}
-}
-
-// AnthropicModels is the authoritative list of Anthropic models.
-// Maintained by contributors — see file header for instructions.
-// All listed Claude models are multimodal and accept image input.
-var AnthropicModels = []CatalogModel{
-	// ── Claude 4 family ──────────────────────────────────────────────────────
-	{ID: "claude-opus-4-7", Name: "Claude Opus 4.7", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-opus-4-6", Name: "Claude Opus 4.6", ActiveByDefault: true, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ActiveByDefault: true, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-haiku-4-5-20251001", Name: "Claude Haiku 4.5", ActiveByDefault: true, InputPricePerM: 0.80, OutputPricePerM: 4, SupportsImages: true, ContextWindowTokens: 200000},
-
-	// ── Claude 4 intermediate releases ───────────────────────────────────────
-	{ID: "claude-opus-4-5-20251101", Name: "Claude Opus 4.5", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-opus-4-1-20250805", Name: "Claude Opus 4.1", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-sonnet-4-5-20250929", Name: "Claude Sonnet 4.5", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
-
-	// ── Claude 4 (older releases) ────────────────────────────────────────────
-	{ID: "claude-opus-4-20250514", Name: "Claude Opus 4", ActiveByDefault: false, InputPricePerM: 15, OutputPricePerM: 75, SupportsImages: true, ContextWindowTokens: 200000},
-	{ID: "claude-sonnet-4-20250514", Name: "Claude Sonnet 4", ActiveByDefault: false, InputPricePerM: 3, OutputPricePerM: 15, SupportsImages: true, ContextWindowTokens: 200000},
 }
 
 // OpenAIModels is the authoritative list of OpenAI models.

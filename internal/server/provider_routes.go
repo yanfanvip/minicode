@@ -121,7 +121,7 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 			BaseURL:       masked.BaseURL,
 			UpdatedAt:     masked.UpdatedAt,
 			IsCustom:      true,
-			OpenAICompat:  masked.ProviderType != "anthropic_compat" && masked.ProviderType != "ollama",
+			OpenAICompat:  masked.ProviderType != "ollama",
 		}
 		out = append(out, resp)
 	}

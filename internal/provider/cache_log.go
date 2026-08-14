@@ -8,7 +8,7 @@ func DescribeKVCacheStatus(req StreamRequest, presetType, providerID string) str
 		return "disabled"
 	}
 	switch {
-	case presetType == WireOllama || presetType == WireAnthropicCompat || providerID == "ollama":
+	case presetType == WireOllama || providerID == "ollama":
 		return "skipped (provider unsupported)"
 	case providerID == "openai":
 		if req.CacheControl != nil && req.CacheControl.BreakpointMessages {
