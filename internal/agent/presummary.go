@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/prasenjeet-symon/minicode/internal/id"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
@@ -16,7 +17,9 @@ const (
 	MaxPreSummaryHistoryChars = 24_000
 	// MaxTaskContextChars caps the Task Context section written into L1.
 	MaxTaskContextChars = 4_500
-	taskContextHeader   = "## Task Context"
+	// MaxPreSummaryContentChars caps the pre-summary text persisted as an assistant message.
+	MaxPreSummaryContentChars = 1500
+	taskContextHeader         = "## Task Context"
 )
 
 var preSummaryContinuePatterns = []string{
@@ -129,7 +132,8 @@ func capTaskContextText(summary string) string {
 }
 
 // PreSummarizeBeforeLoop extracts task-relevant context from recent history and
-// merges it into CompactionSummary. Returns the merged summary and whether extraction succeeded.
+// merges it into CompactionSummary. Returns the merged summary, the raw pre-summary text
+// (capped to MaxPreSummaryContentChars), and whether extraction succeeded.
 func (lr *LoopRunner) PreSummarizeBeforeLoop(
 	ctx context.Context,
 	p provider.Provider,
@@ -137,15 +141,15 @@ func (lr *LoopRunner) PreSummarizeBeforeLoop(
 	currentQuestion string,
 	history []*session.MessageWithParts,
 	priorSummary string,
-) (mergedSummary string, ok bool) {
+) (mergedSummary string, preSummaryText string, ok bool) {
 	currentQuestion = strings.TrimSpace(currentQuestion)
 	if currentQuestion == "" || p == nil {
-		return priorSummary, false
+		return priorSummary, "", false
 	}
 
 	historyText := renderPriorHistoryForPreSummary(history)
 	if strings.TrimSpace(historyText) == "" {
-		return priorSummary, false
+		return priorSummary, "", false
 	}
 
 	profile := ResolveContextProfile(lr.Registry, chatModelID, p)
@@ -201,7 +205,7 @@ func (lr *LoopRunner) PreSummarizeBeforeLoop(
 	ch, err := summaryProvider.StreamChat(ctx, summaryReq)
 	if err != nil {
 		slog.Warn("presummary: llm call failed", "err", err)
-		return priorSummary, false
+		return priorSummary, "", false
 	}
 
 	var summary strings.Builder
@@ -211,17 +215,23 @@ func (lr *LoopRunner) PreSummarizeBeforeLoop(
 			summary.WriteString(evt.Text)
 		case provider.EventError:
 			slog.Warn("presummary: stream error", "err", evt.Error)
-			return priorSummary, false
+			return priorSummary, "", false
 		}
 	}
 	taskCtx := capTaskContextText(summary.String())
 	if taskCtx == "" {
 		slog.Warn("presummary: empty summary")
-		return priorSummary, false
+		return priorSummary, "", false
+	}
+
+	// Cap the display text to MaxPreSummaryContentChars for persistence.
+	displayText := taskCtx
+	if len([]rune(displayText)) > MaxPreSummaryContentChars {
+		displayText = string([]rune(displayText)[:MaxPreSummaryContentChars]) + "\n...(预摘要已截断)"
 	}
 
 	merged := mergeCompactionSummary(priorSummary, formatTaskContextAddendum(taskCtx))
-	return merged, true
+	return merged, displayText, true
 }
 
 // renderPriorHistoryForPreSummary builds a compact text of messages before the
@@ -245,4 +255,54 @@ func (lr *LoopRunner) publishPreprocessEvent(sessionID session.SessionID, phase 
 		"sessionId": string(sessionID),
 		"phase":     phase,
 	})
+}
+
+// persistPreSummaryMessage creates an assistant message with the pre-summary text
+// so it is displayed like a normal message and survives session refresh.
+func (lr *LoopRunner) persistPreSummaryMessage(
+	ctx context.Context,
+	sessionID session.SessionID,
+	agentName string,
+	modelID string,
+	summaryText string,
+	parentID *session.MessageID,
+) {
+	if lr.storeOf(ctx) == nil || summaryText == "" {
+		return
+	}
+
+	msgID := session.MessageID(id.NewMessageID())
+	msg := &session.MessageInfo{
+		ID:        msgID,
+		SessionID: sessionID,
+		Role:      session.RoleAssistant,
+		Agent:     agentName,
+		Model:     modelID,
+		ParentID:  parentID,
+		CreatedAt: session.Now(),
+	}
+	if err := lr.storeOf(ctx).CreateMessage(msg); err != nil {
+		slog.Warn("presummary: persist assistant message", "err", err)
+		return
+	}
+
+	textData, _ := json.Marshal(session.TextPartData{Text: summaryText})
+	part := &session.Part{
+		ID:        session.PartID(id.NewPartID()),
+		MessageID: msgID,
+		SessionID: sessionID,
+		Type:      session.PartText,
+		Data:      textData,
+		CreatedAt: session.Now(),
+		UpdatedAt: session.Now(),
+	}
+	if err := lr.storeOf(ctx).CreatePart(part); err != nil {
+		slog.Warn("presummary: persist text part", "err", err)
+		return
+	}
+
+	// Notify frontend so the new message appears without a full reload.
+	if lr.Bus != nil {
+		lr.Bus.Publish("message.updated", msg)
+	}
 }

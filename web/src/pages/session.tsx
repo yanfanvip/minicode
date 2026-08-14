@@ -236,24 +236,6 @@ function ChatContent() {
           </div>
         </Show>
 
-        {/* Task-context pre-summary */}
-        <Show when={session.preprocessInfo()?.phase === 'started'}>
-          <div class="shrink-0 flex items-center gap-2 px-4 py-1.5 text-[12px] text-emerald-300 bg-emerald-400/10 border-b border-emerald-400/20">
-            <svg class="w-3.5 h-3.5 shrink-0 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            正在分析历史上下文…
-          </div>
-        </Show>
-        <Show when={session.preprocessInfo()?.phase === 'done'}>
-          <div class="shrink-0 flex items-center gap-2 px-4 py-1.5 text-[12px] text-gray-400 bg-gray-400/5 border-b border-gray-400/10">
-            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-            </svg>
-            已加载相关历史上下文
-          </div>
-        </Show>
-
         {/* Thinking-overflow retry hint */}
         <Show when={session.thinkingRetry()}>
           {(info) => {

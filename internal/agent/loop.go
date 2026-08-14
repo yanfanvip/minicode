@@ -388,7 +388,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 
 	// Task-context pre-summary: optional LLM extraction before the main loop.
-	// Gate with rules; on success merge into CompactionSummary and slim Last Q/A.
+	// Gate with rules; on success merge into CompactionSummary and persist as an assistant message.
 	{
 		preMsgs, preErr := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
 		if preErr != nil {
@@ -396,8 +396,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		} else {
 			currentQ := extractLastUserText(preMsgs)
 			if needsPreSummary(currentQ, preMsgs) {
-				lr.publishPreprocessEvent(sessionID, "started")
-				merged, ok := lr.PreSummarizeBeforeLoop(ctx, p, modelID, currentQ, preMsgs, compactionSummary)
+				merged, displayText, ok := lr.PreSummarizeBeforeLoop(ctx, p, modelID, currentQ, preMsgs, compactionSummary)
 				if ok {
 					compactionSummary = merged
 					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
@@ -406,7 +405,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					if memoryEnabled {
 						memoryText = stripLastQAFromMemory(memoryText)
 					}
-					lr.publishPreprocessEvent(sessionID, "done")
+					// Persist pre-summary as an assistant message so it is displayed
+					// like a normal message (not a banner) and survives session refresh.
+					if displayText != "" {
+						lr.persistPreSummaryMessage(ctx, sessionID, agentName, modelID, displayText, lastUserMessageID(preMsgs))
+					}
 					slog.Debug("presummary: task context merged", "session", sessionID, "summaryChars", len(compactionSummary))
 				} else {
 					slog.Debug("presummary: skipped or failed, continuing without task context", "session", sessionID)

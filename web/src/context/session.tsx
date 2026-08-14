@@ -57,13 +57,6 @@ export interface ThinkingRetryInfo {
   backoffSeconds: number;
 }
 
-/** Pre-summary (task context extraction) banner phase. */
-export type PreprocessPhase = 'started' | 'done';
-
-export interface PreprocessInfo {
-  phase: PreprocessPhase;
-}
-
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -97,8 +90,6 @@ interface SessionContextValue {
   compacted: () => boolean;
   /** Thinking-overflow retry hint shown at the current message. */
   thinkingRetry: () => ThinkingRetryInfo | null;
-  /** Task-context pre-summary banner (loop.preprocess). */
-  preprocessInfo: () => PreprocessInfo | null;
   models: () => ModelInfo[];
   selectedModel: () => string;
   selectModel: (modelId: string) => void;
@@ -447,21 +438,6 @@ export const SessionProvider: ParentComponent = (props) => {
   const [thinkingRetry, setThinkingRetry] = createSignal<ThinkingRetryInfo | null>(null);
   let thinkingRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Task-context pre-summary banner; started is delayed 500ms to avoid flicker. */
-  const [preprocessInfo, setPreprocessInfo] = createSignal<PreprocessInfo | null>(null);
-  let preprocessDelayTimer: ReturnType<typeof setTimeout> | null = null;
-  let preprocessDoneTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function clearPreprocessTimers() {
-    if (preprocessDelayTimer) { clearTimeout(preprocessDelayTimer); preprocessDelayTimer = null; }
-    if (preprocessDoneTimer) { clearTimeout(preprocessDoneTimer); preprocessDoneTimer = null; }
-  }
-
-  function resetPreprocess() {
-    clearPreprocessTimers();
-    setPreprocessInfo(null);
-  }
-
   const [models, setModels] = createSignal<ModelInfo[]>([]);
   // In-memory override while the user changes model on the active session.
   // Persisted preference lives in localStorage (read via readStoredModelId).
@@ -653,7 +629,6 @@ export const SessionProvider: ParentComponent = (props) => {
       setCompacted(false);
       setPromptQueue([]);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
-      resetPreprocess();
     }
 
     // Same session already on screen: keep the current window (incl. mid-history
@@ -835,7 +810,6 @@ export const SessionProvider: ParentComponent = (props) => {
     setLoadingSessionId('');
     setCompacted(false);
     if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
-    resetPreprocess();
     const mode = sessionType || pendingMode();
     const session = await createSession(server.directory(), model || selectedModel(), mode);
     setSessions((prev) => [session, ...prev]);
@@ -1165,32 +1139,10 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
         setThinkingRetry(null);
-        resetPreprocess();
         setLoadingSessionId(sess.id);
         startBgPoll(sess.id);
         startPolling(sess.id);
         notePushApplied();
-      }
-      return;
-    }
-
-    if (last.type === 'loop.preprocess') {
-      const evtSessionId = last.properties?.sessionId;
-      if (evtSessionId && evtSessionId === sess.id) {
-        const phase = String(last.properties?.phase ?? '');
-        if (phase === 'started') {
-          clearPreprocessTimers();
-          // Delay banner to avoid flicker when pre-summary finishes quickly.
-          preprocessDelayTimer = setTimeout(() => {
-            setPreprocessInfo({ phase: 'started' });
-          }, 500);
-        } else if (phase === 'done') {
-          clearPreprocessTimers();
-          setPreprocessInfo({ phase: 'done' });
-          preprocessDoneTimer = setTimeout(() => {
-            setPreprocessInfo(null);
-          }, 2000);
-        }
       }
       return;
     }
@@ -1216,7 +1168,6 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
         setThinkingRetry(null);
-        resetPreprocess();
         refreshCurrentMessageWindow(sess.id).then(() => {
           if (activeSession()?.id !== sess.id) return;
           notePushApplied();
@@ -1278,12 +1229,6 @@ export const SessionProvider: ParentComponent = (props) => {
     if (last.type !== 'message.updated' && last.type !== 'message.part.updated') return;
     const evtSessionId = last.properties?.sessionId || last.properties?.id;
     if (evtSessionId && evtSessionId !== sess.id) return;
-
-    // Pre-summary failure is silent (no done event). Clear the delayed spinner
-    // once the main loop starts streaming messages.
-    if (preprocessInfo()?.phase === 'started') {
-      resetPreprocess();
-    }
 
     // Fast path: message.part.updated with inline part data — update directly
     // without a round-trip to the REST API. This is used for tool-part state
@@ -1378,7 +1323,6 @@ export const SessionProvider: ParentComponent = (props) => {
     hasRunningTools,
     compacted,
     thinkingRetry,
-    preprocessInfo,
     models,
     selectedModel,
     selectModel,
