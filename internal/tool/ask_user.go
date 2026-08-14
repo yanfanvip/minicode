@@ -29,12 +29,23 @@ func (AskUserTool) Description() string {
 调用场景：实现路径有多种合理选择、需要用户拍板时（架构/库/策略/风格等决策）。
 禁止场景：不要用来问事实性问题或自己可以查代码/文档确认的问题。
 
-参数要求：
-- question：简洁明确的问题文本（必填）
-- options：2–5 个互斥方案，每项必须有 id 和 label（必填）。id 用简短稳定的英文标识如 "a" / "redis" / "option_1"
-- recommended：必须是某个 option 的 id 值，表示推荐方案，超时后自动采用（必填）
-- allow_custom：是否允许用户自定义方案（可选，默认 true）
-- timeout_seconds：等待秒数（可选，默认 600）
+参数说明（严格遵循，否则会调用失败）：
+- question（string，必填）：一句话说清楚的决策问题，不能为空
+- options（array，必填，2–5 项）：互斥方案列表，每项必须包含：
+    · id（string，必填）：简短稳定的英文唯一标识，如 "redis" / "a" / "option_1"；不能为空，不能重复，不能使用保留值 "__custom__"
+    · label（string，必填）：用户看到的方案标题，不能为空
+    · description（string，可选）：一两句说明利弊
+- recommended（string，必填）：必须与某个 option 的 id 完全一致；超时后自动采用此方案
+- allow_custom（boolean，可选，默认 true）：是否允许用户输入自定义方案
+- timeout_seconds（integer，可选，默认 600）：等待用户选择的超时秒数
+
+常见失败原因：
+1. JSON 格式错误（如少了引号、多了逗号）
+2. question 为空字符串
+3. options 少于 2 项或多于 5 项
+4. 某个 option 的 id 或 label 为空
+5. 有重复的 option id
+6. recommended 不在 options 的 id 列表中
 
 示例调用：
 {
@@ -54,16 +65,18 @@ func (AskUserTool) Parameters() json.RawMessage {
 		"properties": {
 			"question": {
 				"type": "string",
-				"description": "需要用户决策的问题。一句话说清楚，例如「缓存方案选择」或「数据库用哪种 ORM」"
+				"description": "需要用户决策的问题（必填，不能为空）。一句话说清楚，例如「缓存方案选择」或「数据库用哪种 ORM」"
 			},
 			"options": {
 				"type": "array",
-				"description": "2到5个互斥方案。每项必须有 id（简短英文标识）和 label（中文标题）。可选 description 说明利弊",
+				"description": "2到5个互斥方案（必填）。每项必须有 id（简短英文唯一标识）和 label（中文标题）。id 不能为空、不能重复、不能用保留值 \"__custom__\"",
+				"minItems": 2,
+				"maxItems": 5,
 				"items": {
 					"type": "object",
 					"properties": {
-						"id": { "type": "string", "description": "方案的唯一标识，简短英文，如 a / redis / option_1" },
-						"label": { "type": "string", "description": "方案标题，用户看到的文字" },
+						"id": { "type": "string", "description": "方案的唯一标识（必填，不能为空，不能重复，不能用 \"__custom__\"）。简短英文，如 a / redis / option_1" },
+						"label": { "type": "string", "description": "方案标题，用户看到的文字（必填，不能为空）" },
 						"description": { "type": "string", "description": "一两句说明利弊（可选）" }
 					},
 					"required": ["id", "label"]
@@ -71,7 +84,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 			},
 			"recommended": {
 				"type": "string",
-				"description": "推荐方案的 id，必须与某个 option 的 id 完全一致。超时未选时自动采用此方案"
+				"description": "推荐方案的 id（必填）。必须与某个 option 的 id 完全一致，超时未选时自动采用此方案"
 			},
 			"allow_custom": {
 				"type": "boolean",
