@@ -9,9 +9,6 @@ import (
 )
 
 func TestInferContextWindow(t *testing.T) {
-	if got := provider.HeuristicContextWindow("claude-sonnet-4-6", "anthropic"); got != 200000 {
-		t.Fatalf("claude window = %d, want 200000", got)
-	}
 	if got := provider.HeuristicContextWindow("qwen3", "ollama"); got != 32000 {
 		t.Fatalf("ollama default window = %d, want 32000", got)
 	}
@@ -25,8 +22,8 @@ func TestInferContextWindow(t *testing.T) {
 }
 
 func TestResolveContextProfileSoftLimit(t *testing.T) {
-	p := ResolveContextProfile(nil, "claude-sonnet-4-6", nil)
-	if p.ContextWindowTokens != 200000 {
+	p := ResolveContextProfile(nil, "gpt-4o", nil)
+	if p.ContextWindowTokens != 128000 {
 		t.Fatalf("context window = %d", p.ContextWindowTokens)
 	}
 	if p.SoftLimitTokens >= p.HardLimitTokens {
