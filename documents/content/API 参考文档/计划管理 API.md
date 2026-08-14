@@ -128,7 +128,7 @@ PT --> PL
 ## 架构总览
 计划生命周期：
 - 创建计划会话并生成计划记录
-- 用户交互后锁定计划，生成最终计划文档
+- 用户在对话中反复修订并保存方案后，直接锁定该持久化文档
 - 触发任务拆解（Breakdown），产出任务定义并入库
 - 任务执行：每个任务在独立工作树中运行 Agent，完成后自动提交、推送、开 PR（或合并到链分支）
 - 所有任务完成后，支持将链分支合并到默认分支，并清理临时分支
@@ -146,7 +146,7 @@ C->>S : POST /plans (创建)
 S->>PS : Create(plan)
 S-->>C : 201 Created
 C->>S : POST /plans/ : id/lock (锁定)
-S->>S : generateFinalPlanSummary()
+S->>S : 校验 DraftContent 非空
 S->>PS : Lock(id)
 S->>BUS : publish plan.locked
 S->>AG : runBreakdown()
@@ -178,7 +178,8 @@ S-->>C : 200 OK
 - 获取/更新计划：基础元数据更新（标题、模型），更新后同步计划文件并广播 plan.updated
 - 删除计划：级联清理任务工作树与分支，删除计划记录，清理 .minicode/plan 下的历史文件，发布 plan.deleted
 - 锁定计划：
-  - 先调用 LLM 生成最终计划文档（若尚无草稿）
+  - 要求已存在 `submit_plan` / `edit_plan` 保存的 `DraftContent`，否则返回 400
+  - 不调用规划 LLM，不向计划对话添加消息，确保执行内容就是用户在文档页确认的方案
   - 将计划状态置为 locked
   - 异步执行任务拆解
   - 同步计划文件并广播 plan.locked
@@ -187,10 +188,9 @@ S-->>C : 200 OK
 flowchart TD
 Start(["进入 handleLockPlan"]) --> CheckLocked{"是否已锁定?"}
 CheckLocked --> |是| ErrLocked["返回 400 已锁定"]
-CheckLocked --> |否| GenFinal["生成最终计划摘要<br/>generateFinalPlanSummary()"]
-GenFinal --> FinalOK{"生成成功?"}
-FinalOK --> |否| ErrGen["返回 500 生成失败"]
-FinalOK --> |是| DoLock["PlanStore.Lock()"]
+CheckLocked --> |否| CheckDraft{"DraftContent 是否非空?"}
+CheckDraft --> |否| ErrDraft["返回 400 缺少方案草稿"]
+CheckDraft --> |是| DoLock["PlanStore.Lock()"]
 DoLock --> AsyncBD["异步 runBreakdown()"]
 AsyncBD --> SyncFile["syncPlanFile()"]
 SyncFile --> Publish["发布 plan.locked"]
@@ -212,7 +212,7 @@ Publish --> End(["返回 200"])
 
 ### 任务拆解（Breakdown）与重试
 - 触发时机：计划锁定后自动执行；也支持手动重试
-- 输入：最终计划文档（DraftContent 或最后助手消息）+ 历史对话 + 归档路径
+- 输入：持久化最终计划文档（DraftContent）+ 历史对话 + 归档路径
 - 输出：任务数组（title/description/dependencies/effort/complexity/orderIndex）
 - 解析策略：优先从 submit_task_breakdown 工具调用中提取结构化 JSON；否则回退到文本解析
 - 失败处理：设置 breakdown_status=failed，并允许重试；重试前清理残留 pending 任务
@@ -451,7 +451,7 @@ PF --> Bus
 
 ## 故障排查指南
 - 计划无法锁定
-  - 检查最终计划摘要生成是否成功；若失败，请重试锁定
+  - 确认规划 Agent 已通过 `submit_plan` / `edit_plan` 保存方案，并等待当前修订结束
 - 任务拆解失败
   - 查看 breakdown_status 与 breakdown_warnings；必要时点击“重试 Breakdown”，系统将清理残留 pending 任务
 - 集成合并失败
@@ -461,7 +461,7 @@ PF --> Bus
 - 任务卡住
   - 服务重启时会把 in_progress 任务标记为 failed；可在 UI 上重置并重试
 - 文档导出为空
-  - 确认已有草稿或最后一次助手消息包含有效内容；必要时重新锁定以生成最终摘要
+  - 确认已有 `submit_plan` / `edit_plan` 保存的草稿；聊天回复不会作为文档回退内容
 
 章节来源
 - [internal/server/plan_routes.go:215-257](file://internal/server/plan_routes.go#L215-L257)
@@ -509,7 +509,7 @@ PF --> Bus
   - 方法：POST
   - 路径：/plans/:planID/lock
   - 响应：计划对象
-  - 错误：400 已锁定/参数无效、404 不存在、500 生成失败/内部错误
+  - 错误：400 已锁定/缺少持久化方案、404 不存在、500 内部错误
 - 中止计划
   - 方法：POST
   - 路径：/plans/:planID/abort

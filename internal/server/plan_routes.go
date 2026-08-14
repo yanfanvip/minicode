@@ -229,17 +229,15 @@ func (s *Server) handleLockPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cancel any in-flight interactive loop before taking over the session.
-	s.cancelPlanLoop(p)
-
-	// Ask the LLM to produce a final comprehensive plan document.
-	// This must succeed — the breakdown agent relies on it as its sole input.
-	// Return an error so the UI can surface it and let the user retry locking.
-	if err := s.generateFinalPlanSummary(p); err != nil {
-		slog.Error("final plan summary failed, aborting lock", "plan", p.ID, "err", err)
-		http.Error(w, "failed to generate final plan summary — please try locking again", http.StatusInternalServerError)
+	// DraftContent is the only executable plan. Locking must never re-run the
+	// planning agent because that could revise the user-approved document.
+	if strings.TrimSpace(p.DraftContent) == "" {
+		http.Error(w, "plan draft is required before locking", http.StatusBadRequest)
 		return
 	}
+
+	// Cancel any in-flight interactive loop before locking the approved draft.
+	s.cancelPlanLoop(p)
 
 	if err := ws.PlanStore.Lock(planID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -389,88 +387,6 @@ func chainMergeFailedOnPlan(tasks []*task.Task) bool {
 		}
 	}
 	return false
-}
-
-const finalPlanPrompt = "规划阶段现已完成。" +
-	"请调用 **submit_plan**，提交完整的最终计划文档（仅 markdown 正文，不要对话式包装）。" +
-	"需包含目标、需求、技术方案、关键决策、约束与实现细节。" +
-	"该文档是后续实现的唯一依据——请写得详尽且自洽。"
-
-// generateFinalPlanSummary ensures the plan has a persisted DraftContent before
-// locking. If DraftContent is already set (from a submit_plan tool call), it
-// returns immediately. Otherwise it first tries to salvage content from the
-// last assistant message — this avoids injecting a finalization prompt that
-// would re-trigger the agent and confuse the user. Only when no assistant
-// content is found does it fall back to running the agent loop.
-func (s *Server) generateFinalPlanSummary(p *plan.Plan) error {
-	if strings.TrimSpace(p.DraftContent) != "" {
-		s.syncPlanFile(p)
-		return nil
-	}
-
-	ws, err := s.workspace(p.Directory)
-	if err != nil {
-		return err
-	}
-	sessionID := session.SessionID(p.SessionID)
-
-	// Fast path: salvage existing assistant content as the draft so the
-	// breakdown agent can proceed without re-running the planning agent.
-	messages, loadErr := ws.Store.GetMessages(sessionID, "", 1000)
-	if loadErr == nil {
-		if text := strings.TrimSpace(plan.LastAssistantText(messages)); text != "" {
-			p.DraftContent = text + "\n"
-			p.HasDraft = true
-			p.UpdatedAt = plan.Now()
-			if updateErr := ws.PlanStore.Update(p); updateErr != nil {
-				slog.Warn("generateFinalPlanSummary: salvage draft from assistant", "plan", p.ID, "err", updateErr)
-			}
-			s.syncPlanFile(p)
-			return nil
-		}
-	}
-
-	// Slow path: no assistant content available — run the agent to produce one.
-
-	userMsg := &session.MessageInfo{
-		ID:        session.NewMessageID(),
-		SessionID: sessionID,
-		Role:      session.RoleUser,
-		Agent:     "plan",
-		CreatedAt: session.Now(),
-	}
-	if err := ws.Store.CreateMessage(userMsg); err != nil {
-		return fmt.Errorf("create finalization message: %w", err)
-	}
-
-	textData, _ := json.Marshal(session.TextPartData{Text: finalPlanPrompt})
-	userPart := &session.Part{
-		ID:        session.NewPartID(),
-		MessageID: userMsg.ID,
-		SessionID: sessionID,
-		Type:      session.PartText,
-		Data:      textData,
-		CreatedAt: session.Now(),
-		UpdatedAt: session.Now(),
-	}
-	if err := ws.Store.CreatePart(userPart); err != nil {
-		return fmt.Errorf("create finalization message part: %w", err)
-	}
-
-	s.bus.Publish("message.updated", userMsg)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-
-	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, "plan", 0, 0, p.ReasoningMode); err != nil {
-		return err
-	}
-	if fresh, err := ws.PlanStore.Get(p.ID); err == nil && fresh != nil {
-		s.syncPlanFile(fresh)
-	} else {
-		s.syncPlanFile(p)
-	}
-	return nil
 }
 
 func (s *Server) handleAbortPlan(w http.ResponseWriter, r *http.Request) {

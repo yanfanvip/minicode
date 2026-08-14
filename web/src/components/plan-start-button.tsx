@@ -1,6 +1,5 @@
 import { Show, createMemo, createSignal } from 'solid-js';
 import { usePlan } from '../context/plan';
-import { hasPlanDocumentContent } from '../lib/plan-ui';
 
 interface PlanStartButtonProps {
   /** After lock succeeds, or when user opens the task kanban from document view. */
@@ -37,9 +36,8 @@ export default function PlanStartButton(props: PlanStartButtonProps) {
 
     if (p.status === 'open') {
       if (plan.locking()) return { kind: 'locking' as const };
-      if (plan.planning() && !p.hasDraft) return { kind: 'planning' as const };
-      const doc = plan.planDocument()?.content;
-      if (p.hasDraft || hasPlanDocumentContent(doc)) {
+      if (plan.planning()) return { kind: 'planning' as const };
+      if (p.hasDraft) {
         return { kind: 'start' as const };
       }
     }

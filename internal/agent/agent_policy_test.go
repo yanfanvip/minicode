@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -68,5 +69,17 @@ func TestShouldPublishAskUserWaiting(t *testing.T) {
 	}
 	if !shouldPublishAskUserWaiting(tool.CanonicalName("Ask_User")) {
 		t.Fatal("canonical Ask_User should publish waiting event")
+	}
+}
+
+func TestPlanAgentRequiresRevisionFromPersistedPlan(t *testing.T) {
+	for _, rule := range []string{
+		"已有方案后的每轮追问必须先调用 read_plan",
+		"不得用本轮回答覆盖方案",
+		"若用户仅询问或讨论，则只在聊天中回答，不修改方案",
+	} {
+		if !strings.Contains(PlanAgent.System, rule) {
+			t.Errorf("PlanAgent revision policy missing %q", rule)
+		}
 	}
 }

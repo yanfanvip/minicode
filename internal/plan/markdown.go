@@ -1,7 +1,6 @@
 package plan
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -28,15 +27,12 @@ func Decorate(p *Plan) {
 }
 
 // RenderDocument renders the plan markdown for .minicode/plan/ and export.
-// Body comes from DraftContent (submit_plan tool). Falls back to the last assistant
-// message for plans created before draft storage existed.
-func RenderDocument(p *Plan, messages []*session.MessageWithParts, tasks []*task.Task) string {
+// DraftContent, persisted by submit_plan/edit_plan, is the only document body.
+// Conversation replies must never be promoted to an executable plan.
+func RenderDocument(p *Plan, _ []*session.MessageWithParts, tasks []*task.Task) string {
 	var md strings.Builder
 
 	body := strings.TrimSpace(p.DraftContent)
-	if body == "" && messages != nil {
-		body = strings.TrimSpace(LastAssistantText(messages))
-	}
 	if body != "" {
 		md.WriteString(body)
 		if !strings.HasSuffix(body, "\n") {
@@ -52,31 +48,6 @@ func RenderDocument(p *Plan, messages []*session.MessageWithParts, tasks []*task
 	}
 
 	return md.String()
-}
-
-// LastAssistantText returns the combined text content of the most recent
-// assistant message. Returns "" if no assistant message with text parts exists.
-func LastAssistantText(messages []*session.MessageWithParts) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		msg := messages[i]
-		if msg.Info.Role != session.RoleAssistant {
-			continue
-		}
-		var parts []string
-		for _, part := range msg.Parts {
-			if part.Type != session.PartText {
-				continue
-			}
-			var data session.TextPartData
-			if err := json.Unmarshal(part.Data, &data); err == nil && strings.TrimSpace(data.Text) != "" {
-				parts = append(parts, data.Text)
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(parts, "\n\n")
-		}
-	}
-	return ""
 }
 
 func renderTasksSection(tasks []*task.Task) string {

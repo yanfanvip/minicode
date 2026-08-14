@@ -59,7 +59,8 @@ var PlanAgent = Agent{
 
 ` + projectIndexPrompt("plan") + `
 
-修订：read_plan → edit_plan（小改）或 submit_plan（大改）。聊天只写摘要。
+方案文档是唯一实施依据，聊天回复不是方案。首次形成完整方案时调用 submit_plan。
+已有方案后的每轮追问必须先调用 read_plan：若用户要求调整，基于完整原方案调用 edit_plan（小改）或 submit_plan（大改），不得用本轮回答覆盖方案；若用户仅询问或讨论，则只在聊天中回答，不修改方案。聊天只写摘要。
 
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
@@ -104,7 +105,7 @@ var IndexAgent = Agent{
 	Description: "分析页面关键词语料库并生成语义主题标签",
 	Tools:       []string{"submit_doc_index"},
 	AllowMCP:    false,
-	System: `文档索引代理。分析每页关键词，为每页生成 4-8 个具体标签（含命名实体）。每文档调用一次 submit_doc_index 提交全部页面。`,
+	System:      `文档索引代理。分析每页关键词，为每页生成 4-8 个具体标签（含命名实体）。每文档调用一次 submit_doc_index 提交全部页面。`,
 }
 
 // SearchAgent performs web research via a single web_search call per user message.
