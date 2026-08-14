@@ -103,6 +103,70 @@ func TestRenderPriorHistoryForPreSummary(t *testing.T) {
 	}
 }
 
+func TestConvertMessagesSendsPreSummaryAsAssistantText(t *testing.T) {
+	title := "任务上下文提取"
+	out := "### Goal\nfix bug"
+	toolData, _ := json.Marshal(session.ToolPartData{
+		Tool:   preSummaryToolName,
+		CallID: "msg_presummary",
+		State: session.ToolState{
+			Status: session.ToolCompleted,
+			Title:  &title,
+			Output: &out,
+		},
+	})
+	msgs := []*session.MessageWithParts{
+		textMsg(session.RoleUser, "继续修这个 bug"),
+		{
+			Info: session.MessageInfo{Role: session.RoleAssistant},
+			Parts: []session.Part{{
+				Type: session.PartTool,
+				Data: toolData,
+			}},
+		},
+		textMsg(session.RoleAssistant, "好的，开始修"),
+	}
+	got := convertMessages(msgs, messageConvertOpts{})
+	if len(got) != 3 {
+		t.Fatalf("expected 3 provider messages (user + pre_summary text + assistant), got %d: %+v", len(got), got)
+	}
+	for _, m := range got {
+		if len(m.ToolCalls) > 0 {
+			t.Fatalf("pre_summary must not become tool_calls: %s", m.ToolCalls)
+		}
+	}
+	if got[0].Role != "user" || got[1].Role != "assistant" || got[2].Role != "assistant" {
+		t.Fatalf("unexpected roles: %s %s %s", got[0].Role, got[1].Role, got[2].Role)
+	}
+	var preText string
+	if err := json.Unmarshal(got[1].Content, &preText); err != nil {
+		t.Fatalf("unmarshal pre_summary content: %v", err)
+	}
+	if !strings.Contains(preText, "【任务上下文提取】") || !strings.Contains(preText, "### Goal\nfix bug") {
+		t.Fatalf("pre_summary text not sent to model: %q", preText)
+	}
+}
+
+func TestIsPreSummaryMessage(t *testing.T) {
+	title := "任务上下文提取"
+	out := "ctx"
+	toolData, _ := json.Marshal(session.ToolPartData{
+		Tool:   preSummaryToolName,
+		CallID: "c1",
+		State:  session.ToolState{Status: session.ToolCompleted, Title: &title, Output: &out},
+	})
+	display := &session.MessageWithParts{
+		Info:  session.MessageInfo{Role: session.RoleAssistant},
+		Parts: []session.Part{{Type: session.PartTool, Data: toolData}},
+	}
+	if !isPreSummaryMessage(display) {
+		t.Fatal("expected pre_summary message to be detected")
+	}
+	if isPreSummaryMessage(textMsg(session.RoleAssistant, "hello")) {
+		t.Fatal("plain assistant text must not be treated as pre_summary")
+	}
+}
+
 func textMsg(role session.MessageRole, text string) *session.MessageWithParts {
 	data, _ := json.Marshal(session.TextPartData{Text: text})
 	return &session.MessageWithParts{

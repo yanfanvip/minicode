@@ -257,9 +257,74 @@ func (lr *LoopRunner) publishPreprocessEvent(sessionID session.SessionID, phase 
 	})
 }
 
-// persistPreSummaryMessage creates a user message with a tool part so the
-// pre-summary is rendered exactly like any other tool-execution message
-// (using the standard ToolPartDisplay component on the frontend).
+const preSummaryToolName = "pre_summary"
+
+// isPreSummaryMessage reports whether a message is the persisted pre-summary
+// card (assistant + only a pre_summary tool part). The UI renders the tool
+// card; convertMessages must emit plain assistant text instead of tool_calls,
+// otherwise OpenAI-compatible providers reject the orphaned call with HTTP 400.
+func isPreSummaryMessage(m *session.MessageWithParts) bool {
+	if m == nil || m.Info.Role != session.RoleAssistant || len(m.Parts) == 0 {
+		return false
+	}
+	sawPreSummary := false
+	for _, p := range m.Parts {
+		switch p.Type {
+		case session.PartTool:
+			var data session.ToolPartData
+			if err := json.Unmarshal(p.Data, &data); err != nil || data.Tool != preSummaryToolName {
+				return false
+			}
+			sawPreSummary = true
+		case session.PartText, session.PartReasoning, session.PartFile:
+			return false
+		}
+	}
+	return sawPreSummary
+}
+
+// preSummaryTextForModel extracts the task-context body to send to the LLM.
+func preSummaryTextForModel(m *session.MessageWithParts) string {
+	if m == nil {
+		return ""
+	}
+	for _, p := range m.Parts {
+		if p.Type != session.PartTool {
+			continue
+		}
+		var data session.ToolPartData
+		if err := json.Unmarshal(p.Data, &data); err != nil || data.Tool != preSummaryToolName {
+			continue
+		}
+		if data.State.Output == nil {
+			continue
+		}
+		body := strings.TrimSpace(*data.State.Output)
+		if body == "" {
+			continue
+		}
+		return "【任务上下文提取】\n" + body
+	}
+	return ""
+}
+
+// toProviderPreSummaryMessage converts a pre-summary card into a normal
+// assistant text message for the provider (no tool_calls).
+func toProviderPreSummaryMessage(m *session.MessageWithParts) (provider.ModelMessage, bool) {
+	text := preSummaryTextForModel(m)
+	if text == "" {
+		return provider.ModelMessage{}, false
+	}
+	content, _ := json.Marshal(text)
+	return provider.ModelMessage{
+		Role:    "assistant",
+		Content: content,
+	}, true
+}
+
+// persistPreSummaryMessage creates an assistant message with a tool part so the
+// pre-summary is rendered like other tool cards in the UI. convertMessages
+// rewrites it to assistant text when calling the model.
 func (lr *LoopRunner) persistPreSummaryMessage(
 	ctx context.Context,
 	sessionID session.SessionID,
@@ -286,7 +351,7 @@ func (lr *LoopRunner) persistPreSummaryMessage(
 
 	title := "任务上下文提取"
 	toolData, _ := json.Marshal(session.ToolPartData{
-		Tool:   "pre_summary",
+		Tool:   preSummaryToolName,
 		CallID: string(msgID),
 		State: session.ToolState{
 			Status: session.ToolCompleted,

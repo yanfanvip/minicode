@@ -2157,6 +2157,15 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	dateInjected := false
 
 	for _, m := range messages {
+		// Pre-summary is stored as a tool card for the UI, but must be sent to
+		// the model as plain assistant text — never as an orphaned tool_call.
+		if isPreSummaryMessage(m) {
+			if msg, ok := toProviderPreSummaryMessage(m); ok {
+				result = append(result, msg)
+			}
+			continue
+		}
+
 		// Collect text, tool, and file parts
 		var textParts []string
 		var toolCallParts []session.ToolPartData
