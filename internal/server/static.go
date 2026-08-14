@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"compress/gzip"
 	"io"
 	"io/fs"
@@ -9,7 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -180,8 +178,6 @@ func (ss *staticServer) tryServeGzipped(w http.ResponseWriter, r *http.Request, 
 	// absolute paths (e.g. "/assets/foo.js") which bypass <base href>. We need
 	// to rewrite these to relative paths so the browser resolves them against
 	// the current module URL and thus inherits the web root prefix.
-	needRewrite := ss.webRoot != "" && strings.HasSuffix(filePath, ".js")
-
 	if !acceptsGzip(r) {
 		zr, err := gzip.NewReader(f)
 		if err != nil {
@@ -191,41 +187,13 @@ func (ss *staticServer) tryServeGzipped(w http.ResponseWriter, r *http.Request, 
 		if r.Method == http.MethodHead {
 			return true
 		}
-		if needRewrite {
-			if _, err := io.Copy(w, newJSPathRewriter(zr)); err != nil {
-				slog.Debug("static: gzip decode+rewrite to client failed", "file", filePath, "err", err)
-			}
-		} else {
-			if _, err := io.Copy(w, zr); err != nil {
-				slog.Debug("static: gzip decode to client failed", "file", filePath, "err", err)
-			}
+		if _, err := io.Copy(w, zr); err != nil {
+			slog.Debug("static: gzip decode to client failed", "file", filePath, "err", err)
 		}
 		return true
 	}
 
 	w.Header().Set("Content-Encoding", "gzip")
-	if needRewrite {
-		// We must read, rewrite, and serve the bytes; raw gzip passthrough is not possible.
-		data, err := io.ReadAll(f)
-		if err != nil {
-			slog.Debug("static: gzip read for rewrite failed", "file", filePath, "err", err)
-			return false
-		}
-		zr, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return false
-		}
-		defer zr.Close()
-		rewritten := rewriteViteJSPaths(zr)
-		gzipped, err := gzipCompress(rewritten)
-		if err != nil {
-			return false
-		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(gzipped)))
-		w.Write(gzipped)
-		return true
-	}
-
 	if seeker, ok := f.(io.ReadSeeker); ok {
 		// ServeContent gives conditional and range handling; the stored bytes are the
 		// representation those apply to.
@@ -325,59 +293,4 @@ func prefixRootAbsoluteAttrs(html, prefix string) string {
 type chiRouter interface {
 	Get(pattern string, handler http.HandlerFunc)
 	NotFound(handler http.HandlerFunc)
-}
-
-// rewriteViteJSPaths reads JS content from r and rewrites Vite's Rs() function
-// from returning absolute paths ("/"+e) to relative paths (e) so that <base href>
-// can properly resolve them under a web root prefix.
-func rewriteViteJSPaths(r io.Reader) []byte {
-	in, err := io.ReadAll(r)
-	if err != nil {
-		return in
-	}
-	out := string(in)
-	// Vite emits: const Rs=function(e){return"/"+e}
-	// We rewrite to: const Rs=function(e){return e}
-	out = strings.Replace(out, `const Rs=function(e){return"/"+e}`, `const Rs=function(e){return e}`, 1)
-	return []byte(out)
-}
-
-// jsPathRewriter wraps an io.Reader and rewrites Vite JS paths on the fly.
-type jsPathRewriter struct {
-	r       io.Reader
-	rewritten bool
-	buf     []byte
-	off     int
-}
-
-func newJSPathRewriter(r io.Reader) *jsPathRewriter {
-	return &jsPathRewriter{r: r}
-}
-
-func (j *jsPathRewriter) Read(p []byte) (int, error) {
-	if !j.rewritten {
-		j.buf = rewriteViteJSPaths(j.r)
-		j.rewritten = true
-	}
-	if j.off >= len(j.buf) {
-		return 0, io.EOF
-	}
-	n := copy(p, j.buf[j.off:])
-	j.off += n
-	return n, nil
-}
-
-func gzipCompress(data []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	gz, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := gz.Write(data); err != nil {
-		return nil, err
-	}
-	if err := gz.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
