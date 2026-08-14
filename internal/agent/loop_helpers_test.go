@@ -86,6 +86,47 @@ func TestExtractLastAssistantText_PrefersTextOverReasoning(t *testing.T) {
 	}
 }
 
+func TestShouldBreakRetriesStopWithOnlyReasoning(t *testing.T) {
+	finish := "stop"
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{
+				Role:   session.RoleAssistant,
+				Finish: &finish,
+			},
+			Parts: []session.Part{
+				{Type: session.PartReasoning, Data: jsonReasoningPart("Logo 需要先确认一下")},
+			},
+		},
+	}
+	got := shouldBreak(msgs)
+	if got.shouldBreak {
+		t.Fatal("stop with only reasoning must not break")
+	}
+	if !got.retryNeeded {
+		t.Fatal("stop with only reasoning should retry")
+	}
+}
+
+func TestShouldBreakStopsWhenAssistantHasText(t *testing.T) {
+	finish := "stop"
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{
+				Role:   session.RoleAssistant,
+				Finish: &finish,
+			},
+			Parts: []session.Part{
+				{Type: session.PartText, Data: jsonTextPart("已更新方案摘要")},
+			},
+		},
+	}
+	got := shouldBreak(msgs)
+	if !got.shouldBreak || got.retryNeeded {
+		t.Fatalf("stop with text should break cleanly, got %+v", got)
+	}
+}
+
 func jsonReasoningPart(text string) []byte {
 	b, _ := json.Marshal(session.ReasoningPartData{Text: text})
 	return b

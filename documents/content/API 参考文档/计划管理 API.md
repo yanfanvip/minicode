@@ -372,7 +372,8 @@ S-->>C : text/markdown 附件
 - [internal/server/plan_title.go:1-137](file://internal/server/plan_title.go#L1-L137)
 
 ### 中断处理与状态同步
-- 中断计划：取消正在运行的计划会话循环，并将未完成助手消息标记为 aborted，取消进行中的工具调用
+- 中断计划：先取消运行中的 plan loop 与 ask_user 等待，再标记未完成助手消息为 aborted，并取消进行中的工具调用
+- 前端 `planning()` 仅以 loading 标志与运行中工具为准，不再把「最后一条用户消息」误判为仍在运行，避免取消后无法继续输入
 - 任务中断：通过上下文取消与超时控制，异常退出时自动失败并清理资源
 - 状态同步：通过事件总线发布 plan.*、task.*、message.* 事件，前端订阅后实时更新
 

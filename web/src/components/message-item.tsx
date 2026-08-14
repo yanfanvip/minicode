@@ -105,7 +105,6 @@ function AskUserPanel(props: {
   sessionId: string;
   callId: string;
   meta: NonNullable<ReturnType<typeof parseAskUserMeta>>;
-  overrideSessionId?: string;
 }) {
   const [selected, setSelected] = createSignal(props.meta.recommended || '');
   const [customMode, setCustomMode] = createSignal(false);
@@ -145,8 +144,7 @@ function AskUserPanel(props: {
           setSubmitting(false);
           return;
         }
-        const effectiveSessionId = props.overrideSessionId || props.sessionId;
-        await replyAskUser(effectiveSessionId, props.callId, { customText: text });
+        await replyAskUser(props.sessionId, props.callId, { customText: text });
       } else {
         const id = selected();
         if (!id) {
@@ -154,8 +152,7 @@ function AskUserPanel(props: {
           setSubmitting(false);
           return;
         }
-        const effectiveSessionId = props.overrideSessionId || props.sessionId;
-        await replyAskUser(effectiveSessionId, props.callId, { optionId: id });
+        await replyAskUser(props.sessionId, props.callId, { optionId: id });
       }
     } catch (e: any) {
       setError(e?.message || '提交失败');
@@ -250,10 +247,13 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
   const session = useSession();
   const askMeta = () => parseAskUserMeta(props.data.state?.metadata);
   const isAskUser = () => props.data.tool === 'ask_user' || !!askMeta()?.ask_user;
+  const status = () => props.data.state?.status ?? 'pending';
   const waitingChoice = () => isAskUser() && status() === 'running' && !!askMeta();
+  // Plan page has no coding session selected; use overrideSessionId (plan.sessionId).
+  const replySessionId = () =>
+    (props.overrideSessionId || '').trim() || (session.activeSession()?.id || '').trim();
 
   const [expanded, setExpanded] = createSignal(props.data.state?.status === 'running');
-  const status = () => props.data.state?.status ?? 'pending';
   const title = () => props.data.state?.title || props.data.tool;
   const summary = () => {
     if (isAskUser()) {
@@ -356,12 +356,11 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
         </svg>
       </button>
 
-      <Show when={waitingChoice() && askMeta() && session.activeSession()?.id}>
+      <Show when={waitingChoice() && askMeta() && replySessionId()}>
         <AskUserPanel
-          sessionId={session.activeSession()!.id}
+          sessionId={replySessionId()}
           callId={resolveAskUserCallId(props.data)}
           meta={askMeta()!}
-          overrideSessionId={props.overrideSessionId}
         />
       </Show>
 

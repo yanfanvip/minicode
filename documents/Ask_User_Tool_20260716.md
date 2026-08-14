@@ -27,6 +27,10 @@ Agent（build / plan）在多方案互斥时调用 `ask_user`：
 
 运行中的 `ask_user` tool part 展示选项面板与倒计时。
 
+计划页没有独立的 coding `activeSession`，必须用 `plan.sessionId`（`overrideSessionId`）作为回复目标；不能依赖 `session.activeSession()?.id`，否则面板不会渲染但后端仍在等待。
+
+计划页 SSE 对 `message.part.updated` 应优先应用内联 `part`（含 ask_user metadata），避免防抖拉取晚于 Wait。
+
 ## 事件
 
 SSE/Bus：`ask_user.waiting` **仅**在 `ask_user` 工具的 Metadata（进入 waiting）时发布；其它工具的 `message.part.updated` 不会附带该事件。

@@ -58,3 +58,28 @@ func TestLoadAgentMD_LegacyRootMigrates(t *testing.T) {
 		t.Fatal("expected legacy AGENT.md removed after migration")
 	}
 }
+
+func TestFilterAgentMDForRole_KeepsOnlyMatchingMode(t *testing.T) {
+	raw := LoadAgentMD(t.TempDir())
+	planMD := filterAgentMDForRole(raw, "plan")
+	if !strings.Contains(planMD, "Plan 模式") {
+		t.Fatal("plan filter must keep Plan section")
+	}
+	if !strings.Contains(planMD, "统一探索") {
+		t.Fatal("plan filter must keep shared exploration preface")
+	}
+	if strings.Contains(planMD, "Build 模式") {
+		t.Fatal("plan filter must not inject Build mode instructions")
+	}
+	if strings.Contains(planMD, "git commit") {
+		t.Fatal("plan filter must not include build commit workflow")
+	}
+
+	buildMD := filterAgentMDForRole(raw, "build")
+	if !strings.Contains(buildMD, "Build 模式") {
+		t.Fatal("build filter must keep Build section")
+	}
+	if strings.Contains(buildMD, "Plan 模式") {
+		t.Fatal("build filter must not keep Plan section")
+	}
+}

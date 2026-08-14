@@ -95,6 +95,21 @@ func (s *Store) Update(plan *Plan) error {
 	return err
 }
 
+// FailStuckBreakdowns marks every plan whose breakdown was interrupted mid-flight
+// as failed. Called on workspace open after a server restart/crash.
+func (s *Store) FailStuckBreakdowns() (int, error) {
+	now := Now()
+	res, err := s.db.Exec(
+		`UPDATE plan SET breakdown_status = ?, time_updated = ? WHERE breakdown_status = ?`,
+		BreakdownFailed, now, BreakdownInProgress,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("fail stuck breakdowns: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // Lock sets a plan's status to "locked", preventing further modifications.
 func (s *Store) Lock(id string) error {
 	plan, err := s.Get(id)

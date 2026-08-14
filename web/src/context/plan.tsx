@@ -6,6 +6,7 @@ import {
   type Task,
   type MessageWithParts,
   type MessagePage,
+  type Part,
   listPlans,
   createPlan,
   getPlan,
@@ -283,6 +284,34 @@ export const PlanProvider: ParentComponent = (props) => {
     });
   };
 
+  // Inline part update for SSE fast path (ask_user metadata / tool status).
+  const mergeSinglePart = (updatedPart: Part) => {
+    setMessagesRaw((prev) => {
+      const idx = prev.findIndex((m) => m.info.id === updatedPart.messageId);
+      if (idx < 0) return prev;
+      const msg = prev[idx];
+      const parts = msg.parts || [];
+      const partIdx = parts.findIndex((p) => p.id === updatedPart.id);
+      if (partIdx >= 0) {
+        const existing = parts[partIdx];
+        if (
+          existing.updatedAt === updatedPart.updatedAt &&
+          JSON.stringify(existing.data) === JSON.stringify(updatedPart.data)
+        ) {
+          return prev;
+        }
+        const newParts = [...parts];
+        newParts[partIdx] = updatedPart;
+        const next = [...prev];
+        next[idx] = { ...msg, parts: newParts };
+        return next;
+      }
+      const next = [...prev];
+      next[idx] = { ...msg, parts: [...parts, updatedPart] };
+      return next;
+    });
+  };
+
   // Incremental merge: append only messages whose IDs don't already exist.
   const mergeNewMessages = (newMsgs: MessageWithParts[]) => {
     if (newMsgs.length === 0) return;
@@ -295,16 +324,27 @@ export const PlanProvider: ParentComponent = (props) => {
   };
 
   const [loadingPlanId, setLoadingPlanId] = createSignal<string>('');
+  // Authoritative busy flag from loop.started/done + /session/:id/status.
+  // Stale DB tool parts (common after server restart) must not keep the UI in "规划中".
+  const [sessionRunning, setSessionRunning] = createSignal(false);
   const loading = () => loadingPlanId() === activePlan()?.id && loadingPlanId() !== '';
+
   const planning = () => {
     if (locking()) return false;
     const p = activePlan();
     if (!p) return false;
-    if (loading()) return true;
-    const sessionId = p.sessionId;
-    const msgs = messages().filter((m) => !sessionId || m.info.sessionId === sessionId);
-    return isAgentLoopActive(msgs);
+    return loading() || sessionRunning();
   };
+
+  function markPlanIdle() {
+    setLoadingPlanId('');
+    setSessionRunning(false);
+  }
+
+  function markPlanBusy(planId: string) {
+    setLoadingPlanId(planId);
+    setSessionRunning(true);
+  }
   const [memorySavedTokens, setMemorySavedTokens] = createSignal(0);
   const [lockError, setLockError] = createSignal('');
   const [lockingPlanId, setLockingPlanId] = createSignal('');
@@ -454,24 +494,6 @@ export const PlanProvider: ParentComponent = (props) => {
     }, 15_000);
   }
 
-  function isAgentLoopActive(msgs: MessageWithParts[]): boolean {
-    if (msgs.length > 0) {
-      const last = msgs[msgs.length - 1];
-      if (last.info.role === 'user') {
-        const hasText = (last.parts || []).some((p) => p.type === 'text');
-        if (hasText) return true;
-      }
-    }
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      if (msgs[i].info.role === 'assistant') {
-        if (!msgs[i].info.finish && !msgs[i].info.error) return true;
-        if (msgs[i].info.finish === 'tool_calls') return true;
-        return false;
-      }
-    }
-    return false;
-  }
-
   function startPolling(planId: string) {
     stopFastPoll();
     fastPollInterval = setInterval(async () => {
@@ -507,12 +529,17 @@ export const PlanProvider: ParentComponent = (props) => {
           const st = await getSessionStatus(plan.sessionId);
           if (activePlan()?.id !== planId) return;
           if (!st.running) {
-            setLoadingPlanId('');
+            markPlanIdle();
             stopFastPoll();
+            // Full reload so aborted/orphan tool statuses from a prior crash are visible.
+            const page = await getPlanMessages(planId);
+            if (activePlan()?.id === planId) {
+              replaceMessageWindow({ ...page, hasMoreNewer: false });
+            }
             refreshPlanDocument(planId);
             return;
           }
-          if (loadingPlanId() !== planId) setLoadingPlanId(planId);
+          markPlanBusy(planId);
         } catch {
           // keep polling on status failure
         }
@@ -601,10 +628,33 @@ export const PlanProvider: ParentComponent = (props) => {
       if (p.status === 'locked') {
         startTaskPoll(id);
       }
-      const msgs = messagesRaw();
-      if (isAgentLoopActive(msgs)) {
-        setLoadingPlanId(id);
+      // Prefer authoritative session status. Stale unfinished messages / tool parts
+      // after a server restart must not keep the plan UI locked in "规划中".
+      let restoredRunning = false;
+      if (p.sessionId) {
+        try {
+          const st = await getSessionStatus(p.sessionId);
+          restoredRunning = !!st.running;
+        } catch {
+          restoredRunning = false;
+        }
+      }
+      if (restoredRunning) {
+        markPlanBusy(id);
         startPolling(id);
+      } else {
+        markPlanIdle();
+        // Heal crash leftovers in DB (unfinished assistants / pending tools) so the
+        // transcript is consistent after a server restart. Abort is a no-op when idle.
+        void abortPlanAPI(id)
+          .then(async () => {
+            if (activePlan()?.id !== id) return;
+            const page = await getPlanMessages(id);
+            if (activePlan()?.id === id) {
+              replaceMessageWindow({ ...page, hasMoreNewer: false });
+            }
+          })
+          .catch(() => { /* ignore heal failures */ });
       }
       refreshPlanDocument(id);
     } catch (e) {
@@ -707,6 +757,7 @@ export const PlanProvider: ParentComponent = (props) => {
     setIntegrationMergeRetryError('');
     setArchivePath('');
     setLoadingPlanId('');
+    setSessionRunning(false);
     stopPolling();
     stopTitlePoll();
     return plan;
@@ -728,7 +779,7 @@ export const PlanProvider: ParentComponent = (props) => {
     if (!plan) return;
 
     stopFastPoll();
-    setLoadingPlanId('');
+    markPlanIdle();
 
     try {
       await abortPlanAPI(plan.id);
@@ -736,10 +787,29 @@ export const PlanProvider: ParentComponent = (props) => {
       console.error('abort plan failed:', e);
     }
 
+    // Full window replace: incremental refresh only updates the newest message and
+    // can leave older orphan running/pending tool parts, which previously kept the
+    // UI stuck even after a successful 204 abort.
     try {
-      await refreshCurrentMessageWindow(plan.id);
+      const page = await getPlanMessages(plan.id);
+      if (activePlan()?.id === plan.id) {
+        replaceMessageWindow({ ...page, hasMoreNewer: false });
+      }
     } catch (e) {
       console.error('refresh after abort failed:', e);
+    }
+
+    try {
+      const st = await getSessionStatus(plan.sessionId);
+      if (activePlan()?.id !== plan.id) return;
+      if (st.running) {
+        markPlanBusy(plan.id);
+        startPolling(plan.id);
+      } else {
+        markPlanIdle();
+      }
+    } catch {
+      markPlanIdle();
     }
   }
 
@@ -920,6 +990,7 @@ export const PlanProvider: ParentComponent = (props) => {
     setTasks([]);
     setPlanDocument(null);
     setLoadingPlanId('');
+    setSessionRunning(false);
     setLockError('');
     setBreakdownRetryError('');
     setIntegrationMergeRetryError('');
@@ -977,7 +1048,7 @@ export const PlanProvider: ParentComponent = (props) => {
     if (last.type === 'loop.started') {
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === plan.sessionId) {
-        setLoadingPlanId(plan.id);
+        markPlanBusy(plan.id);
         startPolling(plan.id);
         lastSSEUpdate = Date.now();
         server.markPush?.();
@@ -992,11 +1063,11 @@ export const PlanProvider: ParentComponent = (props) => {
           if (activePlan()?.id !== plan.id) return;
           lastSSEUpdate = Date.now();
           server.markPush?.();
-          setLoadingPlanId('');
+          markPlanIdle();
           stopFastPoll();
           refreshPlanDocument(plan.id);
         }).catch(() => {
-          setLoadingPlanId('');
+          markPlanIdle();
           stopFastPoll();
         });
       }
@@ -1155,6 +1226,17 @@ export const PlanProvider: ParentComponent = (props) => {
     if (last.type !== 'message.updated' && last.type !== 'message.part.updated') return;
     const evtSessionId = last.properties?.sessionId || last.properties?.id;
     if (evtSessionId && evtSessionId !== plan.sessionId) return;
+
+    // Fast path: inline part (ask_user waiting metadata) — no REST round-trip.
+    if (last.type === 'message.part.updated') {
+      const inlinePart = (last.properties as any)?.part as Part | undefined;
+      if (inlinePart) {
+        mergeSinglePart(inlinePart);
+        lastSSEUpdate = Date.now();
+        server.markPush?.();
+        return;
+      }
+    }
 
     // Extract the specific message ID for incremental fetch
     const evtMessageId = last.type === 'message.updated'
@@ -1321,7 +1403,7 @@ tasks,
     sendPrompt: async (content: string, files?: Array<{ fileName: string; mediaType: string; data: string }>) => {
       const plan = activePlan();
       if (!plan) return;
-      setLoadingPlanId(plan.id);
+      markPlanBusy(plan.id);
 
       // Upload any pending files first
       let fileMessageIds: string[] = [];
@@ -1368,7 +1450,7 @@ tasks,
 
       // If no text content (only files), skip sending a prompt — files already uploaded as messages
       if (!content) {
-        setLoadingPlanId('');
+        markPlanIdle();
         return;
       }
 
@@ -1386,13 +1468,13 @@ tasks,
         if (!plan.title) startTitlePoll(plan.id);
       } catch (e) {
         console.error('send plan prompt failed:', e);
-        setLoadingPlanId('');
+        markPlanIdle();
       }
     },
     retryMessage: async (messageId: string) => {
       const plan = activePlan();
       if (!plan) return;
-      setLoadingPlanId(plan.id);
+      markPlanBusy(plan.id);
       try {
         await retryPlanPrompt(plan.id, messageId, {
           model: selectedModel(),
@@ -1405,7 +1487,7 @@ tasks,
         startPolling(plan.id);
       } catch (e) {
         console.error('retry plan prompt failed:', e);
-        setLoadingPlanId('');
+        markPlanIdle();
       }
     },
     abort,

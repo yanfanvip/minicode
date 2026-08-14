@@ -61,9 +61,9 @@ type WorkspacePool struct {
 	openMem     MemoryOpener
 	docEmbedder DocEmbedderOpener
 
-	idleTimeout time.Duration     // 不活跃超时时长，0 表示不自动关闭
-	stopCh      chan struct{}      // 停止后台清理 goroutine
-	closed      bool              // pool 是否已关闭
+	idleTimeout time.Duration // 不活跃超时时长，0 表示不自动关闭
+	stopCh      chan struct{} // 停止后台清理 goroutine
+	closed      bool          // pool 是否已关闭
 }
 
 // defaultIdleTimeout 是 workspace 不活跃超时的默认值。
@@ -146,6 +146,22 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		slog.Warn("recover stuck tasks", "workspace", dir, "err", err)
 	} else if len(failedTasks) > 0 {
 		slog.Info("marked stuck tasks as failed", "workspace", dir, "count", len(failedTasks))
+	}
+
+	if n, err := h.PlanStore.FailStuckBreakdowns(); err != nil {
+		slog.Warn("recover stuck plan breakdowns", "workspace", dir, "err", err)
+	} else if n > 0 {
+		slog.Info("marked stuck plan breakdowns as failed", "workspace", dir, "count", n)
+	}
+
+	if recovered, err := h.Store.RecoverAllStuckMessages(dir); err != nil {
+		slog.Warn("recover stuck agent messages", "workspace", dir, "err", err)
+	} else if recovered.MessagesAborted > 0 || recovered.ToolsCancelled > 0 {
+		slog.Info("recovered stuck agent messages",
+			"workspace", dir,
+			"messages", recovered.MessagesAborted,
+			"tools", recovered.ToolsCancelled,
+		)
 	}
 
 	p.mu.Lock()
@@ -508,12 +524,12 @@ func migrateLegacyMemoryDB(workspace string, targetDB *sql.DB) {
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				id                                                                   int64
-				sessionID, typ, key                                                   string
-				content, question, response, topicName, summary, labels              string
-				embedding                                                             sql.NullString
-				ord                                                                   int
-				createdAt, accessedAt                                                int64
+				id                                                      int64
+				sessionID, typ, key                                     string
+				content, question, response, topicName, summary, labels string
+				embedding                                               sql.NullString
+				ord                                                     int
+				createdAt, accessedAt                                   int64
 			)
 			if err := rows.Scan(&id, &sessionID, &typ, &key, &content, &question, &response, &topicName, &embedding, &summary, &labels, &ord, &createdAt, &accessedAt); err != nil {
 				continue
@@ -532,10 +548,10 @@ func migrateLegacyMemoryDB(workspace string, targetDB *sql.DB) {
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				id                                     int64
-				sessionID, fromKey, toKey, relType     string
-				weight                                 float64
-				createdAt                              int64
+				id                                 int64
+				sessionID, fromKey, toKey, relType string
+				weight                             float64
+				createdAt                          int64
 			)
 			if err := rows.Scan(&id, &sessionID, &fromKey, &toKey, &relType, &weight, &createdAt); err != nil {
 				continue
@@ -564,10 +580,10 @@ func migrateLegacyMemoryDB(workspace string, targetDB *sql.DB) {
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				id                 int64
+				id                  int64
 				collection, content string
-				embedding          sql.NullString
-				createdAt          int64
+				embedding           sql.NullString
+				createdAt           int64
 			)
 			if err := rows.Scan(&id, &collection, &content, &embedding, &createdAt); err != nil {
 				continue

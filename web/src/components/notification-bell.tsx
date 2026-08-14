@@ -1,6 +1,6 @@
-import { createSignal, Show, For } from 'solid-js';
+import { createSignal, Show, For, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { useNotifications } from '../context/notification';
+import { useNotifications, type Notification } from '../context/notification';
 import { useNavigate } from '@solidjs/router';
 
 function formatTime(ts: number): string {
@@ -12,44 +12,104 @@ function formatTime(ts: number): string {
   return `${Math.floor(diffHr / 24)}天`;
 }
 
-function statusIcon(type: string) {
-  if (type === 'task.completed') {
+function statusIcon(type: Notification['type']) {
+  if (type === 'task.completed' || type === 'session.done') {
     return <svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>;
   }
-  if (type === 'task.failed') {
+  if (type === 'task.failed' || type === 'session.error') {
     return <svg class="w-3 h-3 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>;
   }
   return <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse inline-block" />;
+}
+
+function statusLabel(type: Notification['type']): string {
+  switch (type) {
+    case 'task.started':
+      return '任务已开始';
+    case 'task.completed':
+      return '任务已完成';
+    case 'task.failed':
+      return '任务失败';
+    case 'session.done':
+      return '会话已完成';
+    case 'session.error':
+      return '会话异常结束';
+    default:
+      return '';
+  }
 }
 
 export default function NotificationBell() {
   const notifs = useNotifications();
   const navigate = useNavigate();
   const [open, setOpen] = createSignal(false);
+  const [panelStyle, setPanelStyle] = createSignal<Record<string, string>>({});
+  let btnRef: HTMLButtonElement | undefined;
 
-  const handleClick = (notif: any) => {
-    notifs.markRead(notif.id);
-    setOpen(false);
-    navigate(`/plan/${notif.planId}`);
+  const updatePanelPosition = () => {
+    const el = btnRef;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 8;
+    const width = Math.min(288, window.innerWidth - margin * 2);
+    // Right-align panel to the bell; clamp within viewport.
+    let right = window.innerWidth - rect.right;
+    right = Math.max(margin, Math.min(right, window.innerWidth - width - margin));
+    setPanelStyle({
+      top: `${Math.round(rect.bottom + 6)}px`,
+      right: `${Math.round(right)}px`,
+      width: `${width}px`,
+    });
   };
 
+  const toggle = (e: MouseEvent) => {
+    e.stopPropagation();
+    const next = !open();
+    if (next) updatePanelPosition();
+    setOpen(next);
+  };
+
+  const handleClick = (notif: Notification) => {
+    notifs.markRead(notif.id);
+    setOpen(false);
+    if (notif.sessionId) {
+      navigate(`/session/${notif.sessionId}`);
+      return;
+    }
+    if (notif.planId) {
+      navigate(`/plan/${notif.planId}`);
+    }
+  };
+
+  // Keep panel anchored while open (orientation / address-bar resize).
+  const onViewportChange = () => {
+    if (open()) updatePanelPosition();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    onCleanup(() => {
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    });
+  }
+
   return (
-    <div class="relative flex items-center gap-1">
+    <div class="relative flex items-center shrink-0">
       <button
+        ref={btnRef}
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((o) => !o);
-        }}
-        class="w-7 h-7 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition relative"
+        onClick={toggle}
+        class="w-9 h-9 md:w-7 md:h-7 flex items-center justify-center rounded-lg md:rounded-md text-zinc-400 md:text-zinc-500 hover:text-zinc-100 md:hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition relative"
         title="通知"
+        aria-label="通知"
         aria-expanded={open()}
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
         </svg>
         <Show when={notifs.unreadCount() > 0}>
-          <span class="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] flex items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white px-1 leading-none">
+          <span class="absolute top-1 right-1 md:top-0 md:right-0 md:-top-0.5 md:-right-0.5 min-w-[14px] h-[14px] flex items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white px-1 leading-none">
             {notifs.unreadCount() > 9 ? '9+' : notifs.unreadCount()}
           </span>
         </Show>
@@ -59,11 +119,8 @@ export default function NotificationBell() {
         <Portal>
           <div class="fixed inset-0 z-[140]" onClick={() => setOpen(false)} aria-hidden="true" />
           <div
-            class="fixed z-[150] w-[min(18rem,calc(100vw-1rem))] bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl max-h-[min(20rem,70vh)] overflow-hidden flex flex-col"
-            style={{
-              top: 'calc(env(safe-area-inset-top, 0px) + 2.75rem)',
-              right: 'max(0.5rem, env(safe-area-inset-right, 0px))',
-            }}
+            class="fixed z-[150] bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl max-h-[min(20rem,70vh)] overflow-hidden flex flex-col"
+            style={panelStyle()}
             role="dialog"
             aria-label="通知"
           >
@@ -98,7 +155,7 @@ export default function NotificationBell() {
                       <div class="min-w-0 flex-1">
                         <p class="text-[12px] text-zinc-200 truncate">{n.taskTitle}</p>
                         <p class="text-[10px] text-zinc-500 mt-0.5">
-                          {n.type === 'task.started' ? '已开始' : n.type === 'task.completed' ? '已完成' : '失败'}
+                          {statusLabel(n.type)}
                           <span class="ml-1.5">{formatTime(n.timestamp)}</span>
                         </p>
                       </div>

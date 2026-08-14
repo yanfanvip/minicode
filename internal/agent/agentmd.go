@@ -82,3 +82,120 @@ func loadAgentMDFile(workspace, filePath string) string {
 	}
 	return fmt.Sprintf("\n\n<agent-md path=\"%s\">\n%s\n</agent-md>", paths.AgentMDRelPath(), trimmed)
 }
+
+// filterAgentMDForRole keeps the shared exploration preface plus only the
+// matching mode section. Injecting the full AGENT.md into Plan/Breakdown caused
+// models to follow Build-mode "implement and commit" instructions in planning chat.
+func filterAgentMDForRole(agentMD string, role string) string {
+	sectionTitle, ok := agentMDSectionTitle(role)
+	if !ok {
+		return agentMD
+	}
+
+	inner, prefix, suffix, ok := unwrapAgentMD(agentMD)
+	if !ok {
+		inner = strings.TrimSpace(agentMD)
+		prefix, suffix = "", ""
+	}
+
+	filtered := extractAgentMDSections(inner, sectionTitle)
+	if filtered == "" {
+		return agentMD
+	}
+	if prefix == "" && suffix == "" {
+		return "\n\n" + filtered
+	}
+	return prefix + filtered + suffix
+}
+
+func agentMDSectionTitle(role string) (string, bool) {
+	switch role {
+	case "build":
+		return "Build 模式", true
+	case "plan":
+		return "Plan 模式", true
+	case "chat":
+		return "Chat 模式", true
+	case "breakdown":
+		return "Breakdown 模式", true
+	case "note":
+		return "Note 模式", true
+	default:
+		return "", false
+	}
+}
+
+func unwrapAgentMD(content string) (inner, prefix, suffix string, ok bool) {
+	start := strings.Index(content, "<agent-md")
+	if start < 0 {
+		return "", "", "", false
+	}
+	openEnd := strings.Index(content[start:], ">")
+	if openEnd < 0 {
+		return "", "", "", false
+	}
+	openEnd = start + openEnd + 1
+	closeTag := "</agent-md>"
+	closeStart := strings.LastIndex(content, closeTag)
+	if closeStart < openEnd {
+		return "", "", "", false
+	}
+	return strings.TrimSpace(content[openEnd:closeStart]), content[:openEnd] + "\n", "\n" + content[closeStart:], true
+}
+
+func extractAgentMDSections(inner, sectionTitle string) string {
+	lines := strings.Split(inner, "\n")
+	var shared []string
+	var section []string
+	inSection := false
+	foundSection := false
+	pastShared := false
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") {
+			title := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
+			if title == sectionTitle {
+				inSection = true
+				foundSection = true
+				pastShared = true
+				section = append(section, line)
+				continue
+			}
+			if isAgentModeSection(title) {
+				inSection = false
+				pastShared = true
+				continue
+			}
+		}
+		if inSection {
+			section = append(section, line)
+			continue
+		}
+		if !pastShared {
+			shared = append(shared, line)
+		}
+	}
+	if !foundSection {
+		return ""
+	}
+
+	out := strings.TrimSpace(strings.Join(shared, "\n"))
+	sec := strings.TrimSpace(strings.Join(section, "\n"))
+	if out == "" {
+		return sec
+	}
+	if sec == "" {
+		return out
+	}
+	return out + "\n\n---\n\n" + sec
+}
+
+func isAgentModeSection(title string) bool {
+	switch title {
+	case "Build 模式", "Plan 模式", "Chat 模式", "Breakdown 模式", "Note 模式":
+		return true
+	default:
+		return false
+	}
+}

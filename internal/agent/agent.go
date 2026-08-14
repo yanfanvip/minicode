@@ -51,16 +51,20 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"bash", "read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user", "history"},
-	AllowMCP:    true,
+	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user", "history"},
+	AllowMCP:    false,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
+
+无 bash/write/edit/MCP。只用 read/glob/grep/callgraph/doc_retrieve 探索。禁止安装依赖、编译、改文件、git 提交，也禁止在对话中“开始实现”。
+实现只能发生在用户锁定计划后：Breakdown 拆任务 → 看板 Build 任务会话执行。
 
 规划中出现互斥方案时用 ask_user 请用户决断。
 
 ` + projectIndexPrompt("plan") + `
 
 方案文档是唯一实施依据，聊天回复不是方案。首次形成完整方案时调用 submit_plan。
-已有方案后的每轮追问必须先调用 read_plan：若用户要求调整，基于完整原方案调用 edit_plan（小改）或 submit_plan（大改），不得用本轮回答覆盖方案；若用户仅询问或讨论，则只在聊天中回答，不修改方案。聊天只写摘要。
+已有方案后的每轮追问必须先调用 read_plan：若用户要求调整，基于完整原方案调用 edit_plan（小改）或 submit_plan（大改），不得用本轮回答覆盖方案；若用户仅询问或讨论，则只在聊天中回答，不修改方案。
+缺关键信息时必须调用 ask_user（带选项），禁止只在思考或聊天中空问。聊天只写摘要。
 
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
@@ -71,9 +75,11 @@ var BreakdownAgent = Agent{
 	ID:          "breakdown",
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
-	Tools:       []string{"bash", "read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "save_insight", "submit_task_breakdown"},
+	Tools:       []string{"read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "save_insight", "submit_task_breakdown"},
 	AllowMCP:    false,
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
+
+只拆分任务，不实现代码。无 bash/write/edit。读完计划后调用 submit_task_breakdown；禁止在本会话安装依赖、编译、改文件或 git 提交。
 
 ` + projectIndexPrompt("breakdown") + `
 

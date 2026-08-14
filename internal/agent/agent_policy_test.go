@@ -20,10 +20,37 @@ func TestChatAgentIsReadOnly(t *testing.T) {
 	}
 }
 
+func TestPlanAgentIsReadOnly(t *testing.T) {
+	for _, tid := range []string{"bash", "write", "edit"} {
+		if PlanAgent.HasTool(tid) {
+			t.Errorf("PlanAgent must not have %q (planning must not execute)", tid)
+		}
+	}
+	for _, tid := range []string{"read", "glob", "grep", "submit_plan", "read_plan", "edit_plan"} {
+		if !PlanAgent.HasTool(tid) {
+			t.Errorf("PlanAgent should keep planning tool %q", tid)
+		}
+	}
+	if PlanAgent.AllowMCP {
+		t.Fatal("PlanAgent must not allow MCP side effects")
+	}
+}
+
+func TestBreakdownAgentDoesNotImplement(t *testing.T) {
+	for _, tid := range []string{"bash", "write", "edit"} {
+		if BreakdownAgent.HasTool(tid) {
+			t.Errorf("BreakdownAgent must not have %q", tid)
+		}
+	}
+	if !BreakdownAgent.HasTool("submit_task_breakdown") {
+		t.Fatal("BreakdownAgent must keep submit_task_breakdown")
+	}
+}
+
 func TestAllowMCPByAgent(t *testing.T) {
 	want := map[string]bool{
 		"build":     true,
-		"plan":      true,
+		"plan":      false,
 		"note":      true,
 		"search":    true,
 		"chat":      false,
@@ -77,6 +104,8 @@ func TestPlanAgentRequiresRevisionFromPersistedPlan(t *testing.T) {
 		"已有方案后的每轮追问必须先调用 read_plan",
 		"不得用本轮回答覆盖方案",
 		"若用户仅询问或讨论，则只在聊天中回答，不修改方案",
+		"缺关键信息时必须调用 ask_user",
+		"禁止在对话中“开始实现”",
 	} {
 		if !strings.Contains(PlanAgent.System, rule) {
 			t.Errorf("PlanAgent revision policy missing %q", rule)

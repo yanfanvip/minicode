@@ -88,6 +88,15 @@ export default function PlanStartButton(props: PlanStartButtonProps) {
           {starting() ? '启动中…' : compact() ? '开始' : '开始任务'}
         </button>
       </Show>
+      <Show when={s() === 'planning'}>
+        <span
+          title="正在修订方案，可用输入框旁的取消按钮中止"
+          class="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/25"
+        >
+          <svg class="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" /></svg>
+          {compact() ? '修订中' : '方案修订中…'}
+        </span>
+      </Show>
       <Show when={s() === 'locking'}>
         <span class="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/25">
           <svg class="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" /></svg>

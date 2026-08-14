@@ -102,11 +102,11 @@ func roleWorkflowFallback(role string) string {
 	case "plan":
 		return `## Plan 工作流
 
-统一探索(含 read 源码验证)→submit_plan(目标/上下文/方法/文件/决策/约束)。聊天只写摘要。`
+统一探索(含 read 源码验证)→submit_plan(目标/上下文/方法/文件/决策/约束)。聊天只写摘要。禁止在对话中实现代码；实现仅在锁定后由 Build 任务完成。`
 	case "breakdown":
 		return `## Breakdown 工作流
 
-读计划→callgraph 验证→3-10 个可独立实现的任务→submit_task_breakdown。线性依赖链。`
+读计划→callgraph 验证→3-10 个可独立实现的任务→submit_task_breakdown。线性依赖链。只拆分不实现。`
 	case "note":
 		return `## Note 工作流
 

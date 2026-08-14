@@ -407,15 +407,11 @@ func (s *Server) handleAbortPlan(w http.ResponseWriter, r *http.Request) {
 
 // cancelPlanLoop cancels any running agent loop for the plan's session
 // and marks unfinished assistant messages and in-progress tool calls as aborted.
+// Cancellation must not depend on workspace lookup — otherwise abort returns 204
+// while the loop keeps running.
 func (s *Server) cancelPlanLoop(p *plan.Plan) {
-	ws, err := s.workspace(p.Directory)
-	if err != nil {
-		slog.Error("cancel plan loop: workspace unavailable", "plan", p.ID, "err", err)
-		return
-	}
 	sessionID := session.SessionID(p.SessionID)
 
-	// Cancel the running loop
 	s.mu.Lock()
 	cancel, ok := s.running[sessionID]
 	if ok {
@@ -429,57 +425,18 @@ func (s *Server) cancelPlanLoop(p *plan.Plan) {
 		cancel()
 		slog.Info("aborted plan loop", "plan", p.ID, "session", sessionID)
 	}
+	if s.askUser != nil {
+		s.askUser.CancelSession(string(sessionID))
+	}
 
-	// Mark unfinished assistant messages as aborted and cancel in-progress tool calls
-	messages, err := ws.Store.GetMessages(sessionID, "", 100)
+	ws, err := s.workspace(p.Directory)
 	if err != nil {
+		slog.Error("cancel plan loop: workspace unavailable after cancel", "plan", p.ID, "err", err)
 		return
 	}
-	abortedReason := "aborted"
 
-	for i := len(messages) - 1; i >= 0; i-- {
-		m := messages[i]
-
-		// Mark first unfinished assistant message as aborted
-		if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
-			m.Info.Finish = &abortedReason
-			if err := ws.Store.UpdateMessage(&m.Info); err != nil {
-				slog.Error("update aborted message", "err", err)
-			}
-			slog.Info("marked plan message as aborted", "session", sessionID, "message", m.Info.ID)
-			s.bus.Publish("message.updated", &m.Info)
-		}
-
-		// Cancel all in-progress tool calls
-		if len(m.Parts) > 0 {
-			for _, part := range m.Parts {
-				if part.Type == session.PartTool {
-					var toolData session.ToolPartData
-					if err := json.Unmarshal(part.Data, &toolData); err == nil {
-						if toolData.State.Status == session.ToolPending || toolData.State.Status == session.ToolRunning {
-							cancelledErr := "Request cancelled by user"
-							toolData.State.Status = session.ToolError
-							toolData.State.Error = &cancelledErr
-							toolData.State.Time.End = session.Now()
-
-							updatedData, _ := json.Marshal(toolData)
-							part.Data = updatedData
-							part.UpdatedAt = session.Now()
-
-							if err := ws.Store.UpdatePart(&part); err != nil {
-								slog.Error("update cancelled tool part", "err", err)
-							}
-							slog.Info("cancelled tool call", "session", sessionID, "tool", toolData.Tool, "callId", toolData.CallID)
-							s.bus.Publish("message.part.updated", map[string]string{
-								"sessionId": string(sessionID),
-								"messageId": string(m.Info.ID),
-								"partId":    string(part.ID),
-							})
-						}
-					}
-				}
-			}
-		}
+	if _, err := ws.Store.RecoverStuckMessages(sessionID); err != nil {
+		slog.Error("cancel plan loop: heal messages", "plan", p.ID, "session", sessionID, "err", err)
 	}
 }
 
