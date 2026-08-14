@@ -88,8 +88,6 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ unicom           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ datacanvas       │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ openai_compat    │ reasoning.effort: mode           │ reasoning.effort: mode       │
-// │ anthropic        │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
-// │                  │                                  │ + budget_tokens              │
 // └──────────────────┴──────────────────────────────────┴──────────────────────────────┘
 var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	// DashScope 系（百炼 / 通义千问）：enable_thinking boolean

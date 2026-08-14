@@ -2448,7 +2448,7 @@ func isTransientError(err error) bool {
 		strings.Contains(lower, "refused") || strings.Contains(lower, "temporary") {
 		return true
 	}
-	// Anthropic overloaded
+	// overloaded (通用 HTTP 529 / API 过载)
 	if strings.Contains(lower, "overloaded") {
 		return true
 	}

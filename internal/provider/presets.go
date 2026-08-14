@@ -7,7 +7,7 @@ type ProviderPreset struct {
 	ID       string
 	Label    string
 	BaseURL  string
-	WireType string // ollama | openai_compat | anthropic_compat
+	WireType string // ollama | openai_compat
 }
 
 var providerPresets = map[string]ProviderPreset{

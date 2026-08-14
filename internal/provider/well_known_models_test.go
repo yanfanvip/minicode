@@ -10,8 +10,6 @@ func TestLookupWellKnownContextWindow_PopularModels(t *testing.T) {
 		{"gpt-4o", 128000},
 		{"openai/gpt-4o", 128000},
 		{"gpt-4.1", 1000000},
-		{"claude-sonnet-4-6", 200000},
-		{"anthropic/claude-sonnet-4.6", 200000}, // dot vs dash normalization
 		{"gemini-2.5-pro", 1000000},
 		{"google/gemini-2.5-pro", 1000000},
 		{"deepseek-chat", 128000},
