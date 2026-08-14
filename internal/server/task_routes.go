@@ -686,16 +686,40 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 
 	if mergeErr != nil {
 		slog.Error("merge task into chain branch", "task", t.ID, "chain", t.ChainBranch, "err", mergeErr)
-		t.PRError = fmt.Sprintf("chain merge failed: %s", mergeErr.Error())
-		t.UpdatedAt = task.Now()
-		_ = ws.TaskStore.Update(t)
-		return mergeErr
+		
+		// Attempt automatic merge conflict resolution
+		resolver := NewMergeResolver(s)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		
+		if resolveErr := resolver.ResolveMergeConflict(ctx, t, p, repoDir, mergeErr); resolveErr != nil {
+			slog.Error("automatic merge conflict resolution failed", "task", t.ID, "err", resolveErr)
+			t.PRError = fmt.Sprintf("chain merge failed: %s", mergeErr.Error())
+			t.UpdatedAt = task.Now()
+			_ = ws.TaskStore.Update(t)
+			return mergeErr
+		}
+		
+		// Merge succeeded after resolution, continue with success path
+		slog.Info("merge conflict resolved automatically", "task", t.ID)
 	}
 
 	t.PRError = ""
 	t.UpdatedAt = task.Now()
 	if err := ws.TaskStore.Update(t); err != nil {
 		slog.Error("clear chain merge error", "task", t.ID, "err", err)
+	}
+
+	// Perform code review after successful merge
+	if t.WorktreePath != "" {
+		resolver := NewMergeResolver(s)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		
+		if reviewErr := resolver.ReviewTask(ctx, t, p, repoDir); reviewErr != nil {
+			slog.Warn("code review failed", "task", t.ID, "err", reviewErr)
+			// Don't fail the task for review failures
+		}
 	}
 
 	if t.WorktreePath != "" {

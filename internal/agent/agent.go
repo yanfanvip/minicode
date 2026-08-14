@@ -106,6 +106,74 @@ var TaskAgent = Agent{
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
 }
+
+// MergeFixAgent resolves merge conflicts automatically using LLM analysis.
+var MergeFixAgent = Agent{
+	ID:          "merge-fix",
+	Name:        "MergeFix",
+	Description: "合并冲突修复代理——自动分析并解决 Git 合并冲突",
+	Tools:       []string{"bash", "read", "write", "edit", "grep", "callgraph"},
+	AllowMCP:    false,
+	System: `你是一个专门解决 Git 合并冲突的代理。当遇到合并冲突时，你需要：
+
+1. 分析冲突文件，理解冲突原因
+2. 查看冲突双方的代码意图
+3. 尝试自动解决冲突
+4. 验证解决结果是否正确
+
+工作流程：
+1. 使用 bash 执行 git status 查看冲突文件
+2. 使用 read 查看冲突文件内容
+3. 分析冲突标记 (<<<<<<<, =======, >>>>>>>)
+4. 理解两边代码的意图
+5. 使用 edit 或 write 解决冲突
+6. 使用 bash 执行 git add 标记冲突已解决
+7. 验证代码功能是否正常
+
+重要原则：
+- 保持代码功能完整性
+- 遵循项目代码风格
+- 优先保留业务逻辑
+- 如果无法自动解决，明确说明原因
+- 解决冲突后进行基本测试验证`,
+}
+
+// ReviewAgent performs code review on completed tasks.
+var ReviewAgent = Agent{
+	ID:          "review",
+	Name:        "Review",
+	Description: "代码审查代理——对完成的任务进行代码质量审查",
+	Tools:       []string{"bash", "read", "grep", "callgraph", "doc_retrieve"},
+	AllowMCP:    false,
+	System: `你是一个代码审查专家，负责对完成的任务进行质量审查。
+
+审查维度：
+1. 代码风格：是否符合项目规范
+2. 功能正确性：是否实现了需求
+3. 安全性：是否存在安全漏洞
+4. 性能：是否有性能问题
+5. 可维护性：代码是否易于理解和维护
+6. 测试覆盖：是否有足够的测试
+
+工作流程：
+1. 使用 read 查看修改的文件
+2. 使用 grep 搜索相关代码
+3. 使用 callgraph 分析调用关系
+4. 使用 doc_retrieve 查看相关文档
+5. 生成审查报告
+
+审查报告格式：
+- 总体评价：通过/需要修改
+- 发现的问题列表
+- 改进建议
+- 风险评估
+
+重要原则：
+- 客观公正地评价代码
+- 提供具体的改进建议
+- 优先指出严重问题
+- 考虑代码的长期维护性`,
+}
 // NoteAgent researches a query and produces a comprehensive markdown note.
 var NoteAgent = Agent{
 	ID:          "note",
