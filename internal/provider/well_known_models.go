@@ -10,17 +10,6 @@ import "strings"
 // Include both bare API IDs and common OpenRouter-style "vendor/model" IDs.
 // Values are conservative advertised maxima; prefer Provider/override when available.
 var WellKnownModels = []CatalogModel{
-	// ── Anthropic (standard API = 200K; 1M is a separate tier/variant) ─────
-	{ID: "claude-opus-4-7", Name: "Claude Opus 4.7", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "claude-opus-4-6", Name: "Claude Opus 4.6", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "claude-haiku-4-5-20251001", Name: "Claude Haiku 4.5", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "anthropic/claude-sonnet-4.6", Name: "Claude Sonnet 4.6", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "anthropic/claude-opus-4.6", Name: "Claude Opus 4.6", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "anthropic/claude-opus-4.7", Name: "Claude Opus 4.7", ContextWindowTokens: 200000, SupportsImages: true},
-	{ID: "anthropic/claude-haiku-4.5", Name: "Claude Haiku 4.5", ContextWindowTokens: 200000, SupportsImages: true},
-
 	// ── OpenAI ────────────────────────────────────────────────────────────
 	{ID: "gpt-5", Name: "GPT-5", ContextWindowTokens: 256000, SupportsImages: true},
 	{ID: "gpt-5-mini", Name: "GPT-5 Mini", ContextWindowTokens: 256000, SupportsImages: true},
@@ -250,8 +239,7 @@ var WellKnownModels = []CatalogModel{
 var wellKnownContextByID map[string]int
 
 func init() {
-	wellKnownContextByID = make(map[string]int, len(AnthropicModels)+len(OpenAIModels)+len(WellKnownModels)+64)
-	registerCatalogWindows(AnthropicModels)
+	wellKnownContextByID = make(map[string]int, len(OpenAIModels)+len(WellKnownModels)+64)
 	registerCatalogWindows(OpenAIModels)
 	registerCatalogWindows(WellKnownModels)
 }
@@ -270,7 +258,7 @@ func registerWellKnownContextID(id string, tokens int) {
 	if key == "" || tokens <= 0 {
 		return
 	}
-	// First registration wins so Anthropic/OpenAI authoritative lists keep priority.
+	// First registration wins so authoritative lists keep priority.
 	if _, exists := wellKnownContextByID[key]; !exists {
 		wellKnownContextByID[key] = tokens
 	}
@@ -302,7 +290,7 @@ func LookupWellKnownContextWindow(modelID string) int {
 			return n
 		}
 	}
-	// Tolerate OpenRouter-style dots vs dashes in Claude IDs: claude-sonnet-4.6
+	// Tolerate OpenRouter-style dots vs dashes in model IDs (e.g. vendor/model.4.6).
 	alt := strings.ReplaceAll(key, ".", "-")
 	if alt != key {
 		if n, ok := wellKnownContextByID[alt]; ok {

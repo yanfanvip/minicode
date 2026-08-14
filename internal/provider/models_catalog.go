@@ -55,12 +55,6 @@ func DefaultContextWindowForModel(modelID string) int {
 		return n
 	}
 	switch {
-	// ── Anthropic ──────────────────────────────────────────────────────────
-	case strings.Contains(id, "claude"):
-		if strings.Contains(id, "1m") || strings.Contains(id, "1000k") {
-			return 1000000
-		}
-		return 200000
 	// ── OpenAI GPT-4.1 family (1M context) ────────────────────────────────
 	case strings.Contains(id, "gpt-4.1"):
 		return 1000000
