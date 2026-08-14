@@ -1005,11 +1005,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				tc.PartID = toolPart.ID
 				pendingToolCalls[len(pendingToolCalls)-1] = tc
 
-				lr.Bus.Publish("message.part.updated", map[string]string{
-					"messageId": string(assistantID),
-					"sessionId": string(sessionID),
-					"partId":    string(toolPart.ID),
-				})
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+						MessageID: string(assistantID),
+						SessionID: string(sessionID),
+						PartID:    string(toolPart.ID),
+						FullPart:  toolPart,
+					})
 
 			case provider.EventToolCallDelta:
 				// Accumulate tool input deltas
@@ -1250,10 +1251,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
 				lr.storeOf(ctx).UpdatePart(part)
-				lr.Bus.Publish("message.part.updated", map[string]string{
-					"messageId": string(assistantID),
-					"sessionId": string(sessionID),
-					"partId":    string(part.ID),
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(part.ID),
+					FullPart:  part,
 				})
 			}
 
@@ -1340,11 +1342,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
 					slog.Error("update tool part", "err", err)
 				}
-				lr.Bus.Publish("message.part.updated", map[string]string{
-					"messageId": string(assistantID),
-					"sessionId": string(sessionID),
-					"partId":    string(part.ID),
-				})
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+						MessageID: string(assistantID),
+						SessionID: string(sessionID),
+						PartID:    string(part.ID),
+						FullPart:  part,
+					})
 			}
 
 			// If context was cancelled during execution, bail out now. The
@@ -1676,11 +1679,12 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 					slog.Warn("metadata update part failed", "err", err)
 				}
 				if lr.Bus != nil {
-					lr.Bus.Publish("message.part.updated", map[string]string{
-						"messageId": string(assistantMsgID),
-						"sessionId": string(sessID),
-						"partId":    string(partCopy.ID),
-					})
+						lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+							MessageID: string(assistantMsgID),
+							SessionID: string(sessID),
+							PartID:    string(partCopy.ID),
+							FullPart:  &partCopy,
+						})
 					if askUserWaiting {
 						lr.Bus.Publish("ask_user.waiting", map[string]string{
 							"sessionId": string(sessID),
@@ -2082,11 +2086,12 @@ func (lr *LoopRunner) persistToolResultCompression(ctx context.Context, sessionI
 			slog.Warn("persist tool result compression", "session", sessionID, "part", part.ID, "err", err)
 			continue
 		}
-		lr.Bus.Publish("message.part.updated", map[string]string{
-			"messageId": string(part.MessageID),
-			"sessionId": string(sessionID),
-			"partId":    string(part.ID),
-		})
+		lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+				MessageID: string(part.MessageID),
+				SessionID: string(sessionID),
+				PartID:    string(part.ID),
+				FullPart:  part,
+			})
 	}
 	if len(updated) > 0 {
 		slog.Debug("persisted tool result compression", "session", sessionID, "parts", len(updated))
