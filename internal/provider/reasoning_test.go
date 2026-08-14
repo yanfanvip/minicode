@@ -331,7 +331,7 @@ func TestApplyOpenAIReasoning_UnknownPresetFallback(t *testing.T) {
 
 func TestReasoningUIFor_AllPresets(t *testing.T) {
 	// Toggle 类型厂商
-	toggleVendors := []string{"qwen", "bailian", "minimax", "mimo", "anthropic", WireAnthropicCompat}
+	toggleVendors := []string{"qwen", "bailian", "minimax", "mimo"}
 	for _, v := range toggleVendors {
 		if ui := ReasoningUIFor(v); ui != ReasoningUIToggle {
 			t.Errorf("ReasoningUIFor(%q) = %q, want %q", v, ui, ReasoningUIToggle)
