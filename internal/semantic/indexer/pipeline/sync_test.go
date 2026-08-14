@@ -166,6 +166,41 @@ func TestSyncChanged_AppliesAllThreeKinds(t *testing.T) {
 	}
 }
 
+// Syncing a path that no longer exists should forget it, not treat extract as failure.
+func TestSyncFiles_MissingPathIsForgotten(t *testing.T) {
+	p, work := newSyncTestPipeline(t)
+	gone := writeGo(t, work, "gone.go", "package a\n\nfunc Gone() {}\n")
+	writeGo(t, work, "keep.go", "package a\n\nfunc Keep() {}\n")
+	ctx := context.Background()
+	if _, err := p.Run(ctx, work, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := p.SyncFiles(ctx, work, []string{"gone.go", "keep.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FilesRemoved != 1 {
+		t.Fatalf("FilesRemoved=%d, want 1", res.FilesRemoved)
+	}
+	if res.FilesSynced != 1 {
+		t.Fatalf("FilesSynced=%d, want 1", res.FilesSynced)
+	}
+	if len(res.Errors) != 0 {
+		t.Fatalf("expected no extract errors for missing path, got %v", res.Errors)
+	}
+	names := symbolNames(t, p, work)
+	if names["Gone"] {
+		t.Fatalf("Gone symbol should have been forgotten: %v", names)
+	}
+	if !names["Keep"] {
+		t.Fatalf("Keep symbol missing: %v", names)
+	}
+}
+
 // A file whose extraction yields nothing must still be recorded, or it is reported
 // as new on every check forever.
 func TestSyncChanged_RecordsSymbollessFile(t *testing.T) {

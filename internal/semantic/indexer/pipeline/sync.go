@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
@@ -70,6 +71,14 @@ func (p *Pipeline) applySync(ctx context.Context, directory string, stale, remov
 
 	staleRels := p.sourceRelPaths(directory, stale)
 	removedRels := normalizeRelPaths(directory, removed)
+
+	// Paths listed as stale may already be gone (deleted worktree, race with rm).
+	// Treat them as removals so we forget index facts instead of failing extract.
+	existing, missing := partitionExistingRels(directory, staleRels)
+	if len(missing) > 0 {
+		removedRels = mergeUniqueRels(removedRels, missing)
+	}
+	staleRels = existing
 
 	if err := p.forget(directory, removedRels); err != nil {
 		return result, err
@@ -219,7 +228,11 @@ func (p *Pipeline) extractFiles(ctx context.Context, directory string, rels []st
 	for i, s := range slots {
 		if s.err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", rels[i], s.err))
-			slog.Warn("incremental extract failed", "file", rels[i], "err", s.err)
+			if isNotExistErr(s.err) {
+				slog.Debug("incremental extract skipped, file missing", "file", rels[i], "err", s.err)
+			} else {
+				slog.Warn("incremental extract failed", "file", rels[i], "err", s.err)
+			}
 			continue
 		}
 		if s.fs == nil {
@@ -257,6 +270,65 @@ func (p *Pipeline) forget(directory string, rels []string) error {
 		}
 	}
 	return p.Index.ForgetFiles(directory, rels)
+}
+
+// partitionExistingRels splits rels into those that still exist on disk and those
+// that are already gone. Missing paths should be forgotten, not extracted.
+func partitionExistingRels(directory string, rels []string) (existing, missing []string) {
+	for _, rel := range rels {
+		abs := filepath.Join(directory, rel)
+		if _, err := os.Stat(abs); err != nil {
+			if isNotExistErr(err) {
+				slog.Debug("incremental sync: file missing, forgetting", "file", rel)
+				missing = append(missing, rel)
+				continue
+			}
+			// Permission / transient stat errors: keep trying extract so the real
+			// failure surfaces through extractFiles.
+			existing = append(existing, rel)
+			continue
+		}
+		existing = append(existing, rel)
+	}
+	return existing, missing
+}
+
+func mergeUniqueRels(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	out := make([]string, 0, len(base)+len(extra))
+	for _, rel := range base {
+		if _, ok := seen[rel]; ok {
+			continue
+		}
+		seen[rel] = struct{}{}
+		out = append(out, rel)
+	}
+	for _, rel := range extra {
+		if _, ok := seen[rel]; ok {
+			continue
+		}
+		seen[rel] = struct{}{}
+		out = append(out, rel)
+	}
+	return out
+}
+
+func isNotExistErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if os.IsNotExist(err) {
+		return true
+	}
+	// Windows often reports ERROR_PATH_NOT_FOUND for a deleted worktree parent;
+	// unwrap and also match common message fragments from wrapped extract errors.
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "cannot find the path") ||
+		strings.Contains(msg, "the system cannot find the file") ||
+		strings.Contains(msg, "no such file or directory")
 }
 
 // sourceRelPaths normalizes paths and keeps only parseable source files.
