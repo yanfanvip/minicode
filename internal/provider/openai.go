@@ -198,7 +198,7 @@ func NewOpenRouterProvider() *OpenAIProvider {
 	apiKey := os.Getenv("OPENROUTER_API_KEY")
 	model := os.Getenv("OPENROUTER_MODEL")
 	if model == "" {
-		model = "anthropic/claude-sonnet-4.6"
+		model = "openai/gpt-4o"
 	}
 	return &OpenAIProvider{
 		id:      "openrouter",
@@ -336,10 +336,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 // openRouterActiveDefaults is the curated subset that starts enabled.
 // All other live-fetched OpenRouter models are fetched but disabled until the user enables them.
 var openRouterActiveDefaults = map[string]bool{
-	"anthropic/claude-sonnet-4.6":       true,
-	"anthropic/claude-opus-4.6":         true,
-	"anthropic/claude-haiku-4.5":        true,
-	"openai/gpt-4o":                     true,
+			"openai/gpt-4o":                     true,
 	"openai/o4-mini":                    true,
 	"google/gemini-2.5-pro":             true,
 	"deepseek/deepseek-r1":              true,
@@ -425,9 +422,6 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 			} else {
 				// Fallback: static curated list, all active
 				fallback := []ModelInfo{
-					{ID: "anthropic/claude-sonnet-4.6", Name: "Anthropic: Claude Sonnet 4.6", ProviderID: "openrouter", ActiveByDefault: true},
-					{ID: "anthropic/claude-opus-4.6", Name: "Anthropic: Claude Opus 4.6", ProviderID: "openrouter", ActiveByDefault: true},
-					{ID: "anthropic/claude-haiku-4.5", Name: "Anthropic: Claude Haiku 4.5", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "openai/gpt-4o", Name: "OpenAI: GPT-4o", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "openai/gpt-4.1", Name: "OpenAI: GPT-4.1", ProviderID: "openrouter", ActiveByDefault: true},
 					{ID: "openai/o4-mini", Name: "OpenAI: o4 Mini", ProviderID: "openrouter", ActiveByDefault: true},
@@ -547,7 +541,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
 	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
 	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
+		p.presetType != WireOllama
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -645,7 +639,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	tools := make([]oaiTool, 0, len(req.Tools))
 	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
+		p.presetType != WireOllama
 	for i, t := range req.Tools {
 		toolDef := oaiTool{
 			Type: "function",
@@ -916,12 +910,12 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string, presetType string) []oaiMessage {
 	// ✅ 所有 OpenAI 兼容接口都强制启用 cache_control，仅排除明确不支持的 provider
-	// 排除: ollama (不支持 cache_control，返回 400)、anthropic_compat (使用不同缓存机制)
+	// 排除: ollama (不支持 cache_control，返回 400)
 	cacheEnabled := false
 	if req.CacheControl != nil && req.CacheControl.Enabled {
 		// ✅ 所有 OpenAI 兼容接口都启用 cache_control，仅排除不支持的 provider
 		// 排除列表: Ollama (不支持 cache_control 字段，会返回 400)
-		if presetType != WireOllama && presetType != WireAnthropicCompat {
+		if presetType != WireOllama {
 			cacheEnabled = true
 		}
 	}
