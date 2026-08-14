@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -105,4 +106,30 @@ func searchString(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestRewriteViteJSPaths(t *testing.T) {
+	// Simulate Vite's runtime code with Rs function
+	input := `const Rs=function(e){return"/"+e},Tr={},Fe=function(t,n,o){}`
+	result := rewriteViteJSPaths(strings.NewReader(input))
+	resultStr := string(result)
+
+	// Should rewrite Rs to return relative path
+	if !containsString(resultStr, `const Rs=function(e){return e}`) {
+		t.Errorf("Expected Rs function to be rewritten, got: %s", resultStr)
+	}
+	if containsString(resultStr, `return"/"+e`) {
+		t.Errorf("Expected original Rs function to be replaced, got: %s", resultStr)
+	}
+}
+
+func TestRewriteViteJSPaths_NoMatch(t *testing.T) {
+	// Input without Vite's Rs function should pass through unchanged
+	input := `const foo = "bar"; function test() { return "/"+e; }`
+	result := rewriteViteJSPaths(strings.NewReader(input))
+	resultStr := string(result)
+
+	if resultStr != input {
+		t.Errorf("Expected input to pass through unchanged, got: %s", resultStr)
+	}
 }
