@@ -90,6 +90,8 @@ interface SessionContextValue {
   compacted: () => boolean;
   /** Thinking-overflow retry hint shown at the current message. */
   thinkingRetry: () => ThinkingRetryInfo | null;
+  /** True while backend is generating the pre-summary (before main loop). */
+  preSummary: () => boolean;
   models: () => ModelInfo[];
   selectedModel: () => string;
   selectModel: (modelId: string) => void;
@@ -437,6 +439,7 @@ export const SessionProvider: ParentComponent = (props) => {
   /** Thinking-overflow retry info, shown as a hint above the current message. */
   const [thinkingRetry, setThinkingRetry] = createSignal<ThinkingRetryInfo | null>(null);
   let thinkingRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const [preSummary, setPreSummary] = createSignal(false);
 
   const [models, setModels] = createSignal<ModelInfo[]>([]);
   // In-memory override while the user changes model on the active session.
@@ -1139,10 +1142,24 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
         setThinkingRetry(null);
+        setPreSummary(false);
         setLoadingSessionId(sess.id);
         startBgPoll(sess.id);
         startPolling(sess.id);
         notePushApplied();
+      }
+      return;
+    }
+
+    if (last.type === 'loop.preprocess') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === sess.id) {
+        const phase = last.properties?.phase;
+        if (phase === 'started') {
+          setPreSummary(true);
+        } else if (phase === 'completed') {
+          setPreSummary(false);
+        }
       }
       return;
     }
@@ -1323,6 +1340,7 @@ export const SessionProvider: ParentComponent = (props) => {
     hasRunningTools,
     compacted,
     thinkingRetry,
+    preSummary,
     models,
     selectedModel,
     selectModel,

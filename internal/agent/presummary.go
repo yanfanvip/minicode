@@ -275,7 +275,7 @@ func (lr *LoopRunner) persistPreSummaryMessage(
 	msg := &session.MessageInfo{
 		ID:        msgID,
 		SessionID: sessionID,
-		Role:      session.RoleUser,
+		Role:      session.RoleAssistant,
 		ParentID:  parentID,
 		CreatedAt: session.Now(),
 	}
