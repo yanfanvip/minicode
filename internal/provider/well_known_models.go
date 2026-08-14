@@ -250,8 +250,7 @@ var WellKnownModels = []CatalogModel{
 var wellKnownContextByID map[string]int
 
 func init() {
-	wellKnownContextByID = make(map[string]int, len(AnthropicModels)+len(OpenAIModels)+len(WellKnownModels)+64)
-	registerCatalogWindows(AnthropicModels)
+	wellKnownContextByID = make(map[string]int, len(OpenAIModels)+len(WellKnownModels)+64)
 	registerCatalogWindows(OpenAIModels)
 	registerCatalogWindows(WellKnownModels)
 }

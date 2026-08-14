@@ -209,16 +209,4 @@ func applyOpenAICompatReasoning(body *oaiRequest, mode string) {
 	body.Reasoning = &oaiReasoningEffort{Effort: mode}
 }
 
-func applyAnthropicReasoning(body *anthropicRequest, presetType, mode string) {
-	if mode == "" || mode == "none" {
-		body.Thinking = map[string]string{"type": "disabled"}
-		return
-	}
-	_ = presetType
-	body.Thinking = map[string]any{
-		"type":          "enabled",
-		"budget_tokens": ReasoningBudgetTokens,
-	}
-}
-
 func strPtr(s string) *string { return &s }
