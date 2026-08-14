@@ -11,7 +11,7 @@ import (
 type ProviderConfig struct {
 	ProviderID   string `json:"providerId"`
 	DisplayName  string `json:"displayName,omitempty"`
-	ProviderType string `json:"providerType,omitempty"` // ollama | openai_compat | anthropic_compat
+	ProviderType string `json:"providerType,omitempty"` // ollama | openai_compat
 	APIKey       string `json:"apiKey"`
 	BaseURL      string `json:"baseUrl"`
 	UpdatedAt    int64  `json:"updatedAt"`
