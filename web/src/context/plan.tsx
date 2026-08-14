@@ -1374,10 +1374,12 @@ tasks,
 
       try {
         await sendPlanPrompt(plan.id, content, selectedModel(), window.innerWidth, window.innerHeight, reasoningModeParam());
-        if (hasMoreNewer()) {
-          setMessagesRaw((prev) => prev.filter((m) => !m.info.id.startsWith('temp-')));
-        }
+        // Always remove temp optimistic messages after the real message has been
+        // fetched. Previously this only ran when hasMoreNewer() was true, which
+        // meant the temp message lingered in normal tail mode and appeared as a
+        // duplicate next to the real user message returned by the server.
         await refreshCurrentMessageWindow(plan.id);
+        setMessagesRaw((prev) => prev.filter((m) => !m.info.id.startsWith('temp-')));
         startBgPoll(plan.id);
         startPolling(plan.id);
         // autoNamePlan runs async on the backend — poll until a title appears.
