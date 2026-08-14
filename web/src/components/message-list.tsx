@@ -6,7 +6,15 @@ import { saveScroll } from '../lib/scroll-memory';
 function isToolResultMessage(msg: any): boolean {
   if (msg?.info?.role !== 'user') return false;
   const parts = msg.parts || [];
-  return parts.length > 0 && parts.every((p: any) => p.type === 'tool');
+  if (parts.length === 0 || !parts.every((p: any) => p.type === 'tool')) return false;
+  // Exclude pre-summary messages — they should be rendered as standalone cards,
+  // not hidden as internal tool-result messages.
+  return !parts.some((p: any) => {
+    try {
+      const d = typeof p.data === 'string' ? JSON.parse(p.data) : (p.data || {});
+      return d.tool === 'pre_summary';
+    } catch { return false; }
+  });
 }
 
 function isEmptyInProgress(msg: any): boolean {
