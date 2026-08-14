@@ -105,6 +105,7 @@ function AskUserPanel(props: {
   sessionId: string;
   callId: string;
   meta: NonNullable<ReturnType<typeof parseAskUserMeta>>;
+  overrideSessionId?: string;
 }) {
   const [selected, setSelected] = createSignal(props.meta.recommended || '');
   const [customMode, setCustomMode] = createSignal(false);
@@ -144,7 +145,8 @@ function AskUserPanel(props: {
           setSubmitting(false);
           return;
         }
-        await replyAskUser(props.sessionId, props.callId, { customText: text });
+        const effectiveSessionId = props.overrideSessionId || props.sessionId;
+        await replyAskUser(effectiveSessionId, props.callId, { customText: text });
       } else {
         const id = selected();
         if (!id) {
@@ -152,7 +154,8 @@ function AskUserPanel(props: {
           setSubmitting(false);
           return;
         }
-        await replyAskUser(props.sessionId, props.callId, { optionId: id });
+        const effectiveSessionId = props.overrideSessionId || props.sessionId;
+        await replyAskUser(effectiveSessionId, props.callId, { optionId: id });
       }
     } catch (e: any) {
       setError(e?.message || '提交失败');
@@ -243,7 +246,7 @@ function AskUserPanel(props: {
   );
 }
 
-function ToolPartDisplay(props: { data: ToolPartData }) {
+function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string }) {
   const session = useSession();
   const askMeta = () => parseAskUserMeta(props.data.state?.metadata);
   const isAskUser = () => props.data.tool === 'ask_user' || !!askMeta()?.ask_user;
@@ -358,6 +361,7 @@ function ToolPartDisplay(props: { data: ToolPartData }) {
           sessionId={session.activeSession()!.id}
           callId={resolveAskUserCallId(props.data)}
           meta={askMeta()!}
+          overrideSessionId={props.overrideSessionId}
         />
       </Show>
 
@@ -550,14 +554,14 @@ function FilePartDisplay(props: { data: FilePartData }) {
   );
 }
 
-function PartDisplay(props: { part: Part; typewriter?: boolean }) {
+function PartDisplay(props: { part: Part; typewriter?: boolean; overrideSessionId?: string }) {
   return (
     <>
       <Show when={props.part.type === 'text'}>
         <TextPartDisplay data={parsePartData<TextPartData>(props.part.data)} typewriter={props.typewriter} />
       </Show>
       <Show when={props.part.type === 'tool'}>
-        <ToolPartDisplay data={parsePartData<ToolPartData>(props.part.data)} />
+        <ToolPartDisplay data={parsePartData<ToolPartData>(props.part.data)} overrideSessionId={props.overrideSessionId} />
       </Show>
       <Show when={props.part.type === 'reasoning'}>
         <ReasoningPartDisplay data={parsePartData<ReasoningPartData>(props.part.data)} />
@@ -718,7 +722,7 @@ function UserMessage(props: {
   );
 }
 
-function AssistantMessage(props: { msg: MessageWithParts }) {
+function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: string }) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
   const [copied, setCopied] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout>;
@@ -761,7 +765,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
 
         <div class="space-y-1 min-w-0">
           <Index each={messageParts(props.msg)}>
-            {(part) => <PartDisplay part={part()} typewriter={isStreaming()} />}
+            {(part) => <PartDisplay part={part()} typewriter={isStreaming()} overrideSessionId={props.overrideSessionId} />}
           </Index>
 
           <Show when={messageParts(props.msg).length === 0 && props.msg.info.finish && !props.msg.info.error}>
@@ -821,13 +825,14 @@ export default function MessageItem(props: {
   msg: MessageWithParts;
   onRetry?: (messageId: string) => void;
   retryDisabled?: () => boolean;
+  overrideSessionId?: string;
 }) {
   const isUser = () => props.msg?.info?.role === 'user';
 
   return (
     <Show when={props.msg?.info}>
       <div data-message-id={props.msg.info.id}>
-        <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} />}>
+        <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} overrideSessionId={props.overrideSessionId} />}>
           <UserMessage msg={props.msg} onRetry={props.onRetry} retryDisabled={props.retryDisabled} />
         </Show>
       </div>

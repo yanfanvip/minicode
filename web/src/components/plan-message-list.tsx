@@ -221,6 +221,7 @@ export default function PlanMessageList() {
                       msg={msg()}
                       onRetry={(id) => plan.retryMessage(id)}
                       retryDisabled={() => plan.planning()}
+                      overrideSessionId={plan.activePlan()?.sessionId}
                     />
                     <Show when={msg()?.info?.role === 'assistant' && msg()?.info?.error}>
                       <div class="flex gap-3">
