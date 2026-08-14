@@ -38,9 +38,8 @@ func (t BreakdownTool) Parameters() json.RawMessage {
 						"dependencies": {
 							"type": "array",
 							"items": { "type": "integer" },
-							"maxItems": 1,
-							"description": "此任务所依赖的单个任务的基于 0 的索引。最多只允许一个依赖——使用线性链（A→B→C），不要使用扇入（A,B→C）。没有前置任务的任务留空。"
-						},
+						"maxItems": 5,
+								"description": "此任务所依赖的前置任务的基于 0 的索引（最多 5 个）。没有前置任务的任务留空。",						},
 						"effort": {
 							"type": "string",
 							"enum": ["S", "M", "L", "XL"],

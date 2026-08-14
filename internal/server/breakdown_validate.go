@@ -9,6 +9,8 @@ import (
 )
 
 // validateTaskDefs checks breakdown output before persisting tasks.
+// It also auto-wires dependencies when parallel tasks touch the same file,
+// so the breakdown agent does not need to get file-scoped dependencies perfect.
 func validateTaskDefs(taskDefs []agent.TaskDefinition) error {
 	if len(taskDefs) == 0 {
 		return fmt.Errorf("任务分解未包含任何任务")
@@ -35,10 +37,20 @@ func validateTaskDefs(taskDefs []agent.TaskDefinition) error {
 	if breakdownHasCycle(taskDefs) {
 		return fmt.Errorf("任务依赖图中存在环，无法执行")
 	}
-	return validateParallelFileOwnership(taskDefs)
+	// Auto-wire: add implicit dependencies for parallel tasks sharing files,
+	// then re-check for cycles that the new edges might introduce.
+	wireParallelFileDeps(taskDefs)
+	if breakdownHasCycle(taskDefs) {
+		return fmt.Errorf("自动解决文件冲突后产生循环依赖，请手动调整任务顺序")
+	}
+	return nil
 }
 
-func validateParallelFileOwnership(taskDefs []agent.TaskDefinition) error {
+// wireParallelFileDeps adds implicit dependencies when parallel tasks reference
+// the same file, so they execute sequentially instead of conflicting.
+// For each unordered pair (i, j) that shares files, if j depends on i already
+// (directly or transitively) we skip; otherwise we append i to j's Dependencies.
+func wireParallelFileDeps(taskDefs []agent.TaskDefinition) {
 	pathsByTask := make([]map[string]struct{}, len(taskDefs))
 	for i, td := range taskDefs {
 		pathsByTask[i] = extractTaskFilePaths(td.Description)
@@ -53,15 +65,20 @@ func validateParallelFileOwnership(taskDefs []agent.TaskDefinition) error {
 			if len(overlap) == 0 {
 				continue
 			}
-			paths := make([]string, 0, len(overlap))
-			for p := range overlap {
-				paths = append(paths, p)
+			// j should depend on i (the earlier-indexed task runs first).
+			// Avoid duplicates.
+			alreadyDep := false
+			for _, dep := range taskDefs[j].Dependencies {
+				if dep == i {
+					alreadyDep = true
+					break
+				}
 			}
-			return fmt.Errorf("并行任务 %q 与 %q 将修改相同文件：%s（请添加依赖或合并任务）",
-				taskDefs[i].Title, taskDefs[j].Title, strings.Join(paths, ", "))
+			if !alreadyDep {
+				taskDefs[j].Dependencies = append(taskDefs[j].Dependencies, i)
+			}
 		}
 	}
-	return nil
 }
 
 // tasksAreOrdered returns true when j depends on i (directly), so they are not parallel.
