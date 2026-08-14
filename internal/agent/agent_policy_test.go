@@ -50,6 +50,7 @@ func TestBreakdownAgentDoesNotImplement(t *testing.T) {
 func TestAllowMCPByAgent(t *testing.T) {
 	want := map[string]bool{
 		"build":     true,
+		"task":      true,
 		"plan":      false,
 		"note":      true,
 		"search":    true,

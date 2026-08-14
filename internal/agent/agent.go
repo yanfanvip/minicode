@@ -89,6 +89,23 @@ var BreakdownAgent = Agent{
 ` + noPackageManagerDirsPrompt(),
 }
 
+
+// TaskAgent executes plan tasks automatically; it is identical to BuildAgent
+// but does not include ask_user to prevent the automated agent from blocking
+// on user decisions during unattended plan execution.
+var TaskAgent = Agent{
+	ID:          "task",
+	Name:        "Task",
+	Description: "任务执行代理——自动执行计划拆分的任务，不允许用户交互",
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "save_insight", "web_search", "history"},
+	AllowMCP:    true,
+	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
+
+` + projectIndexPrompt("build") + `
+
+` + parallelToolCallsPrompt() + `
+` + noPackageManagerDirsPrompt(),
+}
 // NoteAgent researches a query and produces a comprehensive markdown note.
 var NoteAgent = Agent{
 	ID:          "note",
@@ -155,6 +172,8 @@ func GetAgent(name string) Agent {
 		return PlanAgent
 	case "breakdown":
 		return BreakdownAgent
+	case "task":
+		return TaskAgent
 	case "note":
 		return NoteAgent
 	case "callgraph":

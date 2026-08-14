@@ -438,7 +438,7 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 			cancel()
 		}()
 
-		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "build", 0, 0, reasoningMode)
+		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "task", 0, 0, reasoningMode)
 
 		switch ctx.Err() {
 		case context.Canceled:

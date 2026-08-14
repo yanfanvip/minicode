@@ -37,6 +37,7 @@ func allAgents() []Agent {
 	return []Agent{
 		ChatAgent,
 		BuildAgent,
+		TaskAgent,
 		PlanAgent,
 		BreakdownAgent,
 		NoteAgent,
