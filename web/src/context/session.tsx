@@ -630,6 +630,7 @@ export const SessionProvider: ParentComponent = (props) => {
       stopPolling();
       setLoadingSessionId('');
       setCompacted(false);
+      setPreSummary(false);
       setPromptQueue([]);
       if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
     }
