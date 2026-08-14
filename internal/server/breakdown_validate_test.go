@@ -20,11 +20,31 @@ func TestBuildTaskPrompt_NoLiteralBackslashN(t *testing.T) {
 func TestValidateTaskDefs_RejectsMultipleDependencies(t *testing.T) {
 	defs := []agent.TaskDefinition{
 		{Title: "A", Description: "改 `internal/a.go`", Dependencies: []int{}},
-		{Title: "C", Description: "改 `internal/c.go`", Dependencies: []int{0, 1}},
 		{Title: "B", Description: "改 `internal/b.go`", Dependencies: []int{}},
+		{Title: "C", Description: "改 `internal/c.go`", Dependencies: []int{}},
+		{Title: "D", Description: "改 `internal/d.go`", Dependencies: []int{}},
+		{Title: "E", Description: "改 `internal/e.go`", Dependencies: []int{}},
+		{Title: "F", Description: "改 `internal/f.go`", Dependencies: []int{}},
+		{Title: "G", Description: "改 `internal/g.go`", Dependencies: []int{}},
+		{Title: "X", Description: "改 `internal/x.go`", Dependencies: []int{0, 1, 2, 3, 4, 5, 6}},
 	}
 	if err := validateTaskDefs(defs); err == nil {
-		t.Fatal("expected error for multiple dependencies")
+		t.Fatal("expected error for multiple dependencies (>5)")
+	}
+}
+
+func TestValidateTaskDefs_AllowsUpToFiveDependencies(t *testing.T) {
+	defs := []agent.TaskDefinition{
+		{Title: "A", Description: "改 `internal/a.go`", Dependencies: []int{}},
+		{Title: "B", Description: "改 `internal/b.go`", Dependencies: []int{}},
+		{Title: "C", Description: "改 `internal/c.go`", Dependencies: []int{}},
+		{Title: "D", Description: "改 `internal/d.go`", Dependencies: []int{}},
+		{Title: "E", Description: "改 `internal/e.go`", Dependencies: []int{}},
+		{Title: "F", Description: "改 `internal/f.go`", Dependencies: []int{}},
+		{Title: "X", Description: "改 `internal/x.go`", Dependencies: []int{0, 1, 2, 3, 4}},
+	}
+	if err := validateTaskDefs(defs); err != nil {
+		t.Fatalf("expected up to 5 dependencies to be allowed: %v", err)
 	}
 }
 

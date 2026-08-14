@@ -20,8 +20,8 @@ func validateTaskDefs(taskDefs []agent.TaskDefinition) error {
 		if strings.TrimSpace(td.Description) == "" {
 			return fmt.Errorf("任务 %q 缺少描述", td.Title)
 		}
-		if len(td.Dependencies) > 1 {
-			return fmt.Errorf("任务 %q 依赖了 %d 个前置任务（最多允许 1 个）", td.Title, len(td.Dependencies))
+		if len(td.Dependencies) > 5 {
+			return fmt.Errorf("任务 %q 依赖了 %d 个前置任务（最多允许 5 个）", td.Title, len(td.Dependencies))
 		}
 		for _, depIdx := range td.Dependencies {
 			if depIdx < 0 || depIdx >= len(taskDefs) {
