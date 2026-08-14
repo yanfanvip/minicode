@@ -306,6 +306,36 @@ export const SessionProvider: ParentComponent = (props) => {
     });
   };
 
+  // Inline part update: merge a single Part into an existing message without
+  // fetching the full message from the REST API. Used by the SSE fast path
+  // when message.part.updated carries an inline "part" object.
+  const mergeSinglePart = (updatedPart: Part) => {
+    setMessagesRaw((prev) => {
+      const idx = prev.findIndex((m) => m.info.id === updatedPart.messageId);
+      if (idx < 0) return prev;
+      const msg = prev[idx];
+      const partIdx = msg.parts.findIndex((p) => p.id === updatedPart.id);
+      if (partIdx >= 0) {
+        // Avoid unnecessary re-render if data is identical
+        const existing = msg.parts[partIdx];
+        if (existing.updatedAt === updatedPart.updatedAt &&
+            JSON.stringify(existing.data) === JSON.stringify(updatedPart.data)) {
+          return prev;
+        }
+        const newParts = [...msg.parts];
+        newParts[partIdx] = updatedPart;
+        const next = [...prev];
+        next[idx] = { ...msg, parts: newParts };
+        return next;
+      }
+      // Part not found — append it (shouldn't happen in normal flow, but
+      // handles edge cases where part was created client-side optimistically)
+      const next = [...prev];
+      next[idx] = { ...msg, parts: [...msg.parts, updatedPart] };
+      return next;
+    });
+  };
+
   // Incremental merge: append only messages whose IDs don't already exist.
   // Also filters out temp messages (optimistic placeholders) when real messages arrive,
   // preventing the temp and real user messages from coexisting.
@@ -1199,6 +1229,19 @@ export const SessionProvider: ParentComponent = (props) => {
     if (last.type !== 'message.updated' && last.type !== 'message.part.updated') return;
     const evtSessionId = last.properties?.sessionId || last.properties?.id;
     if (evtSessionId && evtSessionId !== sess.id) return;
+
+    // Fast path: message.part.updated with inline part data — update directly
+    // without a round-trip to the REST API. This is used for tool-part state
+    // transitions (pending→running→completed/error) to eliminate latency.
+    if (last.type === 'message.part.updated') {
+      const inlinePart = (last.properties as any)?.part as Part | undefined;
+      if (inlinePart) {
+        mergeSinglePart(inlinePart);
+        notePushApplied();
+        return;
+      }
+    }
+
     const evtMessageId = last.type === 'message.updated'
       ? (last.properties?.id as string | undefined)
       : (last.properties?.messageId as string | undefined);

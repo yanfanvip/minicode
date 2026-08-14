@@ -137,3 +137,16 @@ type ReasoningPartData struct {
 func Now() int64 {
 	return time.Now().UnixMilli()
 }
+
+// PartUpdatedEvent is published via bus when a part's state changes.
+// When FullPart is non-nil, the frontend can apply the update directly
+// without an extra HTTP round-trip. When FullPart is nil, the frontend
+// should fall back to fetching the message via REST API.
+type PartUpdatedEvent struct {
+	MessageID string `json:"messageId"`
+	SessionID string `json:"sessionId"`
+	PartID    string `json:"partId"`
+	// FullPart is set only for tool-part state transitions (pending→running→completed/error).
+	// It carries the complete Part object so the frontend can update immediately.
+	FullPart *Part `json:"part,omitempty"`
+}
