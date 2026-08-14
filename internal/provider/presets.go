@@ -89,17 +89,12 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "ollama", Label: "Ollama",
 		BaseURL: "http://localhost:11434/v1", WireType: "ollama",
 	},
-	"anthropic": {
-		ID: "anthropic", Label: "Anthropic",
-		BaseURL: "https://api.anthropic.com", WireType: "anthropic_compat",
-	},
 }
 
 // Wire protocol types (non-preset).
 const (
-	WireOllama          = "ollama"
-	WireOpenAICompat    = "openai_compat"
-	WireAnthropicCompat = "anthropic_compat"
+	WireOllama       = "ollama"
+	WireOpenAICompat = "openai_compat"
 )
 
 // GetPreset returns a built-in preset by provider_type, or nil for manual wire types.
@@ -122,7 +117,7 @@ func ValidProviderTypes() []string {
 	for id := range providerPresets {
 		out = append(out, id)
 	}
-	out = append(out, WireOllama, WireOpenAICompat, WireAnthropicCompat)
+	out = append(out, WireOllama, WireOpenAICompat)
 	return out
 }
 
@@ -135,7 +130,7 @@ func IsValidProviderType(t string) bool {
 		return true
 	}
 	switch t {
-	case WireOllama, WireOpenAICompat, WireAnthropicCompat:
+	case WireOllama, WireOpenAICompat:
 		return true
 	default:
 		return false

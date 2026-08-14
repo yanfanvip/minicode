@@ -547,7 +547,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
 	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
 	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
+		p.presetType != WireOllama
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -645,7 +645,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	tools := make([]oaiTool, 0, len(req.Tools))
 	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama && p.presetType != WireAnthropicCompat
+		p.presetType != WireOllama
 	for i, t := range req.Tools {
 		toolDef := oaiTool{
 			Type: "function",
@@ -921,7 +921,7 @@ func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, provid
 	if req.CacheControl != nil && req.CacheControl.Enabled {
 		// ✅ 所有 OpenAI 兼容接口都启用 cache_control，仅排除不支持的 provider
 		// 排除列表: Ollama (不支持 cache_control 字段，会返回 400)
-		if presetType != WireOllama && presetType != WireAnthropicCompat {
+		if presetType != WireOllama {
 			cacheEnabled = true
 		}
 	}

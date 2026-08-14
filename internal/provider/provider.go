@@ -60,8 +60,7 @@ type ModelMessage struct {
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
 	// Images carries image attachments for a tool-result message. Providers
-	// render these per their API: Anthropic embeds them in the tool_result
-	// content block; OpenAI-family inject a follow-up user message.
+	// render these per their API.
 	Images []MessageImage `json:"images,omitempty"`
 }
 
@@ -286,12 +285,6 @@ func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, erro
 		}
 		p.baseURL = resolvedURL
 		return p, nil
-	case WireAnthropicCompat:
-		pt := providerType
-		if pt == "" {
-			pt = WireAnthropicCompat
-		}
-		return NewAnthropicCompatibleProvider(id, apiKey, resolvedURL, pt), nil
 	default:
 		pt := providerType
 		if pt == "" {
@@ -325,7 +318,7 @@ func (r *Registry) RefreshModels() {
 
 // ProviderPriority is the stable order used to choose a default provider when a
 // session does not specify a model.
-var ProviderPriority = []string{"anthropic", "openai", "openrouter", "openai_compat", "ollama"}
+var ProviderPriority = []string{"openai", "openrouter", "openai_compat", "ollama"}
 
 // Default returns the highest-priority registered provider, or nil if the
 // registry has no providers.
