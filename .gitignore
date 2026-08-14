@@ -19,6 +19,7 @@ web/public/vendor/
 
 # Environment
 .env
+web/dist/
 
 # Winget manifests (managed by GoReleaser in winget-pkgs fork)
 manifests/
