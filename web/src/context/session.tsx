@@ -1234,9 +1234,6 @@ export const SessionProvider: ParentComponent = (props) => {
           setPreSummary({ phase: 'started' });
         } else if (phase === 'completed') {
           setPreSummary({ phase: 'completed' });
-          // Auto-clear after a short delay so the card disappears once the
-          // persisted assistant message replaces it in the message list.
-          setTimeout(() => setPreSummary(null), 2000);
         }
       }
       return;
