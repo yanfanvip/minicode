@@ -14,8 +14,6 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 	switch providerType {
 	case "qwen", "bailian", "minimax", "mimo":
 		return ReasoningUIToggle
-	case "anthropic", WireAnthropicCompat:
-		return ReasoningUIToggle
 	case "deepseek":
 		return ReasoningUIEffort
 	case "volcengine":
@@ -47,9 +45,6 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 	case WireOpenAICompat:
 		return ReasoningUIEffort
 	default:
-		if WireTypeFor(providerType) == WireAnthropicCompat {
-			return ReasoningUIToggle
-		}
 		return ReasoningUIEffort
 	}
 }
