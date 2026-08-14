@@ -108,6 +108,14 @@ export const NotificationProvider: ParentComponent = (props) => {
       const props = last.properties as Record<string, any> | undefined;
       if (!props?.id || !props?.planId) return;
 
+      // Coding-page build tasks emit both task.completed (via autoCompleteTask)
+      // and loop.done (via loop.go defer). Skip task.* events for coding loop
+      // tasks to avoid duplicate notifications — loop.done handles them.
+      if (last.type === 'task.completed' || last.type === 'task.failed') {
+        const title = String(props.title || '');
+        if (title.startsWith('任务：')) return;
+      }
+
       const notif: Notification = {
         id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         type: last.type as NotificationType,
