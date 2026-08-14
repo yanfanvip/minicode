@@ -9,6 +9,7 @@ import PromptHistorySidebar from '../components/prompt-history-sidebar';
 import FileExplorerPanel from '../components/file-explorer-panel';
 import FilePreviewPanel from '../components/file-preview-panel';
 import MobileHeader from '../components/mobile-header';
+import NotificationBell from '../components/notification-bell';
 import TokenPill from '../components/token-pill';
 import { useFileExplorer } from '../context/file-explorer';
 import { getProviderPricing } from '../api/client';
@@ -135,6 +136,7 @@ function ChatContent() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
               </button>
+              <NotificationBell />
             </div>
           }
         />
@@ -220,6 +222,7 @@ function ChatContent() {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </button>
+            <NotificationBell />
           </div>
         </header>
 
@@ -230,6 +233,24 @@ function ChatContent() {
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             上下文已自动压缩 — 对话历史已裁剪以适应模型上下文窗口。
+          </div>
+        </Show>
+
+        {/* Task-context pre-summary */}
+        <Show when={session.preprocessInfo()?.phase === 'started'}>
+          <div class="shrink-0 flex items-center gap-2 px-4 py-1.5 text-[12px] text-emerald-300 bg-emerald-400/10 border-b border-emerald-400/20">
+            <svg class="w-3.5 h-3.5 shrink-0 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            正在分析历史上下文…
+          </div>
+        </Show>
+        <Show when={session.preprocessInfo()?.phase === 'done'}>
+          <div class="shrink-0 flex items-center gap-2 px-4 py-1.5 text-[12px] text-gray-400 bg-gray-400/5 border-b border-gray-400/10">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+            已加载相关历史上下文
           </div>
         </Show>
 

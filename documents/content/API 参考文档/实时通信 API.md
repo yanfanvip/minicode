@@ -122,7 +122,7 @@ M --> D
   - 使用带缓冲的通道，当消费者处理不及会丢弃事件并计数
 - Agent 循环事件发布
   - 在文本/推理流式输出、工具调用结果、错误/中止、完成等阶段发布 message.updated 与 message.part.updated
-  - 发布 loop.done、loop.compacted、memory.savings、callgraph.built 等业务事件
+  - 发布 loop.done、loop.compacted、loop.preprocess、memory.savings、callgraph.built 等业务事件
 - WebSocket 终端
   - 接受 HTTP 升级建立 WebSocket
   - 双向传输：二进制帧用于终端字节流，文本帧用于 resize/exit/error 控制消息
@@ -171,7 +171,7 @@ UI->>UI : "根据事件类型更新状态/拉取增量"
     - 连接/心跳：server.connected、server.disconnected、server.heartbeat
     - 配置：server.config（含 memoryEnabled、memoryProvider 等）
     - 会话消息：message.updated、message.part.updated
-    - 流程控制：loop.done、loop.compacted
+    - 流程控制：loop.done、loop.compacted、loop.preprocess、loop.thinking-retry
     - 资源节省：memory.savings
     - 文档索引：docindex.progress
     - 任务：task.started、task.updated、task.completed、task.failed、task.retried
@@ -270,8 +270,10 @@ WS-->>FE : "Close(正常关闭)"
   - message.updated：消息级别更新（如 finish 状态、错误信息）
   - message.part.updated：消息分片更新（文本/推理/工具结果等），properties 包含 messageId、sessionId、partId
 - 流程控制
-  - loop.done：循环结束
+  - loop.done：循环结束；properties 含 sessionId、reason、directory、sessionType、title、agent（供编码页通知过滤）
   - loop.compacted：上下文被压缩
+  - loop.preprocess：Loop 前任务上下文预摘要；properties 含 sessionId、phase（`started` | `done`）。失败时静默降级，可能只有 started 而无 done
+  - loop.thinking-retry：思考溢出重试提示
 - 资源与指标
   - memory.savings：内存节省统计（token 数）
 - 文档索引
@@ -388,7 +390,7 @@ TermWS["终端 WS 客户端"] --> TermRoute["终端路由"]
   - server.config（含 memoryEnabled、memoryProvider）
   - message.updated（含 sessionId、finish、error 等）
   - message.part.updated（含 messageId、sessionId、partId）
-  - loop.done / loop.compacted
+  - loop.done / loop.compacted / loop.preprocess / loop.thinking-retry
   - memory.savings（含 sessionId、savedTokens）
   - docindex.progress（含 phase、total、completed、failed）
   - task.started / task.updated / task.completed / task.failed / task.retried

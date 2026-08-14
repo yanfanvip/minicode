@@ -40,6 +40,7 @@ Agent 子系统位于 internal/agent 包，围绕“会话驱动”的循环执�
 - prompt_builder.go：按角色与项目状态拼装系统提示词
 - context_budget.go：根据模型能力计算软/硬限制与摘要策略
 - compaction.go：基于预算的上下文压缩与 L1 摘要合并
+- presummary.go：Loop 前任务上下文预摘要（规则门控 + LLM 提取）
 - token_opt.go：KV 缓存友好优化、工具描述精简、窗口裁剪等
 - orientation.go：收集“项目定向”所需输入
 - breakdown.go：任务分解提示与解析
@@ -52,6 +53,7 @@ B["loop.go<br/>会话循环与工具执行"]
 C["prompt_builder.go<br/>系统提示词构建"]
 D["context_budget.go<br/>上下文预算与策略"]
 E["compaction.go<br/>上下文压缩与摘要"]
+PS["presummary.go<br/>Loop前任务上下文预摘要"]
 F["token_opt.go<br/>KV 缓存与工具优化"]
 G["orientation.go<br/>项目定向输入收集"]
 H["breakdown.go<br/>任务分解提示与解析"]
@@ -60,6 +62,7 @@ A --> B
 C --> B
 D --> B
 E --> B
+PS --> B
 F --> B
 G --> B
 H --> B
@@ -71,6 +74,7 @@ H --> B
 - [prompt_builder.go:1-216](file://internal/agent/prompt_builder.go#L1-L216)
 - [context_budget.go:1-298](file://internal/agent/context_budget.go#L1-L298)
 - [compaction.go:1-584](file://internal/agent/compaction.go#L1-L584)
+- [presummary.go:1-220](file://internal/agent/presummary.go#L1-L220)
 - [token_opt.go:1-414](file://internal/agent/token_opt.go#L1-L414)
 - [orientation.go:1-53](file://internal/agent/orientation.go#L1-L53)
 - [breakdown.go:1-191](file://internal/agent/breakdown.go#L1-L191)
@@ -85,6 +89,7 @@ H --> B
 - PromptBuilder：按角色、是否加载 AGENT.md/MEMORY.md、视口大小、MCP 工具清单等动态拼接系统提示词。
 - ContextBudget：根据 Provider 与模型信息推断上下文窗口、预留输出与工具 Token，计算软/硬限制与最近消息预算。
 - Compaction：在超过软限制时触发压缩，优先尝试 LLM 摘要，否则截断；支持强制压缩与激进回退策略。
+- PreSummary：Loop 前按规则门控提取任务上下文，合并进 CompactionSummary，并可选精简 Memory 的 Last Q/A 注入。
 - TokenOpt：KV 缓存友好的工具排序与描述精简、陈旧工具结果压缩、会话日期注入、摘要段落裁剪等。
 - Orientation：聚合文档索引、调用图、笔记、记忆等能力，生成轻量“项目定向”文本。
 - Breakdown：为 Plan→Breakdown 工作流构造用户提示并解析结构化任务 JSON。
@@ -155,6 +160,7 @@ end
 
 ### 对话循环机制（loop.go）
 - 初始化阶段：解析会话、绑定工作区与作用域、加载 AGENT.md/MEMORY.md、构建“项目定向”、解析 MCP 工具、选择 Provider 与模型、恢复上次压缩摘要。
+- 任务上下文预摘要（presummary.go）：进入主循环前，用规则 `needsPreSummary`（续接/引用/代码关键词等）决定是否调用轻量 LLM；从近几轮截断历史按「当前问题」提取 Goal / Relevant Files / Decisions / Progress / Open Items，经 `mergeCompactionSummary` 写入 L1（CompactionSummary）；成功时剥离 Memory 注入中的 Last Response / Last Question；发布 `loop.preprocess`（started/done）；失败静默降级，不阻塞 Loop。
 - 每步循环：
   - 读取历史消息，判断是否需要终止（stop/end_turn/error/aborted），或在仅思考内容耗尽 Token 时降级重试。
   - 构建当前轮次的 provider 消息（考虑 memory 模式与压缩）。
@@ -167,7 +173,10 @@ end
 ```mermaid
 flowchart TD
 Start(["进入 RunLoop"]) --> Load["加载会话/工作区/提示词/定向"]
-Load --> Loop{"步骤计数 <= MaxSteps?"}
+Load --> PreSum{"needsPreSummary?"}
+PreSum --> |是| Extract["LLM 提取 Task Context"]
+PreSum --> |否| Loop{"步骤计数 <= MaxSteps?"}
+Extract --> SlimQA["成功则精简 Last Q/A"] --> Loop
 Loop --> |否| EndMax["以 stop 结束"]
 Loop --> |是| ReadMsgs["读取历史消息"]
 ReadMsgs --> Decide{"最后助手消息是否应终止?"}
@@ -189,12 +198,14 @@ ExecTools --> |否| EndRound["本轮结束"] --> Loop
 
 图表来源
 - [loop.go:310-1205](file://internal/agent/loop.go#L310-L1205)
+- [presummary.go:1-220](file://internal/agent/presummary.go#L1-L220)
 - [loop.go:1712-1767](file://internal/agent/loop.go#L1712-L1767)
 - [loop.go:2058-2115](file://internal/agent/loop.go#L2058-L2115)
 
 章节来源
 - [loop.go:30-120](file://internal/agent/loop.go#L30-L120)
 - [loop.go:310-1205](file://internal/agent/loop.go#L310-L1205)
+- [presummary.go:1-220](file://internal/agent/presummary.go#L1-L220)
 - [loop.go:1712-1767](file://internal/agent/loop.go#L1712-L1767)
 - [loop.go:2058-2115](file://internal/agent/loop.go#L2058-L2115)
 

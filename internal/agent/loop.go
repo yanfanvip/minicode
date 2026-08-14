@@ -76,11 +76,24 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// Without this, any early return (DB error, stream error, panic recovery)
 	// leaves the client in a permanently-stuck loading state.
 	exitReason := "error"
+	doneSessionType := ""
+	doneTitle := ""
+	doneAgent := agentName
 	defer func() {
+		// Refresh title/type at exit so auto-named coding sessions notify with the final title.
+		if st := lr.storeOf(ctx); st != nil {
+			if s, err := st.Get(sessionID); err == nil && s != nil {
+				doneSessionType = s.SessionType
+				doneTitle = s.Title
+			}
+		}
 		lr.Bus.Publish("loop.done", map[string]string{
-			"sessionId": string(sessionID),
-			"reason":    exitReason,
-			"directory": workDir,
+			"sessionId":   string(sessionID),
+			"reason":      exitReason,
+			"directory":   workDir,
+			"sessionType": doneSessionType,
+			"title":       doneTitle,
+			"agent":       doneAgent,
 		})
 	}()
 
@@ -98,6 +111,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	if sess == nil {
 		return fmt.Errorf("session not found")
 	}
+	doneSessionType = sess.SessionType
+	doneTitle = sess.Title
 
 	// Session rows live in the project workspace DB (ProjectID). Directory may
 	// point at a task git worktree for file tools — do not re-bind the session
@@ -369,6 +384,34 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			memoryTurnsSinceWrite = 0
 		} else {
 			memoryTurnsSinceWrite++
+		}
+	}
+
+	// Task-context pre-summary: optional LLM extraction before the main loop.
+	// Gate with rules; on success merge into CompactionSummary and slim Last Q/A.
+	{
+		preMsgs, preErr := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
+		if preErr != nil {
+			slog.Warn("presummary: load messages failed", "err", preErr)
+		} else {
+			currentQ := extractLastUserText(preMsgs)
+			if needsPreSummary(currentQ, preMsgs) {
+				lr.publishPreprocessEvent(sessionID, "started")
+				merged, ok := lr.PreSummarizeBeforeLoop(ctx, p, modelID, currentQ, preMsgs, compactionSummary)
+				if ok {
+					compactionSummary = merged
+					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
+						slog.Warn("presummary: persist compaction summary", "err", err)
+					}
+					if memoryEnabled {
+						memoryText = stripLastQAFromMemory(memoryText)
+					}
+					lr.publishPreprocessEvent(sessionID, "done")
+					slog.Debug("presummary: task context merged", "session", sessionID, "summaryChars", len(compactionSummary))
+				} else {
+					slog.Debug("presummary: skipped or failed, continuing without task context", "session", sessionID)
+				}
+			}
 		}
 	}
 
@@ -1006,11 +1049,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				pendingToolCalls[len(pendingToolCalls)-1] = tc
 
 				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-						MessageID: string(assistantID),
-						SessionID: string(sessionID),
-						PartID:    string(toolPart.ID),
-						FullPart:  toolPart,
-					})
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(toolPart.ID),
+					FullPart:  toolPart,
+				})
 
 			case provider.EventToolCallDelta:
 				// Accumulate tool input deltas
@@ -1343,11 +1386,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					slog.Error("update tool part", "err", err)
 				}
 				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-						MessageID: string(assistantID),
-						SessionID: string(sessionID),
-						PartID:    string(part.ID),
-						FullPart:  part,
-					})
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(part.ID),
+					FullPart:  part,
+				})
 			}
 
 			// If context was cancelled during execution, bail out now. The
@@ -1674,34 +1717,43 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			partCopy := *part
 			askUserWaiting := shouldPublishAskUserWaiting(toolName)
 			callID := tc.CallID
-			go func() {
+			publishMeta := func() {
 				if err := store.UpdatePart(&partCopy); err != nil {
 					slog.Warn("metadata update part failed", "err", err)
+					return
 				}
-				if lr.Bus != nil {
-						lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-							MessageID: string(assistantMsgID),
-							SessionID: string(sessID),
-							PartID:    string(partCopy.ID),
-							FullPart:  &partCopy,
-						})
-					if askUserWaiting {
-						lr.Bus.Publish("ask_user.waiting", map[string]string{
-							"sessionId": string(sessID),
-							"callId":    callID,
-							"partId":    string(partCopy.ID),
-						})
-					}
+				if lr.Bus == nil {
+					return
 				}
-			}()
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+					MessageID: string(assistantMsgID),
+					SessionID: string(sessID),
+					PartID:    string(partCopy.ID),
+					FullPart:  &partCopy,
+				})
+				if askUserWaiting {
+					lr.Bus.Publish("ask_user.waiting", map[string]string{
+						"sessionId": string(sessID),
+						"callId":    callID,
+						"partId":    string(partCopy.ID),
+					})
+				}
+			}
+			// ask_user blocks immediately after this; persist metadata synchronously so
+			// Plan/Chat UI can render the choice panel before Wait().
+			if askUserWaiting {
+				publishMeta()
+				return nil
+			}
+			go publishMeta()
 			return nil
 		}
 		if syncWiring := lr.syncWiringFor(ctx, dataDir); syncWiring != nil && syncWiring.hasSync {
-				tctx.SyncCallGraph = syncWiring.syncOne
-				tctx.SyncCallGraphBatch = syncWiring.syncBatch
-				tctx.SyncCallGraphChanged = syncWiring.syncChanged
-			}
-			result, err := t.Execute(ctx, tc.Input, tctx)
+			tctx.SyncCallGraph = syncWiring.syncOne
+			tctx.SyncCallGraphBatch = syncWiring.syncBatch
+			tctx.SyncCallGraphChanged = syncWiring.syncChanged
+		}
+		result, err := t.Execute(ctx, tc.Input, tctx)
 		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {
 			lr.notifyPlanDraftSaved(dataDir, sessionID)
 		}
@@ -1964,21 +2016,18 @@ func shouldBreak(messages []*session.MessageWithParts) shouldBreakResult {
 	if last.Info.Finish != nil {
 		f := *last.Info.Finish
 		result.finish = f
-		// "stop" / "end_turn" — natural completion (Anthropic uses "end_turn")
 		// "error" / "aborted" — terminal states
-		if f == "stop" || f == "end_turn" || f == "error" || f == "aborted" {
+		if f == "error" || f == "aborted" {
 			result.shouldBreak = true
 			return result
 		}
-		// "length" / "max_tokens" — hit token limit.
-		// If the assistant message has no text or tool output (only reasoning/thinking),
-		// the model exhausted its budget during thinking without producing any actionable
-		// output. Do NOT break — let the loop continue so the model can retry with more
-		// tokens. This prevents premature termination on complex tasks where the model
-		// spends all its output budget on reasoning.
-		if f == "length" || f == "max_tokens" {
+		// "stop" / "end_turn" / "length" / "max_tokens":
+		// If the assistant only produced reasoning/thinking and no text or tools,
+		// treat it as incomplete and retry. Otherwise the UI can look "stuck"
+		// mid-thought (e.g. plan revision that never calls read_plan/ask_user).
+		if f == "stop" || f == "end_turn" || f == "length" || f == "max_tokens" {
 			if !hasAssistantOutput(last) {
-				slog.Warn("assistant hit token limit with no output content (only reasoning) — will retry",
+				slog.Warn("assistant finished with no output content (only reasoning) — will retry",
 					"finish", f, "parts", len(last.Parts))
 				result.retryNeeded = true
 				return result
@@ -2087,11 +2136,11 @@ func (lr *LoopRunner) persistToolResultCompression(ctx context.Context, sessionI
 			continue
 		}
 		lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-				MessageID: string(part.MessageID),
-				SessionID: string(sessionID),
-				PartID:    string(part.ID),
-				FullPart:  part,
-			})
+			MessageID: string(part.MessageID),
+			SessionID: string(sessionID),
+			PartID:    string(part.ID),
+			FullPart:  part,
+		})
 	}
 	if len(updated) > 0 {
 		slog.Debug("persisted tool result compression", "session", sessionID, "parts", len(updated))
@@ -2281,7 +2330,7 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 	prompt += fmt.Sprintf("\n\n## 状态路径\n%s（notes/archives/plan）\n", paths.StateRoot(stateDir))
 
 	if agentMDContent != "" {
-		prompt += agentMDContent
+		prompt += filterAgentMDForRole(agentMDContent, a.ID)
 	}
 
 	if memoryMDContent != "" {
