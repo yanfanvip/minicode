@@ -139,6 +139,10 @@ func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if sess == nil {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
 
 	// 获取所有消息
 	messages, err := ws.Store.GetMessages(session.SessionID(sessionID), "", 10000)
@@ -193,6 +197,10 @@ func (s *Server) handleGetSessionCacheSummary(w http.ResponseWriter, r *http.Req
 	sess, err := ws.Store.Get(session.SessionID(sessionID))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if sess == nil {
+		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
 
