@@ -1,5 +1,5 @@
 {
-  "plotly.js-dist-min": "3.7.0",
+  "plotly.js-dist-min": "3.6.0",
   "mermaid": "11.16.0",
   "@xterm/xterm-css": "5.5.0",
   "d3": "7.9.0",
@@ -8,9 +8,9 @@
   "katex-fonts": "0.16.47",
   "monaco-editor": "0.55.1",
   "esbuild:highlight.js": "c766033f93ab3064",
-  "esbuild:katex": "7aca2eb58b999c93",
-  "esbuild:xterm": "ca4c2904fe903706",
-  "esbuild:xterm-fit": "e1546f1c5d6f7c81",
+  "esbuild:katex": "81569b413b7494e8",
+  "esbuild:xterm": "db79b9fab00be1c4",
+  "esbuild:xterm-fit": "451925a7f1274362",
   "katex-scoped-css": "0.16.47",
-  "esbuild:d3": "9b1d2ca084faf2da"
+  "esbuild:d3": "a3e0b45320363433"
 }
