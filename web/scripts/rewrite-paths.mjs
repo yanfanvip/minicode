@@ -23,12 +23,11 @@ export default function relativePaths() {
       for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type !== 'chunk' || !fileName.endsWith('.js')) continue;
         // Vite emits: const Rs=function(e){return"/"+e}
-        // Rewrite to: const Rs=function(e){var b=document.querySelector('base[href]');return(b?b.getAttribute('href'):"/")+e}
+        // Rewrite to: const Rs=function(e){var b=document.querySelector('base[href]');return((b?b.getAttribute('href'):"/")+e).replace("//","/")}
         const src = chunk.code;
         const patched = src.replace(
           'Rs=function(e){return"/"+e}',
-          'Rs=function(e){var b=document.querySelector(\'base[href]\');return(b?b.getAttribute(\'href\'):"/")+e}',
-        );
+          'Rs=function(e){var b=document.querySelector(\'base[href]\');return((b?b.getAttribute(\'href\'):"/")+e).replace("//","/")}',        );
         if (patched !== src) {
           chunk.code = patched;
         }
