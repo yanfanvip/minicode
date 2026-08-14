@@ -1,6 +1,7 @@
 package askuser
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -46,5 +47,63 @@ func TestReplyUser(t *testing.T) {
 	reply := m.Wait(nil, p)
 	if reply.Source != "user" || reply.OptionID != "b" {
 		t.Fatalf("got %#v", reply)
+	}
+}
+
+func TestWaitCtxDoneAfterTimeoutReturnsTimeout(t *testing.T) {
+	m := NewManager()
+	// 超时时间很短
+	p, err := m.Begin(Request{
+		SessionID:   "s1",
+		CallID:      "c3",
+		Question:    "pick",
+		Options:     []Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}},
+		Recommended: "b",
+		Timeout:     50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建一个会在 100ms 后取消的 context（比超时时间长）
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+
+	reply := m.Wait(ctx.Done(), p)
+	// 即使 ctx.Done() 触发，如果已经超时，应该返回 timeout
+	if reply.Source != "timeout" || reply.OptionID != "b" {
+		t.Fatalf("expected timeout with recommended option, got %#v", reply)
+	}
+}
+
+func TestWaitCtxDoneBeforeTimeoutReturnsAbort(t *testing.T) {
+	m := NewManager()
+	// 超时时间很长
+	p, err := m.Begin(Request{
+		SessionID:   "s1",
+		CallID:      "c4",
+		Question:    "pick",
+		Options:     []Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}},
+		Recommended: "b",
+		Timeout:     5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建一个会在 50ms 后取消的 context（比超时时间短）
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	reply := m.Wait(ctx.Done(), p)
+	// ctx.Done() 在超时前触发，应该返回 abort
+	if reply.Source != "abort" {
+		t.Fatalf("expected abort, got %#v", reply)
 	}
 }

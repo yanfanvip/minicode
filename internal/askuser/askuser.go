@@ -171,6 +171,14 @@ func (m *Manager) Wait(ctxDone <-chan struct{}, p *Pending) Reply {
 		}
 	case <-ctxDone:
 		m.cleanup(p)
+		// 如果此时已经超时，返回 timeout 而非 abort
+		// 这样超时时会自动选择推荐项
+		if time.Now().After(p.Deadline) {
+			return Reply{
+				OptionID: p.Request.Recommended,
+				Source:   "timeout",
+			}
+		}
 		return Reply{Source: "abort"}
 	}
 }
