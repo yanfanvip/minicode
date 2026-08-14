@@ -3,85 +3,6 @@ import { useSession } from '../context/session';
 import MessageItem from './message-item';
 import { saveScroll } from '../lib/scroll-memory';
 
-/** Collapsible card shown while the pre-summary (task context extraction) LLM runs. */
-function PreSummaryCard(props: { phase: string | null }) {
-  const [expanded, setExpanded] = createSignal(true);
-
-  // Auto-collapse when completed so the card shrinks before disappearing.
-  createEffect(() => {
-    if (props.phase === 'completed') {
-      setExpanded(false);
-    } else if (props.phase === 'started') {
-      setExpanded(true);
-    }
-  });
-
-  return (
-    <Show when={props.phase}>
-      <div class="my-2 overflow-hidden px-4 animate-fade-in">
-        <button
-          type="button"
-          onClick={() => setExpanded(!expanded())}
-          class="flex items-center gap-2 w-full text-left text-[12px] px-2.5 py-1.5 rounded-md
-                 bg-[color:var(--bg-elevated)] hover:bg-[color:var(--bg-hover)]
-                 border border-[color:var(--border-subtle)]
-                 transition-colors duration-150 group"
-        >
-          {/* Status icon */}
-          <div class="flex-shrink-0">
-            <Show
-              when={props.phase === 'started'}
-              fallback={
-                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              }
-            >
-              <div class="w-3.5 h-3.5 border-[1.5px] border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-            </Show>
-          </div>
-
-          <span class="text-zinc-300 font-medium shrink-0">提取任务上下文</span>
-
-          <Show when={props.phase === 'started'}>
-            <span class="text-zinc-500 text-[11px]">分析历史对话…</span>
-          </Show>
-          <Show when={props.phase === 'completed'}>
-            <span class="text-zinc-500 text-[11px]">完成</span>
-          </Show>
-
-          <span class="flex-1" />
-
-          <svg
-            class={`w-3 h-3 text-zinc-600 transition-transform duration-200 shrink-0 ${expanded() ? 'rotate-90' : ''}`}
-            fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-          </svg>
-        </button>
-
-        <Show when={expanded()}>
-          <div class="mt-1.5 ml-2 space-y-1 text-[11px] text-zinc-500 px-2.5 py-2 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]">
-            <Show
-              when={props.phase === 'started'}
-              fallback={<span>任务上下文提取完成，内容已合并到会话摘要中。</span>}
-            >
-              <div class="flex items-center gap-2">
-                <div class="thinking-dots">
-                  <span></span>
-                  <span></span>
-                  <span></span>
-                </div>
-                <span>正在从历史对话中提取与当前任务相关的上下文…</span>
-              </div>
-            </Show>
-          </div>
-        </Show>
-      </div>
-    </Show>
-  );
-}
-
 function isToolResultMessage(msg: any): boolean {
   if (msg?.info?.role !== 'user') return false;
   const parts = msg.parts || [];
@@ -323,9 +244,6 @@ export default function MessageList() {
               </Show>
             )}
           </For>
-
-          {/* Pre-summary collapsible card — shows during task context extraction. */}
-          <PreSummaryCard phase={session.preSummary()?.phase ?? null} />
 
           <Show when={session.loading() || session.hasRunningTools()}>
             <div class="px-4">

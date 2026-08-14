@@ -57,12 +57,6 @@ export interface ThinkingRetryInfo {
   backoffSeconds: number;
 }
 
-/** State of the pre-summary (task context extraction) phase shown as a collapsible card. */
-export interface PreSummaryInfo {
-  /** 'started' = LLM extraction in progress; 'completed' = finished (content may or may not be present). */
-  phase: 'started' | 'completed';
-}
-
 function shallowEqualPart(a: any, b: any): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -137,8 +131,6 @@ interface SessionContextValue {
   viewPinned: () => boolean;
   /** True when new messages exist below the current window (user scrolled into history). */
   hasPendingNewer: () => boolean;
-  /** Current pre-summary phase (started/completed) — drives the collapsible pre-summary card. */
-  preSummary: () => PreSummaryInfo | null;
 }
 
 const SessionContext = createContext<SessionContextValue>();
@@ -445,9 +437,6 @@ export const SessionProvider: ParentComponent = (props) => {
   /** Thinking-overflow retry info, shown as a hint above the current message. */
   const [thinkingRetry, setThinkingRetry] = createSignal<ThinkingRetryInfo | null>(null);
   let thinkingRetryTimer: ReturnType<typeof setTimeout> | null = null;
-
-  /** Pre-summary phase (started → completed), drives the collapsible card UI. */
-  const [preSummary, setPreSummary] = createSignal<PreSummaryInfo | null>(null);
 
   const [models, setModels] = createSignal<ModelInfo[]>([]);
   // In-memory override while the user changes model on the active session.
@@ -1150,7 +1139,6 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
         setThinkingRetry(null);
-        setPreSummary(null);
         setLoadingSessionId(sess.id);
         startBgPoll(sess.id);
         startPolling(sess.id);
@@ -1180,7 +1168,6 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) { clearTimeout(thinkingRetryTimer); thinkingRetryTimer = null; }
         setThinkingRetry(null);
-        setPreSummary(null);
         refreshCurrentMessageWindow(sess.id).then(() => {
           if (activeSession()?.id !== sess.id) return;
           notePushApplied();
@@ -1222,19 +1209,6 @@ export const SessionProvider: ParentComponent = (props) => {
         if (compactedTimer) clearTimeout(compactedTimer);
         setCompacted(true);
         compactedTimer = setTimeout(() => setCompacted(false), 5000);
-      }
-      return;
-    }
-
-    if (last.type === 'loop.preprocess') {
-      const evtSessionId = last.properties?.sessionId;
-      if (evtSessionId && evtSessionId === sess.id) {
-        const phase = last.properties?.phase as string | undefined;
-        if (phase === 'started') {
-          setPreSummary({ phase: 'started' });
-        } else if (phase === 'completed') {
-          setPreSummary({ phase: 'completed' });
-        }
       }
       return;
     }
@@ -1387,7 +1361,6 @@ export const SessionProvider: ParentComponent = (props) => {
     jumpToLatestMessages,
     locateMessage,
     hasPendingNewer,
-    preSummary,
   };
 
   return (

@@ -257,17 +257,17 @@ func (lr *LoopRunner) publishPreprocessEvent(sessionID session.SessionID, phase 
 	})
 }
 
-// persistPreSummaryMessage creates an assistant message with the pre-summary text
-// so it is displayed like a normal message and survives session refresh.
+// persistPreSummaryMessage creates a user message with a tool part so the
+// pre-summary is rendered exactly like any other tool-execution message
+// (using the standard ToolPartDisplay component on the frontend).
 func (lr *LoopRunner) persistPreSummaryMessage(
 	ctx context.Context,
 	sessionID session.SessionID,
-	agentName string,
-	modelID string,
 	summaryText string,
 	parentID *session.MessageID,
 ) {
-	if lr.storeOf(ctx) == nil || summaryText == "" {
+	store := lr.storeOf(ctx)
+	if store == nil || summaryText == "" {
 		return
 	}
 
@@ -275,29 +275,36 @@ func (lr *LoopRunner) persistPreSummaryMessage(
 	msg := &session.MessageInfo{
 		ID:        msgID,
 		SessionID: sessionID,
-		Role:      session.RoleAssistant,
-		Agent:     agentName,
-		Model:     modelID,
+		Role:      session.RoleUser,
 		ParentID:  parentID,
 		CreatedAt: session.Now(),
 	}
-	if err := lr.storeOf(ctx).CreateMessage(msg); err != nil {
-		slog.Warn("presummary: persist assistant message", "err", err)
+	if err := store.CreateMessage(msg); err != nil {
+		slog.Warn("presummary: persist tool message", "err", err)
 		return
 	}
 
-	textData, _ := json.Marshal(session.TextPartData{Text: summaryText})
+	title := "任务上下文提取"
+	toolData, _ := json.Marshal(session.ToolPartData{
+		Tool:   "pre_summary",
+		CallID: string(msgID),
+		State: session.ToolState{
+			Status: session.ToolCompleted,
+			Title:  &title,
+			Output: &summaryText,
+		},
+	})
 	part := &session.Part{
 		ID:        session.PartID(id.NewPartID()),
 		MessageID: msgID,
 		SessionID: sessionID,
-		Type:      session.PartText,
-		Data:      textData,
+		Type:      session.PartTool,
+		Data:      toolData,
 		CreatedAt: session.Now(),
 		UpdatedAt: session.Now(),
 	}
-	if err := lr.storeOf(ctx).CreatePart(part); err != nil {
-		slog.Warn("presummary: persist text part", "err", err)
+	if err := store.CreatePart(part); err != nil {
+		slog.Warn("presummary: persist tool part", "err", err)
 		return
 	}
 

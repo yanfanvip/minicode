@@ -409,7 +409,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					// Persist pre-summary as an assistant message so it is displayed
 					// like a normal message (not a banner) and survives session refresh.
 					if displayText != "" {
-						lr.persistPreSummaryMessage(ctx, sessionID, agentName, modelID, displayText, lastUserMessageID(preMsgs))
+						lr.persistPreSummaryMessage(ctx, sessionID, displayText, lastUserMessageID(preMsgs))
 					}
 					slog.Debug("presummary: task context merged", "session", sessionID, "summaryChars", len(compactionSummary))
 				} else {
