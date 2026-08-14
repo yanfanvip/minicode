@@ -396,6 +396,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		} else {
 			currentQ := extractLastUserText(preMsgs)
 			if needsPreSummary(currentQ, preMsgs) {
+				lr.publishPreprocessEvent(sessionID, "started")
 				merged, displayText, ok := lr.PreSummarizeBeforeLoop(ctx, p, modelID, currentQ, preMsgs, compactionSummary)
 				if ok {
 					compactionSummary = merged
@@ -414,6 +415,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				} else {
 					slog.Debug("presummary: skipped or failed, continuing without task context", "session", sessionID)
 				}
+				lr.publishPreprocessEvent(sessionID, "completed")
 			}
 		}
 	}
