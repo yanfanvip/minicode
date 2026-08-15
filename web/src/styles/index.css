@@ -339,6 +339,14 @@ textarea.auto-resize {
   background: none;
   padding: 0;
   border-radius: 0;
+  /* Prevent hljs from creating a nested scroll context inside <pre>.
+     The <pre> already handles overflow-x: auto; a nested scroll on <code>
+     can interfere with width calculation or produce double scrollbars.
+     Reset max-width so code stretches naturally and pre clips/scrolls. */
+  display: block;
+  overflow: visible;
+  max-width: none;
+  width: auto;
 }
 
 .prose-chat ul,
