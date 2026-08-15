@@ -298,11 +298,21 @@ func parseOptions(raw json.RawMessage) ([]askuser.Option, error) {
 		return nil, fmt.Errorf("options 不能为 null")
 	}
 
-	// Try as raw array, then peek element type
+	// Try as raw array, then peek element type.
 	var probe []json.RawMessage
 	if err := json.Unmarshal(raw, &probe); err != nil {
+		// Some LLMs serialize the array as a JSON string (double-serialized).
+		// e.g. options: "[\"a: Alpha\", \"b: Beta\"]" instead of options: ["a: Alpha", "b: Beta"]
+		// Try decoding the raw as a string first, then re-parse as array.
+		var s string
+		if sErr := json.Unmarshal(raw, &s); sErr == nil {
+			if sErr2 := json.Unmarshal([]byte(s), &probe); sErr2 == nil && len(probe) > 0 {
+				goto parsed
+			}
+		}
 		return nil, fmt.Errorf("options 必须是数组: %w", err)
 	}
+parsed:
 	if len(probe) == 0 {
 		return nil, fmt.Errorf("options 不能为空，至少提供 2 个方案")
 	}

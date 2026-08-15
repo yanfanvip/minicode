@@ -177,6 +177,43 @@ func TestParseOptions_Null(t *testing.T) {
 	}
 }
 
+// TestParseOptions_DoubleSerializedString verifies that a double-serialized options value
+// (where the array is wrapped in an extra JSON string layer) is handled gracefully.
+// This happens when some LLMs serialize the array argument as a string rather than a JSON array.
+func TestParseOptions_DoubleSerializedString(t *testing.T) {
+	// Simulates: options: "[\"a: Alpha - first\", \"b: Beta - second\"]"
+	// The outer JSON is {"options": "[...]"} — the value is a string containing array JSON.
+	raw := json.RawMessage(`"[\"a: Alpha - first\", \"b: Beta - second\"]"`)
+	opts, err := parseOptions(raw)
+	if err != nil {
+		t.Fatalf("unexpected error for double-serialized string: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("expected 2 options, got %d", len(opts))
+	}
+	if opts[0].ID != "a" || opts[0].Label != "Alpha" {
+		t.Errorf("option 0 mismatch: %+v", opts[0])
+	}
+	if opts[1].ID != "b" || opts[1].Label != "Beta" {
+		t.Errorf("option 1 mismatch: %+v", opts[1])
+	}
+}
+
+func TestParseOptions_DoubleSerializedObjects(t *testing.T) {
+	// Double-serialized object array: the array of objects is wrapped in an extra JSON string.
+	raw := json.RawMessage(`"[{\"id\":\"redis\",\"label\":\"Redis\"},{\"id\":\"memc\",\"label\":\"Memcached\"}]"`)
+	opts, err := parseOptions(raw)
+	if err != nil {
+		t.Fatalf("unexpected error for double-serialized objects: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("expected 2 options, got %d", len(opts))
+	}
+	if opts[0].ID != "redis" || opts[0].Label != "Redis" {
+		t.Errorf("option 0 mismatch: %+v", opts[0])
+	}
+}
+
 func TestParseOptions_CustomIDRejected(t *testing.T) {
 	raw := mustJSONRaw(t, []map[string]string{
 		{"id": askuser.CustomOptionID, "label": "Custom"},
