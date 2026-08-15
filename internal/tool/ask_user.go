@@ -1,7 +1,6 @@
 package tool
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,19 +31,14 @@ func (AskUserTool) Description() string {
 
 参数说明：
 - question（string，必填）：一句话说清楚的决策问题
-- options（array，必填，2–5 项）：互斥方案列表。支持两种格式：
-    · 字符串数组（推荐）：每项格式 "id: 标题" 或 "id: 标题 - 说明"
-    · 对象数组：每项 {id, label, description?}
+- options（string 数组，必填，2–5 项）：每项格式为 "id: 标题" 或 "id: 标题 - 说明"
     id 为简短英文标识（如 "redis" / "a"），不能重复，不能用 "__custom__"
 - recommended（string，必填）：某个 option 的 id，超时后自动采用
 - allow_custom（boolean，可选，默认 true）
 - timeout_seconds（integer，可选，默认 600）
 
-示例（字符串数组格式）：
-{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": "redis"}
-
-示例（对象数组格式）：
-{"question": "缓存方案选择", "options": [{"id": "redis", "label": "Redis"}, {"id": "memcached", "label": "Memcached"}], "recommended": "redis"}`
+示例：
+{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": "redis"}`
 }
 
 func (AskUserTool) Parameters() json.RawMessage {
@@ -56,29 +50,11 @@ func (AskUserTool) Parameters() json.RawMessage {
 				"description": "需要用户决策的问题（必填）。一句话说清楚"
 			},
 			"options": {
-				"description": "2到5个互斥方案（必填）。推荐用字符串数组，每项 'id: 标题 - 说明'；也可用对象数组 [{id,label,description?}]",
-				"oneOf": [
-					{
-						"type": "array",
-						"items": { "type": "string" },
-						"minItems": 2,
-						"maxItems": 5
-					},
-					{
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"id": { "type": "string" },
-								"label": { "type": "string" },
-								"description": { "type": "string" }
-							},
-							"required": ["id", "label"]
-						},
-						"minItems": 2,
-						"maxItems": 5
-					}
-				]
+				"type": "array",
+				"items": { "type": "string" },
+				"minItems": 2,
+				"maxItems": 5,
+				"description": "2到5个互斥方案（必填）。每项格式 'id: 标题 - 说明' 或 'id: 标题'"
 			},
 			"recommended": {
 				"type": "string",
@@ -97,14 +73,13 @@ func (AskUserTool) Parameters() json.RawMessage {
 	}`)
 }
 
-// askUserArgs uses json.RawMessage for Options to support both
-// string array ("id: label - desc") and object array ({id, label, desc}) formats.
+// askUserArgs receives options as a plain string array in the format "id: Label - Desc".
 type askUserArgs struct {
-	Question       string          `json:"question"`
-	Options        json.RawMessage `json:"options"`
-	Recommended    string          `json:"recommended"`
-	AllowCustom    *bool           `json:"allow_custom"`
-	TimeoutSeconds int             `json:"timeout_seconds"`
+	Question       string   `json:"question"`
+	Options        []string `json:"options"`
+	Recommended    string   `json:"recommended"`
+	AllowCustom    *bool    `json:"allow_custom"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
 func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -120,7 +95,7 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 		return Result{}, fmt.Errorf("参数 question 不能为空")
 	}
 
-	opts, err := parseOptions(input.Options)
+	opts, err := parseStringValues(input.Options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -284,80 +259,8 @@ func optionByID(opts []askuser.Option, id string) askuser.Option {
 }
 
 // ---------------------------------------------------------------------------
-// Flexible options parsing (string[] or object[] with auto-dedup/trim)
+// Options parsing (string array with auto-dedup/trim)
 // ---------------------------------------------------------------------------
-
-// parseOptions decodes options from either string[] or object[] format,
-// applying automatic trim and deduplication for robustness.
-func parseOptions(raw json.RawMessage) ([]askuser.Option, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("options 不能为空")
-	}
-	if string(raw) == "null" {
-		return nil, fmt.Errorf("options 不能为 null")
-	}
-
-	// Try as raw array, then peek element type.
-	var probe []json.RawMessage
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		// Some LLMs serialize the array as a JSON string (double-serialized).
-		// e.g. options: "[\"a: Alpha\", \"b: Beta\"]" instead of options: ["a: Alpha", "b: Beta"]
-		// Try decoding the raw as a string first, then re-parse as array.
-		var s string
-		if sErr := json.Unmarshal(raw, &s); sErr == nil {
-			if sErr2 := json.Unmarshal([]byte(s), &probe); sErr2 == nil && len(probe) > 0 {
-				goto parsed
-			}
-		}
-		return nil, fmt.Errorf("options 必须是数组: %w", err)
-	}
-parsed:
-	if len(probe) == 0 {
-		return nil, fmt.Errorf("options 不能为空，至少提供 2 个方案")
-	}
-
-	// Peek first element to decide format
-	first := bytes.TrimSpace(probe[0])
-	if len(first) > 0 && first[0] == '{' {
-		return parseObjectOptions(probe)
-	}
-	return parseStringOptions(probe)
-}
-
-// parseObjectOptions parses []json.RawMessage where each element is an object with id/label/description.
-func parseObjectOptions(raws []json.RawMessage) ([]askuser.Option, error) {
-	var opts []askuser.Option
-	for i, raw := range raws {
-		var o struct {
-			ID          string `json:"id"`
-			Label       string `json:"label"`
-			Description string `json:"description"`
-		}
-		if err := json.Unmarshal(raw, &o); err != nil {
-			return nil, fmt.Errorf("options[%d] 解析失败: %w", i, err)
-		}
-		opts = append(opts, askuser.Option{
-			ID:          strings.TrimSpace(o.ID),
-			Label:       strings.TrimSpace(o.Label),
-			Description: strings.TrimSpace(o.Description),
-		})
-	}
-	return dedupOptions(opts)
-}
-
-// parseStringOptions parses []json.RawMessage where each element is a JSON string.
-func parseStringOptions(raws []json.RawMessage) ([]askuser.Option, error) {
-	strs := make([]string, 0, len(raws))
-	for i, raw := range raws {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, fmt.Errorf("options[%d] 不是有效字符串: %w", i, err)
-		}
-		strs = append(strs, s)
-	}
-	return parseStringValues(strs)
-}
 
 // parseStringValues parses option strings in "id: label" or "id: label - description" format.
 func parseStringValues(strs []string) ([]askuser.Option, error) {
