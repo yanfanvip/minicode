@@ -1025,6 +1025,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
     const wasAwayFromTail = hasMoreNewer();
     setLoadingSessionId(session.id);
+    setPreSummary(false); // 重置 preSummary 状态，等待 loop.preprocess 事件
 
     // Optimistic: add user message immediately
     const tempParts: Part[] = [];
@@ -1086,6 +1087,7 @@ export const SessionProvider: ParentComponent = (props) => {
     const session = activeSession();
     if (!session) return;
     setLoadingSessionId(session.id);
+    setPreSummary(false); // 重置 preSummary 状态，等待 loop.preprocess 事件
     try {
       await retryPrompt(session.id, messageId, {
         model: selectedModel(),
