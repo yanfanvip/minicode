@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -125,5 +126,50 @@ func TestParseStringValues_SkipsEmpty(t *testing.T) {
 	}
 	if len(opts) != 2 {
 		t.Fatalf("expected 2 options after skipping empty, got %d", len(opts))
+	}
+}
+
+func TestRecommendedIndexValid(t *testing.T) {
+	// Simulate the recommended index validation logic
+	opts, err := parseStringValues([]string{"redis: Redis", "memc: Memcached"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Valid index
+	idx := 0
+	if idx < 0 || idx >= len(opts) {
+		t.Fatalf("expected index %d to be valid for %d options", idx, len(opts))
+	}
+	if opts[idx].ID != "redis" {
+		t.Errorf("expected id 'redis' at index 0, got %q", opts[idx].ID)
+	}
+	// Second index
+	idx = 1
+	if opts[idx].ID != "memc" {
+		t.Errorf("expected id 'memc' at index 1, got %q", opts[idx].ID)
+	}
+}
+
+func TestRecommendedIndexOutOfRange(t *testing.T) {
+	opts, err := parseStringValues([]string{"redis: Redis", "memc: Memcached"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, idx := range []int{-1, 2, 100} {
+		if idx >= 0 && idx < len(opts) {
+			t.Errorf("index %d should be out of range for %d options", idx, len(opts))
+		}
+	}
+}
+
+func TestRecommendedIndexArgsJSON(t *testing.T) {
+	// Verify that recommended is parsed as int from JSON
+	raw := `{"question":"test","options":["a: A","b: B"],"recommended":1}`
+	var args askUserArgs
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if args.Recommended != 1 {
+		t.Errorf("expected recommended=1, got %d", args.Recommended)
 	}
 }

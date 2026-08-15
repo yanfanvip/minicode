@@ -33,12 +33,12 @@ func (AskUserTool) Description() string {
 - question（string，必填）：一句话说清楚的决策问题
 - options（string 数组，必填，2–5 项）：每项格式为 "id: 标题" 或 "id: 标题 - 说明"
     id 为简短英文标识（如 "redis" / "a"），不能重复，不能用 "__custom__"
-- recommended（string，必填）：某个 option 的 id，超时后自动采用
+- recommended（integer，必填）：推荐项的数组索引（从 0 开始），超时后自动采用
 - allow_custom（boolean，可选，默认 true）
 - timeout_seconds（integer，可选，默认 600）
 
 示例：
-{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": "redis"}`
+{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": 0}`
 }
 
 func (AskUserTool) Parameters() json.RawMessage {
@@ -57,8 +57,8 @@ func (AskUserTool) Parameters() json.RawMessage {
 				"description": "2到5个互斥方案（必填）。每项格式 'id: 标题 - 说明' 或 'id: 标题'"
 			},
 			"recommended": {
-				"type": "string",
-				"description": "推荐方案的 id（必填），必须是 options 中某个 id"
+				"type": "integer",
+				"description": "推荐方案的数组索引（从 0 开始，必填），超时后自动采用"
 			},
 			"allow_custom": {
 				"type": "boolean",
@@ -77,7 +77,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 type askUserArgs struct {
 	Question       string   `json:"question"`
 	Options        []string `json:"options"`
-	Recommended    string   `json:"recommended"`
+	Recommended    int      `json:"recommended"`
 	AllowCustom    *bool    `json:"allow_custom"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
@@ -100,33 +100,15 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 		return Result{}, err
 	}
 
-	recommended := strings.TrimSpace(input.Recommended)
-	if recommended == "" {
-		return Result{}, fmt.Errorf("参数 recommended 不能为空，必须指定一个推荐方案的 id")
-	}
-	// Auto-adjust recommended if it was affected by dedup suffix
-	optsByID := make(map[string]struct{}, len(opts))
-	for _, o := range opts {
-		optsByID[o.ID] = struct{}{}
-	}
-	if _, ok := optsByID[recommended]; !ok {
-		// If original recommended is a prefix of a deduped ID, use that
-		found := false
-		for id := range optsByID {
-			if strings.HasPrefix(id, recommended+"_") {
-				recommended = id
-				found = true
-				break
-			}
+	// Convert recommended index to id
+	if input.Recommended < 0 || input.Recommended >= len(opts) {
+		ids := make([]string, 0, len(opts))
+		for i, o := range opts {
+			ids = append(ids, fmt.Sprintf("%d:%s", i, o.ID))
 		}
-		if !found {
-			ids := make([]string, 0, len(opts))
-			for _, o := range opts {
-				ids = append(ids, o.ID)
-			}
-			return Result{}, fmt.Errorf("recommended=%q 不在 options 中，可选值: %s", recommended, strings.Join(ids, ", "))
-		}
+		return Result{}, fmt.Errorf("recommended=%d 超出范围（0–%d），可选: %s", input.Recommended, len(opts)-1, strings.Join(ids, ", "))
 	}
+	recommended := opts[input.Recommended].ID
 	allowCustom := true
 	if input.AllowCustom != nil {
 		allowCustom = *input.AllowCustom
