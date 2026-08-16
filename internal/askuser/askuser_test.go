@@ -79,7 +79,7 @@ func TestWaitCtxDoneAfterTimeoutReturnsTimeout(t *testing.T) {
 	}
 }
 
-func TestWaitCtxDoneBeforeTimeoutReturnsAbort(t *testing.T) {
+func TestWaitCtxDoneBeforeTimeoutReturnsRecommended(t *testing.T) {
 	m := NewManager()
 	// 超时时间很长
 	p, err := m.Begin(Request{
@@ -102,8 +102,8 @@ func TestWaitCtxDoneBeforeTimeoutReturnsAbort(t *testing.T) {
 	}()
 
 	reply := m.Wait(ctx.Done(), p)
-	// ctx.Done() 在超时前触发，应该返回 abort
-	if reply.Source != "abort" {
-		t.Fatalf("expected abort, got %#v", reply)
+	// ctx.Done() 触发时始终返回推荐项，而非 abort
+	if reply.Source != "timeout" || reply.OptionID != "b" {
+		t.Fatalf("expected timeout with recommended option, got %#v", reply)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 )
 
 // RecoverStuckResult summarizes orphan cleanup after a process restart.
@@ -41,8 +42,17 @@ func (s *Store) RecoverStuckMessages(sessionID SessionID) (RecoverStuckResult, e
 			if toolData.State.Status != ToolPending && toolData.State.Status != ToolRunning {
 				continue
 			}
-			toolData.State.Status = ToolError
-			toolData.State.Error = &cancelledErr
+			// 对 ask_user tool 做特殊处理：模拟自动选择推荐项，
+			// 避免用户看到 "Request cancelled by user" 错误
+			if toolData.Tool == "ask_user" {
+				toolData.State.Status = ToolCompleted
+				toolData.State.Error = nil
+				output := recoverAskUserOutput(toolData.State.Input)
+				toolData.State.Output = &output
+			} else {
+				toolData.State.Status = ToolError
+				toolData.State.Error = &cancelledErr
+			}
 			toolData.State.Time.End = Now()
 			updatedData, err := json.Marshal(toolData)
 			if err != nil {
@@ -76,6 +86,38 @@ func (s *Store) RecoverStuckMessages(sessionID SessionID) (RecoverStuckResult, e
 	}
 
 	return result, nil
+}
+
+// recoverAskUserOutput parses ask_user input and returns a synthetic output
+// string as if the recommended option was automatically selected on timeout.
+func recoverAskUserOutput(input json.RawMessage) string {
+	type askUserInput struct {
+		Question    string   `json:"question"`
+		Options     []string `json:"options"`
+		Recommended int      `json:"recommended"`
+	}
+	var args askUserInput
+	if err := json.Unmarshal(input, &args); err != nil || len(args.Options) == 0 {
+		return "服务器重启，已自动跳过此决策。"
+	}
+	idx := args.Recommended
+	if idx < 0 || idx >= len(args.Options) {
+		idx = 0
+	}
+	chosen := args.Options[idx]
+	label := chosen
+	// 解析 "id: Label - Desc" 或 "id: Label" 格式
+	if parts := strings.SplitN(chosen, ":", 2); len(parts) == 2 {
+		label = strings.TrimSpace(parts[1])
+		if dashIdx := strings.Index(label, " - "); dashIdx >= 0 {
+			label = strings.TrimSpace(label[:dashIdx])
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "选定方案: %s\n", label)
+	fmt.Fprintf(&out, "\n（服务器重启，已自动采用推荐项）\n")
+	fmt.Fprintf(&out, "\n问题: %s\n请按选定方案继续执行。", args.Question)
+	return out.String()
 }
 
 // RecoverAllStuckMessages heals orphan agent state across every session in a directory.

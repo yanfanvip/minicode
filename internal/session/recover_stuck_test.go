@@ -67,7 +67,10 @@ func TestRecoverStuckMessagesAbortsOrphans(t *testing.T) {
 	if err := json.Unmarshal(msgs[0].Parts[0].Data, &td); err != nil {
 		t.Fatal(err)
 	}
-	if td.State.Status != ToolError {
-		t.Fatalf("tool status = %q, want error", td.State.Status)
+	if td.State.Status != ToolCompleted {
+		t.Fatalf("tool status = %q, want completed", td.State.Status)
+	}
+	if td.State.Output == nil {
+		t.Fatal("ask_user recovery should produce output")
 	}
 }
