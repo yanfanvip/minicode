@@ -56,6 +56,10 @@ type LoopRunner struct {
 	GlobalDB *db.DB
 	// AskUser manages mid-loop user decisions for the ask_user tool.
 	AskUser *askuser.Manager
+	// RefreshWorkspace updates the workspace's lastAccess timestamp to prevent
+	// the idle reaper from closing the handle while the loop is running.
+	// Called once per loop iteration; nil means no-op.
+	RefreshWorkspace func(directory string)
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -453,6 +457,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			slog.Warn("agent loop reached MaxSteps limit", "session", sessionID, "maxSteps", maxSteps)
 		}
 		slog.Debug("agent loop step", "session", sessionID, "step", step)
+
+		// Keep the workspace handle alive against the idle reaper.
+		if lr.RefreshWorkspace != nil {
+			lr.RefreshWorkspace(workDir)
+		}
 
 		// Check for context cancellation at the start of each loop iteration
 		if ctx.Err() != nil {

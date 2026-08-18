@@ -528,6 +528,8 @@ func (s *Server) runBreakdown(p *plan.Plan) {
 	defer cancel()
 
 	slog.Debug("starting breakdown agent loop", "plan", p.ID, "session", breakdownSession.ID)
+	s.pool.RetainDir(ws.Dir)
+	defer s.pool.ReleaseDir(ws.Dir)
 	if err := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), breakdownSession.ID, "breakdown", 0, 0, p.ReasoningMode); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Error("breakdown agent loop timed out", "plan", p.ID, "timeout", breakdownTimeout)

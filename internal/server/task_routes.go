@@ -438,6 +438,9 @@ func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) e
 			cancel()
 		}()
 
+		s.pool.RetainDir(ws.Dir)
+		defer s.pool.ReleaseDir(ws.Dir)
+
 		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sess.ID, "task", 0, 0, reasoningMode)
 
 		switch ctx.Err() {

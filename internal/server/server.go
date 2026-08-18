@@ -248,6 +248,11 @@ func (s *Server) Start() error {
 			return s.mcpManager.ClientFor(ctx, directory)
 		},
 		CallGraphEnabled: cgAgentCfg.Enabled,
+		RefreshWorkspace: func(dir string) {
+			if s.pool != nil {
+				s.pool.RefreshDir(dir)
+			}
+		},
 	}
 	s.acceptingRequests = true
 

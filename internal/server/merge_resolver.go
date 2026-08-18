@@ -141,6 +141,9 @@ func (mr *MergeResolver) runMergeFixAgent(ctx context.Context, sess *session.Ses
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
+	mr.server.pool.RetainDir(ws.Dir)
+	defer mr.server.pool.ReleaseDir(ws.Dir)
+
 	loopErr := mr.server.loopRunner.RunLoop(
 		mr.server.loopRunner.WithWorkspace(ctx, ws.Dir),
 		sess.ID,
@@ -321,6 +324,9 @@ func (mr *MergeResolver) runReviewAgent(ctx context.Context, sess *session.Sessi
 	// Run the agent loop with timeout
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
+
+	mr.server.pool.RetainDir(ws.Dir)
+	defer mr.server.pool.ReleaseDir(ws.Dir)
 
 	loopErr := mr.server.loopRunner.RunLoop(
 		mr.server.loopRunner.WithWorkspace(ctx, ws.Dir),

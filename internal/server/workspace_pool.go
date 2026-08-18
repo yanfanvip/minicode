@@ -64,6 +64,11 @@ type WorkspacePool struct {
 	idleTimeout time.Duration // 不活跃超时时长，0 表示不自动关闭
 	stopCh      chan struct{} // 停止后台清理 goroutine
 	closed      bool          // pool 是否已关闭
+
+	// activeDirs tracks directories with running agent loops.
+	// reapIdle skips these even if lastAccess is stale, preventing
+	// RecoverAllStuckMessages from corrupting in-flight tool state.
+	activeDirs map[string]int // ref-counted: multiple loops can share a dir
 }
 
 // defaultIdleTimeout 是 workspace 不活跃超时的默认值。
@@ -76,6 +81,7 @@ func NewWorkspacePool(openMem MemoryOpener, docEmbedder DocEmbedderOpener) *Work
 		docEmbedder: docEmbedder,
 		idleTimeout: defaultIdleTimeout,
 		stopCh:      make(chan struct{}),
+		activeDirs:  make(map[string]int),
 	}
 	go p.idleReaper()
 	return p
@@ -250,6 +256,37 @@ func (p *WorkspacePool) SetIdleTimeout(d time.Duration) {
 	p.idleTimeout = d
 }
 
+// RetainDir marks a directory as actively used (e.g. running agent loop).
+// The idle reaper will not close a retained directory's handle.
+// Pairs with ReleaseDir; safe to call multiple times for the same dir.
+func (p *WorkspacePool) RetainDir(dir string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.activeDirs[dir]++
+}
+
+// ReleaseDir decrements the reference count for a retained directory.
+// When the count reaches zero the directory becomes eligible for idle cleanup.
+func (p *WorkspacePool) ReleaseDir(dir string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if n := p.activeDirs[dir]; n > 1 {
+		p.activeDirs[dir] = n - 1
+	} else {
+		delete(p.activeDirs, dir)
+	}
+}
+
+// RefreshDir updates the lastAccess timestamp for a directory,
+// keeping it alive against the idle reaper.
+func (p *WorkspacePool) RefreshDir(dir string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h, ok := p.handles[dir]; ok {
+		h.lastAccess = time.Now()
+	}
+}
+
 // idleReaper 定期检查并关闭超过 idleTimeout 未被访问的 workspace 连接。
 func (p *WorkspacePool) idleReaper() {
 	ticker := time.NewTicker(1 * time.Minute)
@@ -276,7 +313,7 @@ func (p *WorkspacePool) reapIdle() {
 	now := time.Now()
 	var idleDirs []string
 	for dir, h := range p.handles {
-		if now.Sub(h.lastAccess) >= timeout {
+		if now.Sub(h.lastAccess) >= timeout && p.activeDirs[dir] == 0 {
 			idleDirs = append(idleDirs, dir)
 		}
 	}

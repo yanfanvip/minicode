@@ -580,6 +580,9 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	})
 
 	go func() {
+		s.pool.RetainDir(ws.Dir)
+		defer s.pool.ReleaseDir(ws.Dir)
+
 		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode)
 		if loopErr != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", loopErr)
