@@ -802,7 +802,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if streamErr == nil {
 				break
 			}
-			slog.Warn("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
+			slog.Info("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
 			if compactionCount < maxCompactions && isContextLengthError(streamErr) {
 				before := len(streamReq.Messages)
 				slog.Debug("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
