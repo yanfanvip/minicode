@@ -730,6 +730,13 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		var reqErr error
 		resp, reqErr = client.Do(httpReq)
 		if reqErr != nil {
+			slog.Error("send request failed",
+				"provider", p.id,
+				"model", model,
+				"url", url,
+				"request_body", string(jsonBody),
+				"err", reqErr,
+			)
 			return nil, fmt.Errorf("send request: %w", reqErr)
 		}
 		shouldRetry := false
