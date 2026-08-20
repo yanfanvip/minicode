@@ -790,10 +790,15 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			)
 		}
 
+		// midStreamRetries bounds re-issued streams after a transient mid-stream error.
+		// It is declared before the label so it accumulates across goto backjumps.
+		midStreamRetries := 0
+	streamRetry:
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
 		const maxCompactions = 2
 		const maxRetries = 10
+		const maxMidStreamRetries = 3
 		for attempt := 1; attempt <= maxRetries; attempt++ {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -1127,12 +1132,41 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 			case provider.EventError:
 				errStr := evt.Error
+				// A transient transport-level stream error (e.g. HTTP/2 INTERNAL_ERROR from the
+				// provider) that occurs before ANY content was committed is safe to retry: no
+				// text/reasoning/tool part reached the DB or UI, so re-streaming produces no dupes.
+				if midStreamRetries < maxMidStreamRetries &&
+					isTransientError(fmt.Errorf("%s", errStr)) &&
+					streamTextPart == nil && streamReasoningPart == nil && len(pendingToolCalls) == 0 {
+					midStreamRetries++
+					backoff := loopRetryBackoff(midStreamRetries)
+					slog.Warn("mid-stream transient error, restarting stream",
+						"session", sessionID, "provider", p.ID(), "model", modelID,
+						"attempt", midStreamRetries, "max", maxMidStreamRetries,
+						"backoff", backoff.String(), "err", errStr,
+					)
+					select {
+					case <-ctx.Done():
+						exitReason = "aborted"
+						return ctx.Err()
+					case <-time.After(backoff):
+					}
+					goto streamRetry
+				}
+				// Non-transient or retries exhausted: surface the error with full context.
+				slog.Error("stream ended with error",
+					"session", sessionID, "provider", p.ID(), "model", modelID,
+					"text_bytes", currentText.Len(), "reasoning_bytes", currentReasoning.Len(),
+					"pending_tool_calls", len(pendingToolCalls),
+					"mid_stream_retries", midStreamRetries,
+					"err", errStr,
+				)
 				assistantMsg.Error = &errStr
 				finish := "error"
 				assistantMsg.Finish = &finish
 				lr.storeOf(ctx).UpdateMessage(assistantMsg)
 				lr.Bus.Publish("message.updated", assistantMsg)
-				return fmt.Errorf("stream error: %s", evt.Error)
+				return fmt.Errorf("stream error: %s", errStr)
 			}
 		}
 
@@ -2455,6 +2489,13 @@ func isTransientError(err error) bool {
 	if strings.Contains(lower, "connection reset") || strings.Contains(lower, "eof") ||
 		strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") ||
 		strings.Contains(lower, "refused") || strings.Contains(lower, "temporary") {
+		return true
+	}
+	// HTTP/2 stream errors from the provider (e.g. "stream ID 37; INTERNAL_ERROR; received from peer").
+	// These are transient transport-level failures (peer aborted mid-stream) and are safe to retry.
+	if strings.Contains(lower, "stream read error") || strings.Contains(lower, "stream error") ||
+		strings.Contains(lower, "internal_error") || strings.Contains(lower, "received from peer") ||
+		strings.Contains(lower, "stream id ") {
 		return true
 	}
 	// overloaded (通用 HTTP 529 / API 过载)

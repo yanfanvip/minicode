@@ -820,6 +820,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	// Track active tool calls by index so we can match deltas
 	activeToolCalls := make(map[int]string) // index -> callID
 	finishSent := false
+	sseEvents := 0 // count of successfully parsed SSE data chunks for diagnostics
 	emitFinish := func(reason string) {
 		if finishSent {
 			return
@@ -842,6 +843,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		if err := json.Unmarshal([]byte(data), &evt); err != nil {
 			continue
 		}
+		sseEvents++
 
 		// Usage chunks (with stream_options.include_usage) typically arrive
 		// in the final SSE chunk and may have zero choices. Surface them as
@@ -917,7 +919,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	}
 
 	if err := scanner.Err(); err != nil {
-		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error: %v", err)}
+		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error after %d sse events: %v", sseEvents, err)}
 		return
 	}
 	// Some providers (Ollama, OpenRouter routes) close with [DONE] but omit finish_reason.
