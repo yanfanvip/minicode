@@ -734,7 +734,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 				"provider", p.id,
 				"model", model,
 				"url", url,
-				"request_body", string(jsonBody),
 				"err", reqErr,
 			)
 			return nil, fmt.Errorf("send request: %w", reqErr)
@@ -790,7 +789,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		// 400/500 类错误时打印请求体与响应详情，方便排查
+		// 400/500 类错误时仅打印响应详情，避免泄露输入内容
 		if resp.StatusCode >= 400 {
 			slog.Error("API request failed",
 				"provider", p.id,
@@ -798,7 +797,6 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 				"url", url,
 				"status", resp.StatusCode,
 				"response_body", string(body),
-				"request_body", string(jsonBody),
 			)
 		}
 		return nil, fmt.Errorf("%s API error %d: %s", p.id, resp.StatusCode, string(body))
