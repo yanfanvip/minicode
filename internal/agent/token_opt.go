@@ -595,8 +595,7 @@ func isReadTool(name string) bool {
 	switch name {
 	case "read", "grep", "glob", "bash", "web_search",
 		"callgraph", "doc_retrieve", "codebase_map",
-		"project_overview", "memory_recall", "read_plan",
-		"history":
+		"project_overview", "memory_recall", "read_plan":
 		return true
 	default:
 		return false
