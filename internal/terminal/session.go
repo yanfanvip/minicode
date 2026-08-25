@@ -37,11 +37,6 @@ type Session struct {
 	// DisconnectedAt records when the WebSocket disconnected; used to decide
 	// whether to reap a disconnected session.
 	DisconnectedAt time.Time
-
-	// CommandHistory stores user-entered commands for up/down-arrow recall.
-	CommandHistory []string
-	historyIndex   int    // -1 means "at the bottom (new input)"
-	pendingInput   string // accumulates input between Enter presses
 }
 
 func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
@@ -67,8 +62,6 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 		platform:       platform,
 		LastActive:     time.Now(),
 		Connected:      true,
-		CommandHistory: make([]string, 0, 64),
-		historyIndex:   -1,
 	}
 
 	go s.readLoop()
@@ -84,8 +77,6 @@ func (s *Session) Write(p []byte) error {
 		return io.ErrClosedPipe
 	}
 	s.LastActive = time.Now()
-	// Track command lines for up/down-arrow history recall.
-	s.captureCommandInput(p)
 	_, err := s.ptmx.Write(p)
 	return err
 }
@@ -99,62 +90,6 @@ func (s *Session) Touch() {
 	if !s.closed {
 		s.LastActive = time.Now()
 	}
-}
-
-// captureCommandInput accumulates user keyboard input and splits it into
-// command lines on Enter (\r or \n), appending completed lines to history.
-// Called with s.mu held.
-func (s *Session) captureCommandInput(p []byte) {
-	for _, b := range p {
-		switch b {
-		case '\r', '\n':
-			line := s.pendingInput
-			s.pendingInput = ""
-			trimmed := trimCmdLine(line)
-			if trimmed != "" {
-				s.appendHistoryLocked(trimmed)
-			}
-		case '\x03': // Ctrl+C — discard current line
-			s.pendingInput = ""
-		case '\x15': // Ctrl-U — kill/clear current line
-			s.pendingInput = ""
-		case '\x7f', '\x08': // backspace
-			if n := len(s.pendingInput); n > 0 {
-				s.pendingInput = s.pendingInput[:n-1]
-			}
-		default:
-			// Only printable bytes are meaningful command characters.
-			if b >= 0x20 && b < 0x7f {
-				s.pendingInput += string(b)
-			}
-		}
-	}
-}
-
-// trimCmdLine trims leading/trailing whitespace from a captured line.
-func trimCmdLine(s string) string {
-	start := 0
-	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
-		start++
-	}
-	end := len(s)
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t') {
-		end--
-	}
-	return s[start:end]
-}
-
-// appendHistoryLocked dedupes and appends a command to history (mu held).
-func (s *Session) appendHistoryLocked(line string) {
-	if n := len(s.CommandHistory); n > 0 && s.CommandHistory[n-1] == line {
-		return
-	}
-	const maxHistory = 500
-	if len(s.CommandHistory) >= maxHistory {
-		s.CommandHistory = s.CommandHistory[1:]
-	}
-	s.CommandHistory = append(s.CommandHistory, line)
-	s.historyIndex = -1
 }
 
 func (s *Session) Resize(cols, rows uint16) error {
@@ -263,47 +198,4 @@ func (s *Session) waitLoop() {
 	}
 	s.Close()
 	slog.Debug("terminal session exited", "id", s.ID, "code", code)
-}
-
-// HistoryPrev returns the previous command in history (towards older).
-// Returns (entry, hasPrev, hasNext).
-func (s *Session) HistoryPrev() (string, bool, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.CommandHistory) == 0 {
-		return "", false, false
-	}
-	// If at bottom, start from the last entry.
-	if s.historyIndex == -1 {
-		s.historyIndex = len(s.CommandHistory) - 1
-	} else if s.historyIndex > 0 {
-		s.historyIndex--
-	} else {
-		// Already at oldest.
-		return s.CommandHistory[0], false, len(s.CommandHistory) > 1
-	}
-	entry := s.CommandHistory[s.historyIndex]
-	hasPrev := s.historyIndex > 0
-	hasNext := true // there is always a "next" from a history entry
-	return entry, hasPrev, hasNext
-}
-
-// HistoryNext returns the next command in history (towards newer).
-// Returns (entry, hasPrev, hasNext). When returning to the bottom, entry is empty.
-func (s *Session) HistoryNext() (string, bool, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.CommandHistory) == 0 || s.historyIndex == -1 {
-		return "", false, false
-	}
-	s.historyIndex++
-	if s.historyIndex >= len(s.CommandHistory) {
-		// Back to bottom (empty input line).
-		s.historyIndex = -1
-		return "", len(s.CommandHistory) > 0, false
-	}
-	entry := s.CommandHistory[s.historyIndex]
-	hasPrev := true
-	hasNext := s.historyIndex < len(s.CommandHistory)-1
-	return entry, hasPrev, hasNext
 }

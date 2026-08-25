@@ -84,22 +84,10 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 					// Refresh idle timeout so the session stays alive even
 					// when the user is merely reading output.
 					sess.Touch()
-					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
-					continue
-				}
-				if msg, err := terminal.ParseHistory(data); err == nil && msg.Type == terminal.MsgHistory {
-					var entry string
-					var hasPrev, hasNext bool
-					switch msg.Direction {
-					case "prev":
-						entry, hasPrev, hasNext = sess.HistoryPrev()
-					case "next":
-						entry, hasPrev, hasNext = sess.HistoryNext()
+										_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
+						continue
 					}
-					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeHistoryRes(entry, hasPrev, hasNext))
-					continue
 				}
-			}
 		}
 	}()
 

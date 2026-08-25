@@ -221,9 +221,6 @@ export default function PlanSidebar() {
               <polyline points="4 17 10 11 4 5" />
               <line x1="12" y1="19" x2="20" y2="19" />
             </svg>
-            {terminal.connected() && (
-              <span title="已连接" class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-400"></span>
-            )}
           </button>
           <button
             onClick={() => navTo('/settings', { state: { from: stripWebRoot(location.pathname) } })}
@@ -534,9 +531,6 @@ export default function PlanSidebar() {
             <line x1="12" y1="19" x2="20" y2="19" />
           </svg>
           <span>控制台</span>
-          {terminal.connected() && (
-            <span title="已连接" class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-400"></span>
-          )}
         </button>
       </div>
 

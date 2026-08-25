@@ -4,9 +4,8 @@ import "encoding/json"
 
 // Client message types (JSON text frames).
 const (
-	MsgResize  = "resize"
-	MsgPing    = "ping"
-	MsgHistory = "history"
+	MsgResize = "resize"
+	MsgPing   = "ping"
 )
 
 type ResizeMessage struct {
@@ -19,18 +18,12 @@ type PingMessage struct {
 	Type string `json:"type"`
 }
 
-type HistoryMessage struct {
-	Type      string `json:"type"`
-	Direction string `json:"direction"` // "prev" or "next"
-}
-
 // Server message types (JSON text frames).
 const (
-	MsgExit       = "exit"
-	MsgError      = "error"
-	MsgPong       = "pong"
-	MsgHistoryRes = "history_res"
-	MsgConnected  = "connected"
+	MsgExit      = "exit"
+	MsgError     = "error"
+	MsgPong      = "pong"
+	MsgConnected = "connected"
 )
 
 type ExitMessage struct {
@@ -45,13 +38,6 @@ type ErrorMessage struct {
 
 type PongMessage struct {
 	Type string `json:"type"`
-}
-
-type HistoryResMessage struct {
-	Type    string `json:"type"`
-	Entry   string `json:"entry"`   // current history entry
-	HasPrev bool   `json:"hasPrev"` // more entries before this
-	HasNext bool   `json:"hasNext"` // more entries after this
 }
 
 type ConnectedMessage struct {
@@ -71,12 +57,6 @@ func ParsePing(data []byte) (PingMessage, error) {
 	return msg, err
 }
 
-func ParseHistory(data []byte) (HistoryMessage, error) {
-	var msg HistoryMessage
-	err := json.Unmarshal(data, &msg)
-	return msg, err
-}
-
 func EncodeExit(code int) []byte {
 	b, _ := json.Marshal(ExitMessage{Type: MsgExit, Code: code})
 	return b
@@ -89,16 +69,6 @@ func EncodeError(message string) []byte {
 
 func EncodePong() []byte {
 	b, _ := json.Marshal(PongMessage{Type: MsgPong})
-	return b
-}
-
-func EncodeHistoryRes(entry string, hasPrev, hasNext bool) []byte {
-	b, _ := json.Marshal(HistoryResMessage{
-		Type:    MsgHistoryRes,
-		Entry:   entry,
-		HasPrev: hasPrev,
-		HasNext: hasNext,
-	})
 	return b
 }
 
