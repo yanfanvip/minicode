@@ -652,7 +652,7 @@ function UserMessage(props: {
   return (
     <div class="flex justify-end animate-fade-in-right group">
       <div class="max-w-[85%] flex flex-col items-end min-w-0">
-        <div class="relative min-w-0">
+        <div class="relative min-w-0 max-w-full">
           <div
             ref={contentRef}
             classList={{
