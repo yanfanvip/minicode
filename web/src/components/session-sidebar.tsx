@@ -195,7 +195,7 @@ export default function SessionSidebar() {
           <button
             onClick={() => { terminal.toggle(); closeIfMobile(); }}
             title="控制台 (Ctrl+`)"
-            class={`w-8 h-8 rounded-lg flex items-center justify-center transition
+            class={`w-8 h-8 rounded-lg flex items-center justify-center transition relative
               ${terminal.visible()
                 ? 'text-[color:var(--accent)] bg-[color:var(--accent-soft)]'
                 : 'text-zinc-500 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)]'
@@ -205,6 +205,9 @@ export default function SessionSidebar() {
               <polyline points="4 17 10 11 4 5" />
               <line x1="12" y1="19" x2="20" y2="19" />
             </svg>
+            {terminal.connected() && (
+              <span title="已连接" class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-400"></span>
+            )}
           </button>
           <button
             onClick={() => navTo('/settings', { state: { from: stripWebRoot(location.pathname) } })}
@@ -457,7 +460,7 @@ export default function SessionSidebar() {
         <button
           type="button"
           onClick={() => { terminal.toggle(); closeIfMobile(); }}
-          class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition
+          class={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] transition relative
             ${terminal.visible()
               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
               : 'text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]/50'
@@ -468,6 +471,9 @@ export default function SessionSidebar() {
             <line x1="12" y1="19" x2="20" y2="19" />
           </svg>
           <span>控制台</span>
+          {terminal.connected() && (
+            <span title="已连接" class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-400"></span>
+          )}
         </button>
       </div>
 

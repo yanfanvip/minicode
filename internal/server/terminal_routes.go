@@ -9,6 +9,10 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
 )
 
+// heartbeatInterval is how often the server sends a WebSocket ping frame
+// to keep the connection alive through proxies.
+const heartbeatInterval = 30 * time.Second
+
 func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	dir := s.resolveDir(r)
 	if err := ValidateDir(dir); err != nil {
@@ -26,13 +30,28 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close(websocket.StatusNormalClosure, "closed")
 
 	ctx := r.Context()
-	sess, err := s.terminalMgr.Create(dir, terminal.DefaultCols, terminal.DefaultRows)
-	if err != nil {
-		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(err.Error()))
-		conn.Close(websocket.StatusInternalError, "spawn failed")
-		return
+
+	// Support reconnecting to an existing session via ?session_id=...
+	sessID := r.URL.Query().Get("session_id")
+	var sess *terminal.Session
+	if sessID != "" {
+		sess = s.terminalMgr.Reconnect(sessID)
 	}
-	defer s.terminalMgr.Close(sess.ID)
+	if sess == nil {
+		var createErr error
+		sess, createErr = s.terminalMgr.Create(dir, terminal.DefaultCols, terminal.DefaultRows)
+		if createErr != nil {
+			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(createErr.Error()))
+			conn.Close(websocket.StatusInternalError, "spawn failed")
+			return
+		}
+	}
+	// On disconnect: mark session as disconnected (not destroyed) so it can
+	// be reconnected within the grace period, then reaped if abandoned.
+	defer s.terminalMgr.Disconnect(sess.ID)
+
+	// Send the session ID to the client so it can reconnect later.
+	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
 
 	writeDone := make(chan struct{})
 	go func() {
@@ -56,9 +75,29 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			case websocket.MessageBinary:
 				_ = sess.Write(data)
 			case websocket.MessageText:
-				msg, err := terminal.ParseResize(data)
-				if err == nil && msg.Type == terminal.MsgResize {
+				// Try message types in order of expected frequency.
+				if msg, err := terminal.ParseResize(data); err == nil && msg.Type == terminal.MsgResize {
 					_ = sess.Resize(msg.Cols, msg.Rows)
+					continue
+				}
+				if msg, err := terminal.ParsePing(data); err == nil && msg.Type == terminal.MsgPing {
+					// Refresh idle timeout so the session stays alive even
+					// when the user is merely reading output.
+					sess.Touch()
+					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
+					continue
+				}
+				if msg, err := terminal.ParseHistory(data); err == nil && msg.Type == terminal.MsgHistory {
+					var entry string
+					var hasPrev, hasNext bool
+					switch msg.Direction {
+					case "prev":
+						entry, hasPrev, hasNext = sess.HistoryPrev()
+					case "next":
+						entry, hasPrev, hasNext = sess.HistoryNext()
+					}
+					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeHistoryRes(entry, hasPrev, hasNext))
+					continue
 				}
 			}
 		}
@@ -66,8 +105,10 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Keep the connection alive through proxies. coder/websocket.Ping sends
 	// a ping frame and waits for pong via the concurrent Read loop.
+	// Also, the application-level ping from the client updates LastActive
+	// to prevent idle timeout.
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {

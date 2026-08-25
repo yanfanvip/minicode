@@ -15,6 +15,14 @@ interface TerminalContextValue {
   setHeight: (h: number) => void;
   /** Incremented each time the panel opens so xterm reconnects. */
   sessionKey: () => number;
+  /** Whether a WebSocket is actively connected to the terminal backend. */
+  connected: () => boolean;
+  /** Set the connected state (called from terminal-panel). */
+  setConnected: (v: boolean) => void;
+  /** The current session ID for reconnection. */
+  sessionId: () => string | null;
+  /** Set the session ID (called from terminal-panel after connect). */
+  setSessionId: (id: string | null) => void;
 }
 
 const TerminalContext = createContext<TerminalContextValue>();
@@ -39,6 +47,8 @@ export const TerminalProvider: ParentComponent = (props) => {
   const [visible, setVisible] = createSignal(false);
   const [height, setHeightState] = createSignal(loadHeight());
   const [sessionKey, setSessionKey] = createSignal(0);
+  const [connected, setConnected] = createSignal(false);
+  const [sessionId, setSessionId] = createSignal<string | null>(null);
 
   const open = () => {
     setSessionKey(k => k + 1);
@@ -79,6 +89,10 @@ export const TerminalProvider: ParentComponent = (props) => {
     toggle,
     setHeight,
     sessionKey,
+    connected,
+    setConnected,
+    sessionId,
+    setSessionId,
   };
 
   return (

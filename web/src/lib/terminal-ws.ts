@@ -8,15 +8,33 @@ export type TerminalConnection = {
   onExit: (handler: (code: number) => void) => () => void;
   onError: (handler: (message: string) => void) => () => void;
   onClose: (handler: () => void) => () => void;
+  /** Send a JSON message to the server. */
+  sendJSON: (msg: object) => void;
+  /** Request history entry by direction ('prev' or 'next').
+   *  Returns a promise that resolves with the history response. */
+  requestHistory: (direction: 'prev' | 'next') => Promise<HistoryEntry>;
+  /** Start sending periodic heartbeats to keep the session alive. */
+  startHeartbeat: () => void;
+  /** Stop the heartbeat timer. */
+  stopHeartbeat: () => void;
+  /** The server-assigned session ID for this connection. */
+  sessionId: () => string | null;
 };
 
-function wsURL(directory: string): string {
+export type HistoryEntry = {
+  entry: string;
+  hasPrev: boolean;
+  hasNext: boolean;
+};
+
+function wsURL(directory: string, sessionId?: string | null): string {
   const base = getAPIBaseURL();
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
   const path = `${base}/api/terminal/ws`.replace(/\/+/g, '/');
   const params = new URLSearchParams();
   if (directory) params.set('directory', directory);
+  if (sessionId) params.set('session_id', sessionId);
   const qs = params.toString();
   if (base.startsWith('http')) {
     const u = new URL(base);
@@ -26,8 +44,8 @@ function wsURL(directory: string): string {
   return `${proto}//${host}${path}${qs ? `?${qs}` : ''}`;
 }
 
-export function connectTerminal(directory: string): TerminalConnection {
-  const url = wsURL(directory);
+export function connectTerminal(directory: string, sessionId?: string | null): TerminalConnection {
+  const url = wsURL(directory, sessionId);
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
 
@@ -35,6 +53,12 @@ export function connectTerminal(directory: string): TerminalConnection {
   const exitHandlers = new Set<(code: number) => void>();
   const errorHandlers = new Set<(message: string) => void>();
   const closeHandlers = new Set<() => void>();
+
+  // Pending history requests (resolve/reject map).
+  let historyResolver: ((entry: HistoryEntry) => void) | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  // Track the server-assigned session ID for reconnection.
+  let serverSessionId: string | null = sessionId ?? null;
 
   ws.addEventListener('message', (ev) => {
     if (typeof ev.data === 'string') {
@@ -44,7 +68,14 @@ export function connectTerminal(directory: string): TerminalConnection {
           exitHandlers.forEach(h => h(msg.code ?? 0));
         } else if (msg.type === 'error') {
           errorHandlers.forEach(h => h(msg.message || 'terminal error'));
+        } else if (msg.type === 'connected') {
+          if (msg.sessionId) serverSessionId = msg.sessionId;
+        } else if (msg.type === 'history_res' && historyResolver) {
+          const r = historyResolver;
+          historyResolver = null;
+          r({ entry: msg.entry || '', hasPrev: !!msg.hasPrev, hasNext: !!msg.hasNext });
         }
+        // 'pong' is silently consumed (no-op).
       } catch {
         // ignore non-json text
       }
@@ -60,6 +91,10 @@ export function connectTerminal(directory: string): TerminalConnection {
   });
 
   ws.addEventListener('close', () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
     closeHandlers.forEach(h => h());
   });
 
@@ -75,8 +110,43 @@ export function connectTerminal(directory: string): TerminalConnection {
       }
     },
     close() {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
+      }
+    },
+    sendJSON(msg: object) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(msg));
+      }
+    },
+    requestHistory(direction: 'prev' | 'next'): Promise<HistoryEntry> {
+      return new Promise((resolve) => {
+        historyResolver = resolve;
+        this.sendJSON({ type: 'history', direction });
+        // Timeout after 5s to avoid hanging.
+        setTimeout(() => {
+          if (historyResolver) {
+            historyResolver = null;
+            resolve({ entry: '', hasPrev: false, hasNext: false });
+          }
+        }, 5000);
+      });
+    },
+    startHeartbeat() {
+      if (heartbeatTimer) return;
+      // Send a ping every 30s to keep the session alive.
+      heartbeatTimer = setInterval(() => {
+        this.sendJSON({ type: 'ping' });
+      }, 30000);
+    },
+    stopHeartbeat() {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
       }
     },
     onData(handler) {
@@ -94,6 +164,9 @@ export function connectTerminal(directory: string): TerminalConnection {
     onClose(handler) {
       closeHandlers.add(handler);
       return () => closeHandlers.delete(handler);
+    },
+    sessionId() {
+      return serverSessionId;
     },
   };
 }

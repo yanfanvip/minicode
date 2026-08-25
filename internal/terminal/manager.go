@@ -8,10 +8,14 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// IdleTimeout is the maximum duration a terminal session can remain idle
-// (no user input) before it is automatically closed. This prevents leaked
-// sessions from accumulating when clients disconnect unexpectedly.
-const IdleTimeout = 5 * time.Minute
+// ConnectedIdleTimeout is the maximum duration a connected terminal session
+// (WebSocket attached) can remain idle before automatic closure.
+const ConnectedIdleTimeout = 1 * time.Hour
+
+// DisconnectedIdleTimeout is the grace period after a client disconnects
+// before the session is reaped. This allows the user to reconnect and
+// resume the existing session.
+const DisconnectedIdleTimeout = 5 * time.Minute
 
 // cleanupInterval is how often the reaper goroutine checks for idle sessions.
 const cleanupInterval = 1 * time.Minute
@@ -50,14 +54,14 @@ func (m *Manager) closeIdleSessions() {
 	m.mu.Lock()
 	var idle []*Session
 	for _, sess := range m.sessions {
-		if sess.IsIdle(IdleTimeout) {
+		if sess.IsIdle(ConnectedIdleTimeout, DisconnectedIdleTimeout) {
 			idle = append(idle, sess)
 		}
 	}
 	m.mu.Unlock()
 
 	for _, sess := range idle {
-		slog.Info("closing idle terminal session", "id", sess.ID, "idle_timeout", IdleTimeout)
+		slog.Info("closing idle terminal session", "id", sess.ID, "connected", sess.Connected)
 		m.Close(sess.ID)
 	}
 }
@@ -84,6 +88,46 @@ func (m *Manager) Close(id string) {
 	if ok && sess != nil {
 		sess.Close()
 	}
+}
+
+// Disconnect marks a session as disconnected (WebSocket gone) but keeps it
+// alive for potential reconnection within the disconnected grace period.
+func (m *Manager) Disconnect(id string) {
+	m.mu.Lock()
+	sess, ok := m.sessions[id]
+	m.mu.Unlock()
+	if ok && sess != nil {
+		sess.Disconnect()
+		slog.Info("terminal session disconnected", "id", id)
+	}
+}
+
+// Reconnect re-associates a disconnected session and refreshes its activity
+// timer. Returns the session if found and still alive, or nil.
+func (m *Manager) Reconnect(id string) *Session {
+	m.mu.Lock()
+	sess, ok := m.sessions[id]
+	m.mu.Unlock()
+	if !ok || sess == nil {
+		return nil
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.closed || sess.Connected {
+		return nil
+	}
+	sess.Connected = true
+	sess.LastActive = time.Now()
+	sess.DisconnectedAt = time.Time{}
+	slog.Info("terminal session reconnected", "id", id)
+	return sess
+}
+
+// GetSession returns the session with the given ID, or nil.
+func (m *Manager) GetSession(id string) *Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[id]
 }
 
 func (m *Manager) CloseAll() {
