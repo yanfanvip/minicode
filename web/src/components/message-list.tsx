@@ -264,27 +264,6 @@ export default function MessageList() {
             </div>
           </Show>
 
-          <Show when={session.preSummary()}>
-            <div class="px-4">
-              <div class="flex gap-3 animate-fade-in-left">
-                <div class="w-7 h-7 shrink-0 rounded-lg bg-[color:var(--accent)] flex items-center justify-center shadow-sm mt-0.5">
-                  <svg class="w-3.5 h-3.5 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2 mb-1">
-                    <span class="text-[12px] font-semibold text-[color:var(--accent)]">MiniCode</span>
-                  </div>
-                  <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] px-3 py-2 text-[12px] text-zinc-400 flex items-center gap-2">
-                    <div class="w-3 h-3 border-[1.5px] border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-                    <span>正在提取任务上下文…</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Show>
-
           <Show when={session.hasMoreNewerMessages() && !session.locating()}>
             <div class="px-4 pt-2 pb-4">
               <button

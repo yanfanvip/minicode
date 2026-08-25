@@ -341,13 +341,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		cachedBaseSystem += "\n\n" + orientLite
 	}
 
-	// Task relay: extract ## Task Context from previous compaction summary and
-	// inject into L0 so the LLM sees handoff information (pending decisions,
-	// open issues, optimization hints) on every request.
-	if taskCtx := extractTaskContextFromSummary(compactionSummary); taskCtx != "" {
-		cachedBaseSystem += "\n\n" + taskCtx
-	}
-
 	// Resolve tools once per loop for L0 schema + stable tools[] (KV cache).
 	var toolsRegBoot *tool.Registry
 	if toolsRegBoot = lr.toolsOf(ctx); toolsRegBoot == nil {
@@ -395,39 +388,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			memoryTurnsSinceWrite = 0
 		} else {
 			memoryTurnsSinceWrite++
-		}
-	}
-
-	// Task-context pre-summary: optional LLM extraction before the main loop.
-	// Gate with rules; on success merge into CompactionSummary and persist as an assistant message.
-	{
-		preMsgs, preErr := lr.storeOf(ctx).GetMessages(sessionID, "", 1000)
-		if preErr != nil {
-			slog.Warn("presummary: load messages failed", "err", preErr)
-		} else {
-			currentQ := extractLastUserText(preMsgs)
-			if needsPreSummary(currentQ, preMsgs) {
-				lr.publishPreprocessEvent(sessionID, "started")
-				merged, displayText, ok := lr.PreSummarizeBeforeLoop(ctx, p, modelID, currentQ, preMsgs, compactionSummary)
-				if ok {
-					compactionSummary = merged
-					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
-						slog.Warn("presummary: persist compaction summary", "err", err)
-					}
-					if memoryEnabled {
-						memoryText = stripLastQAFromMemory(memoryText)
-					}
-					// Persist pre-summary as an assistant message so it is displayed
-					// like a normal message (not a banner) and survives session refresh.
-					if displayText != "" {
-						lr.persistPreSummaryMessage(ctx, sessionID, displayText, lastUserMessageID(preMsgs))
-					}
-					slog.Debug("presummary: task context merged", "session", sessionID, "summaryChars", len(compactionSummary))
-				} else {
-					slog.Debug("presummary: skipped or failed, continuing without task context", "session", sessionID)
-				}
-				lr.publishPreprocessEvent(sessionID, "completed")
-			}
 		}
 	}
 
@@ -2207,15 +2167,6 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	dateInjected := false
 
 	for _, m := range messages {
-		// Pre-summary is stored as a tool card for the UI, but must be sent to
-		// the model as plain assistant text — never as an orphaned tool_call.
-		if isPreSummaryMessage(m) {
-			if msg, ok := toProviderPreSummaryMessage(m); ok {
-				result = append(result, msg)
-			}
-			continue
-		}
-
 		// Collect text, tool, and file parts
 		var textParts []string
 		var toolCallParts []session.ToolPartData
