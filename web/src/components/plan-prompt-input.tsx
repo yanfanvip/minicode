@@ -2,6 +2,7 @@ import { createSignal, createEffect, Show, For, onCleanup, onMount } from 'solid
 import { usePlan } from '../context/plan';
 import ModelSelector from './model-selector';
 import ReasoningModeSelector from './reasoning-mode-selector';
+import { ConfirmDialog } from './confirm-dialog';
 
 interface PendingFile {
   fileName: string;
@@ -36,6 +37,7 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
   const [focused, setFocused] = createSignal(false);
   const [pendingFiles, setPendingFiles] = createSignal<PendingFile[]>([]);
   const [dragOver, setDragOver] = createSignal(false);
+  const [showCancelConfirm, setShowCancelConfirm] = createSignal(false);
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
 
@@ -117,7 +119,7 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
     if (e.key === 'Escape' && isRunning()) {
       e.preventDefault();
       e.stopPropagation();
-      plan.abort();
+      setShowCancelConfirm(true);
     }
   };
 
@@ -235,7 +237,7 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
             <Show when={isRunning()}>
               <button
                 type="button"
-                onClick={() => plan.abort()}
+                onClick={() => setShowCancelConfirm(true)}
                 class="h-8 w-8 rounded-lg flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30 transition-colors duration-150"
                 title="取消 Agent（Esc）"
               >
@@ -281,6 +283,20 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
           </Show>
         </div>
       </form>
+
+      <Show when={showCancelConfirm()}>
+        <ConfirmDialog
+          title="取消 Agent"
+          message="确定要取消当前正在运行的 Agent 吗？"
+          confirmLabel="确定取消"
+          danger
+          onConfirm={() => {
+            setShowCancelConfirm(false);
+            plan.abort();
+          }}
+          onCancel={() => setShowCancelConfirm(false)}
+        />
+      </Show>
     </div>
   );
 }

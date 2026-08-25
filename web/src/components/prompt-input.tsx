@@ -3,6 +3,7 @@ import { useSession } from '../context/session';
 import ModelSelector from './model-selector';
 import ModeSelector from './mode-selector';
 import ReasoningModeSelector from './reasoning-mode-selector';
+import { ConfirmDialog } from './confirm-dialog';
 
 const QUEUE_VISIBLE = 3;
 
@@ -37,6 +38,7 @@ export default function PromptInput() {
   const [editText, setEditText] = createSignal('');
   const [pendingFiles, setPendingFiles] = createSignal<PendingFile[]>([]);
   const [dragOver, setDragOver] = createSignal(false);
+  const [showCancelConfirm, setShowCancelConfirm] = createSignal(false);
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
 
@@ -121,7 +123,7 @@ export default function PromptInput() {
     if (e.key === 'Escape' && isRunning()) {
       e.preventDefault();
       e.stopPropagation();
-      session.abort();
+      setShowCancelConfirm(true);
     }
   };
 
@@ -349,7 +351,7 @@ export default function PromptInput() {
             <Show when={isRunning()}>
               <button
                 type="button"
-                onClick={() => session.abort()}
+                onClick={() => setShowCancelConfirm(true)}
                 class="h-8 w-8 rounded-lg flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/30 transition-colors duration-150"
                 title="取消 Agent（Esc）"
               >
@@ -396,6 +398,20 @@ export default function PromptInput() {
           <span class="text-zinc-700">MiniCode 可能会出错 — 请核实重要输出。</span>
         </div>
       </form>
+
+      <Show when={showCancelConfirm()}>
+        <ConfirmDialog
+          title="取消 Agent"
+          message="确定要取消当前正在运行的 Agent 吗？"
+          confirmLabel="确定取消"
+          danger
+          onConfirm={() => {
+            setShowCancelConfirm(false);
+            session.abort();
+          }}
+          onCancel={() => setShowCancelConfirm(false)}
+        />
+      </Show>
     </div>
   );
 }
