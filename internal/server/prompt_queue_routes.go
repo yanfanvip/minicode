@@ -317,17 +317,14 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		_ = ws.Store.Update(sess)
 	}
 	if sess.Title == "新会话" && strings.TrimSpace(content) != "" {
-		// Set an immediate preview title from the first 10 characters so the
-		// sidebar shows something meaningful before the LLM title arrives.
+		// Set a preview title from the first 10 characters of user input.
+		// LLM-based title generation will only happen after the agent loop
+		// completes successfully (see regenerateTitleAfterLoop).
 		preview := fallbackTitlePreview(content)
 		sess.Title = preview
 		sess.UpdatedAt = session.Now()
 		_ = ws.Store.Update(sess)
 		s.bus.Publish("session.updated", sess)
-		// Fire-and-forget: generate a richer LLM title in the background.
-		// Use force=true so the LLM title overwrites the preview; if LLM fails,
-		// the preview title is preserved (force=true preserves existing title on failure).
-		go s.generateTitle(ws.Dir, sessionID, content, model, true)
 	}
 
 	// If the previous turn was interrupted, persist the task context into agentic

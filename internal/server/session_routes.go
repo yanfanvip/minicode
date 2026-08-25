@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -614,12 +615,12 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	}()
 }
 
-// generateTitle uses the LLM to generate a short title from the first message
-// content and updates the session. Runs in a goroutine — failures are logged
-// but never block the user's prompt.
+// generateTitle uses the LLM to generate a short title and updates the session.
+// Runs in a goroutine — failures are logged but never block the user's prompt.
 // When force is true, it overwrites any existing title (used for post-loop
 // regeneration). When force is false, it only sets the title if it is still
-// the default "新会话" (used for first-prompt generation).
+// the default "新会话".
+// If the LLM call fails, the existing title is preserved (no fallback).
 func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMessage string, model string, force bool) {
 	store := s.storeForDir(dir)
 	if store == nil {
@@ -632,18 +633,10 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 		content = content[:500]
 	}
 
-	// Attempt LLM-based title generation; fall back to local truncation only
-	// on first prompt (force=false). When force=true (post-loop regeneration),
-	// a failed LLM call means we keep the existing title rather than degrading
-	// to a raw content truncation.
 	generated := s.generateTitleViaLLM(model, content)
 	if generated == "" {
-		if force {
-			slog.Debug("generateTitle: LLM failed in forced mode, keeping existing title", "session", sessionID)
-			return
-		}
-		generated = fallbackTitleFromContent(firstMessage)
-		slog.Debug("generateTitle: using fallback title", "session", sessionID, "title", generated)
+		slog.Debug("generateTitle: LLM failed, keeping existing title", "session", sessionID)
+		return
 	}
 
 	// Re-fetch the session to avoid stale data (title may have been manually changed)
@@ -672,8 +665,9 @@ func (s *Server) generateTitle(dir string, sessionID session.SessionID, firstMes
 
 // regenerateTitleAfterLoop is called after a successful agent loop to
 // regenerate the session title using the full conversation context. It
-// collects the first user message and sends it to generateTitle with
-// force=true so the title always reflects the latest execution.
+// collects the current title, recent user messages and the last assistant
+// reply, then sends them to generateTitle with force=true so the title
+// always reflects the latest execution.
 func (s *Server) regenerateTitleAfterLoop(dir string, sessionID session.SessionID, agentName string) {
 	store := s.storeForDir(dir)
 	if store == nil {
@@ -683,38 +677,80 @@ func (s *Server) regenerateTitleAfterLoop(dir string, sessionID session.SessionI
 	if err != nil || len(msgs) == 0 {
 		return
 	}
-	// Find the first user message to base the title on.
-	var firstUserText string
-	for _, m := range msgs {
-		if m.Info.Role != session.RoleUser {
-			continue
-		}
-		for _, p := range m.Parts {
-			if p.Type == session.PartText {
-				var td session.TextPartData
-				if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
-					firstUserText = td.Text
-					break
-				}
-			}
-		}
-		if firstUserText != "" {
-			break
-		}
-	}
-	if firstUserText == "" {
-		return
-	}
-	// Resolve model from session for LLM title generation.
+
+	// Collect: current title, up to 5 recent user texts, and the last assistant text.
 	sess, err := store.Get(sessionID)
 	if err != nil || sess == nil {
 		return
 	}
-	s.generateTitle(dir, sessionID, firstUserText, sess.Model, true)
+	currentTitle := sess.Title
+
+	var userTexts []string
+	var lastAssistantText string
+	for _, m := range msgs {
+		if m.Info.Role == session.RoleAssistant {
+			lastAssistantText = "" // reset for each assistant turn; we want the final one
+			for _, p := range m.Parts {
+				if p.Type == session.PartText {
+					var td session.TextPartData
+					if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
+						lastAssistantText = td.Text
+					}
+				}
+			}
+		}
+		if m.Info.Role == session.RoleUser {
+			for _, p := range m.Parts {
+				if p.Type == session.PartText {
+					var td session.TextPartData
+					if json.Unmarshal(p.Data, &td) == nil && strings.TrimSpace(td.Text) != "" {
+						userTexts = append(userTexts, td.Text)
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// Take the most recent 5 user messages
+	if len(userTexts) > 5 {
+		userTexts = userTexts[len(userTexts)-5:]
+	}
+
+	if len(userTexts) == 0 {
+		return
+	}
+
+	// Build the title generation prompt with structured context
+	var b strings.Builder
+	if currentTitle != "" && currentTitle != "新会话" {
+		b.WriteString("当前标题：" + currentTitle + "\n\n")
+	}
+	b.WriteString("用户最近的输入：\n")
+	for i, t := range userTexts {
+		b.WriteString(fmt.Sprintf("%d. %s\n", i+1, truncateForTitle(t, 200)))
+	}
+	if lastAssistantText != "" {
+		b.WriteString("\nAI 最后的回复摘要：\n" + truncateForTitle(lastAssistantText, 300))
+	}
+
+	content := b.String()
+	s.generateTitle(dir, sessionID, content, sess.Model, true)
+}
+
+// truncateForTitle truncates text to maxLen runes for title generation input.
+func truncateForTitle(s string, maxLen int) string {
+	runes := []rune(s)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "…"
+	}
+	return s
 }
 
 // generateTitleViaLLM attempts to generate a title using the LLM provider.
 // Returns empty string on any failure (provider unavailable, stream error, etc.).
+// The content parameter contains structured context (current title, recent user
+// messages, assistant reply) assembled by the caller.
 func (s *Server) generateTitleViaLLM(model string, content string) string {
 	var p provider.Provider
 	if model != "" {
@@ -724,7 +760,7 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 		p = s.defaultProvider
 	}
 	if p == nil {
-		slog.Warn("generateTitle: no provider available, using fallback")
+		slog.Warn("generateTitle: no provider available")
 		return ""
 	}
 
@@ -745,8 +781,16 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 	defer cancel()
 
 	req := provider.StreamRequest{
-		Model:  titleModel,
-		System: []string{"用简体中文为用户消息生成简短标题（≤10字）。仅输出标题，无引号无标点无解释。"},
+		Model: titleModel,
+		System: []string{
+			"你是一个标题生成器。根据下面提供的对话上下文（当前标题、用户最近的输入、AI 回复摘要），" +
+				"生成一个新的简体中文标题来概括这段对话的主题。\n\n" +
+				"规则：\n" +
+				"- 标题 ≤10 个字\n" +
+				"- 仅输出标题文本，不要加引号、标点符号或任何解释\n" +
+				"- 概括对话主题，不要复述或照抄用户的具体内容\n" +
+				"- 如果对话主题没有变化，保持当前标题不变",
+		},
 		Messages: []provider.ModelMessage{{
 			Role:    "user",
 			Content: []byte(content),
@@ -756,7 +800,7 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 
 	ch, err := p.StreamChat(ctx, req)
 	if err != nil {
-		slog.Warn("generateTitle: stream failed, will use fallback", "err", err)
+		slog.Warn("generateTitle: stream failed", "err", err)
 		return ""
 	}
 
@@ -766,7 +810,7 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 			title.WriteString(evt.Text)
 		}
 		if evt.Type == provider.EventError {
-			slog.Warn("generateTitle: stream error, will use fallback", "err", evt.Error)
+			slog.Warn("generateTitle: stream error", "err", evt.Error)
 			return ""
 		}
 	}
@@ -775,12 +819,12 @@ func (s *Server) generateTitleViaLLM(model string, content string) string {
 	// Strip surrounding quotes if the model adds them
 	generated = strings.Trim(generated, "\"'`")
 	if generated == "" {
-		slog.Warn("generateTitle: empty title from LLM, will use fallback")
+		slog.Warn("generateTitle: empty title from LLM")
 		return ""
 	}
 	// Cap title length
-	if len(generated) > 100 {
-		generated = generated[:100] + "…"
+	if len([]rune(generated)) > 10 {
+		generated = string([]rune(generated)[:10]) + "…"
 	}
 	return generated
 }
@@ -801,29 +845,6 @@ func fallbackTitlePreview(content string) string {
 	runes := []rune(content)
 	if len(runes) > maxLen {
 		return string(runes[:maxLen]) + "..."
-	}
-	return content
-}
-
-// fallbackTitleFromContent creates a simple title by truncating the first message.
-// Used when LLM-based title generation is unavailable.
-func fallbackTitleFromContent(content string) string {
-	// Take first line, strip leading/trailing whitespace
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return "新会话"
-	}
-	// Use first line only
-	if idx := strings.IndexByte(content, '\n'); idx > 0 {
-		content = content[:idx]
-	}
-	// Remove markdown headings prefix
-	content = strings.TrimLeft(content, "# ")
-	// Trim to reasonable title length
-	const maxLen = 30
-	runes := []rune(content)
-	if len(runes) > maxLen {
-		return string(runes[:maxLen]) + "…"
 	}
 	return content
 }
