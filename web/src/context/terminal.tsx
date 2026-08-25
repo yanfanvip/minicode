@@ -2,6 +2,7 @@ import { createContext, useContext, createSignal, onMount, onCleanup, type Paren
 import { useServer } from './server';
 
 const HEIGHT_KEY = 'minicode-terminal-height';
+const SESSION_ID_KEY = 'minicode-terminal-session-id';
 const DEFAULT_HEIGHT = 280;
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT_RATIO = 0.7;
@@ -48,7 +49,20 @@ export const TerminalProvider: ParentComponent = (props) => {
   const [height, setHeightState] = createSignal(loadHeight());
   const [sessionKey, setSessionKey] = createSignal(0);
   const [connected, setConnected] = createSignal(false);
-  const [sessionId, setSessionId] = createSignal<string | null>(null);
+
+  // Persist session ID across panel close/reopen AND page refresh.
+  const [sessionId, _setSessionId] = createSignal<string | null>(() => {
+    try {
+      return localStorage.getItem(SESSION_ID_KEY);
+    } catch { return null; }
+  });
+  const setSessionId = (id: string | null) => {
+    _setSessionId(id);
+    try {
+      if (id) localStorage.setItem(SESSION_ID_KEY, id);
+      else localStorage.removeItem(SESSION_ID_KEY);
+    } catch { /* ignore */ }
+  };
 
   const open = () => {
     setSessionKey(k => k + 1);

@@ -185,9 +185,9 @@ export default function TerminalPanel() {
 	      // Store xterm instance on the DOM element for reconnection.
 	      (containerRef as any).__xterm = term;
 
-	      const conn = connectTerminal(terminalDir);
+	      const conn = connectTerminal(terminalDir, terminal.sessionId());
 	      activeConn = conn;
-	      setStatus('连接中…');
+	      setStatus(terminal.sessionId() ? '重新连接中…' : '连接中…');
 
 	      const fitAndResize = () => {
 	        if (disposed || !containerRef) return;
@@ -209,6 +209,8 @@ export default function TerminalPanel() {
 	        term.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
 	        setStatus('');
 	        terminal.setConnected(false);
+	        // Process exited — clear sessionId so next open creates a new session.
+	        terminal.setSessionId(null);
 	      });
 	      const offError = conn.onError((msg) => {
 	        term.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
@@ -239,10 +241,12 @@ export default function TerminalPanel() {
 	        setTimeout(fitAndResize, 100);
 	      });
 
-	            cleanup = () => {
+	            		            cleanup = () => {
         if (activeConn === conn) activeConn = null;
         terminal.setConnected(false);
-        terminal.setSessionId(null);
+        // Do NOT clear sessionId here — keep it so the user can reopen
+        // the panel and reconnect to the same session within the grace
+        // period. sessionId is only cleared when the process exits.
         conn.stopHeartbeat();
         offData();
 	        offExit();
@@ -290,12 +294,24 @@ export default function TerminalPanel() {
   return (
     <Show when={terminal.visible()}>
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
-        {/* 顶部拖拽条：整个顶部边缘都可拖拽 */}
-        <div
-          class="terminal-panel-drag-bar"
-          onmousedown={startResize}
-          title="拖拽调整高度"
-        />
+        {/* 顶部栏：拖拽 + 关闭按钮 */}
+        <div class="terminal-panel-header">
+          <div
+            class="terminal-panel-drag-bar"
+            onmousedown={startResize}
+            title="拖拽调整高度"
+          />
+          <button
+            class="terminal-panel-close-btn"
+            title="关闭终端 (Ctrl+`)"
+            onClick={() => terminal.close()}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <line x1="3" y1="3" x2="11" y2="11" />
+              <line x1="11" y1="3" x2="3" y2="11" />
+            </svg>
+          </button>
+        </div>
         <div ref={containerRef} class="terminal-panel-body" />
       </div>
     </Show>

@@ -506,15 +506,19 @@ textarea.auto-resize {
   border-top: 1px solid var(--border-default);
 }
 
+/* Header bar: drag handle on the left, close button on the right */
+.terminal-panel-header {
+  display: flex;
+  align-items: center;
+  height: 10px;
+  flex-shrink: 0;
+}
+
 .terminal-panel-drag-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  flex: 1;
   height: 6px;
   cursor: ns-resize;
-  z-index: 10;
-  /* 视觉指示：显示一个半透明的细条 */
+  margin: 0 28px 0 0;
   background: linear-gradient(
     to bottom,
     var(--border-strong) 0%,
@@ -525,6 +529,29 @@ textarea.auto-resize {
 }
 .terminal-panel-drag-bar:hover {
   opacity: 1;
+}
+
+.terminal-panel-close-btn {
+  position: absolute;
+  right: 4px;
+  top: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  border-radius: 4px;
+  cursor: pointer;
+  z-index: 11;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.terminal-panel-close-btn:hover {
+  background: rgba(255,255,255,0.08);
+  color: var(--text-primary, #e4e4e7);
 }
 
 .terminal-panel-body {
