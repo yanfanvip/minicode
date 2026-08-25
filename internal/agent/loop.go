@@ -341,6 +341,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		cachedBaseSystem += "\n\n" + orientLite
 	}
 
+	// Task relay: extract ## Task Context from previous compaction summary and
+	// inject into L0 so the LLM sees handoff information (pending decisions,
+	// open issues, optimization hints) on every request.
+	if taskCtx := extractTaskContextFromSummary(compactionSummary); taskCtx != "" {
+		cachedBaseSystem += "\n\n" + taskCtx
+	}
+
 	// Resolve tools once per loop for L0 schema + stable tools[] (KV cache).
 	var toolsRegBoot *tool.Registry
 	if toolsRegBoot = lr.toolsOf(ctx); toolsRegBoot == nil {

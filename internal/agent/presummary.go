@@ -378,3 +378,29 @@ func (lr *LoopRunner) persistPreSummaryMessage(
 		lr.Bus.Publish("message.updated", msg)
 	}
 }
+
+// extractTaskContextFromSummary extracts the ## Task Context section from a
+// compaction summary (L1). Returns the section as-is (including the header),
+// or empty string if not found. This enables task relay: handing off pending
+// decisions, open issues, and optimization hints to the next task.
+func extractTaskContextFromSummary(summary string) string {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return ""
+	}
+	idx := strings.Index(summary, taskContextHeader)
+	if idx < 0 {
+		return ""
+	}
+	// Extract from the header to the next #-level section or end of string.
+	section := summary[idx:]
+	rest := section[len(taskContextHeader):]
+	if next := strings.Index(rest, "\n#"); next >= 0 {
+		section = section[:len(taskContextHeader)+next]
+	}
+	section = strings.TrimSpace(section)
+	if section == "" {
+		return ""
+	}
+	return section
+}

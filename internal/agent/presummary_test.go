@@ -177,3 +177,50 @@ func textMsg(role session.MessageRole, text string) *session.MessageWithParts {
 		}},
 	}
 }
+
+func TestExtractTaskContextFromSummary(t *testing.T) {
+	tests := []struct {
+		name    string
+		summary string
+		want    string
+	}{
+		{
+			name:    "empty summary",
+			summary: "",
+			want:    "",
+		},
+		{
+			name:    "no task context section",
+			summary: "### Goal\nfoo\n\n### Progress\nbar",
+			want:    "",
+		},
+		{
+			name:    "has task context in middle",
+			summary: "### Goal\nfoo\n\n## Task Context\n- 待选方案A\n- 遗留问题X\n\n### Progress\nbar",
+			want:    "## Task Context\n- 待选方案A\n- 遗留问题X",
+		},
+		{
+			name:    "task context at end",
+			summary: "### Goal\nfoo\n\n## Task Context\n- 待选方案A\n- 遗留问题X",
+			want:    "## Task Context\n- 待选方案A\n- 遗留问题X",
+		},
+		{
+			name:    "only task context",
+			summary: "## Task Context\n- 优化提示\n- 待办事项",
+			want:    "## Task Context\n- 优化提示\n- 待办事项",
+		},
+		{
+			name:    "task context with continuation",
+			summary: "## Task Context\n重要信息\n\n## 其他\n更多内容",
+			want:    "## Task Context\n重要信息",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractTaskContextFromSummary(tt.summary)
+			if got != tt.want {
+				t.Fatalf("extractTaskContextFromSummary() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
