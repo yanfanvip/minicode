@@ -52,7 +52,7 @@ func shellCommand() (string, []string) {
 	return comspec, nil
 }
 
-func startPTY(cwd string, cols, rows uint16) (ptyMaster, shellProc, platformState, error) {
+func startPTY(cwd, _ string, cols, rows uint16) (ptyMaster, shellProc, platformState, error) {
 	shell, args := shellCommand()
 
 	pt, err := gopty.New()
