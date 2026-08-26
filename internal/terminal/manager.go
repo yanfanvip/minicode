@@ -58,7 +58,16 @@ func (m *Manager) closeIdleSessions() {
 	m.mu.Unlock()
 
 	for _, sess := range idle {
-		slog.Info("closing idle terminal session", "id", sess.ID, "connected", sess.Connected)
+		// Re-check Connected under the session lock to avoid killing a session
+		// that reconnected between collecting the idle list and calling Close.
+		sess.mu.Lock()
+		connected := sess.Connected
+		sess.mu.Unlock()
+		if connected {
+			slog.Info("skipping recently-reconnected terminal session", "id", sess.ID)
+			continue
+		}
+		slog.Info("closing idle terminal session", "id", sess.ID, "connected", connected)
 		m.Close(sess.ID)
 	}
 }
@@ -143,34 +152,36 @@ func (m *Manager) Reconnect(id string) *Session {
 // ReconnectOrCreate re-associates a session if it exists and is disconnected,
 // or returns nil if the session needs a new PTY spawn. If the session exists
 // as an entry-only (no PTY), it returns the session with NeedsSpawn=true.
-func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) {
+// If the session exists but is already connected to another client, it returns
+// nil with alreadyConnected=true so the caller can return an appropriate error.
+func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool, alreadyConnected bool) {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
 	m.mu.Unlock()
 	if !ok || s == nil {
-		return nil, false
+		return nil, false, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, false
+		return nil, false, false
 	}
 	if s.Connected {
-		return nil, false
+		return nil, false, true
 	}
 	// Session exists but has no PTY (entry-only created via CreateEntry)
 	if s.ptmx == nil {
 		s.Connected = true
 		s.LastActive = time.Now()
 		s.DisconnectedAt = time.Time{}
-		return s, true
+		return s, true, false
 	}
 	// Normal reconnect
 	s.Connected = true
 	s.LastActive = time.Now()
 	s.DisconnectedAt = time.Time{}
 	slog.Info("terminal session reconnected", "id", id)
-	return s, false
+	return s, false, false
 }
 
 // SpawnPTY initializes the PTY for an entry-only session.

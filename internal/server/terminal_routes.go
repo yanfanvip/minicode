@@ -93,7 +93,14 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	var sess *terminal.Session
 	var needsSpawn bool
 	if sessID != "" {
-		sess, needsSpawn = s.terminalMgr.ReconnectOrCreate(sessID)
+		var alreadyConnected bool
+		sess, needsSpawn, alreadyConnected = s.terminalMgr.ReconnectOrCreate(sessID)
+		if alreadyConnected {
+			// Session exists but is already connected to another client.
+			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("session already connected"))
+			conn.Close(websocket.StatusPolicyViolation, "already connected")
+			return
+		}
 		if needsSpawn {
 			// Entry-only session — spawn PTY now
 			if err := s.terminalMgr.SpawnPTY(sessID, dir, terminal.DefaultCols, terminal.DefaultRows); err != nil {

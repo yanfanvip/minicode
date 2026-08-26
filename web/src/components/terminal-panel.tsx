@@ -206,6 +206,14 @@ export default function TerminalPanel() {
 
   function mountSession(sessionId: string, sessList: ReturnType<typeof terminal.sessions>, key: number) {
     let rt = runtimes.get(sessionId);
+    // If the runtime exists but its container was removed from the DOM
+    // (e.g., panel was closed and reopened within the 200ms cleanup delay),
+    // destroy it so mountSession recreates it with a fresh container.
+    if (rt && rt.container && !document.contains(rt.container)) {
+      destroyRuntime(rt);
+      runtimes.delete(sessionId);
+      rt = undefined;
+    }
     if (!rt) {
       rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [] };
       runtimes.set(sessionId, rt);
@@ -296,10 +304,9 @@ export default function TerminalPanel() {
     const conn = connectTerminal(dir, serverSessionId, label);
     rt.conn = conn;
 
-    // Update session connected state
-    terminal.setSessions(prev => prev.map(s =>
-      s.id === rt!.id ? { ...s, connected: false } : s
-    ));
+    // Don't set connected: false here — let the server-side state (via pollSessions)
+    // drive the connected flag. This avoids a brief flash if pollSessions fires
+    // during connection setup before the first data arrives.
 
     const offData = conn.onData((data) => {
       if (thisConnId !== rt!.connectionId) return;
@@ -406,7 +413,8 @@ export default function TerminalPanel() {
     const sessNum = terminal.sessions().length + 1;
     const wsName = getFolderName(dir);
     const label = wsName ? `终端 ${sessNum} - ${wsName}` : `终端 ${sessNum}`;
-    const id = `session-${Date.now()}-${sessNum}`;
+    // Use crypto.randomUUID() to avoid ID collisions across multiple browser windows.
+    const id = `session-${crypto.randomUUID()}`;
 
     void createTerminalSession(id, label, dir).then((created) => {
       if (created) {
