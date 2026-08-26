@@ -93,14 +93,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	var sess *terminal.Session
 	var needsSpawn bool
 	if sessID != "" {
-		var alreadyConnected bool
-		sess, needsSpawn, alreadyConnected = s.terminalMgr.ReconnectOrCreate(sessID)
-		if alreadyConnected {
-			// Session exists but is already connected to another client.
-			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("session already connected"))
-			conn.Close(websocket.StatusPolicyViolation, "already connected")
-			return
-		}
+		sess, needsSpawn = s.terminalMgr.ReconnectOrCreate(sessID)
 		if needsSpawn {
 			// Entry-only session — spawn PTY now
 			if err := s.terminalMgr.SpawnPTY(sessID, dir, terminal.DefaultCols, terminal.DefaultRows); err != nil {
@@ -127,20 +120,29 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// Publish connected state so front-ends can update immediately.
 	s.publishTerminalSessionChange()
 
-	// On disconnect: mark session as disconnected (not destroyed) so it can
-	// be reconnected within the grace period, then reaped if abandoned.
-	defer func() {
-		s.terminalMgr.Disconnect(sess.ID)
-		s.publishTerminalSessionChange()
-	}()
+	// NOTE: Disconnect is NOT done in a defer here. It is handled at the end
+	// of the function, after the select, so we can distinguish between a normal
+	// disconnect and an eviction by a newer connection.
 
 	// Send the session ID to the client so it can reconnect later.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
+
+	// Capture the connection version so this handler can detect if a new
+	// connection takes over the session.
+	connVer, connDone := sess.ConnInfo()
+
+	evicted := false // true if a new connection evicts this one
 
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
 		for data := range sess.Output {
+			// Check if this connection has been evicted by a new one.
+			select {
+			case <-connDone:
+				return
+			default:
+			}
 			if err := conn.Write(ctx, websocket.MessageBinary, data); err != nil {
 				return
 			}
@@ -151,6 +153,10 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(readDone)
 		for {
+			// Use a deadline-based read so we can periodically check for eviction.
+			// The coder/websocket library does not expose a raw deadline-based
+			// Read, so we rely on conn.Close() being called when evicted.
+			// Instead, we select on connDone via a helper goroutine.
 			typ, data, err := conn.Read(ctx)
 			if err != nil {
 				return
@@ -168,10 +174,25 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 					// Refresh idle timeout so the session stays alive even
 					// when the user is merely reading output.
 					sess.Touch()
-										_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
-						continue
-					}
+					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
+					continue
 				}
+			}
+		}
+	}()
+
+	// When a new connection takes over, close this WebSocket so the read/write
+	// goroutines exit promptly.
+	go func() {
+		select {
+		case <-connDone:
+			evicted = true
+			// Re-check version to confirm we are truly stale (not a stale close).
+			curVer, _ := sess.ConnInfo()
+			if curVer != connVer {
+				conn.Close(websocket.StatusPolicyViolation, "replaced by new connection")
+			}
+		case <-ctx.Done():
 		}
 	}()
 
@@ -184,6 +205,8 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		defer ticker.Stop()
 		for {
 			select {
+			case <-connDone:
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
@@ -196,8 +219,22 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	select {
 	case code := <-sess.ExitCode:
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
+	case <-connDone:
+		// A new connection took over. Only disconnect if we are still the
+		// current version (race: close and new connect happening together).
+		curVer, _ := sess.ConnInfo()
+		if curVer != connVer {
+			evicted = true
+		}
 	case <-ctx.Done():
 	case <-writeDone:
 	case <-readDone:
 	}
+
+	// Only mark disconnected if this connection was NOT evicted by a newer one.
+	// If evicted, the new connection already set Connected=true.
+	if !evicted {
+		s.terminalMgr.Disconnect(sess.ID)
+	}
+	s.publishTerminalSessionChange()
 }

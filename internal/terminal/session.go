@@ -39,6 +39,14 @@ type Session struct {
 	// DisconnectedAt records when the WebSocket disconnected; used to decide
 	// whether to reap a disconnected session.
 	DisconnectedAt time.Time
+
+	// connVersion is incremented each time a new WebSocket takes over the
+	// session. The handler goroutines of the previous connection detect the
+	// version change and exit cleanly so the new connection can proceed.
+	connVersion uint64
+	// connDone is closed when connVersion changes, signaling old handler
+	// goroutines to stop.
+	connDone chan struct{}
 }
 
 func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
@@ -156,6 +164,14 @@ func (s *Session) SetLabel(label string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Label = label
+}
+
+// ConnVersion returns the current connection version and the done channel.
+// The caller should select on done to detect when a new connection takes over.
+func (s *Session) ConnInfo() (version uint64, done <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.connVersion, s.connDone
 }
 
 func (s *Session) readLoop() {
