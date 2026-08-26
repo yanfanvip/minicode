@@ -17,62 +17,82 @@ import (
 // browser and killed. Connected sessions are never reaped.
 const DisconnectedIdleTimeout = 30 * time.Second
 
-// cleanupInterval is how often the reaper goroutine checks for idle sessions.
-const cleanupInterval = 1 * time.Minute
-
 // Manager tracks active terminal sessions.
+//
+// Idle reaping is event-driven rather than periodic: each session arms a
+// one-shot DisconnectedIdleTimeout timer when it becomes disconnected (or when
+// created without a connection yet), and cancels it upon reconnect. This gives
+// a precise 30s grace window starting from the disconnect moment instead of a
+// coarse 1-minute tick, and removes the dedicated reaper goroutine.
 type Manager struct {
-	mu       sync.Mutex
-	sessions map[string]*Session
-	stopCh   chan struct{}
+	mu         sync.Mutex
+	sessions   map[string]*Session
+	reapTimers map[string]*time.Timer
 }
 
 func NewManager() *Manager {
 	m := &Manager{
-		sessions: make(map[string]*Session),
-		stopCh:   make(chan struct{}),
+		sessions:   make(map[string]*Session),
+		reapTimers: make(map[string]*time.Timer),
 	}
-	go m.reaper()
 	return m
 }
 
-// reaper periodically closes sessions that have been idle beyond IdleTimeout.
-func (m *Manager) reaper() {
-	ticker := time.NewTicker(cleanupInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-m.stopCh:
-			return
-		case <-ticker.C:
-			m.closeIdleSessions()
-		}
-	}
-}
-
-func (m *Manager) closeIdleSessions() {
+// scheduleReap arms a one-shot timer that closes sess after delay if it is
+// still disconnected. Connecting (or Close) cancels it via cancelReap.
+func (m *Manager) scheduleReap(sess *Session, delay time.Duration) {
 	m.mu.Lock()
-	var idle []*Session
-	for _, sess := range m.sessions {
-		if sess.IsIdle(DisconnectedIdleTimeout) {
-			idle = append(idle, sess)
-		}
-	}
-	m.mu.Unlock()
-
-	for _, sess := range idle {
-		// Re-check Connected under the session lock to avoid killing a session
-		// that reconnected between collecting the idle list and calling Close.
+	m.cancelReapLocked(sess.ID)
+	timer := time.AfterFunc(delay, func() {
+		// Re-check Connected under the session lock before closing to avoid
+		// killing a session that reconnected while the timer was pending.
 		sess.mu.Lock()
 		connected := sess.Connected
 		sess.mu.Unlock()
 		if connected {
 			slog.Info("skipping recently-reconnected terminal session", "id", sess.ID)
-			continue
+			return
 		}
-		slog.Info("closing idle terminal session", "id", sess.ID, "connected", connected)
+		slog.Info("closing idle terminal session", "id", sess.ID)
 		m.Close(sess.ID)
+	})
+	m.reapTimers[sess.ID] = timer
+	m.mu.Unlock()
+}
+
+// cancelReap stops any pending idle-reap timer for the session.
+func (m *Manager) cancelReap(id string) {
+	m.mu.Lock()
+	m.cancelReapLocked(id)
+	m.mu.Unlock()
+}
+
+// cancelReapLocked requires m.mu to be held.
+func (m *Manager) cancelReapLocked(id string) {
+	if t, ok := m.reapTimers[id]; ok {
+		t.Stop()
+		delete(m.reapTimers, id)
 	}
+}
+
+// ScheduleIdleReap arms the disconnect grace timer for sess. It must be called
+// after a connection is removed (RemoveConnection). If the session is already
+// connected or no longer tracked (e.g. it auto-closed when its shell exited),
+// no timer is armed so no goroutine is leaked.
+func (m *Manager) ScheduleIdleReap(sess *Session) {
+	m.mu.Lock()
+	_, tracked := m.sessions[sess.ID]
+	m.mu.Unlock()
+	if !tracked {
+		return
+	}
+	sess.mu.Lock()
+	connected := sess.Connected
+	sess.mu.Unlock()
+	if connected {
+		return
+	}
+	m.scheduleReap(sess, DisconnectedIdleTimeout)
 }
 
 func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error) {
@@ -85,6 +105,8 @@ func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error)
 	m.mu.Lock()
 	m.sessions[id] = sess
 	m.mu.Unlock()
+	m.cancelReap(id)                              // fresh session has no pending reap yet
+	m.scheduleReap(sess, DisconnectedIdleTimeout) // arm idle reap until connected
 	return sess, nil
 }
 
@@ -101,14 +123,19 @@ func (m *Manager) CreateEntry(id, cwd, label string) {
 		Cwd:            cwd,
 		CreatedAt:      now,
 		Connected:      false,
-		DisconnectedAt: now, // Prevent reaper from immediately removing entry-only sessions
-		conn:    nil,
-		closedCh: make(chan struct{}),
+		DisconnectedAt: now, // Prevent the idle reap from immediately removing entry-only sessions
+		conn:           nil,
+		closedCh:       make(chan struct{}),
 	}
 	m.sessions[id] = sess
+	// Entry-only sessions never connect until the browser attaches with the
+	// session_id; arm a reap so abandoned entries are cleaned up.
+	m.cancelReapLocked(id)
+	m.reapTimers[id] = time.AfterFunc(DisconnectedIdleTimeout, func() { m.Close(id) })
 }
 
 func (m *Manager) Close(id string) {
+	m.cancelReap(id)
 	m.mu.Lock()
 	sess, ok := m.sessions[id]
 	if ok {
@@ -139,12 +166,14 @@ func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) 
 	if s.ptmx == nil {
 		s.Connected = true
 		s.DisconnectedAt = time.Time{}
+		m.cancelReap(id)
 		return s, true
 	}
 	// Normal reconnect. The actual (single) connection is registered later via
 	// AddConnection; here we just mark the session as re-connected.
 	s.Connected = true
 	s.DisconnectedAt = time.Time{}
+	m.cancelReap(id)
 	slog.Info("terminal session reconnected", "id", id)
 	return s, false
 }
@@ -230,8 +259,11 @@ func (m *Manager) ListSessions() []SessionInfo {
 }
 
 func (m *Manager) CloseAll() {
-	close(m.stopCh)
 	m.mu.Lock()
+	for id, t := range m.reapTimers {
+		t.Stop()
+		delete(m.reapTimers, id)
+	}
 	ids := make([]string, 0, len(m.sessions))
 	for id := range m.sessions {
 		ids = append(ids, id)

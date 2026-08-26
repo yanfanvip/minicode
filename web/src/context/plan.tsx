@@ -398,7 +398,6 @@ export const PlanProvider: ParentComponent = (props) => {
   let fastPollInterval: ReturnType<typeof setInterval> | null = null;
   let bgPollInterval: ReturnType<typeof setInterval> | null = null;
   let taskPollInterval: ReturnType<typeof setInterval> | null = null;
-  let titlePollInterval: ReturnType<typeof setInterval> | null = null;
   let lastSSEUpdate = 0;
 
   function stopFastPoll() {
@@ -422,47 +421,16 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
-  function stopTitlePoll() {
-    if (titlePollInterval) {
-      clearInterval(titlePollInterval);
-      titlePollInterval = null;
-    }
-  }
-
   function stopPolling() {
     stopFastPoll();
     stopBgPoll();
     stopTaskPoll();
-    stopTitlePoll();
   }
 
   // Poll plan metadata until a title appears (autoNamePlan runs async on the
   // backend and may finish before or after loop.done — SSE alone is not enough).
-  function startTitlePoll(planId: string) {
-    stopTitlePoll();
-    const deadline = Date.now() + 60_000; // give up after 60 s
-    titlePollInterval = setInterval(async () => {
-      const p = activePlan();
-      if (!p || p.id !== planId || p.title) {
-        stopTitlePoll();
-        return;
-      }
-      if (Date.now() > deadline) {
-        stopTitlePoll();
-        return;
-      }
-      try {
-        const fresh = await getPlan(planId);
-        if (!fresh?.title) return;
-        if (activePlan()?.id !== planId) return;
-        setActivePlan((prev) => prev ? { ...prev, title: fresh.title } : prev);
-        setPlans((prev) => prev.map((q) =>
-          q.id === planId ? { ...q, title: fresh.title } : q
-        ));
-        stopTitlePoll();
-      } catch (_e) { /* ignore */ }
-    }, 3_000);
-  }
+  // This is folded into startBgPoll as a single low-frequency backup poll; a
+  // separate 3s title-only timer is no longer needed.
 
   function startBgPoll(planId: string) {
     stopBgPoll();
@@ -473,6 +441,20 @@ export const PlanProvider: ParentComponent = (props) => {
         return;
       }
       try {
+        // Backfill plan title: autoNamePlan runs async on the backend and may
+        // finish before or after loop.done — SSE alone is not enough. Folded
+        // into this single low-frequency backup poll instead of a separate
+        // title-only timer.
+        if (!plan.title) {
+          const fresh = await getPlan(planId);
+          if (fresh?.title && activePlan()?.id === planId) {
+            setActivePlan((prev) => (prev ? { ...prev, title: fresh.title } : prev));
+            setPlans((prev) => prev.map((q) =>
+              q.id === planId ? { ...q, title: fresh.title } : q
+            ));
+          }
+        }
+
         const newestId = newestMessageId(messagesRaw(), plan.sessionId);
         if (newestId) {
           const page = await getPlanMessagesAfter(planId, newestId);
@@ -591,7 +573,6 @@ export const PlanProvider: ParentComponent = (props) => {
     if (!promptInFlight) {
       setPlanDocument(null);
       stopPolling();
-      stopTitlePoll();
       // Do not clear messages to [] — that flashes a blank list; replace atomically below.
     }
 
@@ -759,7 +740,6 @@ export const PlanProvider: ParentComponent = (props) => {
     setLoadingPlanId('');
     setSessionRunning(false);
     stopPolling();
-    stopTitlePoll();
     return plan;
   }
 
@@ -995,7 +975,6 @@ export const PlanProvider: ParentComponent = (props) => {
     setBreakdownRetryError('');
     setIntegrationMergeRetryError('');
     stopPolling();
-    stopTitlePoll();
   }
 
   async function deletePlan(id: string) {
@@ -1464,8 +1443,8 @@ tasks,
         setMessagesRaw((prev) => prev.filter((m) => !m.info.id.startsWith('temp-')));
         startBgPoll(plan.id);
         startPolling(plan.id);
-        // autoNamePlan runs async on the backend — poll until a title appears.
-        if (!plan.title) startTitlePoll(plan.id);
+        // autoNamePlan runs async on the backend — title backfill happens inside
+        // the low-frequency bgPoll backup, so no dedicated title timer is needed.
       } catch (e) {
         console.error('send plan prompt failed:', e);
         markPlanIdle();

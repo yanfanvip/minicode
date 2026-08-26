@@ -107,16 +107,40 @@ func (s *Server) handleEventWS(w http.ResponseWriter, r *http.Request) {
 	ch := s.bus.SubscribeAll()
 	defer s.bus.Unsubscribe(ch)
 
-	heartbeat := time.NewTicker(5 * time.Second)
-	defer heartbeat.Stop()
-
-	// Read loop: discard client frames so half-close is detected promptly.
+	// Read loop: discard client frames so half-close and protocol-level pongs
+	// are handled. This also lets conn.Ping wait for pong.
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {
 				return
+			}
+		}
+	}()
+
+	// Keep the connection alive through proxies using a protocol-level ping
+	// frame (like the terminal WebSocket) instead of a separate application
+	// heartbeat. The pong is received by the read loop above, so a dropped or
+	// half-closed connection surfaces via readDone. The period matches the
+	// terminal heartbeat interval.
+	pingDone := make(chan struct{})
+	defer close(pingDone)
+	go func() {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-readDone:
+				return
+			case <-pingDone:
+				return
+			case <-ticker.C:
+				if err := conn.Ping(ctx); err != nil {
+					return
+				}
 			}
 		}
 	}()
@@ -132,10 +156,6 @@ func (s *Server) handleEventWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := writeBusEvent(ctx, conn, evt); err != nil {
-				return
-			}
-		case <-heartbeat.C:
-			if err := writeJSON(map[string]any{"type": "server.heartbeat"}); err != nil {
 				return
 			}
 		}

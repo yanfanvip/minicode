@@ -20,8 +20,8 @@ const outputBufSize = 4096
 // Sessions follow the browser: at most one connection is active per session.
 type connState struct {
 	done     chan struct{} // closed when this connection is removed
-	readPos  uint64       // ring buffer consumption cursor
-	nextID   uint64       // unique connection ID within the session
+	readPos  uint64        // ring buffer consumption cursor
+	nextID   uint64        // unique connection ID within the session
 	notifyCh chan struct{} // per-connection notification channel
 }
 
@@ -56,9 +56,9 @@ type Session struct {
 	proc     shellProc
 	platform platformState
 
-	mu         sync.Mutex
-	closed     bool
-	once sync.Once
+	mu     sync.Mutex
+	closed bool
+	once   sync.Once
 
 	// Connected indicates whether at least one WebSocket is actively attached
 	// to this session. Connected sessions are never reaped by the idle timeout.
@@ -76,8 +76,8 @@ type Session struct {
 	// When no WebSocket is attached the readLoop writes here; on reconnect
 	// the new handler replays the buffer so the user sees recent history.
 	outputBuf   [][]byte
-	outputHead  int   // index of the oldest entry
-	outputCount int   // number of valid entries
+	outputHead  int    // index of the oldest entry
+	outputCount int    // number of valid entries
 	outputSeq   uint64 // monotonically increasing sequence number
 	// outputNotify is a non-blocking signal channel. readLoop sends here
 	// (non-blocking) after appending to the ring buffer so waiting
@@ -180,20 +180,6 @@ func (s *Session) Close() {
 			_ = ptmx.Close()
 		}
 	})
-}
-
-// IsIdle returns true if the session should be reaped.
-// Connected sessions are NEVER reaped — the session stays alive as long as
-// any WebSocket is attached. Only disconnected sessions are reaped after
-// the given grace period since the last disconnect.
-func (s *Session) IsIdle(disconnectedTimeout time.Duration) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Connected {
-		return false // connected sessions are never idle
-	}
-	// Disconnected — check elapsed time since disconnect.
-	return time.Since(s.DisconnectedAt) > disconnectedTimeout
 }
 
 // oldestBufferedSeqLocked is the internal version that assumes s.mu is held.

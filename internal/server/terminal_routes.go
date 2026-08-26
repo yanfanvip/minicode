@@ -214,5 +214,6 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Unregister this connection from the session.
 	sess.RemoveConnection(cs)
+	s.terminalMgr.ScheduleIdleReap(sess)
 	s.publishTerminalSessionChange()
 }
