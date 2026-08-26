@@ -1,6 +1,6 @@
-import { createEffect, onCleanup, Show, For, createSignal } from 'solid-js';
+import { createEffect, onCleanup, Show, For, createSignal, onMount } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
-import { connectTerminal } from '../lib/terminal-ws';
+import { connectTerminal, fetchTerminalSessions, createTerminalSession, deleteTerminalSession } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
 import { getActiveWorkspace } from '../lib/workspace';
 
@@ -93,23 +93,69 @@ export default function TerminalPanel() {
     window.removeEventListener('pagehide', onBeforeUnload);
   });
 
-  // When panel opens, auto-create a session if none exists
-  createEffect(() => {
-    if (!terminal.visible()) return;
-    if (terminal.sessions().length === 0) {
-      const dir = directory() || getActiveWorkspace();
-      const wsName = getFolderName(dir);
-      const label = wsName ? '终端 1 - ' + wsName : '终端 1';
-      terminal.setSessions(() => [{
-        id: `session-${Date.now()}`,
-        serverSessionId: null,
-        connected: false,
-        label,
-        directory: dir,
-      }]);
-      terminal.setActiveSessionId(terminal.sessions()[0].id);
-      terminal.bumpSessionKey();
+  // --- Server-side session polling ---
+  const POLL_INTERVAL_MS = 5000;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Fetch sessions from the server and sync into the local signal. */
+  async function pollSessions() {
+    try {
+      const serverSessions = await fetchTerminalSessions();
+      // Build a map of existing local sessions to preserve serverSessionId
+      const prevSessions = terminal.sessions();
+      const prevMap = new Map(prevSessions.map(s => [s.id, s]));
+
+      const synced = serverSessions.map(sv => {
+        const local = prevMap.get(sv.id);
+        return {
+          id: sv.id,
+          // Preserve the local serverSessionId if we already know it (e.g. from WebSocket connected message)
+          serverSessionId: local?.serverSessionId ?? sv.id,
+          connected: sv.connected,
+          label: sv.label,
+          directory: sv.cwd,
+          createdAt: sv.createdAt,
+        };
+      });
+
+      terminal.setSessions(() => synced);
+
+      // If active session was removed, switch to the first available
+      if (synced.length > 0 && !synced.find(s => s.id === terminal.activeSessionId())) {
+        terminal.setActiveSessionId(synced[0].id);
+        terminal.bumpSessionKey();
+      } else if (synced.length === 0) {
+        terminal.setActiveSessionId(null);
+      }
+    } catch {
+      // Silently ignore polling errors
     }
+  }
+
+  onMount(() => {
+    // Start polling when the component mounts
+    pollSessions();
+    pollTimer = setInterval(pollSessions, POLL_INTERVAL_MS);
+    onCleanup(() => {
+      if (pollTimer) clearInterval(pollTimer);
+    });
+  });
+
+  // When panel opens, auto-create a session on the server if none exists
+  let hasInitialized = false;
+  createEffect(() => {
+    if (!terminal.visible()) {
+      hasInitialized = false;
+      return;
+    }
+    if (hasInitialized) return;
+    hasInitialized = true;
+    // Trigger an immediate poll
+    void pollSessions().then(() => {
+      if (terminal.sessions().length === 0) {
+        void createNewSession();
+      }
+    });
   });
 
   // Connect/disconnect sessions when the session list or visibility changes
@@ -316,6 +362,12 @@ export default function TerminalPanel() {
       destroyRuntime(rt);
       runtimes.delete(id);
     }
+    // Remove from server
+    void deleteTerminalSession(id).then(() => {
+      // Trigger immediate poll to stay in sync
+      void pollSessions();
+    });
+    // Optimistically remove locally
     terminal.setSessions(prev => prev.filter(s => s.id !== id));
     // If we deleted the active session, switch to another or none
     if (terminal.activeSessionId() === id) {
@@ -329,11 +381,25 @@ export default function TerminalPanel() {
     const dir = directory() || getActiveWorkspace();
     const sessNum = terminal.sessions().length + 1;
     const wsName = getFolderName(dir);
-    const id = `session-${Date.now()}-${sessNum}`;
     const label = wsName ? `终端 ${sessNum} - ${wsName}` : `终端 ${sessNum}`;
-    terminal.setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory: dir }]);
-    terminal.setActiveSessionId(id);
-    terminal.bumpSessionKey();
+    const id = `session-${Date.now()}-${sessNum}`;
+
+    void createTerminalSession(id, label, dir).then((created) => {
+      if (created) {
+        terminal.setSessions(prev => [...prev, {
+          id: created.id,
+          serverSessionId: created.id,
+          connected: false,
+          label: created.label,
+          directory: created.cwd,
+          createdAt: created.createdAt,
+        }]);
+      }
+      terminal.setActiveSessionId(id);
+      terminal.bumpSessionKey();
+      // Trigger immediate poll to stay in sync
+      void pollSessions();
+    });
   }
 
   function switchSession(id: string) {

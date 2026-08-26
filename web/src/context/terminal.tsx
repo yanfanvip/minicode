@@ -17,6 +17,8 @@ export interface TerminalSession {
   label: string;
   /** Working directory for this session. */
   directory: string;
+  /** Creation timestamp (ms since epoch) from the server. */
+  createdAt: number;
 }
 
 interface TerminalContextValue {

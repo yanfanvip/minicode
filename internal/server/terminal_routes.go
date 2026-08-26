@@ -20,6 +20,33 @@ func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(s.terminalMgr.ListSessions())
 }
 
+type createTerminalSessionRequest struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Directory string `json:"directory"`
+}
+
+func (s *Server) handleCreateTerminalSession(w http.ResponseWriter, r *http.Request) {
+	var req createTerminalSessionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.ID == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	s.terminalMgr.CreateEntry(req.ID, req.Directory, req.Label)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(terminal.SessionInfo{
+		ID:        req.ID,
+		Label:     req.Label,
+		Cwd:       req.Directory,
+		CreatedAt: float64(time.Now().UnixMilli()),
+	})
+}
+
 func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
@@ -51,12 +78,22 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// Support reconnecting to an existing session via ?session_id=...
 	sessID := r.URL.Query().Get("session_id")
 	var sess *terminal.Session
+	var needsSpawn bool
 	if sessID != "" {
-		sess = s.terminalMgr.Reconnect(sessID)
+		sess, needsSpawn = s.terminalMgr.ReconnectOrCreate(sessID)
+		if needsSpawn {
+			// Entry-only session — spawn PTY now
+			if err := s.terminalMgr.SpawnPTY(sessID, dir, terminal.DefaultCols, terminal.DefaultRows); err != nil {
+				_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(err.Error()))
+				conn.Close(websocket.StatusInternalError, "spawn failed")
+				return
+			}
+			sess = s.terminalMgr.GetSession(sessID)
+		}
 	}
 	if sess == nil {
 		var createErr error
-		sess, createErr = s.terminalMgr.Create(dir, terminal.DefaultCols, terminal.DefaultRows)
+		sess, createErr = s.terminalMgr.Create(dir, "", terminal.DefaultCols, terminal.DefaultRows)
 		if createErr != nil {
 			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(createErr.Error()))
 			conn.Close(websocket.StatusInternalError, "spawn failed")

@@ -63,16 +63,31 @@ func (m *Manager) closeIdleSessions() {
 	}
 }
 
-func (m *Manager) Create(cwd string, cols, rows uint16) (*Session, error) {
+func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error) {
 	id := ulid.Make().String()
 	sess, err := newSession(id, cwd, cols, rows)
 	if err != nil {
 		return nil, err
 	}
+	sess.Label = label
 	m.mu.Lock()
 	m.sessions[id] = sess
 	m.mu.Unlock()
 	return sess, nil
+}
+
+// CreateEntry creates a session entry without spawning a PTY process.
+// The actual WebSocket connection will be established later via Reconnect.
+func (m *Manager) CreateEntry(id, cwd, label string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess := &Session{
+		ID:        id,
+		Label:     label,
+		Cwd:       cwd,
+		CreatedAt: time.Now(),
+	}
+	m.sessions[id] = sess
 }
 
 func (m *Manager) Close(id string) {
@@ -101,6 +116,8 @@ func (m *Manager) Disconnect(id string) {
 
 // Reconnect re-associates a disconnected session and refreshes its activity
 // timer. Returns the session if found and still alive, or nil.
+// For sessions created via CreateEntry (no PTY), this marks them connected;
+// the actual PTY spawn happens at the WebSocket handler level.
 func (m *Manager) Reconnect(id string) *Session {
 	m.mu.Lock()
 	sess, ok := m.sessions[id]
@@ -120,6 +137,73 @@ func (m *Manager) Reconnect(id string) *Session {
 	return sess
 }
 
+// ReconnectOrCreate re-associates a session if it exists and is disconnected,
+// or returns nil if the session needs a new PTY spawn. If the session exists
+// as an entry-only (no PTY), it returns the session with NeedsSpawn=true.
+func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) {
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	m.mu.Unlock()
+	if !ok || s == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, false
+	}
+	if s.Connected {
+		return nil, false
+	}
+	// Session exists but has no PTY (entry-only created via CreateEntry)
+	if s.ptmx == nil {
+		s.Connected = true
+		s.LastActive = time.Now()
+		s.DisconnectedAt = time.Time{}
+		return s, true
+	}
+	// Normal reconnect
+	s.Connected = true
+	s.LastActive = time.Now()
+	s.DisconnectedAt = time.Time{}
+	slog.Info("terminal session reconnected", "id", id)
+	return s, false
+}
+
+// SpawnPTY initializes the PTY for an entry-only session.
+func (m *Manager) SpawnPTY(id, cwd string, cols, rows uint16) error {
+	m.mu.Lock()
+	sess, ok := m.sessions[id]
+	m.mu.Unlock()
+	if !ok || sess == nil {
+		return nil
+	}
+	return sess.spawnPTY(cwd, cols, rows)
+}
+
+// spawnPTY initializes the PTY for a session that was created as an entry.
+func (s *Session) spawnPTY(cwd string, cols, rows uint16) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cols == 0 {
+		cols = defaultCols
+	}
+	if rows == 0 {
+		rows = defaultRows
+	}
+	ptmx, proc, platform, err := startPTY(cwd, cols, rows)
+	if err != nil {
+		return err
+	}
+	s.ptmx = ptmx
+	s.proc = proc
+	s.platform = platform
+	s.Cwd = cwd
+	go s.readLoop()
+	go s.waitLoop()
+	return nil
+}
+
 // GetSession returns the session with the given ID, or nil.
 func (m *Manager) GetSession(id string) *Session {
 	m.mu.Lock()
@@ -129,9 +213,11 @@ func (m *Manager) GetSession(id string) *Session {
 
 // SessionInfo is a lightweight snapshot of a session for listing.
 type SessionInfo struct {
-	ID        string `json:"id"`
-	Connected bool   `json:"connected"`
-	Cwd       string `json:"cwd"`
+	ID        string  `json:"id"`
+	Label     string  `json:"label"`
+	Connected bool    `json:"connected"`
+	Cwd       string  `json:"cwd"`
+	CreatedAt float64 `json:"createdAt"`
 }
 
 // ListSessions returns info about all active sessions, ordered by creation time.
@@ -143,13 +229,15 @@ func (m *Manager) ListSessions() []SessionInfo {
 		sess.mu.Lock()
 		infos = append(infos, SessionInfo{
 			ID:        sess.ID,
+			Label:     sess.Label,
 			Connected: sess.Connected,
 			Cwd:       sess.Cwd,
+			CreatedAt: float64(sess.CreatedAt.UnixMilli()),
 		})
 		sess.mu.Unlock()
 	}
 	sort.Slice(infos, func(i, j int) bool {
-		return infos[i].ID < infos[j].ID
+		return infos[i].CreatedAt < infos[j].CreatedAt
 	})
 	return infos
 }

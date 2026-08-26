@@ -1,5 +1,43 @@
 import { getAPIBaseURL } from './webroot';
 
+/** Server-side terminal session info (from GET /api/terminal/sessions). */
+export interface ServerTerminalSession {
+  id: string;
+  label: string;
+  connected: boolean;
+  cwd: string;
+  createdAt: number;
+}
+
+/** Fetch the server-side terminal session list. */
+export async function fetchTerminalSessions(): Promise<ServerTerminalSession[]> {
+  const base = getAPIBaseURL();
+  const url = `${base}/api/terminal/sessions`.replace(/\/+/g, '/');
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  return res.json();
+}
+
+/** Create a new terminal session entry on the server. */
+export async function createTerminalSession(id: string, label: string, directory: string): Promise<ServerTerminalSession | null> {
+  const base = getAPIBaseURL();
+  const url = `${base}/api/terminal/sessions`.replace(/\/+/g, '/');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, label, directory }),
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+/** Delete a terminal session on the server. */
+export async function deleteTerminalSession(id: string): Promise<void> {
+  const base = getAPIBaseURL();
+  const url = `${base}/api/terminal/sessions/${encodeURIComponent(id)}`.replace(/\/+/g, '/');
+  await fetch(url, { method: 'DELETE' });
+}
+
 export type TerminalConnection = {
   sendInput: (data: string) => void;
   resize: (cols: number, rows: number) => void;

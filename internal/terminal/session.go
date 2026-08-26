@@ -16,10 +16,12 @@ const defaultRows = DefaultRows
 
 // Session is an interactive PTY-backed shell.
 type Session struct {
-	ID       string
-	Cwd      string
-	Output   chan []byte
-	ExitCode chan int
+	ID        string
+	Label     string
+	Cwd       string
+	Output    chan []byte
+	ExitCode  chan int
+	CreatedAt time.Time
 
 	ptmx     ptyMaster
 	proc     shellProc
@@ -52,6 +54,7 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 		return nil, err
 	}
 
+	now := time.Now()
 	s := &Session{
 		ID:             id,
 		Cwd:            cwd,
@@ -60,8 +63,9 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 		ptmx:           ptmx,
 		proc:           proc,
 		platform:       platform,
-		LastActive:     time.Now(),
+		LastActive:     now,
 		Connected:      true,
+		CreatedAt:      now,
 	}
 
 	go s.readLoop()
