@@ -1,5 +1,6 @@
-import { createEffect, onCleanup, Show, For, createSignal, onMount } from 'solid-js';
+import { createEffect, on, onCleanup, Show, For, createSignal, onMount } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
+import { useServer } from '../context/server';
 import { connectTerminal, fetchTerminalSessions, createTerminalSession, deleteTerminalSession } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
 import { getActiveWorkspace } from '../lib/workspace';
@@ -67,6 +68,7 @@ const runtimes = new Map<string, SessionRuntime>();
 export default function TerminalPanel() {
   const terminal = useTerminal();
   const directory = useTerminalDirectory();
+  const server = useServer();
   let contentRef: HTMLDivElement | undefined;
   const [xtermLoaded, setXtermLoaded] = createSignal(false);
 
@@ -93,9 +95,11 @@ export default function TerminalPanel() {
     window.removeEventListener('pagehide', onBeforeUnload);
   });
 
-  // --- Server-side session polling ---
-  const POLL_INTERVAL_MS = 5000;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  // --- Server-side session syncing ---
+  // Primary: push events via SSE/WS event bus ("terminal.sessions.updated").
+  // Fallback: a long-interval timer to catch any missed events (e.g. reconnects).
+  const FALLBACK_POLL_MS = 30000;
+  let fallbackTimer: ReturnType<typeof setInterval> | null = null;
 
   /** Fetch sessions from the server and sync into the local signal. */
   async function pollSessions() {
@@ -136,13 +140,24 @@ export default function TerminalPanel() {
   }
 
   onMount(() => {
-    // Start polling when the component mounts
+    // Initial fetch
     pollSessions();
-    pollTimer = setInterval(pollSessions, POLL_INTERVAL_MS);
+
+    // Fallback polling at long interval to catch any missed push events
+    fallbackTimer = setInterval(pollSessions, FALLBACK_POLL_MS);
     onCleanup(() => {
-      if (pollTimer) clearInterval(pollTimer);
+      if (fallbackTimer) clearInterval(fallbackTimer);
     });
   });
+
+  // Listen for terminal session change events from the backend event bus.
+  // This is the primary mechanism — replaces the former 5-second polling.
+  createEffect(on(server.eventTick, () => {
+    const last = server.lastEvent();
+    if (last?.type === 'terminal.sessions.updated') {
+      void pollSessions();
+    }
+  }));
 
   // When panel opens, auto-create a session on the server if none exists
   let hasInitialized = false;
@@ -406,8 +421,8 @@ export default function TerminalPanel() {
       }
       terminal.setActiveSessionId(id);
       terminal.bumpSessionKey();
-      // Trigger immediate poll to stay in sync
-      void pollSessions();
+      // No need to manually poll — the server publishes terminal.sessions.updated
+      // which triggers pollSessions() via the event bus listener.
     });
   }
 

@@ -20,6 +20,16 @@ func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(s.terminalMgr.ListSessions())
 }
 
+// publishTerminalSessionChange broadcasts a terminal session change event via the
+// event bus so that connected front-ends can update their session list immediately
+// instead of relying on periodic polling.
+func (s *Server) publishTerminalSessionChange() {
+	sessions := s.terminalMgr.ListSessions()
+	s.bus.Publish("terminal.sessions.updated", map[string]any{
+		"sessions": sessions,
+	})
+}
+
 type createTerminalSessionRequest struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -37,6 +47,7 @@ func (s *Server) handleCreateTerminalSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.terminalMgr.CreateEntry(req.ID, req.Directory, req.Label)
+	s.publishTerminalSessionChange()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(terminal.SessionInfo{
@@ -54,6 +65,7 @@ func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.terminalMgr.Close(id)
+	s.publishTerminalSessionChange()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -105,9 +117,15 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Publish connected state so front-ends can update immediately.
+	s.publishTerminalSessionChange()
+
 	// On disconnect: mark session as disconnected (not destroyed) so it can
 	// be reconnected within the grace period, then reaped if abandoned.
-	defer s.terminalMgr.Disconnect(sess.ID)
+	defer func() {
+		s.terminalMgr.Disconnect(sess.ID)
+		s.publishTerminalSessionChange()
+	}()
 
 	// Send the session ID to the client so it can reconnect later.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
