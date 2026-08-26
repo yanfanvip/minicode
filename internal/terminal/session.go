@@ -14,12 +14,16 @@ const DefaultRows = 30
 const defaultCols = DefaultCols
 const defaultRows = DefaultRows
 
+// outputBufSize is the maximum number of output chunks kept in the ring buffer.
+// When the buffer is full, the oldest chunks are discarded so the PTY read
+// loop never blocks even if no WebSocket is attached.
+const outputBufSize = 4096
+
 // Session is an interactive PTY-backed shell.
 type Session struct {
 	ID        string
 	Label     string
 	Cwd       string
-	Output    chan []byte
 	ExitCode  chan int
 	CreatedAt time.Time
 
@@ -47,6 +51,18 @@ type Session struct {
 	// connDone is closed when connVersion changes, signaling old handler
 	// goroutines to stop.
 	connDone chan struct{}
+
+	// outputBuf is a fixed-size ring buffer that stores recent PTY output.
+	// When no WebSocket is attached the readLoop writes here; on reconnect
+	// the new handler replays the buffer so the user sees recent history.
+	outputBuf   [][]byte
+	outputHead  int   // index of the oldest entry
+	outputCount int   // number of valid entries
+	outputSeq   uint64 // monotonically increasing sequence number
+	// outputNotify is a non-blocking signal channel. readLoop sends here
+	// (non-blocking) after appending to the ring buffer so a waiting
+	// connHandler wakes up promptly instead of polling.
+	outputNotify chan struct{}
 }
 
 func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
@@ -64,16 +80,17 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 
 	now := time.Now()
 	s := &Session{
-		ID:             id,
-		Cwd:            cwd,
-		Output:         make(chan []byte, 64),
-		ExitCode:       make(chan int, 1),
-		ptmx:           ptmx,
-		proc:           proc,
-		platform:       platform,
-		LastActive:     now,
-		Connected:      true,
-		CreatedAt:      now,
+		ID:           id,
+		Cwd:          cwd,
+		ExitCode:     make(chan int, 1),
+		ptmx:         ptmx,
+		proc:         proc,
+		platform:     platform,
+		LastActive:   now,
+		Connected:    true,
+		CreatedAt:    now,
+		outputBuf:    make([][]byte, outputBufSize),
+		outputNotify: make(chan struct{}, 1),
 	}
 
 	go s.readLoop()
@@ -159,6 +176,20 @@ func (s *Session) Disconnect() {
 	}
 }
 
+// OutputNotify returns the notification channel that is signalled (non-blocking)
+// whenever new data is appended to the ring buffer.
+func (s *Session) OutputNotify() <-chan struct{} {
+	return s.outputNotify
+}
+
+// ConsumeOutput returns the current sequence number for use with replayAndStream.
+// The caller should store the returned value and pass a pointer to it.
+func (s *Session) ConsumeOutput() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.outputSeq
+}
+
 // SetLabel updates the session label.
 func (s *Session) SetLabel(label string) {
 	s.mu.Lock()
@@ -174,8 +205,85 @@ func (s *Session) ConnInfo() (version uint64, done <-chan struct{}) {
 	return s.connVersion, s.connDone
 }
 
+// appendOutput stores a chunk in the ring buffer and notifies any waiting
+// consumer. The caller must hold s.mu.
+func (s *Session) appendOutput(chunk []byte) {
+	idx := (s.outputHead + s.outputCount) % outputBufSize
+	if s.outputCount < outputBufSize {
+		s.outputBuf[idx] = chunk
+		s.outputCount++
+	} else {
+		// Buffer full — overwrite oldest.
+		s.outputBuf[idx] = chunk
+		s.outputHead = (s.outputHead + 1) % outputBufSize
+	}
+	s.outputSeq++
+	// Non-blocking notify to wake up a waiting connHandler.
+	select {
+	case s.outputNotify <- struct{}{}:
+	default:
+	}
+}
+
+// ReplayAndStream sends buffered output to the writer, then continues
+// streaming live output until the connection is evicted or closed.
+// Returns when the session is evicted, closed, or the writer fails.
+// readPos is updated in-place so the caller can track consumption.
+func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, connDone <-chan struct{}) error {
+	// Phase 1: replay buffered output from the ring buffer.
+	if err := s.drainRingBuf(w, readPos); err != nil {
+		return err
+	}
+
+	// Phase 2: stream live output from the ring buffer.
+	for {
+		// Wait for new data or eviction.
+		select {
+		case <-connDone:
+			return nil
+		case <-s.outputNotify:
+		}
+		if err := s.drainRingBuf(w, readPos); err != nil {
+			return err
+		}
+	}
+}
+
+// drainRingBuf reads all unread chunks from the ring buffer and calls w for
+// each. Caller must NOT hold s.mu. Updates *readPos.
+func (s *Session) drainRingBuf(w func([]byte) error, readPos *uint64) error {
+	for {
+		s.mu.Lock()
+		available := s.outputSeq - *readPos
+		if available == 0 {
+			s.mu.Unlock()
+			return nil
+		}
+		// oldestUnread is the seq number of the oldest element still in the ring buffer.
+		oldestUnread := s.outputSeq - uint64(s.outputCount)
+		if *readPos < oldestUnread {
+			// Data we wanted was overwritten — jump to oldest available.
+			*readPos = oldestUnread
+			available = s.outputSeq - *readPos
+			if available == 0 {
+				s.mu.Unlock()
+				return nil
+			}
+		}
+		// Index in ring buffer: position of *readPos relative to outputHead.
+		// Position = *readPos - oldestUnread
+		pos := int(*readPos - oldestUnread)
+		idx := (s.outputHead + pos) % outputBufSize
+		chunk := s.outputBuf[idx]
+		*readPos++
+		s.mu.Unlock()
+		if err := w(chunk); err != nil {
+			return err
+		}
+	}
+}
+
 func (s *Session) readLoop() {
-	defer close(s.Output)
 	buf := make([]byte, 4096)
 	for {
 		s.mu.Lock()
@@ -191,11 +299,12 @@ func (s *Session) readLoop() {
 			copy(chunk, buf[:n])
 			s.mu.Lock()
 			closed := s.closed
-			s.mu.Unlock()
 			if closed {
+				s.mu.Unlock()
 				return
 			}
-			s.Output <- chunk
+			s.appendOutput(chunk)
+			s.mu.Unlock()
 		}
 		if err != nil {
 			return

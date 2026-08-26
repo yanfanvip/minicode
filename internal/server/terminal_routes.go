@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -133,20 +134,23 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	evicted := false // true if a new connection evicts this one
 
+	// Replay buffered output and stream live output from the ring buffer.
+	// This replaces the old Output channel loop and ensures the user sees
+	// recent history when reconnecting after a page refresh.
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
-		for data := range sess.Output {
+		readPos := sess.ConsumeOutput()
+		wf := func(data []byte) error {
 			// Check if this connection has been evicted by a new one.
 			select {
 			case <-connDone:
-				return
+				return io.ErrClosedPipe
 			default:
 			}
-			if err := conn.Write(ctx, websocket.MessageBinary, data); err != nil {
-				return
-			}
+			return conn.Write(ctx, websocket.MessageBinary, data)
 		}
+		_ = sess.ReplayAndStream(wf, &readPos, connDone)
 	}()
 
 	readDone := make(chan struct{})
