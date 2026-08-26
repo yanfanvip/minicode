@@ -169,8 +169,11 @@ export default function TerminalPanel() {
     }
 
     if (rt.term) {
-      // Already mounted — just make sure it fits
-      setTimeout(() => rt!.fitAddon?.fit(), 50);
+      // Already mounted — just make sure it fits and has focus
+      setTimeout(() => {
+        rt!.fitAddon?.fit();
+        rt!.term?.focus();
+      }, 50);
       return;
     }
 
@@ -196,6 +199,8 @@ export default function TerminalPanel() {
       rt!.term = term;
       rt!.fitAddon = fitAddon;
       term.open(rt!.container!);
+      // Ensure xterm has focus so keyboard input works immediately
+      term.focus();
 
       const thisConnId = ++rt!.connectionId;
       connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId);
