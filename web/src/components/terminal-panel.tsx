@@ -255,7 +255,9 @@ export default function TerminalPanel() {
     void (async () => {
       if (rt!.disposed) return;
       const { Terminal, FitAddon } = await loadXterm();
-      if (rt!.disposed || !rt!.container) return;
+      // Guard against duplicate IIFEs: if another mountSession call already
+      // created the terminal while we were loading xterm, bail out.
+      if (rt!.disposed || !rt!.container || rt!.term) return;
 
       const term = new Terminal({
         cursorBlink: true,
@@ -330,8 +332,15 @@ export default function TerminalPanel() {
         ));
       }
     });
+    // Track whether the server sent an "exit" message (clean shell exit)
+    // so we don't auto-reconnect after the user intentionally exits the shell.
+    let shellExited = false;
+    // Track whether the server explicitly rejected the session (e.g. expired).
+    let sessionRejected = false;
+
     const offExit = conn.onExit((code) => {
       if (thisConnId !== rt!.connectionId) return;
+      shellExited = true;
       rt!.term?.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
@@ -340,14 +349,20 @@ export default function TerminalPanel() {
     const offError = conn.onError((msg) => {
       if (thisConnId !== rt!.connectionId) return;
       rt!.term?.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
+      // If the server rejected the session (expired, etc.), don't auto-reconnect.
+      if (msg.includes('expired') || msg.includes('not found')) {
+        sessionRejected = true;
+      }
     });
     const offClose = conn.onClose(() => {
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
       ));
       offData(); offExit(); offError(); offClose();
-      // Attempt reconnect if still active
-      if (thisConnId === rt!.connectionId && !rt!.disposed) {
+      // Only auto-reconnect on unexpected disconnections (network drop, proxy
+      // timeout, etc.). If the shell exited cleanly or the server rejected the
+      // session, do NOT reconnect — the user should create a new session.
+      if (!shellExited && !sessionRejected && thisConnId === rt!.connectionId && !rt!.disposed) {
         attemptReconnect(rt, dir, thisConnId, 0);
       }
     });

@@ -110,6 +110,15 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sess == nil {
+		// If a specific session_id was requested but not found (e.g. the shell
+		// exited and the session was reaped), do NOT silently create a new
+		// session. Instead, tell the client the session is gone so it can
+		// decide whether to create a fresh one.
+		if sessID != "" {
+			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("session expired"))
+			conn.Close(websocket.StatusNormalClosure, "session expired")
+			return
+		}
 		var createErr error
 		sess, createErr = s.terminalMgr.Create(dir, label, terminal.DefaultCols, terminal.DefaultRows)
 		if createErr != nil {
@@ -141,6 +150,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(writeDone)
 		readPos := sess.ConsumeOutput()
+		slog.Debug("terminal writeDone goroutine started", "id", sess.ID, "readPos", readPos)
 		wf := func(data []byte) error {
 			// Check if this connection has been evicted by a new one.
 			select {
@@ -151,6 +161,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			return conn.Write(ctx, websocket.MessageBinary, data)
 		}
 		_ = sess.ReplayAndStream(wf, &readPos, connDone)
+		slog.Debug("terminal writeDone goroutine finished", "id", sess.ID)
 	}()
 
 	readDone := make(chan struct{})

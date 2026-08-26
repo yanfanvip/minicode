@@ -227,8 +227,13 @@ func (s *Session) appendOutput(chunk []byte) {
 // Returns when the session is evicted, closed, or the writer fails.
 // readPos is updated in-place so the caller can track consumption.
 func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, connDone <-chan struct{}) error {
+	s.mu.Lock()
+	seq := s.outputSeq
+	s.mu.Unlock()
+	slog.Debug("ReplayAndStream starting", "id", s.ID, "readPos", *readPos, "outputSeq", seq)
 	// Phase 1: replay buffered output from the ring buffer.
 	if err := s.drainRingBuf(w, readPos); err != nil {
+		slog.Debug("ReplayAndStream drainRingBuf error", "id", s.ID, "err", err)
 		return err
 	}
 
@@ -237,10 +242,12 @@ func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, connDon
 		// Wait for new data or eviction.
 		select {
 		case <-connDone:
+			slog.Debug("ReplayAndStream exiting (connDone)", "id", s.ID)
 			return nil
 		case <-s.outputNotify:
 		}
 		if err := s.drainRingBuf(w, readPos); err != nil {
+			slog.Debug("ReplayAndStream drainRingBuf error (live)", "id", s.ID, "err", err)
 			return err
 		}
 	}
@@ -282,12 +289,14 @@ func (s *Session) drainRingBuf(w func([]byte) error, readPos *uint64) error {
 
 func (s *Session) readLoop() {
 	buf := make([]byte, 4096)
+	slog.Debug("terminal readLoop started", "id", s.ID)
 	for {
 		s.mu.Lock()
 		ptmx := s.ptmx
 		closed := s.closed
 		s.mu.Unlock()
 		if closed || ptmx == nil {
+			slog.Debug("terminal readLoop exiting (closed)", "id", s.ID)
 			return
 		}
 		n, err := ptmx.Read(buf)
@@ -301,9 +310,12 @@ func (s *Session) readLoop() {
 				return
 			}
 			s.appendOutput(chunk)
+			seq := s.outputSeq
 			s.mu.Unlock()
+			slog.Debug("terminal readLoop output", "id", s.ID, "bytes", n, "seq", seq)
 		}
 		if err != nil {
+			slog.Debug("terminal readLoop exiting (err)", "id", s.ID, "err", err)
 			return
 		}
 	}
