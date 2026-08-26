@@ -46,6 +46,8 @@ export type TerminalConnection = {
   resize: (cols: number, rows: number) => void;
   close: () => void;
   onData: (handler: (data: Uint8Array) => void) => () => void;
+  /** Fired once when the server acknowledges the connection (connected message). */
+  onConnect: (handler: (sessionId: string) => void) => () => void;
   onExit: (handler: (code: number) => void) => () => void;
   onError: (handler: (message: string) => void) => () => void;
   onClose: (handler: () => void) => () => void;
@@ -85,6 +87,7 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
   ws.binaryType = 'arraybuffer';
 
   const dataHandlers = new Set<(data: Uint8Array) => void>();
+  const connectHandlers = new Set<(sessionId: string) => void>();
   const exitHandlers = new Set<(code: number) => void>();
   const errorHandlers = new Set<(message: string) => void>();
   const closeHandlers = new Set<() => void>();
@@ -103,6 +106,7 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
           errorHandlers.forEach(h => h(msg.message || 'terminal error'));
         } else if (msg.type === 'connected') {
           if (msg.sessionId) serverSessionId = msg.sessionId;
+          connectHandlers.forEach(h => h(msg.sessionId));
         }
         // 'pong' is silently consumed (no-op).
       } catch {
@@ -168,6 +172,10 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
     onData(handler) {
       dataHandlers.add(handler);
       return () => dataHandlers.delete(handler);
+    },
+    onConnect(handler: (sessionId: string) => void) {
+      connectHandlers.add(handler);
+      return () => connectHandlers.delete(handler);
     },
     onExit(handler) {
       exitHandlers.add(handler);

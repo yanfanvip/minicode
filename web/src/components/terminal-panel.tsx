@@ -329,15 +329,17 @@ export default function TerminalPanel() {
     const offData = conn.onData((data) => {
       if (thisConnId !== rt!.connectionId) return;
       rt!.term?.write(data);
-      // Mark connected on first data
+    });
+    // Mark connected once when the server acknowledges the connection. This runs
+    // a single time (not per data frame), avoiding the reactive session-list
+    // re-render storm that per-frame setSessions caused under heavy terminal
+    // output (multiple open terminals would freeze the whole browser tab).
+    const offConnect = conn.onConnect((sessId) => {
+      if (thisConnId !== rt!.connectionId) return;
+      if (!sessId) return;
       terminal.setSessions(prev => prev.map(s =>
-        s.id === rt!.id ? { ...s, connected: true } : s
+        s.id === rt!.id ? { ...s, connected: true, serverSessionId: sessId } : s
       ));
-      if (conn.sessionId()) {
-        terminal.setSessions(prev => prev.map(s =>
-          s.id === rt!.id ? { ...s, serverSessionId: conn.sessionId() } : s
-        ));
-      }
     });
     // Track whether the server sent an "exit" message (clean shell exit)
     // so we don't auto-reconnect after the user intentionally exits the shell.
@@ -365,7 +367,7 @@ export default function TerminalPanel() {
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
       ));
-      offData(); offExit(); offError(); offClose();
+      offData(); offConnect(); offExit(); offError(); offClose();
       // Only auto-reconnect on unexpected disconnections (network drop, proxy
       // timeout, etc.). If the shell exited cleanly or the server rejected the
       // session, do NOT reconnect — the user should create a new session.
@@ -381,7 +383,7 @@ export default function TerminalPanel() {
     });
 
     rt!.cleanupFns.push(
-      () => { conn.stopHeartbeat(); offData(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
+      () => { conn.stopHeartbeat(); offData(); offConnect(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
     );
   }
 
