@@ -212,6 +212,8 @@ export default function TerminalPanel() {
           const dims = fitAddon.proposeDimensions();
           if (dims) rt!.conn?.resize(dims.cols, dims.rows);
         } catch { /* ignore */ }
+        // fit() can reset focus state; re-focus to keep keyboard input working
+        rt!.term?.focus();
       };
 
       const resizeObserver = new ResizeObserver(() => fitAndResize());
