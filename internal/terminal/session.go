@@ -11,9 +11,6 @@ import (
 const DefaultCols = 120
 const DefaultRows = 30
 
-const defaultCols = DefaultCols
-const defaultRows = DefaultRows
-
 // outputBufSize is the maximum number of output chunks kept in the ring buffer.
 // When the buffer is full, the oldest chunks are discarded so the PTY read
 // loop never blocks even if no WebSocket is attached.
@@ -67,10 +64,10 @@ type Session struct {
 
 func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 	if cols == 0 {
-		cols = defaultCols
+		cols = DefaultCols
 	}
 	if rows == 0 {
-		rows = defaultRows
+		rows = DefaultRows
 	}
 
 	ptmx, proc, platform, err := startPTY(cwd, cols, rows)

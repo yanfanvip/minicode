@@ -185,17 +185,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// When a new connection takes over, close this WebSocket so the read/write
-	// goroutines exit promptly.
+	// When a new connection takes over, mark evicted so the main select
+	// exits. The deferred conn.Close will clean up the WebSocket.
 	go func() {
 		select {
 		case <-connDone:
 			evicted = true
-			// Re-check version to confirm we are truly stale (not a stale close).
-			curVer, _ := sess.ConnInfo()
-			if curVer != connVer {
-				conn.Close(websocket.StatusPolicyViolation, "replaced by new connection")
-			}
 		case <-ctx.Done():
 		}
 	}()

@@ -1,5 +1,8 @@
 import { getAPIBaseURL } from './webroot';
 
+/** Client-side heartbeat interval (ms). Must match server heartbeatInterval. */
+const HEARTBEAT_INTERVAL_MS = 30_000;
+
 /** Server-side terminal session info (from GET /api/terminal/sessions). */
 export interface ServerTerminalSession {
   id: string;
@@ -152,7 +155,7 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
       // Send a ping every 30s to keep the session alive.
       heartbeatTimer = setInterval(() => {
         this.sendJSON({ type: 'ping' });
-      }, 30000);
+      }, HEARTBEAT_INTERVAL_MS);
     },
     stopHeartbeat() {
       if (heartbeatTimer) {

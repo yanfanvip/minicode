@@ -211,10 +211,10 @@ func (s *Session) spawnPTY(cwd string, cols, rows uint16) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cols == 0 {
-		cols = defaultCols
+		cols = DefaultCols
 	}
 	if rows == 0 {
-		rows = defaultRows
+		rows = DefaultRows
 	}
 	ptmx, proc, platform, err := startPTY(cwd, cols, rows)
 	if err != nil {

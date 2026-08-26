@@ -67,8 +67,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
-let sessionCounter = 0;
-
 export const TerminalProvider: ParentComponent = (props) => {
   const [visible, setVisible] = createSignal(false);
   const [height, setHeightState] = createSignal(loadHeight());
@@ -93,16 +91,6 @@ export const TerminalProvider: ParentComponent = (props) => {
   };
 
   const bumpSessionKey = () => setSessionKey(k => k + 1);
-
-  /** Create a new session entry and set it active. */
-  const createSession = (directory: string) => {
-    const id = `session-${++sessionCounter}-${Date.now()}`;
-    const label = `终端 ${sessionCounter}`;
-    setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory, createdAt: Date.now() }]);
-    setActiveSessionId(id);
-    bumpSessionKey();
-    return id;
-  };
 
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
