@@ -1,10 +1,11 @@
 /**
- * Vite 插件：构建时将 Vite 运行时 Rs() 函数改为基于 <base href> 动态计算。
+ * Vite 插件：构建时将 Vite 运行时 asset URL 构建函数改为基于 <base href> 动态计算。
  *
- * Vite 构建产物中 Rs() 函数硬编码了 `return "/"+e`，在非根 webroot 下
- * 动态创建的 <link rel="modulepreload"> 无法获取正确的前缀。
+ * Vite 构建产物中硬编码了形如 `X=function(e){return"/"+e}` 的 asset URL 构建
+ * 函数（变量名随 minified 变化：Vite 5 为 Rs，Vite 6 可能为 i 等），
+ * 在非根 webroot 下动态创建的 <link rel="modulepreload"> 等资源无法获取正确的前缀。
  *
- * 此插件将 Rs() 替换为运行时读取 <base href> 的版本：
+ * 此插件将该函数替换为运行时读取 <base href> 的版本：
  *   - 有 <base href="/app/"> 时返回 "/app/assets/..." （适配 webroot 部署）
  *   - 无 <base> 标签时返回 "/assets/..." （默认根路径）
  *
@@ -14,6 +15,11 @@
  * 替代了原来服务器端的运行时重写（internal/server/static.go 中的
  * rewriteViteJSPaths / jsPathRewriter），消除了每次请求的解压/重压缩开销。
  */
+// Matches Vite's asset URL builder: <minified_name>=function(e){return"/"+e}
+// The variable name changes between Vite versions (Rs in v5, i in v6, etc.)
+const ASSET_FN_RE = /(\w)=function\(e\)\{return"\/"\+e\}/;
+const ASSET_FN_REPL = '$1=function(e){var b=document.querySelector(\'base[href]\');return((b?b.getAttribute(\'href\'):"/")+e).replace("//","/")}';
+
 export default function relativePaths() {
   return {
     name: 'rewrite-vite-relative-paths',
@@ -22,14 +28,11 @@ export default function relativePaths() {
     generateBundle(_opts, bundle) {
       for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type !== 'chunk' || !fileName.endsWith('.js')) continue;
-        // Vite emits: const Rs=function(e){return"/"+e}
-        // Rewrite to: const Rs=function(e){var b=document.querySelector('base[href]');return((b?b.getAttribute('href'):"/")+e).replace("//","/")}
         const src = chunk.code;
-        const patched = src.replace(
-          'Rs=function(e){return"/"+e}',
-          'Rs=function(e){var b=document.querySelector(\'base[href]\');return((b?b.getAttribute(\'href\'):"/")+e).replace("//","/")}',        );
+        const patched = src.replace(ASSET_FN_RE, ASSET_FN_REPL);
         if (patched !== src) {
           chunk.code = patched;
+          console.log(`[rewrite-paths] patched asset URL builder in ${fileName}`);
         }
       }
     },
