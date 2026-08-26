@@ -14,10 +14,13 @@ type platformState struct {
 }
 
 func (p platformState) cleanup(proc shellProc) {
-	pid := proc.Pid()
 	if p.pgid > 0 {
 		_ = syscall.Kill(-p.pgid, syscall.SIGKILL)
 	}
+	if proc == nil {
+		return
+	}
+	pid := proc.Pid()
 	if pid > 0 {
 		killDescendants(pid)
 		_ = syscall.Kill(pid, syscall.SIGKILL)

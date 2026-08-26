@@ -87,6 +87,15 @@ type Session struct {
 	// (non-blocking) after appending to the ring buffer so waiting
 	// connHandler goroutines wake up promptly instead of polling.
 	outputNotify chan struct{}
+
+	// closedCh is closed when Close() is called. All goroutines watching
+	// this channel (ReplayAndStream, waitLoop) should exit promptly.
+	closedCh chan struct{}
+
+	// exitCode stores the shell process exit code after it terminates.
+	// Populated by waitLoop; accessible via ExitCodeValue().
+	exitCode     int
+	exitCodeOnce sync.Once
 }
 
 func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
@@ -116,6 +125,7 @@ func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 		conns:        make(map[uint64]*connState),
 		outputBuf:    make([][]byte, outputBufSize),
 		outputNotify: make(chan struct{}, 1),
+		closedCh:     make(chan struct{}),
 	}
 
 	go s.readLoop()
@@ -168,7 +178,21 @@ func (s *Session) Close() {
 		platform := s.platform
 		s.ptmx = nil
 		s.proc = nil
+		// Signal all connections to stop so their goroutines exit cleanly.
+		// This prevents goroutine leaks when multiple WebSocket connections
+		// are attached to the same session.
+		for _, cs := range s.conns {
+			select {
+			case <-cs.done:
+				// already closed
+			default:
+				close(cs.done)
+			}
+		}
 		s.mu.Unlock()
+
+		// Signal session-level closure to all goroutines watching closedCh.
+		close(s.closedCh)
 
 		platform.cleanup(proc)
 		if ptmx != nil {
@@ -347,6 +371,10 @@ func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, cs *con
 	for {
 		// Wait for new data or connection removal.
 		select {
+		case <-s.closedCh:
+			// Session was closed (shell exited, cleanup, etc.).
+			slog.Debug("ReplayAndStream exiting (session closed)", "id", s.ID, "connID", cs.nextID)
+			return nil
 		case <-cs.done:
 			slog.Debug("ReplayAndStream exiting (conn removed)", "id", s.ID, "connID", cs.nextID)
 			return nil
@@ -444,10 +472,27 @@ func (s *Session) waitLoop() {
 			code = 1
 		}
 	}
+	s.exitCodeOnce.Do(func() {
+		s.exitCode = code
+	})
 	select {
 	case s.ExitCode <- code:
 	default:
 	}
 	s.Close()
 	slog.Debug("terminal session exited", "id", s.ID, "code", code)
+}
+
+// ExitCodeValue returns the shell process exit code and whether it has been
+// set. This is safe for multiple callers (e.g. multiple WebSocket handlers
+// attached to the same session).
+func (s *Session) ExitCodeValue() (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.closedCh:
+		return s.exitCode, true
+	default:
+		return 0, false
+	}
 }

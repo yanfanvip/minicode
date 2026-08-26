@@ -99,6 +99,7 @@ func (m *Manager) CreateEntry(id, cwd, label string) {
 		Connected:      false,
 		DisconnectedAt: now, // Prevent reaper from immediately removing entry-only sessions
 		conns:          make(map[uint64]*connState),
+		closedCh:       make(chan struct{}),
 	}
 	m.sessions[id] = sess
 }

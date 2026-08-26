@@ -57,6 +57,8 @@ export type TerminalConnection = {
   stopHeartbeat: () => void;
   /** The server-assigned session ID for this connection. */
   sessionId: () => string | null;
+  /** Whether the underlying WebSocket is still open. */
+  isConnected: () => boolean;
 };
 
 function wsURL(directory: string, sessionId?: string | null, label?: string): string {
@@ -181,6 +183,9 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
     },
     sessionId() {
       return serverSessionId;
+    },
+    isConnected() {
+      return ws.readyState === WebSocket.OPEN;
     },
   };
 }

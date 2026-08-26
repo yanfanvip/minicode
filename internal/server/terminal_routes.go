@@ -197,14 +197,23 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Wait for any of the termination conditions. We do NOT read from
+	// sess.ExitCode here because with multiple concurrent WebSocket connections
+	// only one goroutine would receive the exit code, leaving the others
+	// permanently blocked. Instead, all connections watch cs.Done() which is
+	// closed by Session.Close() for every connection.
 	select {
-	case code := <-sess.ExitCode:
-		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
 	case <-cs.Done():
 		// Connection was removed (session closed or all connections torn down).
 	case <-ctx.Done():
 	case <-writeDone:
 	case <-readDone:
+	}
+
+	// Send exit notification if the session has ended. Use the session's
+	// ExitCodeValue method which is safe for multiple concurrent callers.
+	if code, ok := sess.ExitCodeValue(); ok {
+		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
 	}
 
 	// Unregister this connection from the session.
