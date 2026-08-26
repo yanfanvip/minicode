@@ -48,6 +48,7 @@ import {
 } from '../lib/message-pagination';
 import { reasoningUI, type ReasoningMode, DEFAULT_REASONING_MODE } from '../lib/reasoning-mode';
 import { scrollToMessage } from '../lib/scroll-to-message';
+import { FAST_POLL_MS, LOW_FREQ_POLL_MS } from '../lib/polling';
 
 /** Info about an ongoing thinking-overflow retry, shown as a hint in the message area. */
 export interface ThinkingRetryInfo {
@@ -871,7 +872,7 @@ export const SessionProvider: ParentComponent = (props) => {
       } catch (_e) {
         // background — non-critical
       }
-    }, 30_000);
+    }, LOW_FREQ_POLL_MS);
   }
 
   // Check if the agent loop is still active by looking at messages.
@@ -965,7 +966,7 @@ export const SessionProvider: ParentComponent = (props) => {
       } catch (e) {
         console.error('poll messages failed:', e);
       }
-    }, 2000);
+    }, FAST_POLL_MS);
   }
 
   async function prompt(content: string, files?: Array<{fileName: string; mediaType: string; data: string}>) {

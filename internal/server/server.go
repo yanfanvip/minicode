@@ -374,6 +374,15 @@ func (s *Server) Start() error {
 	}
 
 	if s.globalDB != nil {
+		// Final compaction on shutdown: the state loaded across the whole run may
+		// have grown/deleted heavily (session/message rotation), and the periodic
+		// 24h VACUUM may not have run yet. Do a best-effort final VACUUM before
+		// closing so the on-disk file stays compact.
+		s.shutdownStep("正在压缩全局配置库…", func() {
+			if err := s.globalDB.Vacuum(); err != nil {
+				slog.Warn("final vacuum failed", "err", err)
+			}
+		})
 		s.shutdownStep("正在关闭全局配置库…", func() {
 			if err := s.globalDB.Close(); err != nil {
 				slog.Warn("close global config database", "err", err)

@@ -38,6 +38,7 @@ import {
   uploadFile,
 } from '../api/client';
 import { useServer } from './server';
+import { FAST_POLL_MS, LOW_FREQ_POLL_MS } from '../lib/polling';
 import {
   readStoredModelId,
   resolveSelectedModelId,
@@ -397,7 +398,6 @@ export const PlanProvider: ParentComponent = (props) => {
   // Polling
   let fastPollInterval: ReturnType<typeof setInterval> | null = null;
   let bgPollInterval: ReturnType<typeof setInterval> | null = null;
-  let taskPollInterval: ReturnType<typeof setInterval> | null = null;
   let lastSSEUpdate = 0;
 
   function stopFastPoll() {
@@ -414,17 +414,9 @@ export const PlanProvider: ParentComponent = (props) => {
     }
   }
 
-  function stopTaskPoll() {
-    if (taskPollInterval) {
-      clearInterval(taskPollInterval);
-      taskPollInterval = null;
-    }
-  }
-
   function stopPolling() {
     stopFastPoll();
     stopBgPoll();
-    stopTaskPoll();
   }
 
   // Poll plan metadata until a title appears (autoNamePlan runs async on the
@@ -455,6 +447,18 @@ export const PlanProvider: ParentComponent = (props) => {
           }
         }
 
+        // Low-frequency task safety net (merged from the former 10s taskPoll):
+        // ongoing task status is pushed over SSE, so this only catches missed
+        // events. Only poll while the plan is locked.
+        if (plan.status === 'locked') {
+          try {
+            const t = await listTasks(planId);
+            if (activePlan()?.id === planId) setTasks(t || []);
+          } catch {
+            // background — ignore
+          }
+        }
+
         const newestId = newestMessageId(messagesRaw(), plan.sessionId);
         if (newestId) {
           const page = await getPlanMessagesAfter(planId, newestId);
@@ -473,7 +477,7 @@ export const PlanProvider: ParentComponent = (props) => {
       } catch (_e) {
         // background — ignore
       }
-    }, 15_000);
+    }, LOW_FREQ_POLL_MS);
   }
 
   function startPolling(planId: string) {
@@ -528,27 +532,12 @@ export const PlanProvider: ParentComponent = (props) => {
       } catch (e) {
         console.error('poll plan messages failed:', e);
       }
-    }, 2000);
+    }, FAST_POLL_MS);
   }
 
-  function startTaskPoll(planId: string) {
-    stopTaskPoll();
-    taskPollInterval = setInterval(async () => {
-      const plan = activePlan();
-      if (!plan || plan.id !== planId) {
-        stopTaskPoll();
-        return;
-      }
-      if (plan.status !== 'locked') return;
-      try {
-        const t = await listTasks(planId);
-        if (activePlan()?.id !== planId) return;
-        setTasks(t || []);
-      } catch (_e) {
-        // background — ignore
-      }
-    }, 10_000);
-  }
+  // Task status was merged into the low-frequency bgPoll safety net; the
+  // authoritative channel is SSE task.* events, so no dedicated fast task poll
+  // is needed anymore. startTaskPoll/stopTaskPoll are removed.
 
   async function selectPlan(id: string) {
     const prevId = activePlan()?.id;
@@ -606,10 +595,7 @@ export const PlanProvider: ParentComponent = (props) => {
       setTasks(t || []);
 
       startBgPoll(id);
-      if (p.status === 'locked') {
-        startTaskPoll(id);
-      }
-      // Prefer authoritative session status. Stale unfinished messages / tool parts
+      // Preferred authoritative session status. Stale unfinished messages / tool parts
       // after a server restart must not keep the plan UI locked in "规划中".
       let restoredRunning = false;
       if (p.sessionId) {
@@ -814,7 +800,7 @@ export const PlanProvider: ParentComponent = (props) => {
       setActivePlan(updated);
       setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       await refreshPlanDocument(plan.id);
-      startTaskPoll(plan.id);
+      startBgPoll(plan.id);
     } catch (e: any) {
       const msg = e?.message?.replace(/^API error \d+:\s*/, '').trim() ?? '锁定计划失败';
       setLockError(msg);
@@ -1070,7 +1056,7 @@ export const PlanProvider: ParentComponent = (props) => {
       // Note: setPlans for plan.updated is handled by the standalone effect below
       // so it runs even when activePlan is null (e.g. user navigated back to list).
       if (updated?.status === 'locked') {
-        startTaskPoll(plan.id);
+        startBgPoll(plan.id);
       }
       refreshPlanDocument(plan.id);
       return;
@@ -1114,7 +1100,7 @@ export const PlanProvider: ParentComponent = (props) => {
           if (activePlan()?.id === plan.id) setTasks(t || []);
         }).catch(() => {});
         refreshPlanDocument(plan.id);
-        startTaskPoll(plan.id);
+        startBgPoll(plan.id);
       }
       return;
     }
