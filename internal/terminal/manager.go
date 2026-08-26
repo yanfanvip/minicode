@@ -92,12 +92,13 @@ func (m *Manager) CreateEntry(id, cwd, label string) {
 	defer m.mu.Unlock()
 	now := time.Now()
 	sess := &Session{
-		ID:           id,
-		Label:        label,
-		Cwd:          cwd,
-		CreatedAt:    now,
-		Connected:    false,
+		ID:             id,
+		Label:          label,
+		Cwd:            cwd,
+		CreatedAt:      now,
+		Connected:      false,
 		DisconnectedAt: now, // Prevent reaper from immediately removing entry-only sessions
+		conns:          make(map[uint64]*connState),
 	}
 	m.sessions[id] = sess
 }
