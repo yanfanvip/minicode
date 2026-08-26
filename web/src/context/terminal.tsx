@@ -98,7 +98,7 @@ export const TerminalProvider: ParentComponent = (props) => {
   const createSession = (directory: string) => {
     const id = `session-${++sessionCounter}-${Date.now()}`;
     const label = `终端 ${sessionCounter}`;
-    setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory }]);
+    setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory, createdAt: Date.now() }]);
     setActiveSessionId(id);
     bumpSessionKey();
     return id;

@@ -151,6 +151,13 @@ func (s *Session) Disconnect() {
 	}
 }
 
+// SetLabel updates the session label.
+func (s *Session) SetLabel(label string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Label = label
+}
+
 func (s *Session) readLoop() {
 	defer close(s.Output)
 	buf := make([]byte, 4096)

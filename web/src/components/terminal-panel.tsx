@@ -105,18 +105,21 @@ export default function TerminalPanel() {
       const prevSessions = terminal.sessions();
       const prevMap = new Map(prevSessions.map(s => [s.id, s]));
 
-      const synced = serverSessions.map(sv => {
-        const local = prevMap.get(sv.id);
-        return {
-          id: sv.id,
-          // Preserve the local serverSessionId if we already know it (e.g. from WebSocket connected message)
-          serverSessionId: local?.serverSessionId ?? sv.id,
-          connected: sv.connected,
-          label: sv.label,
-          directory: sv.cwd,
-          createdAt: sv.createdAt,
-        };
-      });
+      const synced = serverSessions
+        .filter(sv => !deletingSessions.has(sv.id))
+        .map(sv => {
+          const local = prevMap.get(sv.id);
+          return {
+            id: sv.id,
+            // Preserve the local serverSessionId if we already know it (e.g. from WebSocket connected message)
+            serverSessionId: local?.serverSessionId ?? sv.id,
+            connected: sv.connected,
+            // Prefer local label if server label is empty (fallback for race conditions)
+            label: sv.label || local?.label || '',
+            directory: sv.cwd,
+            createdAt: sv.createdAt,
+          };
+        });
 
       terminal.setSessions(() => synced);
 
@@ -249,7 +252,7 @@ export default function TerminalPanel() {
       term.focus();
 
       const thisConnId = ++rt!.connectionId;
-      connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId);
+      connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId, sessData.label);
 
       const fitAndResize = () => {
         if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
@@ -272,10 +275,10 @@ export default function TerminalPanel() {
     })();
   }
 
-  function connectSession(rt: SessionRuntime, dir: string, serverSessionId: string | null, thisConnId: number) {
+  function connectSession(rt: SessionRuntime, dir: string, serverSessionId: string | null, thisConnId: number, label?: string) {
     if (rt.disposed || thisConnId !== rt.connectionId || !rt.term) return;
 
-    const conn = connectTerminal(dir, serverSessionId);
+    const conn = connectTerminal(dir, serverSessionId, label);
     rt.conn = conn;
 
     // Update session connected state
@@ -339,7 +342,7 @@ export default function TerminalPanel() {
     setTimeout(() => {
       if (rt.disposed || thisConnId !== rt.connectionId) return;
       const currentSess = terminal.sessions().find(s => s.id === rt.id);
-      connectSession(rt, dir, currentSess?.serverSessionId ?? null, thisConnId);
+      connectSession(rt, dir, currentSess?.serverSessionId ?? null, thisConnId, currentSess?.label);
     }, delay);
   }
 
@@ -356,22 +359,28 @@ export default function TerminalPanel() {
     rt.container = null;
   }
 
+  // Track session IDs that are being deleted to prevent poll from re-adding them
+  const deletingSessions = new Set<string>();
+
   function disconnectSession(id: string) {
     const rt = runtimes.get(id);
     if (rt) {
       destroyRuntime(rt);
       runtimes.delete(id);
     }
+    // Mark as deleting so pollSessions won't re-add it
+    deletingSessions.add(id);
     // Remove from server
     void deleteTerminalSession(id).then(() => {
-      // Trigger immediate poll to stay in sync
-      void pollSessions();
+      deletingSessions.delete(id);
+    }).catch(() => {
+      deletingSessions.delete(id);
     });
     // Optimistically remove locally
     terminal.setSessions(prev => prev.filter(s => s.id !== id));
     // If we deleted the active session, switch to another or none
     if (terminal.activeSessionId() === id) {
-      const remaining = terminal.sessions();
+      const remaining = terminal.sessions().filter(s => !deletingSessions.has(s.id));
       terminal.setActiveSessionId(remaining.length > 0 ? remaining[0].id : null);
       terminal.bumpSessionKey();
     }

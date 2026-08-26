@@ -56,7 +56,7 @@ export type TerminalConnection = {
   sessionId: () => string | null;
 };
 
-function wsURL(directory: string, sessionId?: string | null): string {
+function wsURL(directory: string, sessionId?: string | null, label?: string): string {
   const base = getAPIBaseURL();
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
@@ -64,6 +64,7 @@ function wsURL(directory: string, sessionId?: string | null): string {
   const params = new URLSearchParams();
   if (directory) params.set('directory', directory);
   if (sessionId) params.set('session_id', sessionId);
+  if (label) params.set('label', label);
   const qs = params.toString();
   if (base.startsWith('http')) {
     const u = new URL(base);
@@ -73,8 +74,8 @@ function wsURL(directory: string, sessionId?: string | null): string {
   return `${proto}//${host}${path}${qs ? `?${qs}` : ''}`;
 }
 
-export function connectTerminal(directory: string, sessionId?: string | null): TerminalConnection {
-  const url = wsURL(directory, sessionId);
+export function connectTerminal(directory: string, sessionId?: string | null, label?: string): TerminalConnection {
+  const url = wsURL(directory, sessionId, label);
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
 

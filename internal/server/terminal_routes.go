@@ -77,6 +77,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Support reconnecting to an existing session via ?session_id=...
 	sessID := r.URL.Query().Get("session_id")
+	label := r.URL.Query().Get("label")
 	var sess *terminal.Session
 	var needsSpawn bool
 	if sessID != "" {
@@ -89,11 +90,15 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			sess = s.terminalMgr.GetSession(sessID)
+			// Update label if provided by the client
+			if label != "" && sess != nil {
+				sess.SetLabel(label)
+			}
 		}
 	}
 	if sess == nil {
 		var createErr error
-		sess, createErr = s.terminalMgr.Create(dir, "", terminal.DefaultCols, terminal.DefaultRows)
+		sess, createErr = s.terminalMgr.Create(dir, label, terminal.DefaultCols, terminal.DefaultRows)
 		if createErr != nil {
 			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(createErr.Error()))
 			conn.Close(websocket.StatusInternalError, "spawn failed")
