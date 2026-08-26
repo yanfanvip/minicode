@@ -241,11 +241,13 @@ export default function TerminalPanel() {
     }
 
     if (rt.term) {
-      // Already mounted — just make sure it fits and has focus
-      setTimeout(() => {
+      // Already mounted — just make sure it fits. Do NOT refocus here because
+      // this runs on every createEffect re-evaluation (e.g. when sessions list
+      // or activeSessionId changes), which would steal focus from other inputs.
+      // Use rAF to ensure the container has been laid out after display toggle.
+      requestAnimationFrame(() => {
         rt!.fitAddon?.fit();
-        rt!.term?.focus();
-      }, 50);
+      });
       return;
     }
 
@@ -277,24 +279,31 @@ export default function TerminalPanel() {
       const thisConnId = ++rt!.connectionId;
       connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId, sessData.label);
 
-      const fitAndResize = () => {
+      const fitAndResize = (refocus = false) => {
         if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
         try {
           fitAddon.fit();
           const dims = fitAddon.proposeDimensions();
           if (dims) rt!.conn?.resize(dims.cols, dims.rows);
         } catch { /* ignore */ }
-        // fit() can reset focus state; re-focus to keep keyboard input working
-        rt!.term?.focus();
+        // Only refocus when explicitly requested (e.g. on click or initial mount).
+        // The ResizeObserver must NOT refocus — it would steal focus from other
+        // inputs (prompt textarea, note editor, etc.) whenever the layout changes.
+        if (refocus) rt!.term?.focus();
       };
 
       const resizeObserver = new ResizeObserver(() => fitAndResize());
       resizeObserver.observe(rt!.container!);
       requestAnimationFrame(() => {
-        fitAndResize();
-        setTimeout(fitAndResize, 100);
+        fitAndResize(true);
+        setTimeout(() => fitAndResize(true), 100);
       });
-      rt!.cleanupFns.push(() => { resizeObserver.disconnect(); });
+      const onContainerMouseDown = () => fitAndResize(true);
+      rt!.container!.addEventListener('mousedown', onContainerMouseDown);
+      rt!.cleanupFns.push(() => {
+        resizeObserver.disconnect();
+        rt!.container?.removeEventListener('mousedown', onContainerMouseDown);
+      });
     })();
   }
 
