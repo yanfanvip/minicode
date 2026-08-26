@@ -241,10 +241,17 @@ export default function TerminalPanel() {
     }
 
     if (rt.term) {
-      // Already mounted — just make sure it fits. Do NOT refocus here because
-      // this runs on every createEffect re-evaluation (e.g. when sessions list
-      // or activeSessionId changes), which would steal focus from other inputs.
-      // Use rAF to ensure the container has been laid out after display toggle.
+      // Already mounted — make sure it fits and the connection is alive.
+      // Reconnect if the previous connection was cleaned up or closed.
+      if (!rt.conn || !rt.conn.isConnected()) {
+        // Clean up old connection handlers before reconnecting
+        if (rt.conn) {
+          rt.conn.stopHeartbeat();
+          rt.conn.close();
+        }
+        const thisConnId = ++rt!.connectionId;
+        connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId, sessData.label);
+      }
       requestAnimationFrame(() => {
         rt!.fitAddon?.fit();
       });
@@ -393,6 +400,7 @@ export default function TerminalPanel() {
   }
 
   function destroyRuntime(rt: SessionRuntime) {
+    if (rt.disposed) return;
     rt.disposed = true;
     rt.connectionId++;
     for (const fn of rt.cleanupFns) fn();
@@ -473,14 +481,12 @@ export default function TerminalPanel() {
   // Clean up all runtimes on panel close
   createEffect(() => {
     if (!terminal.visible()) {
-      // Delay cleanup so page unload can still use connections
-      const timer = setTimeout(() => {
-        for (const [id, rt] of runtimes) {
-          destroyRuntime(rt);
-        }
-        runtimes.clear();
-      }, 200);
-      onCleanup(() => clearTimeout(timer));
+      // Synchronous cleanup — no delay needed.
+      // beforeunload/pagehide handlers above already handle page navigation.
+      for (const [id, rt] of runtimes) {
+        destroyRuntime(rt);
+      }
+      runtimes.clear();
     }
   });
 
@@ -502,6 +508,16 @@ export default function TerminalPanel() {
 
   return (
     <Show when={terminal.visible()}>
+      {(() => {
+        // Ensure xterm instances are disposed while their container DOM nodes
+        // are still attached. SolidJS runs this before removing DOM when `when` becomes false.
+        onCleanup(() => {
+          for (const [, rt] of runtimes) {
+            destroyRuntime(rt);
+          }
+          runtimes.clear();
+        });
+        return (
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
         {/* Drag handle at top edge */}
         <div
@@ -558,6 +574,8 @@ export default function TerminalPanel() {
           <div ref={contentRef} class="terminal-panel-body" />
         </div>
       </div>
-    </Show>
+        );
+      })()}
+      </Show>
   );
 }
