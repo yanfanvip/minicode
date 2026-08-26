@@ -224,6 +224,14 @@ func (s *Session) spawnPTY(cwd string, cols, rows uint16) error {
 	s.proc = proc
 	s.platform = platform
 	s.Cwd = cwd
+	// Initialize ring buffer if not already allocated (entry-only sessions
+	// created via CreateEntry do not have outputBuf).
+	if s.outputBuf == nil {
+		s.outputBuf = make([][]byte, outputBufSize)
+	}
+	if s.outputNotify == nil {
+		s.outputNotify = make(chan struct{}, 1)
+	}
 	go s.readLoop()
 	go s.waitLoop()
 	return nil
