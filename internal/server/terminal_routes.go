@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -130,53 +129,32 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// Publish connected state so front-ends can update immediately.
 	s.publishTerminalSessionChange()
 
-	// NOTE: Disconnect is NOT done in a defer here. It is handled at the end
-	// of the function, after the select, so we can distinguish between a normal
-	// disconnect and an eviction by a newer connection.
-
 	// Send the session ID to the client so it can reconnect later.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
 
-	// Capture the connection version so this handler can detect if a new
-	// connection takes over the session.
-	connVer, connDone := sess.ConnInfo()
-
-	evicted := false // true if a new connection evicts this one
+	// Register this connection with the session (shared-view model).
+	cs := sess.AddConnection()
 
 	// Replay buffered output and stream live output from the ring buffer.
-	// This replaces the old Output channel loop and ensures the user sees
-	// recent history when reconnecting after a page refresh.
+	// Each connection has its own readPos and notification channel, so
+	// multiple connections can share the same session simultaneously.
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
-		// Use OldestBufferedSeq instead of ConsumeOutput so that all
-		// buffered output (including the initial shell prompt) is
-		// replayed. ConsumeOutput would return outputSeq, marking
-		// everything as already read and causing initial output to be
-		// silently dropped.
-		readPos := sess.OldestBufferedSeq()
-		slog.Debug("terminal writeDone goroutine started", "id", sess.ID, "readPos", readPos)
+		readPos := cs.ReadPos()
+		slog.Debug("terminal writeDone goroutine started", "id", sess.ID, "connID", cs.ID(), "readPos", readPos)
 		wf := func(data []byte) error {
-			// Check if this connection has been evicted by a new one.
-			select {
-			case <-connDone:
-				return io.ErrClosedPipe
-			default:
-			}
 			return conn.Write(ctx, websocket.MessageBinary, data)
 		}
-		_ = sess.ReplayAndStream(wf, &readPos, connDone)
-		slog.Debug("terminal writeDone goroutine finished", "id", sess.ID)
+		_ = sess.ReplayAndStream(wf, &readPos, cs)
+		cs.SetReadPos(readPos) // persist updated readPos for potential future use
+		slog.Debug("terminal writeDone goroutine finished", "id", sess.ID, "connID", cs.ID())
 	}()
 
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
 		for {
-			// Use a deadline-based read so we can periodically check for eviction.
-			// The coder/websocket library does not expose a raw deadline-based
-			// Read, so we rely on conn.Close() being called when evicted.
-			// Instead, we select on connDone via a helper goroutine.
 			typ, data, err := conn.Read(ctx)
 			if err != nil {
 				return
@@ -185,29 +163,16 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			case websocket.MessageBinary:
 				_ = sess.Write(data)
 			case websocket.MessageText:
-				// Try message types in order of expected frequency.
 				if msg, err := terminal.ParseResize(data); err == nil && msg.Type == terminal.MsgResize {
 					_ = sess.Resize(msg.Cols, msg.Rows)
 					continue
 				}
 				if msg, err := terminal.ParsePing(data); err == nil && msg.Type == terminal.MsgPing {
-					// Refresh idle timeout so the session stays alive even
-					// when the user is merely reading output.
 					sess.Touch()
 					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
 					continue
 				}
 			}
-		}
-	}()
-
-	// When a new connection takes over, mark evicted so the main select
-	// exits. The deferred conn.Close will clean up the WebSocket.
-	go func() {
-		select {
-		case <-connDone:
-			evicted = true
-		case <-ctx.Done():
 		}
 	}()
 
@@ -220,7 +185,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-connDone:
+			case <-cs.Done():
 				return
 			case <-ctx.Done():
 				return
@@ -231,25 +196,18 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+
 	select {
 	case code := <-sess.ExitCode:
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
-	case <-connDone:
-		// A new connection took over. Only disconnect if we are still the
-		// current version (race: close and new connect happening together).
-		curVer, _ := sess.ConnInfo()
-		if curVer != connVer {
-			evicted = true
-		}
+	case <-cs.Done():
+		// Connection was removed (session closed or all connections torn down).
 	case <-ctx.Done():
 	case <-writeDone:
 	case <-readDone:
 	}
 
-	// Only mark disconnected if this connection was NOT evicted by a newer one.
-	// If evicted, the new connection already set Connected=true.
-	if !evicted {
-		s.terminalMgr.Disconnect(sess.ID)
-	}
+	// Unregister this connection from the session.
+	sess.RemoveConnection(cs)
 	s.publishTerminalSessionChange()
 }

@@ -16,6 +16,35 @@ const DefaultRows = 30
 // loop never blocks even if no WebSocket is attached.
 const outputBufSize = 4096
 
+// connState tracks a single WebSocket connection attached to a session.
+// Multiple connections can share the same session (shared-view mode).
+type connState struct {
+	done     chan struct{} // closed when this connection is removed
+	readPos  uint64       // ring buffer consumption cursor
+	nextID   uint64       // unique connection ID within the session
+	notifyCh chan struct{} // per-connection notification channel
+}
+
+// Done returns a channel that is closed when this connection is removed.
+func (cs *connState) Done() <-chan struct{} {
+	return cs.done
+}
+
+// ReadPos returns the connection's current read position in the ring buffer.
+func (cs *connState) ReadPos() uint64 {
+	return cs.readPos
+}
+
+// SetReadPos updates the connection's read position (used by ReplayAndStream).
+func (cs *connState) SetReadPos(pos uint64) {
+	cs.readPos = pos
+}
+
+// ID returns the unique connection ID within the session.
+func (cs *connState) ID() uint64 {
+	return cs.nextID
+}
+
 // Session is an interactive PTY-backed shell.
 type Session struct {
 	ID        string
@@ -33,21 +62,19 @@ type Session struct {
 	once       sync.Once
 	LastActive time.Time // tracks last user input for idle timeout
 
-	// Connected indicates whether a WebSocket is actively attached to this
-	// session. When true, the idle timeout uses ConnectedIdleTimeout (1 h);
-	// when false (client disconnected), it uses DisconnectedIdleTimeout (5 min).
+	// Connected indicates whether at least one WebSocket is actively attached
+	// to this session. Connected sessions are never reaped by the idle timeout.
 	Connected bool
-	// DisconnectedAt records when the WebSocket disconnected; used to decide
-	// whether to reap a disconnected session.
+	// DisconnectedAt records when the last WebSocket disconnected; used to
+	// decide whether to reap a disconnected session.
 	DisconnectedAt time.Time
 
-	// connVersion is incremented each time a new WebSocket takes over the
-	// session. The handler goroutines of the previous connection detect the
-	// version change and exit cleanly so the new connection can proceed.
-	connVersion uint64
-	// connDone is closed when connVersion changes, signaling old handler
-	// goroutines to stop.
-	connDone chan struct{}
+	// conns tracks all active WebSocket connections to this session.
+	// Each connection has its own done channel, readPos cursor, and
+	// notification channel. New connections are added via AddConnection;
+	// removed via RemoveConnection.
+	conns      map[uint64]*connState
+	nextConnID uint64 // monotonically increasing connection ID
 
 	// outputBuf is a fixed-size ring buffer that stores recent PTY output.
 	// When no WebSocket is attached the readLoop writes here; on reconnect
@@ -57,8 +84,8 @@ type Session struct {
 	outputCount int   // number of valid entries
 	outputSeq   uint64 // monotonically increasing sequence number
 	// outputNotify is a non-blocking signal channel. readLoop sends here
-	// (non-blocking) after appending to the ring buffer so a waiting
-	// connHandler wakes up promptly instead of polling.
+	// (non-blocking) after appending to the ring buffer so waiting
+	// connHandler goroutines wake up promptly instead of polling.
 	outputNotify chan struct{}
 }
 
@@ -86,6 +113,7 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 		LastActive:   now,
 		Connected:    true,
 		CreatedAt:    now,
+		conns:        make(map[uint64]*connState),
 		outputBuf:    make([][]byte, outputBufSize),
 		outputNotify: make(chan struct{}, 1),
 	}
@@ -162,14 +190,23 @@ func (s *Session) IsIdle(disconnectedTimeout time.Duration) bool {
 	return time.Since(s.DisconnectedAt) > disconnectedTimeout
 }
 
-// Disconnect marks the session as disconnected (WebSocket gone) so the reaper
-// can use the shorter disconnected timeout.
+// Disconnect marks the session as disconnected and signals all active
+// connections to stop. This is called when the session is being reaped.
 func (s *Session) Disconnect() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed {
 		s.Connected = false
 		s.DisconnectedAt = time.Now()
+		// Signal all active connections to stop.
+		for _, cs := range s.conns {
+			select {
+			case <-cs.done:
+				// already closed
+			default:
+				close(cs.done)
+			}
+		}
 	}
 }
 
@@ -200,6 +237,11 @@ func (s *Session) ConsumeOutput() uint64 {
 func (s *Session) OldestBufferedSeq() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.oldestBufferedSeqLocked()
+}
+
+// oldestBufferedSeqLocked is the internal version that assumes s.mu is held.
+func (s *Session) oldestBufferedSeqLocked() uint64 {
 	if s.outputCount == 0 {
 		return s.outputSeq
 	}
@@ -213,16 +255,51 @@ func (s *Session) SetLabel(label string) {
 	s.Label = label
 }
 
-// ConnVersion returns the current connection version and the done channel.
-// The caller should select on done to detect when a new connection takes over.
-func (s *Session) ConnInfo() (version uint64, done <-chan struct{}) {
+// AddConnection registers a new WebSocket connection to this session and
+// returns a connState containing the connection's done channel, initial
+// readPos (for ReplayAndStream), and per-connection notification channel.
+// The caller must call RemoveConnection when done.
+func (s *Session) AddConnection() *connState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.connVersion, s.connDone
+
+	id := s.nextConnID
+	s.nextConnID++
+
+	cs := &connState{
+		done:     make(chan struct{}),
+		readPos:  s.oldestBufferedSeqLocked(),
+		nextID:   id,
+		notifyCh: make(chan struct{}, 1),
+	}
+	s.conns[id] = cs
+	s.Connected = true
+	s.DisconnectedAt = time.Time{}
+
+	slog.Info("terminal session: connection added", "id", s.ID, "connID", id, "totalConns", len(s.conns))
+	return cs
 }
 
-// appendOutput stores a chunk in the ring buffer and notifies any waiting
-// consumer. The caller must hold s.mu.
+// RemoveConnection removes a WebSocket connection from this session.
+// If no connections remain, the session is marked as disconnected.
+func (s *Session) RemoveConnection(cs *connState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.conns, cs.nextID)
+	close(cs.done)
+
+	if len(s.conns) == 0 {
+		s.Connected = false
+		s.DisconnectedAt = time.Now()
+		slog.Info("terminal session: all connections removed", "id", s.ID)
+	} else {
+		slog.Info("terminal session: connection removed", "id", s.ID, "connID", cs.nextID, "remainingConns", len(s.conns))
+	}
+}
+
+// appendOutput stores a chunk in the ring buffer and notifies all waiting
+// consumers. The caller must hold s.mu.
 func (s *Session) appendOutput(chunk []byte) {
 	idx := (s.outputHead + s.outputCount) % outputBufSize
 	if s.outputCount < outputBufSize {
@@ -234,22 +311,31 @@ func (s *Session) appendOutput(chunk []byte) {
 		s.outputHead = (s.outputHead + 1) % outputBufSize
 	}
 	s.outputSeq++
-	// Non-blocking notify to wake up a waiting connHandler.
+	// Non-blocking notify to wake up ALL waiting connHandler goroutines.
 	select {
 	case s.outputNotify <- struct{}{}:
 	default:
 	}
+	// Also signal per-connection notify channels so each connection's
+	// ReplayAndStream wakes up independently.
+	for _, cs := range s.conns {
+		select {
+		case cs.notifyCh <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // ReplayAndStream sends buffered output to the writer, then continues
-// streaming live output until the connection is evicted or closed.
-// Returns when the session is evicted, closed, or the writer fails.
-// readPos is updated in-place so the caller can track consumption.
-func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, connDone <-chan struct{}) error {
+// streaming live output until the connection is removed or closed.
+// Returns when the connection is removed, the session is closed, or the
+// writer fails. readPos is updated in-place so the caller can track
+// consumption.
+func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, cs *connState) error {
 	s.mu.Lock()
 	seq := s.outputSeq
 	s.mu.Unlock()
-	slog.Debug("ReplayAndStream starting", "id", s.ID, "readPos", *readPos, "outputSeq", seq)
+	slog.Debug("ReplayAndStream starting", "id", s.ID, "connID", cs.nextID, "readPos", *readPos, "outputSeq", seq)
 	// Phase 1: replay buffered output from the ring buffer.
 	if err := s.drainRingBuf(w, readPos); err != nil {
 		slog.Debug("ReplayAndStream drainRingBuf error", "id", s.ID, "err", err)
@@ -258,15 +344,16 @@ func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, connDon
 
 	// Phase 2: stream live output from the ring buffer.
 	for {
-		// Wait for new data or eviction.
+		// Wait for new data or connection removal.
 		select {
-		case <-connDone:
-			slog.Debug("ReplayAndStream exiting (connDone)", "id", s.ID)
+		case <-cs.done:
+			slog.Debug("ReplayAndStream exiting (conn removed)", "id", s.ID, "connID", cs.nextID)
 			return nil
+		case <-cs.notifyCh:
 		case <-s.outputNotify:
 		}
 		if err := s.drainRingBuf(w, readPos); err != nil {
-			slog.Debug("ReplayAndStream drainRingBuf error (live)", "id", s.ID, "err", err)
+			slog.Debug("ReplayAndStream drainRingBuf error (live)", "id", s.ID, "connID", cs.nextID, "err", err)
 			return err
 		}
 	}

@@ -152,9 +152,8 @@ func (m *Manager) Reconnect(id string) *Session {
 // ReconnectOrCreate re-associates a session if it exists and is disconnected,
 // or returns nil if the session needs a new PTY spawn. If the session exists
 // as an entry-only (no PTY), it returns the session with NeedsSpawn=true.
-// If the session exists but is already connected to another client, the old
-// connection is evicted (version bump) and the new connection takes over,
-// returning the session with needsSpawn=false.
+// If the session exists but is already connected to other clients, the new
+// connection is simply added alongside them (shared-view mode).
 func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
@@ -167,16 +166,6 @@ func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) 
 	if s.closed {
 		return nil, false
 	}
-	if s.Connected {
-		// Evict the old connection by bumping the version and signaling it
-		// to stop. The new handler will take over.
-		s.connVersion++
-		if s.connDone != nil {
-			close(s.connDone)
-		}
-		s.connDone = make(chan struct{})
-		slog.Info("terminal session evicted old connection for reconnect", "id", id)
-	}
 	// Session exists but has no PTY (entry-only created via CreateEntry)
 	if s.ptmx == nil {
 		s.Connected = true
@@ -184,14 +173,11 @@ func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) 
 		s.DisconnectedAt = time.Time{}
 		return s, true
 	}
-	// Normal reconnect
+	// Normal reconnect — shared-view: just mark as connected.
 	s.Connected = true
 	s.LastActive = time.Now()
 	s.DisconnectedAt = time.Time{}
-	if s.connDone == nil {
-		s.connDone = make(chan struct{})
-	}
-	slog.Info("terminal session reconnected", "id", id)
+	slog.Info("terminal session reconnected", "id", id, "activeConns", len(s.conns))
 	return s, false
 }
 
