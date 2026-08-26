@@ -2,6 +2,14 @@ import { createEffect, onCleanup, Show, For, createSignal } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
 import { connectTerminal } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
+import { getActiveWorkspace } from '../lib/workspace';
+
+/** Extract the last folder name from a workspace path (works for both Windows and Unix). */
+function getFolderName(dir: string): string {
+  if (!dir) return '';
+  const parts = dir.replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts[parts.length - 1] || '';
+}
 
 type XtermTerminal = InstanceType<NonNullable<Window['Terminal']>> & {
   attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean): void;
@@ -89,12 +97,15 @@ export default function TerminalPanel() {
   createEffect(() => {
     if (!terminal.visible()) return;
     if (terminal.sessions().length === 0) {
+      const dir = directory() || getActiveWorkspace();
+      const wsName = getFolderName(dir);
+      const label = wsName ? '终端 1 - ' + wsName : '终端 1';
       terminal.setSessions(() => [{
         id: `session-${Date.now()}`,
         serverSessionId: null,
         connected: false,
-        label: '终端 1',
-        directory: directory(),
+        label,
+        directory: dir,
       }]);
       terminal.setActiveSessionId(terminal.sessions()[0].id);
       terminal.bumpSessionKey();
@@ -308,10 +319,11 @@ export default function TerminalPanel() {
   }
 
   function createNewSession() {
-    const dir = directory();
+    const dir = directory() || getActiveWorkspace();
     const sessNum = terminal.sessions().length + 1;
+    const wsName = getFolderName(dir);
     const id = `session-${Date.now()}-${sessNum}`;
-    const label = `终端 ${sessNum}`;
+    const label = wsName ? `终端 ${sessNum} - ${wsName}` : `终端 ${sessNum}`;
     terminal.setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory: dir }]);
     terminal.setActiveSessionId(id);
     terminal.bumpSessionKey();
@@ -362,25 +374,12 @@ export default function TerminalPanel() {
   return (
     <Show when={terminal.visible()}>
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
-        {/* Header: drag handle + close */}
-        <div class="terminal-panel-header">
-          <div
-            class="terminal-panel-drag-bar"
-            onmousedown={startResize}
-            title="拖拽调整高度"
-          />
-          <span class="terminal-panel-title">终端</span>
-          <button
-            class="terminal-panel-close-btn"
-            title="关闭终端 (Ctrl+`)"
-            onClick={() => terminal.close()}
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-              <line x1="3" y1="3" x2="11" y2="11" />
-              <line x1="11" y1="3" x2="3" y2="11" />
-            </svg>
-          </button>
-        </div>
+        {/* Drag handle at top edge */}
+        <div
+          class="terminal-panel-drag-bar"
+          onmousedown={startResize}
+          title="拖拽调整高度"
+        />
         <div class="terminal-panel-content">
           {/* Session manager — always visible on the right */}
           <div class="terminal-manager">

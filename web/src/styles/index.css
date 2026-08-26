@@ -506,63 +506,21 @@ textarea.auto-resize {
   border-top: 1px solid var(--border-default);
 }
 
-/* Header bar: drag handle on the left, buttons on the right */
-.terminal-panel-header {
-  display: flex;
-  align-items: center;
-  height: 22px;
-  flex-shrink: 0;
-  padding-right: 4px;
-}
-
+/* Drag handle at top edge of terminal panel */
 .terminal-panel-drag-bar {
-  flex: 1;
-  height: 6px;
+  height: 4px;
+  flex-shrink: 0;
   cursor: ns-resize;
   background: linear-gradient(
     to bottom,
     var(--border-strong) 0%,
     transparent 100%
   );
-  opacity: 0.6;
+  opacity: 0.5;
   transition: opacity 0.15s;
 }
 .terminal-panel-drag-bar:hover {
   opacity: 1;
-}
-
-/* Shared icon button style for header buttons */
-.terminal-panel-close-btn {
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary, #a1a1aa);
-  border-radius: 4px;
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  transition: background 0.12s, color 0.12s;
-}
-.terminal-panel-close-btn:hover {
-  background: rgba(255,255,255,0.08);
-  color: var(--text-primary, #e4e4e7);
-}
-
-.terminal-panel-title {
-  flex: 1;
-  font-size: 11px;
-  color: var(--text-secondary, #a1a1aa);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: none;
 }
 
 /* Content area: xterm body + manager panel (right) */
