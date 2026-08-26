@@ -3,10 +3,7 @@ package terminal
 import "encoding/json"
 
 // Client message types (JSON text frames).
-const (
-	MsgResize = "resize"
-	MsgPing   = "ping"
-)
+const MsgResize = "resize"
 
 type ResizeMessage struct {
 	Type string `json:"type"`
@@ -14,15 +11,10 @@ type ResizeMessage struct {
 	Rows uint16 `json:"rows"`
 }
 
-type PingMessage struct {
-	Type string `json:"type"`
-}
-
 // Server message types (JSON text frames).
 const (
 	MsgExit      = "exit"
 	MsgError     = "error"
-	MsgPong      = "pong"
 	MsgConnected = "connected"
 )
 
@@ -36,10 +28,6 @@ type ErrorMessage struct {
 	Message string `json:"message"`
 }
 
-type PongMessage struct {
-	Type string `json:"type"`
-}
-
 type ConnectedMessage struct {
 	Type      string `json:"type"`
 	SessionID string `json:"sessionId"`
@@ -51,12 +39,6 @@ func ParseResize(data []byte) (ResizeMessage, error) {
 	return msg, err
 }
 
-func ParsePing(data []byte) (PingMessage, error) {
-	var msg PingMessage
-	err := json.Unmarshal(data, &msg)
-	return msg, err
-}
-
 func EncodeExit(code int) []byte {
 	b, _ := json.Marshal(ExitMessage{Type: MsgExit, Code: code})
 	return b
@@ -64,11 +46,6 @@ func EncodeExit(code int) []byte {
 
 func EncodeError(message string) []byte {
 	b, _ := json.Marshal(ErrorMessage{Type: MsgError, Message: message})
-	return b
-}
-
-func EncodePong() []byte {
-	b, _ := json.Marshal(PongMessage{Type: MsgPong})
 	return b
 }
 

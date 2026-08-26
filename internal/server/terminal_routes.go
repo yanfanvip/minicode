@@ -12,7 +12,9 @@ import (
 )
 
 // heartbeatInterval is how often the server sends a WebSocket ping frame
-// to keep the connection alive through proxies.
+// to keep the connection alive through proxies. This is the browser's
+// liveness heartbeat: the server treats an open WebSocket as the signal that
+// the browser is still alive, and reaps the session when it drops.
 const heartbeatInterval = 30 * time.Second
 
 func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Request) {
@@ -167,19 +169,15 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 					_ = sess.Resize(msg.Cols, msg.Rows)
 					continue
 				}
-				if msg, err := terminal.ParsePing(data); err == nil && msg.Type == terminal.MsgPing {
-					sess.Touch()
-					_ = conn.Write(ctx, websocket.MessageText, terminal.EncodePong())
-					continue
-				}
 			}
 		}
 	}()
 
 	// Keep the connection alive through proxies. coder/websocket.Ping sends
 	// a ping frame and waits for pong via the concurrent Read loop.
-	// Also, the application-level ping from the client updates LastActive
-	// to prevent idle timeout.
+	// This is the browser's liveness heartbeat: if the browser closes or the
+	// connection drops, the server observes the disconnect (via RemoveConnection)
+	// and reaps the session after DisconnectedIdleTimeout.
 	go func() {
 		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()

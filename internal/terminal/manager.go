@@ -9,10 +9,13 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// DisconnectedIdleTimeout is the grace period after ALL clients disconnect
-// before the session is reaped. This allows the user to reconnect and
-// resume the existing session. Connected sessions are never reaped.
-const DisconnectedIdleTimeout = 5 * time.Minute
+// DisconnectedIdleTimeout is the grace period after the browser's WebSocket
+// disconnects before the session is reaped. The browser heartbeat is 30s and
+// the ReplayAndStream/auto-reconnect path re-uploads the same session_id on
+// network blips or page refresh, so a short window gives reconnects time to
+// win the race. Beyond this window the session is treated as abandoned by the
+// browser and killed. Connected sessions are never reaped.
+const DisconnectedIdleTimeout = 30 * time.Second
 
 // cleanupInterval is how often the reaper goroutine checks for idle sessions.
 const cleanupInterval = 1 * time.Minute
@@ -98,8 +101,8 @@ func (m *Manager) CreateEntry(id, cwd, label string) {
 		CreatedAt:      now,
 		Connected:      false,
 		DisconnectedAt: now, // Prevent reaper from immediately removing entry-only sessions
-		conns:          make(map[uint64]*connState),
-		closedCh:       make(chan struct{}),
+		conn:    nil,
+		closedCh: make(chan struct{}),
 	}
 	m.sessions[id] = sess
 }
@@ -128,8 +131,8 @@ func (m *Manager) Disconnect(id string) {
 	}
 }
 
-// Reconnect re-associates a disconnected session and refreshes its activity
-// timer. Returns the session if found and still alive, or nil.
+// Reconnect re-associates a disconnected session. Returns the session if found
+// and still alive, or nil.
 // For sessions created via CreateEntry (no PTY), this marks them connected;
 // the actual PTY spawn happens at the WebSocket handler level.
 func (m *Manager) Reconnect(id string) *Session {
@@ -145,7 +148,6 @@ func (m *Manager) Reconnect(id string) *Session {
 		return nil
 	}
 	sess.Connected = true
-	sess.LastActive = time.Now()
 	sess.DisconnectedAt = time.Time{}
 	slog.Info("terminal session reconnected", "id", id)
 	return sess
@@ -154,8 +156,6 @@ func (m *Manager) Reconnect(id string) *Session {
 // ReconnectOrCreate re-associates a session if it exists and is disconnected,
 // or returns nil if the session needs a new PTY spawn. If the session exists
 // as an entry-only (no PTY), it returns the session with NeedsSpawn=true.
-// If the session exists but is already connected to other clients, the new
-// connection is simply added alongside them (shared-view mode).
 func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
@@ -171,15 +171,14 @@ func (m *Manager) ReconnectOrCreate(id string) (sess *Session, needsSpawn bool) 
 	// Session exists but has no PTY (entry-only created via CreateEntry)
 	if s.ptmx == nil {
 		s.Connected = true
-		s.LastActive = time.Now()
 		s.DisconnectedAt = time.Time{}
 		return s, true
 	}
-	// Normal reconnect — shared-view: just mark as connected.
+	// Normal reconnect. The actual (single) connection is registered later via
+	// AddConnection; here we just mark the session as re-connected.
 	s.Connected = true
-	s.LastActive = time.Now()
 	s.DisconnectedAt = time.Time{}
-	slog.Info("terminal session reconnected", "id", id, "activeConns", len(s.conns))
+	slog.Info("terminal session reconnected", "id", id)
 	return s, false
 }
 

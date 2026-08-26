@@ -59,8 +59,7 @@ type Session struct {
 
 	mu         sync.Mutex
 	closed     bool
-	once       sync.Once
-	LastActive time.Time // tracks last user input for idle timeout
+	once sync.Once
 
 	// Connected indicates whether at least one WebSocket is actively attached
 	// to this session. Connected sessions are never reaped by the idle timeout.
@@ -69,12 +68,10 @@ type Session struct {
 	// decide whether to reap a disconnected session.
 	DisconnectedAt time.Time
 
-	// conns tracks all active WebSocket connections to this session.
-	// Each connection has its own done channel, readPos cursor, and
-	// notification channel. New connections are added via AddConnection;
-	// removed via RemoveConnection.
-	conns      map[uint64]*connState
-	nextConnID uint64 // monotonically increasing connection ID
+	// conn holds the single active WebSocket connection to this session
+	// ("follow the browser" model — no shared view). It is replaced when a
+	// browser reconnects/refreshes via the same session_id. See AddConnection.
+	conn *connState
 
 	// outputBuf is a fixed-size ring buffer that stores recent PTY output.
 	// When no WebSocket is attached the readLoop writes here; on reconnect
@@ -119,10 +116,9 @@ func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 		ptmx:         ptmx,
 		proc:         proc,
 		platform:     platform,
-		LastActive:   now,
 		Connected:    true,
 		CreatedAt:    now,
-		conns:        make(map[uint64]*connState),
+		conn:         nil,
 		outputBuf:    make([][]byte, outputBufSize),
 		outputNotify: make(chan struct{}, 1),
 		closedCh:     make(chan struct{}),
@@ -134,27 +130,15 @@ func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 	return s, nil
 }
 
-// Write tracks user input for command history and refreshes idle timeout.
+// Write forwards user input to the PTY.
 func (s *Session) Write(p []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.ptmx == nil {
 		return io.ErrClosedPipe
 	}
-	s.LastActive = time.Now()
 	_, err := s.ptmx.Write(p)
 	return err
-}
-
-// Touch refreshes LastActive to keep the session from being reaped by the
-// idle timeout. It is called on application-level heartbeats (client ping)
-// so a session stays alive even when the user is only reading output.
-func (s *Session) Touch() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.closed {
-		s.LastActive = time.Now()
-	}
 }
 
 func (s *Session) Resize(cols, rows uint16) error {
@@ -178,16 +162,15 @@ func (s *Session) Close() {
 		platform := s.platform
 		s.ptmx = nil
 		s.proc = nil
-		// Signal all connections to stop so their goroutines exit cleanly.
-		// This prevents goroutine leaks when multiple WebSocket connections
-		// are attached to the same session.
-		for _, cs := range s.conns {
+		// Signal the active connection to stop so its goroutines exit cleanly.
+		if s.conn != nil {
 			select {
-			case <-cs.done:
+			case <-s.conn.done:
 				// already closed
 			default:
-				close(cs.done)
+				close(s.conn.done)
 			}
+			s.conn = nil
 		}
 		s.mu.Unlock()
 
@@ -220,18 +203,17 @@ func (s *Session) IsIdle(disconnectedTimeout time.Duration) bool {
 func (s *Session) Disconnect() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.closed {
+	if !s.closed && s.conn != nil {
 		s.Connected = false
 		s.DisconnectedAt = time.Now()
-		// Signal all active connections to stop.
-		for _, cs := range s.conns {
-			select {
-			case <-cs.done:
-				// already closed
-			default:
-				close(cs.done)
-			}
+		// Signal the active connection to stop.
+		select {
+		case <-s.conn.done:
+			// already closed
+		default:
+			close(s.conn.done)
 		}
+		s.conn = nil
 	}
 }
 
@@ -280,46 +262,60 @@ func (s *Session) SetLabel(label string) {
 	s.Label = label
 }
 
-// AddConnection registers a new WebSocket connection to this session and
-// returns a connState containing the connection's done channel, initial
-// readPos (for ReplayAndStream), and per-connection notification channel.
-// The caller must call RemoveConnection when done.
+// AddConnection registers the WebSocket connection attached to this session
+// and returns a connState containing the connection's done channel, initial
+// readPos (for ReplayAndStream), and notification channel. The caller must
+// call RemoveConnection when done.
+//
+// Sessions follow the browser ("no shared view"): only ONE connection is
+// active per session. If a connection already exists (e.g. a browser
+// reconnecting/refreshing via the same session_id), the old one is replaced.
 func (s *Session) AddConnection() *connState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	id := s.nextConnID
-	s.nextConnID++
+	// Replace any stale connection from a previous attach.
+	if s.conn != nil {
+		select {
+		case <-s.conn.done:
+			// already closed
+		default:
+			close(s.conn.done)
+		}
+	}
 
 	cs := &connState{
 		done:     make(chan struct{}),
 		readPos:  s.oldestBufferedSeqLocked(),
-		nextID:   id,
+		nextID:   1,
 		notifyCh: make(chan struct{}, 1),
 	}
-	s.conns[id] = cs
+	s.conn = cs
 	s.Connected = true
 	s.DisconnectedAt = time.Time{}
 
-	slog.Info("terminal session: connection added", "id", s.ID, "connID", id, "totalConns", len(s.conns))
+	slog.Info("terminal session: connection added", "id", s.ID, "connID", cs.nextID)
 	return cs
 }
 
-// RemoveConnection removes a WebSocket connection from this session.
-// If no connections remain, the session is marked as disconnected.
+// RemoveConnection removes the WebSocket connection from this session.
+// The session is marked as disconnected so the idle timeout can reap it once
+// the reconnection grace period expires.
 func (s *Session) RemoveConnection(cs *connState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.conns, cs.nextID)
-	close(cs.done)
-
-	if len(s.conns) == 0 {
+	if s.conn == cs {
+		s.conn = nil
 		s.Connected = false
 		s.DisconnectedAt = time.Now()
-		slog.Info("terminal session: all connections removed", "id", s.ID)
-	} else {
-		slog.Info("terminal session: connection removed", "id", s.ID, "connID", cs.nextID, "remainingConns", len(s.conns))
+		slog.Info("terminal session: connection removed", "id", s.ID, "connID", cs.nextID)
+	}
+	select {
+	case <-cs.done:
+		// already closed
+	default:
+		close(cs.done)
 	}
 }
 
@@ -336,16 +332,15 @@ func (s *Session) appendOutput(chunk []byte) {
 		s.outputHead = (s.outputHead + 1) % outputBufSize
 	}
 	s.outputSeq++
-	// Non-blocking notify to wake up ALL waiting connHandler goroutines.
+	// Non-blocking notify to wake up the waiting ReplayAndStream.
 	select {
 	case s.outputNotify <- struct{}{}:
 	default:
 	}
-	// Also signal per-connection notify channels so each connection's
-	// ReplayAndStream wakes up independently.
-	for _, cs := range s.conns {
+	// Also signal the per-connection notify channel so ReplayAndStream wakes up.
+	if s.conn != nil {
 		select {
-		case cs.notifyCh <- struct{}{}:
+		case s.conn.notifyCh <- struct{}{}:
 		default:
 		}
 	}

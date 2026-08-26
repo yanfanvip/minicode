@@ -1,8 +1,5 @@
 import { getAPIBaseURL } from './webroot';
 
-/** Client-side heartbeat interval (ms). Must match server heartbeatInterval. */
-const HEARTBEAT_INTERVAL_MS = 30_000;
-
 /** Server-side terminal session info (from GET /api/terminal/sessions). */
 export interface ServerTerminalSession {
   id: string;
@@ -53,10 +50,6 @@ export type TerminalConnection = {
   onClose: (handler: () => void) => () => void;
   /** Send a JSON message to the server. */
   sendJSON: (msg: object) => void;
-  /** Start sending periodic heartbeats to keep the session alive. */
-  startHeartbeat: () => void;
-  /** Stop the heartbeat timer. */
-  stopHeartbeat: () => void;
   /** The server-assigned session ID for this connection. */
   sessionId: () => string | null;
   /** Whether the underlying WebSocket is still open. */
@@ -92,8 +85,6 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
   const errorHandlers = new Set<(message: string) => void>();
   const closeHandlers = new Set<() => void>();
 
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  // Track the server-assigned session ID for reconnection.
   let serverSessionId: string | null = sessionId ?? null;
 
   ws.addEventListener('message', (ev) => {
@@ -108,7 +99,7 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
           if (msg.sessionId) serverSessionId = msg.sessionId;
           connectHandlers.forEach(h => h(msg.sessionId));
         }
-        // 'pong' is silently consumed (no-op).
+        // Other message types are silently consumed.
       } catch {
         // ignore non-json text
       }
@@ -124,10 +115,6 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
   });
 
   ws.addEventListener('close', () => {
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
     closeHandlers.forEach(h => h());
   });
 
@@ -143,10 +130,6 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
       }
     },
     close() {
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
       }
@@ -154,19 +137,6 @@ export function connectTerminal(directory: string, sessionId?: string | null, la
     sendJSON(msg: object) {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(msg));
-      }
-    },
-    startHeartbeat() {
-      if (heartbeatTimer) return;
-      // Send a ping every 30s to keep the session alive.
-      heartbeatTimer = setInterval(() => {
-        this.sendJSON({ type: 'ping' });
-      }, HEARTBEAT_INTERVAL_MS);
-    },
-    stopHeartbeat() {
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
       }
     },
     onData(handler) {

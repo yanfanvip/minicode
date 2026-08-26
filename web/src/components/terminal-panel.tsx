@@ -246,7 +246,6 @@ export default function TerminalPanel() {
       if (!rt.conn || !rt.conn.isConnected()) {
         // Clean up old connection handlers before reconnecting
         if (rt.conn) {
-          rt.conn.stopHeartbeat();
           rt.conn.close();
         }
         const thisConnId = ++rt!.connectionId;
@@ -376,14 +375,12 @@ export default function TerminalPanel() {
       }
     });
 
-    conn.startHeartbeat();
-
     const offInput = rt!.term!.onData((data: string) => {
       conn.sendInput(data);
     });
 
     rt!.cleanupFns.push(
-      () => { conn.stopHeartbeat(); offData(); offConnect(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
+      () => { offData(); offConnect(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
     );
   }
 
