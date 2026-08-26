@@ -89,7 +89,7 @@ type Session struct {
 	outputNotify chan struct{}
 }
 
-func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
+func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 	if cols == 0 {
 		cols = DefaultCols
 	}
@@ -97,7 +97,7 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 		rows = DefaultRows
 	}
 
-	ptmx, proc, platform, err := startPTY(cwd, cols, rows)
+	ptmx, proc, platform, err := startPTY(cwd, label, cols, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +120,7 @@ func newSession(id, cwd string, cols, rows uint16) (*Session, error) {
 
 	go s.readLoop()
 	go s.waitLoop()
+
 	return s, nil
 }
 

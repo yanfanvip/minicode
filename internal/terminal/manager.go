@@ -74,7 +74,7 @@ func (m *Manager) closeIdleSessions() {
 
 func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error) {
 	id := ulid.Make().String()
-	sess, err := newSession(id, cwd, cols, rows)
+	sess, err := newSession(id, cwd, label, cols, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (s *Session) spawnPTY(cwd string, cols, rows uint16) error {
 	if rows == 0 {
 		rows = DefaultRows
 	}
-	ptmx, proc, platform, err := startPTY(cwd, cols, rows)
+	ptmx, proc, platform, err := startPTY(cwd, s.Label, cols, rows)
 	if err != nil {
 		return err
 	}
