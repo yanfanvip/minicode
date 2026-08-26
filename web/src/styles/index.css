@@ -532,8 +532,7 @@ textarea.auto-resize {
 }
 
 /* Shared icon button style for header buttons */
-.terminal-panel-close-btn,
-.terminal-panel-manager-btn {
+.terminal-panel-close-btn {
   width: 22px;
   height: 22px;
   display: flex;
@@ -548,13 +547,25 @@ textarea.auto-resize {
   flex-shrink: 0;
   transition: background 0.12s, color 0.12s;
 }
-.terminal-panel-close-btn:hover,
-.terminal-panel-manager-btn:hover {
+.terminal-panel-close-btn:hover {
   background: rgba(255,255,255,0.08);
   color: var(--text-primary, #e4e4e7);
 }
 
-/* Content area: manager panel (optional) + xterm body */
+.terminal-panel-title {
+  flex: 1;
+  font-size: 11px;
+  color: var(--text-secondary, #a1a1aa);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Content area: xterm body + manager panel (right) */
 .terminal-panel-content {
   display: flex;
   flex: 1;
@@ -566,13 +577,16 @@ textarea.auto-resize {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
 }
 
 /* ============================================================
-   Terminal connection manager (right sidebar, VSCode-style)
+   Terminal connection manager (always-visible right sidebar)
    ============================================================ */
 .terminal-manager {
-  width: 200px;
+  width: 180px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -583,42 +597,71 @@ textarea.auto-resize {
 }
 
 .terminal-manager-header {
-  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
   font-weight: 600;
   color: var(--text-primary, #e4e4e7);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   font-size: 11px;
   border-bottom: 1px solid var(--border-default);
+  flex-shrink: 0;
+}
+
+.terminal-manager-add-btn {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.terminal-manager-add-btn:hover {
+  background: rgba(255,255,255,0.08);
+  color: var(--text-primary, #e4e4e7);
 }
 
 .terminal-manager-list {
   flex: 1;
   overflow-y: auto;
-  padding: 4px 0;
+  padding: 2px 0;
 }
 
 .terminal-manager-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 8px;
   color: var(--text-secondary, #a1a1aa);
-  cursor: default;
+  cursor: pointer;
+  transition: background 0.1s;
+  user-select: none;
 }
 .terminal-manager-item:hover {
   background: rgba(255,255,255,0.04);
 }
+.terminal-manager-item.active {
+  background: rgba(96,165,250,0.1);
+  color: var(--text-primary, #e4e4e7);
+}
 
 .terminal-manager-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 .terminal-manager-dot.connected {
   background: #22c55e;
-  box-shadow: 0 0 4px rgba(34,197,94,0.4);
+  box-shadow: 0 0 3px rgba(34,197,94,0.4);
 }
 .terminal-manager-dot.disconnected {
   background: #6b7280;
@@ -629,44 +672,38 @@ textarea.auto-resize {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-primary, #e4e4e7);
+  font-size: 11px;
 }
 
-.terminal-manager-status {
-  font-size: 10px;
-  color: var(--text-secondary, #71717a);
+.terminal-manager-disconnect-btn {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #52525b);
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 0.1s, background 0.1s, color 0.1s;
   flex-shrink: 0;
 }
-
-.terminal-manager-actions {
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-top: 1px solid var(--border-default);
+.terminal-manager-item:hover .terminal-manager-disconnect-btn {
+  opacity: 1;
+}
+.terminal-manager-disconnect-btn:hover {
+  background: rgba(239,68,68,0.2);
+  color: #ef4444;
 }
 
-.terminal-manager-action-btn {
-  padding: 4px 8px;
+.terminal-manager-empty {
+  padding: 8px 10px;
   font-size: 11px;
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary, #a1a1aa);
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.terminal-manager-action-btn:hover {
-  background: rgba(255,255,255,0.06);
-  color: var(--text-primary, #e4e4e7);
-}
-.terminal-manager-action-btn.primary {
-  background: rgba(96,165,250,0.12);
-  border-color: rgba(96,165,250,0.3);
-  color: #60a5fa;
-}
-.terminal-manager-action-btn.primary:hover {
-  background: rgba(96,165,250,0.2);
+  color: var(--text-muted, #52525b);
+  text-align: center;
 }
 
 .terminal-xterm-host {

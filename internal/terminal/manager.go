@@ -2,19 +2,16 @@ package terminal
 
 import (
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
 )
 
-// ConnectedIdleTimeout is the maximum duration a connected terminal session
-// (WebSocket attached) can remain idle before automatic closure.
-const ConnectedIdleTimeout = 1 * time.Hour
-
-// DisconnectedIdleTimeout is the grace period after a client disconnects
+// DisconnectedIdleTimeout is the grace period after ALL clients disconnect
 // before the session is reaped. This allows the user to reconnect and
-// resume the existing session.
+// resume the existing session. Connected sessions are never reaped.
 const DisconnectedIdleTimeout = 5 * time.Minute
 
 // cleanupInterval is how often the reaper goroutine checks for idle sessions.
@@ -54,7 +51,7 @@ func (m *Manager) closeIdleSessions() {
 	m.mu.Lock()
 	var idle []*Session
 	for _, sess := range m.sessions {
-		if sess.IsIdle(ConnectedIdleTimeout, DisconnectedIdleTimeout) {
+		if sess.IsIdle(DisconnectedIdleTimeout) {
 			idle = append(idle, sess)
 		}
 	}
@@ -128,6 +125,33 @@ func (m *Manager) GetSession(id string) *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.sessions[id]
+}
+
+// SessionInfo is a lightweight snapshot of a session for listing.
+type SessionInfo struct {
+	ID        string `json:"id"`
+	Connected bool   `json:"connected"`
+	Cwd       string `json:"cwd"`
+}
+
+// ListSessions returns info about all active sessions, ordered by creation time.
+func (m *Manager) ListSessions() []SessionInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	infos := make([]SessionInfo, 0, len(m.sessions))
+	for _, sess := range m.sessions {
+		sess.mu.Lock()
+		infos = append(infos, SessionInfo{
+			ID:        sess.ID,
+			Connected: sess.Connected,
+			Cwd:       sess.Cwd,
+		})
+		sess.mu.Unlock()
+	}
+	sort.Slice(infos, func(i, j int) bool {
+		return infos[i].ID < infos[j].ID
+	})
+	return infos
 }
 
 func (m *Manager) CloseAll() {

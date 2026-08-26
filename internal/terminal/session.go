@@ -122,15 +122,15 @@ func (s *Session) Close() {
 	})
 }
 
-// IsIdle returns true if the session should be reaped. The logic differs
-// based on connection state:
-//   - Connected: reaped after ConnectedIdleTimeout (1 h) of inactivity.
-//   - Disconnected: reaped after DisconnectedIdleTimeout (5 min) since disconnect.
-func (s *Session) IsIdle(connectedTimeout, disconnectedTimeout time.Duration) bool {
+// IsIdle returns true if the session should be reaped.
+// Connected sessions are NEVER reaped — the session stays alive as long as
+// any WebSocket is attached. Only disconnected sessions are reaped after
+// the given grace period since the last disconnect.
+func (s *Session) IsIdle(disconnectedTimeout time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Connected {
-		return time.Since(s.LastActive) > connectedTimeout
+		return false // connected sessions are never idle
 	}
 	// Disconnected — check elapsed time since disconnect.
 	return time.Since(s.DisconnectedAt) > disconnectedTimeout

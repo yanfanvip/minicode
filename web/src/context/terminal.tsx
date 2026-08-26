@@ -2,28 +2,49 @@ import { createContext, useContext, createSignal, onMount, onCleanup, type Paren
 import { useServer } from './server';
 
 const HEIGHT_KEY = 'minicode-terminal-height';
-const SESSION_ID_KEY = 'minicode-terminal-session-id';
 const DEFAULT_HEIGHT = 280;
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT_RATIO = 0.7;
 
+export interface TerminalSession {
+  /** Unique session identifier. */
+  id: string;
+  /** Server-assigned session ID (for reconnection). */
+  serverSessionId: string | null;
+  /** Whether the WebSocket is actively connected. */
+  connected: boolean;
+  /** Human-readable label. */
+  label: string;
+  /** Working directory for this session. */
+  directory: string;
+}
+
 interface TerminalContextValue {
+  /** Whether the terminal panel is visible. */
   visible: () => boolean;
+  /** Panel height in pixels. */
   height: () => number;
+  /** Open the terminal panel. */
   open: () => void;
+  /** Close the terminal panel. */
   close: () => void;
+  /** Toggle the terminal panel. */
   toggle: () => void;
+  /** Set the panel height. */
   setHeight: (h: number) => void;
-  /** Incremented each time the panel opens so xterm reconnects. */
+
+  /** All tracked sessions. */
+  sessions: () => TerminalSession[];
+  /** Set the session list. */
+  setSessions: (updater: (prev: TerminalSession[]) => TerminalSession[]) => void;
+  /** ID of the currently active (displayed) session. */
+  activeSessionId: () => string | null;
+  /** Set the active session ID. */
+  setActiveSessionId: (id: string | null) => void;
+  /** Incremented to trigger re-render / reconnect of the active terminal. */
   sessionKey: () => number;
-  /** Whether a WebSocket is actively connected to the terminal backend. */
-  connected: () => boolean;
-  /** Set the connected state (called from terminal-panel). */
-  setConnected: (v: boolean) => void;
-  /** The current session ID for reconnection. */
-  sessionId: () => string | null;
-  /** Set the session ID (called from terminal-panel after connect). */
-  setSessionId: (id: string | null) => void;
+  /** Bump the session key. */
+  bumpSessionKey: () => void;
 }
 
 const TerminalContext = createContext<TerminalContextValue>();
@@ -44,30 +65,16 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+let sessionCounter = 0;
+
 export const TerminalProvider: ParentComponent = (props) => {
   const [visible, setVisible] = createSignal(false);
   const [height, setHeightState] = createSignal(loadHeight());
+  const [sessions, setSessions] = createSignal<TerminalSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null);
   const [sessionKey, setSessionKey] = createSignal(0);
-  const [connected, setConnected] = createSignal(false);
 
-  // Persist session ID across panel close/reopen AND page refresh.
-  const [sessionId, _setSessionId] = createSignal<string | null>(() => {
-    try {
-      return localStorage.getItem(SESSION_ID_KEY);
-    } catch { return null; }
-  });
-  const setSessionId = (id: string | null) => {
-    _setSessionId(id);
-    try {
-      if (id) localStorage.setItem(SESSION_ID_KEY, id);
-      else localStorage.removeItem(SESSION_ID_KEY);
-    } catch { /* ignore */ }
-  };
-
-  const open = () => {
-    setSessionKey(k => k + 1);
-    setVisible(true);
-  };
+  const open = () => setVisible(true);
   const close = () => setVisible(false);
   const toggle = () => {
     if (visible()) close();
@@ -81,6 +88,18 @@ export const TerminalProvider: ParentComponent = (props) => {
     try {
       localStorage.setItem(HEIGHT_KEY, String(clamped));
     } catch { /* ignore */ }
+  };
+
+  const bumpSessionKey = () => setSessionKey(k => k + 1);
+
+  /** Create a new session entry and set it active. */
+  const createSession = (directory: string) => {
+    const id = `session-${++sessionCounter}-${Date.now()}`;
+    const label = `终端 ${sessionCounter}`;
+    setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory }]);
+    setActiveSessionId(id);
+    bumpSessionKey();
+    return id;
   };
 
   onMount(() => {
@@ -102,11 +121,12 @@ export const TerminalProvider: ParentComponent = (props) => {
     close,
     toggle,
     setHeight,
+    sessions,
+    setSessions,
+    activeSessionId,
+    setActiveSessionId,
     sessionKey,
-    connected,
-    setConnected,
-    sessionId,
-    setSessionId,
+    bumpSessionKey,
   };
 
   return (

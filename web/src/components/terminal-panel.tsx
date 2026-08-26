@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, Show, createSignal } from 'solid-js';
+import { createEffect, onCleanup, Show, For, createSignal } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
 import { connectTerminal } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
@@ -24,7 +24,6 @@ async function loadXterm() {
   return { Terminal, FitAddon };
 }
 
-/** esbuild IIFE may expose `{ default: Ctor }` instead of the constructor itself. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyCtor = new (...args: any[]) => unknown;
 
@@ -38,161 +37,138 @@ function resolveVendorCtor(mod: unknown, name: string): AnyCtor | null {
   return null;
 }
 
+/** Per-session runtime state managed outside of Solid signals for performance. */
+interface SessionRuntime {
+  id: string;
+  term: XtermTerminal | null;
+  fitAddon: XtermFitAddon | null;
+  conn: ReturnType<typeof connectTerminal> | null;
+  container: HTMLDivElement | null;
+  connectionId: number;
+  disposed: boolean;
+  cleanupFns: (() => void)[];
+}
+
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
 
+// Global registry of session runtimes so the panel can manage them.
+const runtimes = new Map<string, SessionRuntime>();
+
 export default function TerminalPanel() {
   const terminal = useTerminal();
   const directory = useTerminalDirectory();
-  let containerRef: HTMLDivElement | undefined;
-  const [status, setStatus] = createSignal('');
-  const [showManager, setShowManager] = createSignal(false);
+  let contentRef: HTMLDivElement | undefined;
+  const [xtermLoaded, setXtermLoaded] = createSignal(false);
 
-  // Track the active connection so we can force-close on page unload,
-  // ensuring the backend PTY session is cleaned up immediately.
-  let activeConn: ReturnType<typeof connectTerminal> | null = null;
-
-  // connectionId is incremented every time a new connection is created.
-  // All callbacks check this to know if they are still relevant,
-  // preventing stale handlers from firing after cleanup/toggle.
-  let connectionId = 0;
-
-  // Close terminal connection on page unload so the backend can clean up
-  // the PTY session right away, instead of waiting for the browser to
-  // implicitly sever the WebSocket.
-  const onBeforeUnload = () => {
-    if (activeConn) {
-      activeConn.close();
-      activeConn = null;
+  // Lazy-load xterm once
+  let xtermPromise: Promise<void> | null = null;
+  function ensureXterm() {
+    if (!xtermPromise) {
+      xtermPromise = loadXterm().then(() => setXtermLoaded(true));
     }
-  };
-  const onPageHide = () => {
-    if (activeConn) {
-      activeConn.close();
-      activeConn = null;
+    return xtermPromise;
+  }
+
+  // On page unload, close all connections
+  const onBeforeUnload = () => {
+    for (const [, rt] of runtimes) {
+      rt.conn?.close();
+      rt.conn = null;
     }
   };
   window.addEventListener('beforeunload', onBeforeUnload);
-  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pagehide', onBeforeUnload);
   onCleanup(() => {
     window.removeEventListener('beforeunload', onBeforeUnload);
-    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pagehide', onBeforeUnload);
   });
 
+  // When panel opens, auto-create a session if none exists
   createEffect(() => {
     if (!terminal.visible()) return;
-    const _key = terminal.sessionKey();
-    const dir = directory();
-    let disposed = false;
-    let cleanup: (() => void) | null = null;
-    let reconnectAttempts = 0;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-    // Increment connectionId so any stale callbacks from previous
-    // effect cycles are ignored.
-    const thisConnId = ++connectionId;
-
-    function attemptReconnect() {
-      // Only reconnect if this effect is still active (not disposed)
-      // and this is still the current connection generation.
-      if (disposed || thisConnId !== connectionId) {
-        return;
-      }
-      if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-        setStatus('连接断开，请按 Ctrl+` 重新打开终端');
-        return;
-      }
-      reconnectAttempts++;
-      const delay = Math.min(
-        RECONNECT_MAX_DELAY_MS,
-        RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1),
-      );
-      setStatus(`连接断开，${Math.round(delay / 1000)}秒后重连 (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})…`);
-      reconnectTimer = setTimeout(() => {
-        if (disposed || thisConnId !== connectionId) return;
-        connectSession(dir);
-      }, delay);
+    if (terminal.sessions().length === 0) {
+      terminal.setSessions(() => [{
+        id: `session-${Date.now()}`,
+        serverSessionId: null,
+        connected: false,
+        label: '终端 1',
+        directory: directory(),
+      }]);
+      terminal.setActiveSessionId(terminal.sessions()[0].id);
+      terminal.bumpSessionKey();
     }
+  });
 
-    function connectSession(terminalDir: string) {
-      if (disposed || thisConnId !== connectionId || !containerRef) return;
+  // Connect/disconnect sessions when the session list or visibility changes
+  createEffect(() => {
+    if (!terminal.visible()) return;
+    const key = terminal.sessionKey();
+    const activeId = terminal.activeSessionId();
+    const sessList = terminal.sessions();
 
-      const termInstance = (containerRef as any).__xterm as XtermTerminal | undefined;
-      if (!termInstance) {
-        // First connection — load xterm and create terminal.
-        void initTerminal(terminalDir);
-        return;
-      }
-
-      // Reconnect with existing xterm instance, passing stored session ID.
-      setStatus('重新连接中…');
-      const conn = connectTerminal(terminalDir, terminal.sessionId());
-      activeConn = conn;
-
-      const offData = conn.onData((data) => {
-        // Guard: ignore if this connection is no longer the active one.
-        if (thisConnId !== connectionId) return;
-        termInstance.write(data);
-        reconnectAttempts = 0;
-        setStatus('');
-        terminal.setConnected(true);
-        if (conn.sessionId()) terminal.setSessionId(conn.sessionId());
-      });
-      const offExit = conn.onExit((code) => {
-        if (thisConnId !== connectionId) return;
-        termInstance.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
-        setStatus('');
-        terminal.setConnected(false);
-        terminal.setSessionId(null);
-      });
-      const offError = conn.onError((msg) => {
-        if (thisConnId !== connectionId) return;
-        termInstance.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
-        setStatus(msg);
-      });
-      const offClose = conn.onClose(() => {
-        terminal.setConnected(false);
-        offData();
-        offExit();
-        offError();
-        offClose();
-        // Only attempt reconnect if this is still the active connection
-        // (i.e., user did NOT manually close the panel).
-        if (thisConnId === connectionId && !disposed) {
-          attemptReconnect();
+    // Lazily load xterm then mount the active session
+    if (xtermLoaded() && activeId) {
+      mountSession(activeId, sessList, key);
+    } else if (!xtermLoaded()) {
+      void ensureXterm().then(() => {
+        if (terminal.visible() && terminal.activeSessionId()) {
+          mountSession(terminal.activeSessionId()!, terminal.sessions(), key);
         }
       });
-
-      // Start heartbeat to keep session alive.
-      conn.startHeartbeat();
-
-      // Wire terminal input to new connection.
-      const offInput = termInstance.onData((data: string) => {
-        conn.sendInput(data);
-      });
-
-      // Update cleanup to close only the latest connection.
-      const prevCleanup = cleanup;
-      cleanup = () => {
-        if (activeConn === conn) activeConn = null;
-        conn.stopHeartbeat();
-        offData();
-        offExit();
-        offError();
-        offClose();
-        offInput.dispose();
-        conn.close();
-        prevCleanup?.();
-      };
     }
 
-    async function initTerminal(terminalDir: string) {
-      if (!containerRef || disposed || thisConnId !== connectionId) return;
-      const { Terminal, FitAddon } = await loadXterm();
-      if (disposed || !containerRef || thisConnId !== connectionId) return;
+    // Clean up runtimes for sessions that no longer exist
+    const activeIds = new Set(sessList.map(s => s.id));
+    for (const [id, rt] of runtimes) {
+      if (!activeIds.has(id)) {
+        destroyRuntime(rt);
+        runtimes.delete(id);
+      }
+    }
+  });
 
-      containerRef.innerHTML = '';
+  function mountSession(sessionId: string, sessList: ReturnType<typeof terminal.sessions>, key: number) {
+    let rt = runtimes.get(sessionId);
+    if (!rt) {
+      rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [] };
+      runtimes.set(sessionId, rt);
+    }
+
+    const sessData = sessList.find(s => s.id === sessionId);
+    if (!sessData) return;
+
+    // Find or create container
+    if (!rt.container && contentRef) {
+      const div = document.createElement('div');
+      div.className = 'terminal-panel-session-view';
+      div.style.cssText = 'flex:1;min-height:0;overflow:hidden;';
+      contentRef.appendChild(div);
+      rt.container = div;
+    }
+
+    if (!rt.container) return;
+    // Show this container, hide others
+    if (contentRef) {
+      for (let i = 0; i < contentRef.children.length; i++) {
+        const child = contentRef.children[i] as HTMLElement;
+        child.style.display = child === rt.container ? '' : 'none';
+      }
+    }
+
+    if (rt.term) {
+      // Already mounted — just make sure it fits
+      setTimeout(() => rt!.fitAddon?.fit(), 50);
+      return;
+    }
+
+    // Create xterm and connect
+    void (async () => {
+      if (rt!.disposed) return;
+      const { Terminal, FitAddon } = await loadXterm();
+      if (rt!.disposed || !rt!.container) return;
+
       const term = new Terminal({
         cursorBlink: true,
         fontSize: 13,
@@ -206,103 +182,165 @@ export default function TerminalPanel() {
       }) as XtermTerminal;
       const fitAddon = new FitAddon() as XtermFitAddon;
       term.loadAddon(fitAddon);
-      term.open(containerRef);
-      // Store xterm instance on the DOM element for reconnection.
-      (containerRef as any).__xterm = term;
+      rt!.term = term;
+      rt!.fitAddon = fitAddon;
+      term.open(rt!.container!);
 
-      const conn = connectTerminal(terminalDir, terminal.sessionId());
-      activeConn = conn;
-      setStatus(terminal.sessionId() ? '重新连接中…' : '连接中…');
+      const thisConnId = ++rt!.connectionId;
+      connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId);
 
       const fitAndResize = () => {
-        if (disposed || thisConnId !== connectionId || !containerRef) return;
+        if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
         try {
           fitAddon.fit();
           const dims = fitAddon.proposeDimensions();
-          if (dims) conn.resize(dims.cols, dims.rows);
+          if (dims) rt!.conn?.resize(dims.cols, dims.rows);
         } catch { /* ignore */ }
       };
 
-      const offData = conn.onData((data) => {
-        if (thisConnId !== connectionId) return;
-        term.write(data);
-        reconnectAttempts = 0;
-        setStatus('');
-        terminal.setConnected(true);
-        if (conn.sessionId()) terminal.setSessionId(conn.sessionId());
-      });
-      const offExit = conn.onExit((code) => {
-        if (thisConnId !== connectionId) return;
-        term.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
-        setStatus('');
-        terminal.setConnected(false);
-        // Process exited — clear sessionId so next open creates a new session.
-        terminal.setSessionId(null);
-      });
-      const offError = conn.onError((msg) => {
-        if (thisConnId !== connectionId) return;
-        term.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
-        setStatus(msg);
-      });
-      const offClose = conn.onClose(() => {
-        terminal.setConnected(false);
-        offData();
-        offExit();
-        offError();
-        offClose();
-        resizeObserver.disconnect();
-        if (thisConnId === connectionId && !disposed) {
-          attemptReconnect();
-        }
-      });
-
-      // Start heartbeat to keep session alive.
-      conn.startHeartbeat();
-
-      // Wire terminal input to new connection.
-      const offInput = term.onData((data: string) => {
-        conn.sendInput(data);
-      });
-
       const resizeObserver = new ResizeObserver(() => fitAndResize());
-      resizeObserver.observe(containerRef);
+      resizeObserver.observe(rt!.container!);
       requestAnimationFrame(() => {
         fitAndResize();
         setTimeout(fitAndResize, 100);
       });
+      rt!.cleanupFns.push(() => { resizeObserver.disconnect(); });
+    })();
+  }
 
-      cleanup = () => {
-        if (activeConn === conn) activeConn = null;
-        terminal.setConnected(false);
-        // Do NOT clear sessionId here — keep it so the user can reopen
-        // the panel and reconnect to the same session within the grace period.
-        conn.stopHeartbeat();
-        offData();
-        offExit();
-        offError();
-        offClose();
-        offInput.dispose();
-        resizeObserver.disconnect();
-        conn.close();
-        term.dispose();
-        if ((containerRef as any)?.__xterm) {
-          delete (containerRef as any).__xterm;
-        }
-      };
-    }
+  function connectSession(rt: SessionRuntime, dir: string, serverSessionId: string | null, thisConnId: number) {
+    if (rt.disposed || thisConnId !== rt.connectionId || !rt.term) return;
 
-    // Start initial connection.
-    connectSession(dir);
+    const conn = connectTerminal(dir, serverSessionId);
+    rt.conn = conn;
 
-    onCleanup(() => {
-      disposed = true;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
+    // Update session connected state
+    terminal.setSessions(prev => prev.map(s =>
+      s.id === rt!.id ? { ...s, connected: false } : s
+    ));
+
+    const offData = conn.onData((data) => {
+      if (thisConnId !== rt!.connectionId) return;
+      rt!.term?.write(data);
+      // Mark connected on first data
+      terminal.setSessions(prev => prev.map(s =>
+        s.id === rt!.id ? { ...s, connected: true } : s
+      ));
+      if (conn.sessionId()) {
+        terminal.setSessions(prev => prev.map(s =>
+          s.id === rt!.id ? { ...s, serverSessionId: conn.sessionId() } : s
+        ));
       }
-      cleanup?.();
-      cleanup = null;
     });
+    const offExit = conn.onExit((code) => {
+      if (thisConnId !== rt!.connectionId) return;
+      rt!.term?.writeln(`\r\n\x1b[90m[进程已退出，代码 ${code}]\x1b[0m`);
+      terminal.setSessions(prev => prev.map(s =>
+        s.id === rt!.id ? { ...s, connected: false } : s
+      ));
+    });
+    const offError = conn.onError((msg) => {
+      if (thisConnId !== rt!.connectionId) return;
+      rt!.term?.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
+    });
+    const offClose = conn.onClose(() => {
+      terminal.setSessions(prev => prev.map(s =>
+        s.id === rt!.id ? { ...s, connected: false } : s
+      ));
+      offData(); offExit(); offError(); offClose();
+      // Attempt reconnect if still active
+      if (thisConnId === rt!.connectionId && !rt!.disposed) {
+        attemptReconnect(rt, dir, thisConnId, 0);
+      }
+    });
+
+    conn.startHeartbeat();
+
+    const offInput = rt!.term!.onData((data: string) => {
+      conn.sendInput(data);
+    });
+
+    rt!.cleanupFns.push(
+      () => { conn.stopHeartbeat(); offData(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
+    );
+  }
+
+  function attemptReconnect(rt: SessionRuntime, dir: string, thisConnId: number, attempt: number) {
+    if (rt.disposed || thisConnId !== rt.connectionId) return;
+    if (attempt >= MAX_RECONNECT_ATTEMPTS) {
+      rt.term?.writeln(`\r\n\x1b[90m[连接断开，请重新连接]\x1b[0m`);
+      return;
+    }
+    const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_BASE_DELAY_MS * Math.pow(2, attempt));
+    setTimeout(() => {
+      if (rt.disposed || thisConnId !== rt.connectionId) return;
+      const currentSess = terminal.sessions().find(s => s.id === rt.id);
+      connectSession(rt, dir, currentSess?.serverSessionId ?? null, thisConnId);
+    }, delay);
+  }
+
+  function destroyRuntime(rt: SessionRuntime) {
+    rt.disposed = true;
+    rt.connectionId++;
+    for (const fn of rt.cleanupFns) fn();
+    rt.cleanupFns = [];
+    rt.conn = null;
+    rt.term?.dispose();
+    rt.term = null;
+    rt.fitAddon = null;
+    rt.container?.remove();
+    rt.container = null;
+  }
+
+  function disconnectSession(id: string) {
+    const rt = runtimes.get(id);
+    if (rt) {
+      destroyRuntime(rt);
+      runtimes.delete(id);
+    }
+    terminal.setSessions(prev => prev.filter(s => s.id !== id));
+    // If we deleted the active session, switch to another or none
+    if (terminal.activeSessionId() === id) {
+      const remaining = terminal.sessions();
+      terminal.setActiveSessionId(remaining.length > 0 ? remaining[0].id : null);
+      terminal.bumpSessionKey();
+    }
+  }
+
+  function createNewSession() {
+    const dir = directory();
+    const sessNum = terminal.sessions().length + 1;
+    const id = `session-${Date.now()}-${sessNum}`;
+    const label = `终端 ${sessNum}`;
+    terminal.setSessions(prev => [...prev, { id, serverSessionId: null, connected: false, label, directory: dir }]);
+    terminal.setActiveSessionId(id);
+    terminal.bumpSessionKey();
+  }
+
+  function switchSession(id: string) {
+    if (id === terminal.activeSessionId()) return;
+    // Hide current session's xterm
+    const currentId = terminal.activeSessionId();
+    if (currentId) {
+      const currentRt = runtimes.get(currentId);
+      if (currentRt?.container) currentRt.container.style.display = 'none';
+    }
+    terminal.setActiveSessionId(id);
+    terminal.bumpSessionKey();
+  }
+
+  // Clean up all runtimes on panel close
+  createEffect(() => {
+    if (!terminal.visible()) {
+      // Delay cleanup so page unload can still use connections
+      const timer = setTimeout(() => {
+        for (const [id, rt] of runtimes) {
+          destroyRuntime(rt);
+        }
+        runtimes.clear();
+      }, 200);
+      onCleanup(() => clearTimeout(timer));
+    }
   });
 
   const startResize = (e: MouseEvent) => {
@@ -324,25 +362,14 @@ export default function TerminalPanel() {
   return (
     <Show when={terminal.visible()}>
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
-        {/* Header: drag handle + manager toggle + close */}
+        {/* Header: drag handle + close */}
         <div class="terminal-panel-header">
           <div
             class="terminal-panel-drag-bar"
             onmousedown={startResize}
             title="拖拽调整高度"
           />
-          <button
-            class="terminal-panel-manager-btn"
-            title="连接管理"
-            onClick={() => setShowManager(v => !v)}
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="1" y="1" width="5" height="5" rx="1" />
-              <rect x="8" y="1" width="5" height="5" rx="1" />
-              <rect x="1" y="8" width="5" height="5" rx="1" />
-              <rect x="8" y="8" width="5" height="5" rx="1" />
-            </svg>
-          </button>
+          <span class="terminal-panel-title">终端</span>
           <button
             class="terminal-panel-close-btn"
             title="关闭终端 (Ctrl+`)"
@@ -355,52 +382,52 @@ export default function TerminalPanel() {
           </button>
         </div>
         <div class="terminal-panel-content">
-          {/* Connection manager panel (right side, like VSCode) */}
-          <Show when={showManager()}>
-            <div class="terminal-manager">
-              <div class="terminal-manager-header">连接管理</div>
-              <div class="terminal-manager-list">
-                <div class="terminal-manager-item">
-                  <span
-                    class={`terminal-manager-dot ${terminal.connected() ? 'connected' : 'disconnected'}`}
-                  />
-                  <span class="terminal-manager-label">
-                    {terminal.sessionId()
-                      ? `会话 ${terminal.sessionId()!.slice(0, 8)}…`
-                      : '无活动会话'}
-                  </span>
-                  <span class="terminal-manager-status">
-                    {terminal.connected() ? '已连接' : '未连接'}
-                  </span>
-                </div>
-              </div>
-              <div class="terminal-manager-actions">
-                <button
-                  class="terminal-manager-action-btn"
-                  onClick={() => {
-                    terminal.setSessionId(null);
-                    terminal.close();
-                  }}
-                  title="断开并关闭"
-                >
-                  断开连接
-                </button>
-                <button
-                  class="terminal-manager-action-btn primary"
-                  onClick={() => {
-                    // Force reconnect by clearing session ID and reopening
-                    terminal.setSessionId(null);
-                    terminal.close();
-                    setTimeout(() => terminal.open(), 100);
-                  }}
-                  title="新建连接"
-                >
-                  新建会话
-                </button>
-              </div>
+          {/* Session manager — always visible on the right */}
+          <div class="terminal-manager">
+            <div class="terminal-manager-header">
+              <span>会话</span>
+              <button
+                class="terminal-manager-add-btn"
+                title="新建会话"
+                onClick={createNewSession}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <line x1="6" y1="2" x2="6" y2="10" />
+                  <line x1="2" y1="6" x2="10" y2="6" />
+                </svg>
+              </button>
             </div>
-          </Show>
-          <div ref={containerRef} class="terminal-panel-body" />
+            <div class="terminal-manager-list">
+              <For each={terminal.sessions()}>
+                {(sess) => (
+                  <div
+                    class={`terminal-manager-item ${sess.id === terminal.activeSessionId() ? 'active' : ''}`}
+                    onClick={() => switchSession(sess.id)}
+                  >
+                    <span
+                      class={`terminal-manager-dot ${sess.connected ? 'connected' : 'disconnected'}`}
+                    />
+                    <span class="terminal-manager-label">{sess.label}</span>
+                    <button
+                      class="terminal-manager-disconnect-btn"
+                      title="断开连接"
+                      onClick={(e) => { e.stopPropagation(); disconnectSession(sess.id); }}
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+                        <line x1="2" y1="2" x2="8" y2="8" />
+                        <line x1="8" y1="2" x2="2" y2="8" />
+                      </svg>
+                    </button>
+                  </div>
+                )}
+              </For>
+              <Show when={terminal.sessions().length === 0}>
+                <div class="terminal-manager-empty">无会话</div>
+              </Show>
+            </div>
+          </div>
+          {/* Xterm container area — flex: 1 */}
+          <div ref={contentRef} class="terminal-panel-body" />
         </div>
       </div>
     </Show>

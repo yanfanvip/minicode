@@ -1,17 +1,34 @@
 package server
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
 )
 
 // heartbeatInterval is how often the server sends a WebSocket ping frame
 // to keep the connection alive through proxies.
 const heartbeatInterval = 30 * time.Second
+
+func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.terminalMgr.ListSessions())
+}
+
+func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	s.terminalMgr.Close(id)
+	w.WriteHeader(http.StatusNoContent)
+}
 
 func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	dir := s.resolveDir(r)
