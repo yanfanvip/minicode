@@ -149,7 +149,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
-		readPos := sess.ConsumeOutput()
+		// Use OldestBufferedSeq instead of ConsumeOutput so that all
+		// buffered output (including the initial shell prompt) is
+		// replayed. ConsumeOutput would return outputSeq, marking
+		// everything as already read and causing initial output to be
+		// silently dropped.
+		readPos := sess.OldestBufferedSeq()
 		slog.Debug("terminal writeDone goroutine started", "id", sess.ID, "readPos", readPos)
 		wf := func(data []byte) error {
 			// Check if this connection has been evicted by a new one.

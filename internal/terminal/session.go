@@ -181,10 +181,29 @@ func (s *Session) OutputNotify() <-chan struct{} {
 
 // ConsumeOutput returns the current sequence number for use with replayAndStream.
 // The caller should store the returned value and pass a pointer to it.
+//
+// Deprecated: Use OldestBufferedSeq for new connections to ensure all buffered
+// output (including initial shell prompt) is replayed. ConsumeOutput returns
+// outputSeq which marks everything as "already read", causing the initial PTY
+// output to be silently dropped when readLoop starts before the WebSocket
+// handler calls ConsumeOutput.
 func (s *Session) ConsumeOutput() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.outputSeq
+}
+
+// OldestBufferedSeq returns the sequence number of the oldest entry still
+// in the ring buffer. Use this as the initial readPos for ReplayAndStream so
+// that all buffered output (including the shell prompt emitted before the
+// WebSocket handler starts) is replayed to the new connection.
+func (s *Session) OldestBufferedSeq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.outputCount == 0 {
+		return s.outputSeq
+	}
+	return s.outputSeq - uint64(s.outputCount)
 }
 
 // SetLabel updates the session label.
