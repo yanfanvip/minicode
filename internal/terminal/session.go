@@ -17,7 +17,7 @@ const DefaultRows = 30
 const outputBufSize = 4096
 
 // connState tracks a single WebSocket connection attached to a session.
-// Multiple connections can share the same session (shared-view mode).
+// Sessions follow the browser: at most one connection is active per session.
 type connState struct {
 	done     chan struct{} // closed when this connection is removed
 	readPos  uint64       // ring buffer consumption cursor
@@ -50,7 +50,6 @@ type Session struct {
 	ID        string
 	Label     string
 	Cwd       string
-	ExitCode  chan int
 	CreatedAt time.Time
 
 	ptmx     ptyMaster
@@ -112,7 +111,6 @@ func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 	s := &Session{
 		ID:           id,
 		Cwd:          cwd,
-		ExitCode:     make(chan int, 1),
 		ptmx:         ptmx,
 		proc:         proc,
 		platform:     platform,
@@ -196,55 +194,6 @@ func (s *Session) IsIdle(disconnectedTimeout time.Duration) bool {
 	}
 	// Disconnected — check elapsed time since disconnect.
 	return time.Since(s.DisconnectedAt) > disconnectedTimeout
-}
-
-// Disconnect marks the session as disconnected and signals all active
-// connections to stop. This is called when the session is being reaped.
-func (s *Session) Disconnect() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.closed && s.conn != nil {
-		s.Connected = false
-		s.DisconnectedAt = time.Now()
-		// Signal the active connection to stop.
-		select {
-		case <-s.conn.done:
-			// already closed
-		default:
-			close(s.conn.done)
-		}
-		s.conn = nil
-	}
-}
-
-// OutputNotify returns the notification channel that is signalled (non-blocking)
-// whenever new data is appended to the ring buffer.
-func (s *Session) OutputNotify() <-chan struct{} {
-	return s.outputNotify
-}
-
-// ConsumeOutput returns the current sequence number for use with replayAndStream.
-// The caller should store the returned value and pass a pointer to it.
-//
-// Deprecated: Use OldestBufferedSeq for new connections to ensure all buffered
-// output (including initial shell prompt) is replayed. ConsumeOutput returns
-// outputSeq which marks everything as "already read", causing the initial PTY
-// output to be silently dropped when readLoop starts before the WebSocket
-// handler calls ConsumeOutput.
-func (s *Session) ConsumeOutput() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.outputSeq
-}
-
-// OldestBufferedSeq returns the sequence number of the oldest entry still
-// in the ring buffer. Use this as the initial readPos for ReplayAndStream so
-// that all buffered output (including the shell prompt emitted before the
-// WebSocket handler starts) is replayed to the new connection.
-func (s *Session) OldestBufferedSeq() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.oldestBufferedSeqLocked()
 }
 
 // oldestBufferedSeqLocked is the internal version that assumes s.mu is held.
@@ -470,17 +419,12 @@ func (s *Session) waitLoop() {
 	s.exitCodeOnce.Do(func() {
 		s.exitCode = code
 	})
-	select {
-	case s.ExitCode <- code:
-	default:
-	}
 	s.Close()
 	slog.Debug("terminal session exited", "id", s.ID, "code", code)
 }
 
 // ExitCodeValue returns the shell process exit code and whether it has been
-// set. This is safe for multiple callers (e.g. multiple WebSocket handlers
-// attached to the same session).
+// set. Safe for concurrent callers.
 func (s *Session) ExitCodeValue() (int, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

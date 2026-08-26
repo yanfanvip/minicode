@@ -134,12 +134,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// Send the session ID to the client so it can reconnect later.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
 
-	// Register this connection with the session (shared-view model).
+	// Register this connection with the session (single active connection).
 	cs := sess.AddConnection()
 
 	// Replay buffered output and stream live output from the ring buffer.
-	// Each connection has its own readPos and notification channel, so
-	// multiple connections can share the same session simultaneously.
+	// Each connection has its own readPos and notification channel, so a
+	// reconnecting browser resumes where it left off.
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
@@ -195,11 +195,9 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Wait for any of the termination conditions. We do NOT read from
-	// sess.ExitCode here because with multiple concurrent WebSocket connections
-	// only one goroutine would receive the exit code, leaving the others
-	// permanently blocked. Instead, all connections watch cs.Done() which is
-	// closed by Session.Close() for every connection.
+	// Wait for any of the termination conditions. We watch cs.Done() which is
+	// closed by Session.Close() when the session is torn down, plus the context
+	// and read/write goroutines.
 	select {
 	case <-cs.Done():
 		// Connection was removed (session closed or all connections torn down).

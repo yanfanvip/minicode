@@ -89,7 +89,8 @@ func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error)
 }
 
 // CreateEntry creates a session entry without spawning a PTY process.
-// The actual WebSocket connection will be established later via Reconnect.
+// The WebSocket handler later attaches and spawns the PTY via
+// ReconnectOrCreate + SpawnPTY.
 func (m *Manager) CreateEntry(id, cwd, label string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,40 +118,6 @@ func (m *Manager) Close(id string) {
 	if ok && sess != nil {
 		sess.Close()
 	}
-}
-
-// Disconnect marks a session as disconnected (WebSocket gone) but keeps it
-// alive for potential reconnection within the disconnected grace period.
-func (m *Manager) Disconnect(id string) {
-	m.mu.Lock()
-	sess, ok := m.sessions[id]
-	m.mu.Unlock()
-	if ok && sess != nil {
-		sess.Disconnect()
-		slog.Info("terminal session disconnected", "id", id)
-	}
-}
-
-// Reconnect re-associates a disconnected session. Returns the session if found
-// and still alive, or nil.
-// For sessions created via CreateEntry (no PTY), this marks them connected;
-// the actual PTY spawn happens at the WebSocket handler level.
-func (m *Manager) Reconnect(id string) *Session {
-	m.mu.Lock()
-	sess, ok := m.sessions[id]
-	m.mu.Unlock()
-	if !ok || sess == nil {
-		return nil
-	}
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	if sess.closed || sess.Connected {
-		return nil
-	}
-	sess.Connected = true
-	sess.DisconnectedAt = time.Time{}
-	slog.Info("terminal session reconnected", "id", id)
-	return sess
 }
 
 // ReconnectOrCreate re-associates a session if it exists and is disconnected,
