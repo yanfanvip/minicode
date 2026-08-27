@@ -9,8 +9,6 @@ const MAX_HEIGHT_RATIO = 0.7;
 export interface TerminalSession {
   /** Unique session identifier. */
   id: string;
-  /** Server-assigned session ID (for reconnection). */
-  serverSessionId: string | null;
   /** Whether the WebSocket is actively connected. */
   connected: boolean;
   /** Human-readable label. */

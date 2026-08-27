@@ -1,7 +1,7 @@
 import { createEffect, on, onCleanup, Show, For, createSignal, onMount } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
 import { useServer } from '../context/server';
-import { connectTerminal, fetchTerminalSessions, createTerminalSession, deleteTerminalSession } from '../lib/terminal-ws';
+import { connectTerminal, fetchTerminalSessions, deleteTerminalSession } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
 import { getActiveWorkspace } from '../lib/workspace';
 
@@ -101,21 +101,14 @@ export default function TerminalPanel() {
   async function pollSessions() {
     try {
       const serverSessions = await fetchTerminalSessions();
-      // Build a map of existing local sessions to preserve serverSessionId
-      const prevSessions = terminal.sessions();
-      const prevMap = new Map(prevSessions.map(s => [s.id, s]));
-
       const synced = serverSessions
         .filter(sv => !deletingSessions.has(sv.id))
         .map(sv => {
-          const local = prevMap.get(sv.id);
           return {
             id: sv.id,
-            // Preserve the local serverSessionId if we already know it (e.g. from WebSocket connected message)
-            serverSessionId: local?.serverSessionId ?? sv.id,
             connected: sv.connected,
             // Prefer local label if server label is empty (fallback for race conditions)
-            label: sv.label || local?.label || '',
+            label: sv.label || '',
             directory: sv.cwd,
             createdAt: sv.createdAt,
           };
@@ -245,7 +238,7 @@ export default function TerminalPanel() {
           rt.conn.close();
         }
         const thisConnId = ++rt!.connectionId;
-        connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId, sessData.label);
+        connectSession(rt!, sessData.directory, thisConnId, sessData.label);
       }
       requestAnimationFrame(() => {
         rt!.fitAddon?.fit();
@@ -281,7 +274,7 @@ export default function TerminalPanel() {
       term.focus();
 
       const thisConnId = ++rt!.connectionId;
-      connectSession(rt!, sessData.directory, sessData.serverSessionId, thisConnId, sessData.label);
+      connectSession(rt!, sessData.directory, thisConnId, sessData.label);
 
       const fitAndResize = (refocus = false) => {
         if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
@@ -311,10 +304,12 @@ export default function TerminalPanel() {
     })();
   }
 
-  function connectSession(rt: SessionRuntime, dir: string, serverSessionId: string | null, thisConnId: number, label?: string) {
+  function connectSession(rt: SessionRuntime, dir: string, thisConnId: number, label?: string) {
     if (rt.disposed || thisConnId !== rt.connectionId || !rt.term) return;
 
-    const conn = connectTerminal(dir, serverSessionId, label);
+    // Pass the local session id so the server creates a session carrying the
+    // same id, avoiding any id-migration between client and server.
+    const conn = connectTerminal(dir, rt.id, label);
     rt.conn = conn;
 
     // Don't set connected: false here — let the server-side state (via pollSessions)
@@ -333,7 +328,7 @@ export default function TerminalPanel() {
       if (thisConnId !== rt!.connectionId) return;
       if (!sessId) return;
       terminal.setSessions(prev => prev.map(s =>
-        s.id === rt!.id ? { ...s, connected: true, serverSessionId: sessId } : s
+        s.id === rt!.id ? { ...s, connected: true } : s
       ));
     });
     // Track whether the server sent an "exit" message (clean shell exit).
@@ -420,25 +415,20 @@ export default function TerminalPanel() {
     const sessNum = terminal.sessions().length + 1;
     const wsName = getFolderName(dir);
     const label = wsName ? `终端 ${sessNum} - ${wsName}` : `终端 ${sessNum}`;
-    // Use crypto.randomUUID() to avoid ID collisions across multiple browser windows.
+    // Use crypto.randomUUID() to avoid ID collisions across multiple browser
+    // windows. This id is passed to the WS on connect so the server creates a
+    // session carrying the same id.
     const id = `session-${crypto.randomUUID()}`;
 
-    void createTerminalSession(id, label, dir).then((created) => {
-      if (created) {
-        terminal.setSessions(prev => [...prev, {
-          id: created.id,
-          serverSessionId: created.id,
-          connected: false,
-          label: created.label,
-          directory: created.cwd,
-          createdAt: created.createdAt,
-        }]);
-      }
-      terminal.setActiveSessionId(id);
-      terminal.bumpSessionKey();
-      // No need to manually poll — the server publishes terminal.sessions.updated
-      // which triggers pollSessions() via the event bus listener.
-    });
+    terminal.setSessions(prev => [...prev, {
+      id,
+      connected: false,
+      label,
+      directory: dir,
+      createdAt: Date.now(),
+    }]);
+    terminal.setActiveSessionId(id);
+    terminal.bumpSessionKey();
   }
 
   function switchSession(id: string) {

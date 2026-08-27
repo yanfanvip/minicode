@@ -11,38 +11,17 @@ import (
 const DefaultCols = 120
 const DefaultRows = 30
 
-// outputBufSize is the maximum number of output chunks kept in the ring buffer.
-// When the buffer is full, the oldest chunks are discarded so the PTY read
-// loop never blocks even if no WebSocket is attached.
-const outputBufSize = 4096
-
-// connState tracks a single WebSocket connection attached to a session.
-// Sessions follow the browser: at most one connection is active per session.
+// connState tracks the single WebSocket connection attached to a session.
+// Sessions follow the browser: at most one connection is active per session,
+// and the session (with its PTY shell) is closed immediately when the
+// connection drops — there is no reconnect/repay grace window.
 type connState struct {
-	done     chan struct{} // closed when this connection is removed
-	readPos  uint64        // ring buffer consumption cursor
-	nextID   uint64        // unique connection ID within the session
-	notifyCh chan struct{} // per-connection notification channel
+	done chan struct{} // closed when this connection is removed
 }
 
 // Done returns a channel that is closed when this connection is removed.
 func (cs *connState) Done() <-chan struct{} {
 	return cs.done
-}
-
-// ReadPos returns the connection's current read position in the ring buffer.
-func (cs *connState) ReadPos() uint64 {
-	return cs.readPos
-}
-
-// SetReadPos updates the connection's read position (used by ReplayAndStream).
-func (cs *connState) SetReadPos(pos uint64) {
-	cs.readPos = pos
-}
-
-// ID returns the unique connection ID within the session.
-func (cs *connState) ID() uint64 {
-	return cs.nextID
 }
 
 // Session is an interactive PTY-backed shell.
@@ -64,28 +43,18 @@ type Session struct {
 	// session. When it becomes false, the handler closes the session (and its
 	// PTY shell) synchronously — the session never lingers after disconnect.
 	Connected bool
-	// DisconnectedAt records when the last WebSocket disconnected; informational
-	// only, since a disconnected session is closed immediately.
-	DisconnectedAt time.Time
 
 	// conn holds the single active WebSocket connection to this session
 	// ("follow the page" model — page closes, shell closes). See AddConnection.
 	conn *connState
 
-	// outputBuf is a fixed-size ring buffer that stores recent PTY output.
-	// When no WebSocket is attached the readLoop writes here; on reconnect
-	// the new handler replays the buffer so the user sees recent history.
-	outputBuf   [][]byte
-	outputHead  int    // index of the oldest entry
-	outputCount int    // number of valid entries
-	outputSeq   uint64 // monotonically increasing sequence number
-	// outputNotify is a non-blocking signal channel. readLoop sends here
-	// (non-blocking) after appending to the ring buffer so waiting
-	// connHandler goroutines wake up promptly instead of polling.
-	outputNotify chan struct{}
+	// writeFn forwards PTY output straight to the attached WebSocket. It is
+	// wired up by AddConnection, the only destination for PTY output since a
+	// session never outlives its connection.
+	writeFn func([]byte) error
 
 	// closedCh is closed when Close() is called. All goroutines watching
-	// this channel (ReplayAndStream, waitLoop) should exit promptly.
+	// this channel (readLoop, waitLoop) should exit promptly.
 	closedCh chan struct{}
 
 	// exitCode stores the shell process exit code after it terminates.
@@ -109,17 +78,15 @@ func newSession(id, cwd, label string, cols, rows uint16) (*Session, error) {
 
 	now := time.Now()
 	s := &Session{
-		ID:           id,
-		Cwd:          cwd,
-		ptmx:         ptmx,
-		proc:         proc,
-		platform:     platform,
-		Connected:    true,
-		CreatedAt:    now,
-		conn:         nil,
-		outputBuf:    make([][]byte, outputBufSize),
-		outputNotify: make(chan struct{}, 1),
-		closedCh:     make(chan struct{}),
+		ID:        id,
+		Cwd:       cwd,
+		ptmx:      ptmx,
+		proc:      proc,
+		platform:  platform,
+		Connected: true,
+		CreatedAt: now,
+		conn:      nil,
+		closedCh:  make(chan struct{}),
 	}
 
 	go s.readLoop()
@@ -182,30 +149,15 @@ func (s *Session) Close() {
 	})
 }
 
-// oldestBufferedSeqLocked is the internal version that assumes s.mu is held.
-func (s *Session) oldestBufferedSeqLocked() uint64 {
-	if s.outputCount == 0 {
-		return s.outputSeq
-	}
-	return s.outputSeq - uint64(s.outputCount)
-}
-
-// SetLabel updates the session label.
-func (s *Session) SetLabel(label string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Label = label
-}
-
 // AddConnection registers the WebSocket connection attached to this session
-// and returns a connState containing the connection's done channel, initial
-// readPos (for ReplayAndStream), and notification channel. The caller must
-// call RemoveConnection when done.
+// and wires PTY output to it via writeFn. It returns a connState containing
+// the connection's done channel. The caller must call RemoveConnection when
+// done.
 //
 // Sessions follow the browser ("no shared view"): only ONE connection is
-// active per session. If a connection already exists (e.g. a browser
-// reconnecting/refreshing via the same session_id), the old one is replaced.
-func (s *Session) AddConnection() *connState {
+// active per session. There is no reconnect path, so a new connection only
+// appears for a brand-new session.
+func (s *Session) AddConnection(writeFn func([]byte) error) *connState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -219,17 +171,12 @@ func (s *Session) AddConnection() *connState {
 		}
 	}
 
-	cs := &connState{
-		done:     make(chan struct{}),
-		readPos:  s.oldestBufferedSeqLocked(),
-		nextID:   1,
-		notifyCh: make(chan struct{}, 1),
-	}
+	cs := &connState{done: make(chan struct{})}
 	s.conn = cs
 	s.Connected = true
-	s.DisconnectedAt = time.Time{}
+	s.writeFn = writeFn
 
-	slog.Info("terminal session: connection added", "id", s.ID, "connID", cs.nextID)
+	slog.Info("terminal session: connection added", "id", s.ID)
 	return cs
 }
 
@@ -243,112 +190,14 @@ func (s *Session) RemoveConnection(cs *connState) {
 	if s.conn == cs {
 		s.conn = nil
 		s.Connected = false
-		s.DisconnectedAt = time.Now()
-		slog.Info("terminal session: connection removed", "id", s.ID, "connID", cs.nextID)
+		s.writeFn = nil
+		slog.Info("terminal session: connection removed", "id", s.ID)
 	}
 	select {
 	case <-cs.done:
 		// already closed
 	default:
 		close(cs.done)
-	}
-}
-
-// appendOutput stores a chunk in the ring buffer and notifies all waiting
-// consumers. The caller must hold s.mu.
-func (s *Session) appendOutput(chunk []byte) {
-	idx := (s.outputHead + s.outputCount) % outputBufSize
-	if s.outputCount < outputBufSize {
-		s.outputBuf[idx] = chunk
-		s.outputCount++
-	} else {
-		// Buffer full — overwrite oldest.
-		s.outputBuf[idx] = chunk
-		s.outputHead = (s.outputHead + 1) % outputBufSize
-	}
-	s.outputSeq++
-	// Non-blocking notify to wake up the waiting ReplayAndStream.
-	select {
-	case s.outputNotify <- struct{}{}:
-	default:
-	}
-	// Also signal the per-connection notify channel so ReplayAndStream wakes up.
-	if s.conn != nil {
-		select {
-		case s.conn.notifyCh <- struct{}{}:
-		default:
-		}
-	}
-}
-
-// ReplayAndStream sends buffered output to the writer, then continues
-// streaming live output until the connection is removed or closed.
-// Returns when the connection is removed, the session is closed, or the
-// writer fails. readPos is updated in-place so the caller can track
-// consumption.
-func (s *Session) ReplayAndStream(w func([]byte) error, readPos *uint64, cs *connState) error {
-	s.mu.Lock()
-	seq := s.outputSeq
-	s.mu.Unlock()
-	slog.Debug("ReplayAndStream starting", "id", s.ID, "connID", cs.nextID, "readPos", *readPos, "outputSeq", seq)
-	// Phase 1: replay buffered output from the ring buffer.
-	if err := s.drainRingBuf(w, readPos); err != nil {
-		slog.Debug("ReplayAndStream drainRingBuf error", "id", s.ID, "err", err)
-		return err
-	}
-
-	// Phase 2: stream live output from the ring buffer.
-	for {
-		// Wait for new data or connection removal.
-		select {
-		case <-s.closedCh:
-			// Session was closed (shell exited, cleanup, etc.).
-			slog.Debug("ReplayAndStream exiting (session closed)", "id", s.ID, "connID", cs.nextID)
-			return nil
-		case <-cs.done:
-			slog.Debug("ReplayAndStream exiting (conn removed)", "id", s.ID, "connID", cs.nextID)
-			return nil
-		case <-cs.notifyCh:
-		case <-s.outputNotify:
-		}
-		if err := s.drainRingBuf(w, readPos); err != nil {
-			slog.Debug("ReplayAndStream drainRingBuf error (live)", "id", s.ID, "connID", cs.nextID, "err", err)
-			return err
-		}
-	}
-}
-
-// drainRingBuf reads all unread chunks from the ring buffer and calls w for
-// each. Caller must NOT hold s.mu. Updates *readPos.
-func (s *Session) drainRingBuf(w func([]byte) error, readPos *uint64) error {
-	for {
-		s.mu.Lock()
-		available := s.outputSeq - *readPos
-		if available == 0 {
-			s.mu.Unlock()
-			return nil
-		}
-		// oldestUnread is the seq number of the oldest element still in the ring buffer.
-		oldestUnread := s.outputSeq - uint64(s.outputCount)
-		if *readPos < oldestUnread {
-			// Data we wanted was overwritten — jump to oldest available.
-			*readPos = oldestUnread
-			available = s.outputSeq - *readPos
-			if available == 0 {
-				s.mu.Unlock()
-				return nil
-			}
-		}
-		// Index in ring buffer: position of *readPos relative to outputHead.
-		// Position = *readPos - oldestUnread
-		pos := int(*readPos - oldestUnread)
-		idx := (s.outputHead + pos) % outputBufSize
-		chunk := s.outputBuf[idx]
-		*readPos++
-		s.mu.Unlock()
-		if err := w(chunk); err != nil {
-			return err
-		}
 	}
 }
 
@@ -366,18 +215,22 @@ func (s *Session) readLoop() {
 		}
 		n, err := ptmx.Read(buf)
 		if n > 0 {
-			chunk := make([]byte, n)
-			copy(chunk, buf[:n])
 			s.mu.Lock()
 			closed := s.closed
+			fn := s.writeFn
 			if closed {
 				s.mu.Unlock()
 				return
 			}
-			s.appendOutput(chunk)
-			seq := s.outputSeq
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
 			s.mu.Unlock()
-			slog.Debug("terminal readLoop output", "id", s.ID, "bytes", n, "seq", seq)
+			if fn != nil {
+				// PTY output goes straight to the attached WebSocket. A write
+				// failure just ends this read; the WS handler observes the
+				// dropped connection and closes the session.
+				_ = fn(chunk)
+			}
 		}
 		if err != nil {
 			slog.Debug("terminal readLoop exiting (err)", "id", s.ID, "err", err)

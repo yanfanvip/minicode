@@ -12,8 +12,8 @@ import (
 )
 
 // heartbeatInterval is how often the server sends a WebSocket ping frame.
-// The terminal now follows a lifecycle tied strictly to the browser page:
-// when the WebSocket drops the session (and its PTY shell) is torn down
+// The terminal follows a lifecycle tied strictly to the browser page: when
+// the WebSocket drops the session (and its PTY shell) is torn down
 // immediately, so the ping is only used to keep the connection alive through
 // proxies while the page is open.
 const heartbeatInterval = 30 * time.Second
@@ -30,34 +30,6 @@ func (s *Server) publishTerminalSessionChange() {
 	sessions := s.terminalMgr.ListSessions()
 	s.bus.Publish("terminal.sessions.updated", map[string]any{
 		"sessions": sessions,
-	})
-}
-
-type createTerminalSessionRequest struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Directory string `json:"directory"`
-}
-
-func (s *Server) handleCreateTerminalSession(w http.ResponseWriter, r *http.Request) {
-	var req createTerminalSessionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.ID == "" {
-		http.Error(w, "missing session id", http.StatusBadRequest)
-		return
-	}
-	s.terminalMgr.CreateEntry(req.ID, req.Directory, req.Label)
-	s.publishTerminalSessionChange()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(terminal.SessionInfo{
-		ID:        req.ID,
-		Label:     req.Label,
-		Cwd:       req.Directory,
-		CreatedAt: float64(time.Now().UnixMilli()),
 	})
 }
 
@@ -90,69 +62,34 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Support reconnecting to an existing session via ?session_id=...
-	sessID := r.URL.Query().Get("session_id")
-	label := r.URL.Query().Get("label")
-	var sess *terminal.Session
-	var needsSpawn bool
-	if sessID != "" {
-		sess, needsSpawn = s.terminalMgr.ReconnectOrCreate(sessID)
-		if needsSpawn {
-			// Entry-only session — spawn PTY now
-			if err := s.terminalMgr.SpawnPTY(sessID, dir, terminal.DefaultCols, terminal.DefaultRows); err != nil {
-				_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(err.Error()))
-				conn.Close(websocket.StatusInternalError, "spawn failed")
-				return
-			}
-			sess = s.terminalMgr.GetSession(sessID)
-			// Update label if provided by the client
-			if label != "" && sess != nil {
-				sess.SetLabel(label)
-			}
-		}
+	// The front-end generates a fresh session id per session and passes it here
+	// so the server creates a session carrying the same id the browser uses for
+	// bookkeeping. There is no reconnection: every WS attach spawns a brand-new
+	// session and PTY shell. The id is never looked up or reused.
+	sessID := r.URL.Query().Get("id")
+	if sessID == "" {
+		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("missing session id"))
+		conn.Close(websocket.StatusInternalError, "missing id")
+		return
 	}
-	if sess == nil {
-		// If a specific session_id was requested but not found (e.g. the shell
-		// exited and the session was reaped), do NOT silently create a new
-		// session. Instead, tell the client the session is gone so it can
-		// decide whether to create a fresh one.
-		if sessID != "" {
-			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("session expired"))
-			conn.Close(websocket.StatusNormalClosure, "session expired")
-			return
-		}
-		var createErr error
-		sess, createErr = s.terminalMgr.Create(dir, label, terminal.DefaultCols, terminal.DefaultRows)
-		if createErr != nil {
-			_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(createErr.Error()))
-			conn.Close(websocket.StatusInternalError, "spawn failed")
-			return
-		}
+	label := r.URL.Query().Get("label")
+	sess, createErr := s.terminalMgr.Create(sessID, dir, label, terminal.DefaultCols, terminal.DefaultRows)
+	if createErr != nil {
+		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError(createErr.Error()))
+		conn.Close(websocket.StatusInternalError, "spawn failed")
+		return
 	}
 	// Publish connected state so front-ends can update immediately.
 	s.publishTerminalSessionChange()
 
-	// Send the session ID to the client so it can reconnect later.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
 
 	// Register this connection with the session (single active connection).
-	cs := sess.AddConnection()
-
-	// Replay buffered output and stream live output from the ring buffer.
-	// Each connection has its own readPos and notification channel, so a
-	// reconnecting browser resumes where it left off.
-	writeDone := make(chan struct{})
-	go func() {
-		defer close(writeDone)
-		readPos := cs.ReadPos()
-		slog.Debug("terminal writeDone goroutine started", "id", sess.ID, "connID", cs.ID(), "readPos", readPos)
-		wf := func(data []byte) error {
-			return conn.Write(ctx, websocket.MessageBinary, data)
-		}
-		_ = sess.ReplayAndStream(wf, &readPos, cs)
-		cs.SetReadPos(readPos) // persist updated readPos for potential future use
-		slog.Debug("terminal writeDone goroutine finished", "id", sess.ID, "connID", cs.ID())
-	}()
+	// PTY output is forwarded straight to the WebSocket by the session's
+	// readLoop via this callback.
+	cs := sess.AddConnection(func(data []byte) error {
+		return conn.Write(ctx, websocket.MessageBinary, data)
+	})
 
 	readDone := make(chan struct{})
 	go func() {
@@ -198,12 +135,11 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for any of the termination conditions. We watch cs.Done() which is
 	// closed by Session.Close() when the session is torn down, plus the context
-	// and read/write goroutines.
+	// and read goroutine.
 	select {
 	case <-cs.Done():
-		// Connection was removed (session closed or all connections torn down).
+		// Connection was removed (session closed or torn down).
 	case <-ctx.Done():
-	case <-writeDone:
 	case <-readDone:
 	}
 
@@ -215,9 +151,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Unregister this connection. The terminal's lifecycle is strictly tied to
 	// this WebSocket: closing the page or dropping the connection tears the
-	// session (and its PTY shell) down immediately. There is no 30s idle-reap
-	// grace window and no detach/reconnect persistence — page closed == shell
-	// closed.
+	// session (and its PTY shell) down immediately. Page closed == shell closed.
 	sess.RemoveConnection(cs)
 	s.terminalMgr.Close(sess.ID)
 	s.publishTerminalSessionChange()
