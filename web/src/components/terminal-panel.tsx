@@ -11,6 +11,24 @@ function getFolderName(dir: string): string {
   return parts[parts.length - 1] || '';
 }
 
+/**
+ * Generate a unique session id. `crypto.randomUUID()` is only available in
+ * secure contexts (HTTPS or localhost); under plain HTTP on a real host it is
+ * undefined, so fall back to a random hex string.
+ */
+function newSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `session-${crypto.randomUUID()}`;
+  }
+  // Fallback: 32 hex chars from Math.random (collision-safe enough for ids)
+  // plus a timestamp-based suffix to further reduce collisions.
+  const rand = () =>
+    Math.floor(Math.random() * 0x100000000)
+      .toString(16)
+      .padStart(8, '0');
+  return `session-${Date.now().toString(16)}-${rand()}${rand()}${rand()}${rand()}`;
+}
+
 type XtermTerminal = InstanceType<NonNullable<Window['Terminal']>> & {
   attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean): void;
 };
@@ -389,10 +407,10 @@ export default function TerminalPanel() {
     const sessNum = terminal.sessions().length + 1;
     const wsName = getFolderName(dir);
     const label = wsName ? `终端 ${sessNum} - ${wsName}` : `终端 ${sessNum}`;
-    // Use crypto.randomUUID() to avoid ID collisions across multiple browser
-    // windows. This id is passed to the WS on connect so the server creates a
+    // Use a unique id to avoid ID collisions across multiple browser windows.
+    // This id is passed to the WS on connect so the server creates a
     // session carrying the same id.
-    const id = `session-${crypto.randomUUID()}`;
+    const id = newSessionId();
 
     terminal.setSessions(prev => [...prev, {
       id,
