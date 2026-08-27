@@ -107,14 +107,24 @@ export default function TerminalPanel() {
           return {
             id: sv.id,
             connected: sv.connected,
-            // Prefer local label if server label is empty (fallback for race conditions)
-            label: sv.label || '',
+            label: sv.label,
             directory: sv.cwd,
             createdAt: sv.createdAt,
           };
         });
 
-      terminal.setSessions(() => synced);
+      // The display name is front-end authoritative: createNewSession generates
+      // labels like "终端 1 - project". Keep the local label whenever the session
+      // is already known here so the name never gets lost to a poll/sync round
+      // trip. Fall back to the server label only for sessions we don't know
+      // locally (e.g. after a page refresh or one created from another window).
+      terminal.setSessions(prev => {
+        const prevById = new Map(prev.map(s => [s.id, s]));
+        return synced.map(sv => ({
+          ...sv,
+          label: prevById.get(sv.id)?.label || sv.label,
+        }));
+      });
 
       // If active session was removed, switch to the first available
       if (synced.length > 0 && !synced.find(s => s.id === terminal.activeSessionId())) {
