@@ -1,23 +1,5 @@
 import { getAPIBaseURL } from './webroot';
 
-/** Server-side terminal session info (from GET /api/terminal/sessions). */
-export interface ServerTerminalSession {
-  id: string;
-  label: string;
-  connected: boolean;
-  cwd: string;
-  createdAt: number;
-}
-
-/** Fetch the server-side terminal session list. */
-export async function fetchTerminalSessions(): Promise<ServerTerminalSession[]> {
-  const base = getAPIBaseURL();
-  const url = `${base}/api/terminal/sessions`.replace(/\/+/g, '/');
-  const res = await fetch(url);
-  if (!res.ok) return [];
-  return res.json();
-}
-
 /** Delete a terminal session on the server. */
 export async function deleteTerminalSession(id: string): Promise<void> {
   const base = getAPIBaseURL();

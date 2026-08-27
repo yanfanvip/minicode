@@ -1,17 +1,23 @@
 package terminal
 
 import (
-	"sort"
+	"log/slog"
 	"sync"
+	"time"
 )
+
+// IdleGracePeriod is how long a disconnected session (PTY shell) survives
+// after its WebSocket drops before the periodic reaper closes it. It must be
+// comfortably larger than the reaper's tick granularity (1 minute) so a
+// transient disconnect followed by a same-id reconnect keeps the shell alive.
+const IdleGracePeriod = 90 * time.Second
 
 // Manager tracks active terminal sessions.
 //
-// Every session is created with a live PTY shell and a single WebSocket
-// connection. Its lifecycle is strictly tied to that WebSocket: when the
-// connection drops, handleTerminalWS closes the session (and its PTY shell)
-// immediately. There is no reconnect/detach grace window and no periodic
-// reaper — a connected session is always closed by the WS handler.
+// Sessions survive their WebSocket dropping: on disconnect they linger for
+// IdleGracePeriod so the browser can reconnect with the same id. Reaping is
+// NOT done by a dedicated timer here — it reuses the WorkspacePool's existing
+// idleReaper tick via ReapIdle, which the server invokes on each tick.
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -24,10 +30,25 @@ func NewManager() *Manager {
 	return m
 }
 
-// Create creates a new session with the given id, spawning a PTY shell in
-// cwd. The id is caller-supplied (the front-end generates a fresh uuid per
-// session) so the server keeps the same id the browser uses.
+// Create returns the session carrying id, reusing a still-alive one on a
+// reconnect, or spawning a fresh PTY shell otherwise. The id is
+// caller-supplied (the front-end generates a uuid per session) so the server
+// keeps the same id the browser uses for bookkeeping.
 func (m *Manager) Create(id, cwd, label string, cols, rows uint16) (*Session, error) {
+	m.mu.Lock()
+	if _, ok := m.sessions[id]; ok {
+		sess := m.sessions[id]
+		sess.mu.Lock()
+		alive := !sess.closed
+		sess.mu.Unlock()
+		if alive {
+			m.mu.Unlock()
+			slog.Info("terminal session reused on reconnect", "id", id)
+			return sess, nil
+		}
+	}
+	m.mu.Unlock()
+
 	sess, err := newSession(id, cwd, label, cols, rows)
 	if err != nil {
 		return nil, err
@@ -50,35 +71,39 @@ func (m *Manager) Close(id string) {
 	}
 }
 
-// SessionInfo is a lightweight snapshot of a session for listing.
-type SessionInfo struct {
-	ID        string  `json:"id"`
-	Label     string  `json:"label"`
-	Connected bool    `json:"connected"`
-	Cwd       string  `json:"cwd"`
-	CreatedAt float64 `json:"createdAt"`
-}
-
-// ListSessions returns info about all active sessions, ordered by creation time.
-func (m *Manager) ListSessions() []SessionInfo {
+// ReapIdle closes every session that has been disconnected for at least grace.
+// It is meant to be called from an existing periodic ticker (the workspace
+// idleReaper), so no dedicated timer is created here. Connected sessions are
+// never reaped.
+func (m *Manager) ReapIdle(grace time.Duration) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	infos := make([]SessionInfo, 0, len(m.sessions))
+	now := time.Now()
+	var stale []*Session
 	for _, sess := range m.sessions {
 		sess.mu.Lock()
-		infos = append(infos, SessionInfo{
-			ID:        sess.ID,
-			Label:     sess.Label,
-			Connected: sess.Connected,
-			Cwd:       sess.Cwd,
-			CreatedAt: float64(sess.CreatedAt.UnixMilli()),
-		})
+		disconnected := !sess.Connected && !sess.DisconnectedAt.IsZero() &&
+			now.Sub(sess.DisconnectedAt) >= grace
 		sess.mu.Unlock()
+		if disconnected {
+			stale = append(stale, sess)
+		}
 	}
-	sort.Slice(infos, func(i, j int) bool {
-		return infos[i].CreatedAt < infos[j].CreatedAt
-	})
-	return infos
+	m.mu.Unlock()
+
+	for _, sess := range stale {
+		// Re-check under the session lock right before closing to avoid killing a
+		// session that reconnected (via Manager.Create) while we were collecting
+		// the stale list — the grace scan is seconds apart from this close.
+		sess.mu.Lock()
+		stillDisconnected := !sess.closed && !sess.Connected
+		sess.mu.Unlock()
+		if !stillDisconnected {
+			slog.Info("skipping reconnected terminal session", "id", sess.ID)
+			continue
+		}
+		slog.Info("closing idle terminal session", "id", sess.ID)
+		m.Close(sess.ID)
+	}
 }
 
 func (m *Manager) CloseAll() {

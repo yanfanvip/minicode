@@ -146,6 +146,11 @@ func (s *Server) Start() error {
 
 	s.bus = bus.New(256)
 	s.terminalMgr = terminal.NewManager()
+	// Reuse the pool's existing idleReaper tick for terminal disconnect
+	// grace reaping, so no dedicated timer goroutine is added.
+	s.pool.SetTerminalReaper(func() {
+		s.terminalMgr.ReapIdle(terminal.IdleGracePeriod)
+	})
 
 	// Initialize provider registry from DB-stored credentials + environment
 	// variables (env takes precedence). Built here at startup and rebuilt in

@@ -12,9 +12,9 @@ const DefaultCols = 120
 const DefaultRows = 30
 
 // connState tracks the single WebSocket connection attached to a session.
-// Sessions follow the browser: at most one connection is active per session,
-// and the session (with its PTY shell) is closed immediately when the
-// connection drops — there is no reconnect/repay grace window.
+// At most one connection is active per session. When it drops the session is
+// NOT torn down immediately: it lingers for a grace period (driven by a
+// periodic reaper) so the browser can reconnect with the same id on a blip.
 type connState struct {
 	done chan struct{} // closed when this connection is removed
 }
@@ -30,6 +30,12 @@ type Session struct {
 	Label     string
 	Cwd       string
 	CreatedAt time.Time
+
+	// DisconnectedAt records when the last WebSocket detached. It is zeroed on
+	// (re)connect and set on RemoveConnection, so a periodic reaper can close
+	// sessions abandoned beyond the grace period. Only meaningful when
+	// Connected == false.
+	DisconnectedAt time.Time
 
 	ptmx     ptyMaster
 	proc     shellProc
@@ -154,9 +160,8 @@ func (s *Session) Close() {
 // the connection's done channel. The caller must call RemoveConnection when
 // done.
 //
-// Sessions follow the browser ("no shared view"): only ONE connection is
-// active per session. There is no reconnect path, so a new connection only
-// appears for a brand-new session.
+// Only ONE connection is active per session. Reconnecting with the same id
+// after a blip replaces the stale connection (see Manager.Create reuse).
 func (s *Session) AddConnection(writeFn func([]byte) error) *connState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,15 +179,17 @@ func (s *Session) AddConnection(writeFn func([]byte) error) *connState {
 	cs := &connState{done: make(chan struct{})}
 	s.conn = cs
 	s.Connected = true
+	s.DisconnectedAt = time.Time{}
 	s.writeFn = writeFn
 
 	slog.Info("terminal session: connection added", "id", s.ID)
 	return cs
 }
 
-// RemoveConnection removes the WebSocket connection from this session.
-// The session is marked disconnected; handleTerminalWS closes the session
-// (and its PTY shell) immediately after this, so nothing lingers.
+// RemoveConnection removes the WebSocket connection from this session. The
+// session stays alive (with its PTY shell) until the reaper closes it after
+// the grace period, so a transient disconnect followed by a reconnect with the
+// same id keeps the shell intact.
 func (s *Session) RemoveConnection(cs *connState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,6 +197,7 @@ func (s *Session) RemoveConnection(cs *connState) {
 	if s.conn == cs {
 		s.conn = nil
 		s.Connected = false
+		s.DisconnectedAt = time.Now()
 		s.writeFn = nil
 		slog.Info("terminal session: connection removed", "id", s.ID)
 	}
@@ -227,8 +235,8 @@ func (s *Session) readLoop() {
 			s.mu.Unlock()
 			if fn != nil {
 				// PTY output goes straight to the attached WebSocket. A write
-				// failure just ends this read; the WS handler observes the
-				// dropped connection and closes the session.
+				// failure just ends this read; the session stays disconnected
+				// (reaped later) so a reconnect can resume the shell.
 				_ = fn(chunk)
 			}
 		}

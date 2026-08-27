@@ -1,7 +1,6 @@
-import { createEffect, on, onCleanup, Show, For, createSignal, onMount } from 'solid-js';
+import { createEffect, onCleanup, Show, For, createSignal } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
-import { useServer } from '../context/server';
-import { connectTerminal, fetchTerminalSessions, deleteTerminalSession } from '../lib/terminal-ws';
+import { connectTerminal, deleteTerminalSession } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
 import { getActiveWorkspace } from '../lib/workspace';
 
@@ -64,9 +63,15 @@ const runtimes = new Map<string, SessionRuntime>();
 export default function TerminalPanel() {
   const terminal = useTerminal();
   const directory = useTerminalDirectory();
-  const server = useServer();
   let contentRef: HTMLDivElement | undefined;
   const [xtermLoaded, setXtermLoaded] = createSignal(false);
+
+  // Delay between auto-reconnect attempts after a dropped WebSocket. The
+  // server keeps the PTY alive for a grace period and reuses the id, so this
+  // modest retry resumes the existing shell on transient blips.
+  const RECONNECT_DELAY_MS = 1500;
+  // Track the single pending reconnect timer so faster scheduling replaces it.
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Lazy-load xterm once
   let xtermPromise: Promise<void> | null = null;
@@ -91,74 +96,13 @@ export default function TerminalPanel() {
     window.removeEventListener('pagehide', onBeforeUnload);
   });
 
-  // --- Server-side session syncing ---
-  // Primary: push events via SSE/WS event bus ("terminal.sessions.updated").
-  // Fallback: a long-interval timer to catch any missed events (e.g. reconnects).
-  const FALLBACK_POLL_MS = 30000;
-  let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+  // --- Session handling is entirely client-side ---
+  // The browser maintains the session list locally and never queries the
+  // server for it. Each session is created with a local id; the server only
+  // tracks id→session for lifecycle (grace reaping / explicit delete) and
+  // reuses the id on reconnect. `connected` is driven locally by onConnect/onClose.
 
-  /** Fetch sessions from the server and sync into the local signal. */
-  async function pollSessions() {
-    try {
-      const serverSessions = await fetchTerminalSessions();
-      const synced = serverSessions
-        .filter(sv => !deletingSessions.has(sv.id))
-        .map(sv => {
-          return {
-            id: sv.id,
-            connected: sv.connected,
-            label: sv.label,
-            directory: sv.cwd,
-            createdAt: sv.createdAt,
-          };
-        });
-
-      // The display name is front-end authoritative: createNewSession generates
-      // labels like "终端 1 - project". Keep the local label whenever the session
-      // is already known here so the name never gets lost to a poll/sync round
-      // trip. Fall back to the server label only for sessions we don't know
-      // locally (e.g. after a page refresh or one created from another window).
-      terminal.setSessions(prev => {
-        const prevById = new Map(prev.map(s => [s.id, s]));
-        return synced.map(sv => ({
-          ...sv,
-          label: prevById.get(sv.id)?.label || sv.label,
-        }));
-      });
-
-      // If active session was removed, switch to the first available
-      if (synced.length > 0 && !synced.find(s => s.id === terminal.activeSessionId())) {
-        terminal.setActiveSessionId(synced[0].id);
-        terminal.bumpSessionKey();
-      } else if (synced.length === 0) {
-        terminal.setActiveSessionId(null);
-      }
-    } catch {
-      // Silently ignore polling errors
-    }
-  }
-
-  onMount(() => {
-    // Initial fetch
-    pollSessions();
-
-    // Fallback polling at long interval to catch any missed push events
-    fallbackTimer = setInterval(pollSessions, FALLBACK_POLL_MS);
-    onCleanup(() => {
-      if (fallbackTimer) clearInterval(fallbackTimer);
-    });
-  });
-
-  // Listen for terminal session change events from the backend event bus.
-  // This is the primary mechanism — replaces the former 5-second polling.
-  createEffect(on(server.eventTick, () => {
-    const last = server.lastEvent();
-    if (last?.type === 'terminal.sessions.updated') {
-      void pollSessions();
-    }
-  }));
-
-  // When panel opens, auto-create a session on the server if none exists
+  // When panel opens, auto-create a session if none exists
   let hasInitialized = false;
   createEffect(() => {
     if (!terminal.visible()) {
@@ -167,12 +111,9 @@ export default function TerminalPanel() {
     }
     if (hasInitialized) return;
     hasInitialized = true;
-    // Trigger an immediate poll
-    void pollSessions().then(() => {
-      if (terminal.sessions().length === 0) {
-        void createNewSession();
-      }
-    });
+    if (terminal.sessions().length === 0) {
+      createNewSession();
+    }
   });
 
   // Connect/disconnect sessions when the session list or visibility changes
@@ -314,6 +255,24 @@ export default function TerminalPanel() {
     })();
   }
 
+  // Reconnect a session whose socket dropped. The server keeps the PTY alive
+  // for a grace period and reuses the same id, so retrying with the same id
+  // resumes the existing shell. Stops once the runtime is disposed or the
+  // session is no longer tracked locally.
+  function scheduleReconnect(rt: SessionRuntime, dir: string, label?: string) {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      // Bail if the runtime was torn down, is no longer tracked, or another
+      // path (e.g. the mount effect) already re-established a live connection.
+      if (rt.disposed || !rt.term) return;
+      if (!terminal.sessions().some(s => s.id === rt.id)) return;
+      if (rt.conn?.isConnected()) return;
+      rt.connectionId++;
+      connectSession(rt, dir, rt.connectionId, label);
+    }, RECONNECT_DELAY_MS);
+  }
+
   function connectSession(rt: SessionRuntime, dir: string, thisConnId: number, label?: string) {
     if (rt.disposed || thisConnId !== rt.connectionId || !rt.term) return;
 
@@ -322,9 +281,8 @@ export default function TerminalPanel() {
     const conn = connectTerminal(dir, rt.id, label);
     rt.conn = conn;
 
-    // Don't set connected: false here — let the server-side state (via pollSessions)
-    // drive the connected flag. This avoids a brief flash if pollSessions fires
-    // during connection setup before the first data arrives.
+    // `connected` is driven locally: onConnect marks true, onClose/onExit mark
+    // false. No server-side session-list round-trip is used.
 
     const offData = conn.onData((data) => {
       if (thisConnId !== rt!.connectionId) return;
@@ -358,16 +316,21 @@ export default function TerminalPanel() {
     });
     const offClose = conn.onClose(() => {
       offData(); offConnect(); offExit(); offError(); offClose();
-      // Lifecycle is tied to the page: when the WebSocket drops the backend
-      // tears the session (and its PTY shell) down immediately. We do NOT
-      // auto-reconnect — the connection is gone for good and the user should
-      // start a fresh session.
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
       ));
-      if (!shellExited && thisConnId === rt!.connectionId && !rt!.disposed) {
-        rt!.term?.writeln('\r\n\x1b[90m[连接已断开]\x1b[0m');
+      // Auto-reconnect a session whose socket simply dropped, as long as the
+      // shell hasn't exited and the runtime is still alive and tracked. The
+      // server keeps the PTY alive for a grace period and reuses the id, so
+      // this resumes the existing shell instead of spawning a new one.
+      if (shellExited || rt.disposed || thisConnId !== rt!.connectionId) {
+        if (!shellExited && !rt.disposed && thisConnId === rt!.connectionId) {
+          rt!.term?.writeln('\r\n\x1b[90m[连接已断开]\x1b[0m');
+        }
+        return;
       }
+      rt!.term?.writeln('\r\n\x1b[90m[连接中断，正在重连…]\x1b[0m');
+      scheduleReconnect(rt!, dir, label);
     });
 
     const offInput = rt!.term!.onData((data: string) => {
@@ -383,6 +346,7 @@ export default function TerminalPanel() {
     if (rt.disposed) return;
     rt.disposed = true;
     rt.connectionId++;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     for (const fn of rt.cleanupFns) fn();
     rt.cleanupFns = [];
     rt.conn = null;
@@ -402,7 +366,7 @@ export default function TerminalPanel() {
       destroyRuntime(rt);
       runtimes.delete(id);
     }
-    // Mark as deleting so pollSessions won't re-add it
+    // Mark as deleting so a post-delete reconnect won't resurrect the session
     deletingSessions.add(id);
     // Remove from server
     void deleteTerminalSession(id).then(() => {

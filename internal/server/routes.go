@@ -40,7 +40,6 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/event", s.handleEvent)
 		r.Get("/event/ws", s.handleEventWS)
 		r.Get("/terminal/ws", s.handleTerminalWS)
-		r.Get("/terminal/sessions", s.handleListTerminalSessions)
 		r.Delete("/terminal/sessions/{id}", s.handleDeleteTerminalSession)
 		r.Get("/path", s.handlePath)
 		r.Get("/agent", s.handleAgents)

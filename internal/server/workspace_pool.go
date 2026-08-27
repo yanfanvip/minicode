@@ -68,6 +68,11 @@ type WorkspacePool struct {
 	// reapIdle skips these even if lastAccess is stale, preventing
 	// RecoverAllStuckMessages from corrupting in-flight tool state.
 	activeDirs map[string]int // ref-counted: multiple loops can share a dir
+
+	// terminalReaper, when set, is invoked on each idleReaper tick so the
+	// terminal Manager can close its disconnected sessions without owning a
+	// dedicated timer (reuses this existing tick).
+	terminalReaper func()
 }
 
 // defaultIdleTimeout 是 workspace 不活跃超时的默认值。
@@ -287,6 +292,8 @@ func (p *WorkspacePool) RefreshDir(dir string) {
 }
 
 // idleReaper 定期检查并关闭超过 idleTimeout 未被访问的 workspace 连接。
+// 同一个 tick 顺带触发 terminalReaper（若有），回收终端断连超时 session，
+// 从而一个周期 goroutine 同时服务 workspace 回收与终端宽限期回收。
 func (p *WorkspacePool) idleReaper() {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -297,8 +304,27 @@ func (p *WorkspacePool) idleReaper() {
 			return
 		case <-ticker.C:
 			p.reapIdle()
+			if fn := p.getTerminalReaper(); fn != nil {
+				fn()
+			}
 		}
 	}
+}
+
+// getTerminalReaper returns the configured terminal reaper callback (may be nil).
+func (p *WorkspacePool) getTerminalReaper() func() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.terminalReaper
+}
+
+// SetTerminalReaper registers a callback invoked on each idleReaper tick. Pass
+// nil to disable. The server wires the terminal Manager's ReapIdle here so its
+// disconnect grace reaping reuses the existing periodic ticker.
+func (p *WorkspacePool) SetTerminalReaper(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.terminalReaper = fn
 }
 
 // reapIdle 关闭所有不活跃超时的 workspace 连接。

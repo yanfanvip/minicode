@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -12,26 +11,11 @@ import (
 )
 
 // heartbeatInterval is how often the server sends a WebSocket ping frame.
-// The terminal follows a lifecycle tied strictly to the browser page: when
-// the WebSocket drops the session (and its PTY shell) is torn down
-// immediately, so the ping is only used to keep the connection alive through
-// proxies while the page is open.
+// On a dropped connection the session (with its PTY shell) survives for a
+// grace period (see terminal.IdleGracePeriod) so the browser can reconnect
+// with the same id; the ping keeps the connection alive through proxies while
+// the page is open.
 const heartbeatInterval = 30 * time.Second
-
-func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.terminalMgr.ListSessions())
-}
-
-// publishTerminalSessionChange broadcasts a terminal session change event via the
-// event bus so that connected front-ends can update their session list immediately
-// instead of relying on periodic polling.
-func (s *Server) publishTerminalSessionChange() {
-	sessions := s.terminalMgr.ListSessions()
-	s.bus.Publish("terminal.sessions.updated", map[string]any{
-		"sessions": sessions,
-	})
-}
 
 func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -40,7 +24,6 @@ func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.terminalMgr.Close(id)
-	s.publishTerminalSessionChange()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -62,10 +45,10 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// The front-end generates a fresh session id per session and passes it here
-	// so the server creates a session carrying the same id the browser uses for
-	// bookkeeping. There is no reconnection: every WS attach spawns a brand-new
-	// session and PTY shell. The id is never looked up or reused.
+	// The front-end generates a unique id per session and passes it here. On a
+	// transient disconnect (reconnect) the manager reuses the still-alive
+	// session; otherwise it spawns a fresh session and PTY carrying this id.
+	// See Manager.Create for the reuse path.
 	sessID := r.URL.Query().Get("id")
 	if sessID == "" {
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeError("missing session id"))
@@ -79,9 +62,8 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusInternalError, "spawn failed")
 		return
 	}
-	// Publish connected state so front-ends can update immediately.
-	s.publishTerminalSessionChange()
-
+	// The browser's `connected` state is driven locally by onConnect/onClose,
+	// so no server-side session-list broadcast is emitted.
 	_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeConnected(sess.ID))
 
 	// Register this connection with the session (single active connection).
@@ -115,7 +97,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// a ping frame and waits for pong via the concurrent Read loop.
 	// This is the browser's liveness heartbeat: if the browser closes or the
 	// connection drops, the read loop observes the disconnect and the session
-	// (with its PTY shell) is closed immediately — no grace window.
+	// is left disconnected for a grace period (reaped later, not immediately).
 	go func() {
 		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
@@ -149,10 +131,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
 	}
 
-	// Unregister this connection. The terminal's lifecycle is strictly tied to
-	// this WebSocket: closing the page or dropping the connection tears the
-	// session (and its PTY shell) down immediately. Page closed == shell closed.
+	// Unregister this connection. The session (and its PTY shell) is NOT torn
+	// down here: it lingers for terminal.IdleGracePeriod so the browser can
+	// reconnect with the same id on a transient blip. The periodic reaper
+	// (hooked into the workspace idleReaper) closes it once abandoned; Delete
+	// via handleDeleteTerminalSession closes it explicitly. If the shell itself
+	// exited, waitLoop already closed the session and the manager's Create will
+	// spawn a fresh one on the next connect.
 	sess.RemoveConnection(cs)
-	s.terminalMgr.Close(sess.ID)
-	s.publishTerminalSessionChange()
 }
