@@ -11,10 +11,11 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
 )
 
-// heartbeatInterval is how often the server sends a WebSocket ping frame
-// to keep the connection alive through proxies. This is the browser's
-// liveness heartbeat: the server treats an open WebSocket as the signal that
-// the browser is still alive, and reaps the session when it drops.
+// heartbeatInterval is how often the server sends a WebSocket ping frame.
+// The terminal now follows a lifecycle tied strictly to the browser page:
+// when the WebSocket drops the session (and its PTY shell) is torn down
+// immediately, so the ping is only used to keep the connection alive through
+// proxies while the page is open.
 const heartbeatInterval = 30 * time.Second
 
 func (s *Server) handleListTerminalSessions(w http.ResponseWriter, r *http.Request) {
@@ -176,8 +177,8 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// Keep the connection alive through proxies. coder/websocket.Ping sends
 	// a ping frame and waits for pong via the concurrent Read loop.
 	// This is the browser's liveness heartbeat: if the browser closes or the
-	// connection drops, the server observes the disconnect (via RemoveConnection)
-	// and reaps the session after DisconnectedIdleTimeout.
+	// connection drops, the read loop observes the disconnect and the session
+	// (with its PTY shell) is closed immediately — no grace window.
 	go func() {
 		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
@@ -212,8 +213,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
 	}
 
-	// Unregister this connection from the session.
+	// Unregister this connection. The terminal's lifecycle is strictly tied to
+	// this WebSocket: closing the page or dropping the connection tears the
+	// session (and its PTY shell) down immediately. There is no 30s idle-reap
+	// grace window and no detach/reconnect persistence — page closed == shell
+	// closed.
 	sess.RemoveConnection(cs)
-	s.terminalMgr.ScheduleIdleReap(sess)
+	s.terminalMgr.Close(sess.ID)
 	s.publishTerminalSessionChange()
 }

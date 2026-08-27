@@ -9,21 +9,22 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// DisconnectedIdleTimeout is the grace period after the browser's WebSocket
-// disconnects before the session is reaped. The browser heartbeat is 30s and
-// the ReplayAndStream/auto-reconnect path re-uploads the same session_id on
-// network blips or page refresh, so a short window gives reconnects time to
-// win the race. Beyond this window the session is treated as abandoned by the
-// browser and killed. Connected sessions are never reaped.
+// DisconnectedIdleTimeout is the grace period for a created session that never
+// gets a WebSocket connection (e.g. an entry created via the API whose browser
+// tab never attaches). It guards against orphaned entries that live forever on
+// the server. Once a browser connects, the session's lifecycle is strictly tied
+// to that WebSocket: when it drops, handleTerminalWS closes the session (and its
+// PTY shell) immediately — there is no reconnect/detach grace window.
 const DisconnectedIdleTimeout = 30 * time.Second
 
 // Manager tracks active terminal sessions.
 //
 // Idle reaping is event-driven rather than periodic: each session arms a
-// one-shot DisconnectedIdleTimeout timer when it becomes disconnected (or when
-// created without a connection yet), and cancels it upon reconnect. This gives
-// a precise 30s grace window starting from the disconnect moment instead of a
-// coarse 1-minute tick, and removes the dedicated reaper goroutine.
+// one-shot DisconnectedIdleTimeout timer when created without a connection yet
+// (or as an entry-only session), and cancels it once the browser attaches. This
+// gives a precise cleanup window for never-connected sessions without a
+// dedicated reaper goroutine. Connected sessions are never reaped by the timer —
+// they are closed synchronously when their WebSocket drops.
 type Manager struct {
 	mu         sync.Mutex
 	sessions   map[string]*Session
@@ -73,26 +74,6 @@ func (m *Manager) cancelReapLocked(id string) {
 		t.Stop()
 		delete(m.reapTimers, id)
 	}
-}
-
-// ScheduleIdleReap arms the disconnect grace timer for sess. It must be called
-// after a connection is removed (RemoveConnection). If the session is already
-// connected or no longer tracked (e.g. it auto-closed when its shell exited),
-// no timer is armed so no goroutine is leaked.
-func (m *Manager) ScheduleIdleReap(sess *Session) {
-	m.mu.Lock()
-	_, tracked := m.sessions[sess.ID]
-	m.mu.Unlock()
-	if !tracked {
-		return
-	}
-	sess.mu.Lock()
-	connected := sess.Connected
-	sess.mu.Unlock()
-	if connected {
-		return
-	}
-	m.scheduleReap(sess, DisconnectedIdleTimeout)
 }
 
 func (m *Manager) Create(cwd, label string, cols, rows uint16) (*Session, error) {

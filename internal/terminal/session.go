@@ -60,16 +60,16 @@ type Session struct {
 	closed bool
 	once   sync.Once
 
-	// Connected indicates whether at least one WebSocket is actively attached
-	// to this session. Connected sessions are never reaped by the idle timeout.
+	// Connected indicates whether a WebSocket is currently attached to this
+	// session. When it becomes false, the handler closes the session (and its
+	// PTY shell) synchronously — the session never lingers after disconnect.
 	Connected bool
-	// DisconnectedAt records when the last WebSocket disconnected; used to
-	// decide whether to reap a disconnected session.
+	// DisconnectedAt records when the last WebSocket disconnected; informational
+	// only, since a disconnected session is closed immediately.
 	DisconnectedAt time.Time
 
 	// conn holds the single active WebSocket connection to this session
-	// ("follow the browser" model — no shared view). It is replaced when a
-	// browser reconnects/refreshes via the same session_id. See AddConnection.
+	// ("follow the page" model — page closes, shell closes). See AddConnection.
 	conn *connState
 
 	// outputBuf is a fixed-size ring buffer that stores recent PTY output.
@@ -234,8 +234,8 @@ func (s *Session) AddConnection() *connState {
 }
 
 // RemoveConnection removes the WebSocket connection from this session.
-// The session is marked as disconnected so the idle timeout can reap it once
-// the reconnection grace period expires.
+// The session is marked disconnected; handleTerminalWS closes the session
+// (and its PTY shell) immediately after this, so nothing lingers.
 func (s *Session) RemoveConnection(cs *connState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

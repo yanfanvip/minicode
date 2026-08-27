@@ -58,10 +58,6 @@ interface SessionRuntime {
   cleanupFns: (() => void)[];
 }
 
-const MAX_RECONNECT_ATTEMPTS = 5;
-const RECONNECT_BASE_DELAY_MS = 1000;
-const RECONNECT_MAX_DELAY_MS = 10000;
-
 // Global registry of session runtimes so the panel can manage them.
 const runtimes = new Map<string, SessionRuntime>();
 
@@ -340,11 +336,8 @@ export default function TerminalPanel() {
         s.id === rt!.id ? { ...s, connected: true, serverSessionId: sessId } : s
       ));
     });
-    // Track whether the server sent an "exit" message (clean shell exit)
-    // so we don't auto-reconnect after the user intentionally exits the shell.
+    // Track whether the server sent an "exit" message (clean shell exit).
     let shellExited = false;
-    // Track whether the server explicitly rejected the session (e.g. expired).
-    let sessionRejected = false;
 
     const offExit = conn.onExit((code) => {
       if (thisConnId !== rt!.connectionId) return;
@@ -357,21 +350,18 @@ export default function TerminalPanel() {
     const offError = conn.onError((msg) => {
       if (thisConnId !== rt!.connectionId) return;
       rt!.term?.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m`);
-      // If the server rejected the session (expired, etc.), don't auto-reconnect.
-      if (msg.includes('expired') || msg.includes('not found')) {
-        sessionRejected = true;
-      }
     });
     const offClose = conn.onClose(() => {
+      offData(); offConnect(); offExit(); offError(); offClose();
+      // Lifecycle is tied to the page: when the WebSocket drops the backend
+      // tears the session (and its PTY shell) down immediately. We do NOT
+      // auto-reconnect — the connection is gone for good and the user should
+      // start a fresh session.
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
       ));
-      offData(); offConnect(); offExit(); offError(); offClose();
-      // Only auto-reconnect on unexpected disconnections (network drop, proxy
-      // timeout, etc.). If the shell exited cleanly or the server rejected the
-      // session, do NOT reconnect — the user should create a new session.
-      if (!shellExited && !sessionRejected && thisConnId === rt!.connectionId && !rt!.disposed) {
-        attemptReconnect(rt, dir, thisConnId, 0);
+      if (!shellExited && thisConnId === rt!.connectionId && !rt!.disposed) {
+        rt!.term?.writeln('\r\n\x1b[90m[连接已断开]\x1b[0m');
       }
     });
 
@@ -382,20 +372,6 @@ export default function TerminalPanel() {
     rt!.cleanupFns.push(
       () => { offData(); offConnect(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
     );
-  }
-
-  function attemptReconnect(rt: SessionRuntime, dir: string, thisConnId: number, attempt: number) {
-    if (rt.disposed || thisConnId !== rt.connectionId) return;
-    if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-      rt.term?.writeln(`\r\n\x1b[90m[连接断开，请重新连接]\x1b[0m`);
-      return;
-    }
-    const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_BASE_DELAY_MS * Math.pow(2, attempt));
-    setTimeout(() => {
-      if (rt.disposed || thisConnId !== rt.connectionId) return;
-      const currentSess = terminal.sessions().find(s => s.id === rt.id);
-      connectSession(rt, dir, currentSess?.serverSessionId ?? null, thisConnId, currentSess?.label);
-    }, delay);
   }
 
   function destroyRuntime(rt: SessionRuntime) {
