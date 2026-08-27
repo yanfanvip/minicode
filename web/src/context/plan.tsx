@@ -285,11 +285,46 @@ export const PlanProvider: ParentComponent = (props) => {
     });
   };
 
+  // SSE fast-path 兜底：当 inline part 到达而所属消息尚未加载到前端时（典型如
+  // ask_user 工具阻塞前、其 part 先于 assistant 消息骨架到达前端），part 会被
+  // 静默丢弃，且 ask_user 阻塞后不再产生任何后续事件触发重拉，导致面板只能靠
+  // 手动刷新/重新进入才显示。这里对缺失消息触发一次 REST 拉取补全。
+  let missingPartFetchIds = new Set<string>();
+  let missingPartFetchTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleMissingPartFetch(messageId: string) {
+    missingPartFetchIds.add(messageId);
+    if (missingPartFetchTimer) return;
+    missingPartFetchTimer = setTimeout(() => {
+      missingPartFetchTimer = null;
+      const ids = [...missingPartFetchIds];
+      missingPartFetchIds = new Set();
+      const pid = activePlan()?.id;
+      if (!pid) return;
+      for (const id of ids) {
+        if (activePlan()?.id !== pid) return;
+        getPlanMessage(pid, id)
+          .then((msg) => {
+            if (activePlan()?.id !== pid) return;
+            mergeSingleMessage(msg);
+            server.markPush?.();
+          })
+          .catch(() => {
+            // 消息可能尚不存在或瞬时失败：忽略，等待后续事件再次触发。
+          });
+      }
+    }, 100);
+  }
+
   // Inline part update for SSE fast path (ask_user metadata / tool status).
   const mergeSinglePart = (updatedPart: Part) => {
     setMessagesRaw((prev) => {
       const idx = prev.findIndex((m) => m.info.id === updatedPart.messageId);
-      if (idx < 0) return prev;
+      if (idx < 0) {
+        // Message not loaded in the frontend yet — fall back to a REST fetch so
+        // the part isn't silently dropped (ask_user blocks with no follow-up).
+        scheduleMissingPartFetch(updatedPart.messageId);
+        return prev;
+      }
       const msg = prev[idx];
       const parts = msg.parts || [];
       const partIdx = parts.findIndex((p) => p.id === updatedPart.id);
