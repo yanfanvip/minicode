@@ -720,9 +720,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			RequestParams: lr.modelRequestParams(modelID),
 		}
 
-		compactionCount := 0
 		if planResult.DidCompact {
-			compactionCount = 1
 			slog.Info("✅ 上下文压缩已执行",
 				"session", sessionID,
 				"reason", planResult.Reason,
@@ -763,7 +761,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	streamRetry:
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
-		const maxCompactions = 2
 		const maxRetries = 10
 		const maxMidStreamRetries = 3
 		for attempt := 1; attempt <= maxRetries; attempt++ {
@@ -775,78 +772,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				break
 			}
 			slog.Info("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
-			if compactionCount < maxCompactions && isContextLengthError(streamErr) {
-				before := len(streamReq.Messages)
-				slog.Debug("context length exceeded, compacting history", "session", sessionID, "messages", before, "attempt", compactionCount+1)
-				reactiveL1 := compactionSummary
-				if memoryEnabled {
-					reactiveL1 = composeL1Summary(memoryText, compactionSummary)
-				}
-				reactive := lr.PlanContext(PlanContextParams{
-					Ctx:            ctx,
-					Provider:       p,
-					ChatModelID:    modelID,
-					Profile:        profile,
-					BaseSystem:     system,
-					SessionSummary: reactiveL1,
-					Messages:       streamReq.Messages,
-					Tools:          providerTools,
-					Force:          true,
-				})
-				persistSummary := reactive.SessionSummary
-				if memoryEnabled {
-					_, persistSummary = stripMemoryFromL1(reactive.SessionSummary)
-				}
-				if persistSummary != compactionSummary {
-					compactionSummary = persistSummary
-					if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {
-						slog.Error("persist compaction summary", "err", err)
-					}
-				}
-				cfg := ToolCompressionConfigForProfile(profile)
-				if memoryEnabled {
-					cfg = ToolCompressionConfigForProfile(profile)
-					cfg.ReadKeepWindow += 3
-					cfg.ToolWindowKeep += 3
-				}
-				if !reactive.CacheReset {
-					lr.persistToolResultCompression(ctx, sessionID, messages, cfg)
-				}
-				if reactive.CacheReset {
-					compactionEpoch++
-				}
-				prefixSnap := ComputeStablePrefixSnapshot(
-					system, reactive.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
-				)
-				lastStablePrefixHash = prefixSnap.Hash
-				streamReq.SessionSummary = ""
-				streamReq.Messages = injectSessionContextIntoFirstUser(reactive.Messages, reactive.SessionSummary)
-				compactionCount++
-				slog.Debug("reactive compaction completed",
-					"session", sessionID,
-					"before", before,
-					"after", len(streamReq.Messages),
-					"tokensEst", reactive.TokensAfter,
-					"tier", reactive.Tier,
-					"cache_reset", reactive.CacheReset,
-					"prefix_hash", prefixSnap.Hash,
-					"compaction_epoch", compactionEpoch,
-				)
-				if reactive.DidCompact {
-					reason := "context-length-" + reactive.Reason
-					lr.recordCompactionEvent(ctx, sessionID, reason,
-						reactive.TokensBefore, reactive.TokensAfter,
-						before, len(reactive.Messages),
-						reactive.Tier, profile.ContextWindowTokens, profile.ContextWindowSource, reactive.CacheReset,
-						prefixSnap.StablePrefixTokens, prefixSnap.Hash, compactionEpoch)
-					lr.Bus.Publish("loop.compacted", map[string]string{
-						"sessionId": string(sessionID),
-						"reason":    reason,
-					})
-				}
-				attempt--
-				continue
-			}
 			if attempt < maxRetries && isTransientError(streamErr) {
 				// Exponential backoff 5s → … → 30s (capped at 30s).
 				backoff := loopRetryBackoff(attempt)
@@ -2474,23 +2399,11 @@ func ensureStartsWithUser(messages []provider.ModelMessage) []provider.ModelMess
 
 // isContextLengthError returns true when the provider rejects the request because
 // the prompt exceeds the model's maximum context window.
-func isContextLengthError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	lower := strings.ToLower(msg)
-	return strings.Contains(lower, "too long") ||
-		strings.Contains(lower, "context length") ||
-		strings.Contains(lower, "maximum context") ||
-		strings.Contains(lower, "context_length_exceeded") ||
-		strings.Contains(lower, "prompt is too long") ||
-		// Ollama returns a bare 400 with empty body when the prompt exceeds
-		// the model's context window. The error format is "ollama API error 400: "
-		// (with empty body after the colon-space) — treat this as context length
-		// exceeded rather than a generic client error. We check for the empty body
-		// specifically to avoid matching other 400 errors that have error details.
-		(strings.Contains(lower, "api error 400") && strings.HasSuffix(strings.TrimSpace(lower), "400:"))
+//
+// Deprecated: context compaction is now purely proactive (based on token estimates
+// vs context window), no longer triggered by provider error strings.
+func isContextLengthError(_ error) bool {
+	return false
 }
 
 // RunSearchSession creates an ephemeral search-agent session, runs the full loop,
