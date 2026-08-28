@@ -165,12 +165,16 @@ export default function TerminalPanel() {
   function mountSession(sessionId: string, sessList: ReturnType<typeof terminal.sessions>, key: number) {
     let rt = runtimes.get(sessionId);
     // If the runtime exists but its container was removed from the DOM
-    // (e.g., panel was closed and reopened within the 200ms cleanup delay),
-    // destroy it so mountSession recreates it with a fresh container.
+    // (e.g., panel was closed and reopened), re-attach it instead of
+    // destroying — this preserves the xterm scrollback buffer.
     if (rt && rt.container && !document.contains(rt.container)) {
-      destroyRuntime(rt);
-      runtimes.delete(sessionId);
-      rt = undefined;
+      if (contentRef) {
+        contentRef.appendChild(rt.container);
+        rt.container.style.display = ''; // show it
+      } else {
+        // contentRef not ready yet; will retry on next effect run
+        return;
+      }
     }
     if (!rt) {
       rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [] };
@@ -208,6 +212,25 @@ export default function TerminalPanel() {
         }
         const thisConnId = ++rt!.connectionId;
         connectSession(rt!, sessData.directory, thisConnId, sessData.label);
+
+        // Re-register the ResizeObserver that was cleaned up on detach.
+        const fitAndResize = (refocus = false) => {
+          if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
+          try {
+            rt!.fitAddon?.fit();
+            const dims = rt!.fitAddon?.proposeDimensions();
+            if (dims) rt!.conn?.resize(dims.cols, dims.rows);
+          } catch { /* ignore */ }
+          if (refocus) rt!.term?.focus();
+        };
+        const resizeObserver = new ResizeObserver(() => fitAndResize());
+        resizeObserver.observe(rt!.container!);
+        const onContainerMouseDown = () => fitAndResize(true);
+        rt!.container!.addEventListener('mousedown', onContainerMouseDown);
+        rt!.cleanupFns.push(() => {
+          resizeObserver.disconnect();
+          rt!.container?.removeEventListener('mousedown', onContainerMouseDown);
+        });
       }
       requestAnimationFrame(() => {
         rt!.fitAddon?.fit();
@@ -375,6 +398,23 @@ export default function TerminalPanel() {
     rt.container = null;
   }
 
+  /**
+   * Detach a runtime: close the WebSocket but keep the xterm instance and
+   * container alive (hidden) so the panel can be reopened without losing the
+   * terminal scrollback buffer.
+   */
+  function detachRuntime(rt: SessionRuntime) {
+    if (rt.disposed) return;
+    rt.connectionId++;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    for (const fn of rt.cleanupFns) fn();
+    rt.cleanupFns = [];
+    rt.conn?.close();
+    rt.conn = null;
+    // Hide the container but don't remove it from the DOM or dispose xterm.
+    if (rt.container) rt.container.style.display = 'none';
+  }
+
   // Track session IDs that are being deleted to prevent poll from re-adding them
   const deletingSessions = new Set<string>();
 
@@ -435,15 +475,14 @@ export default function TerminalPanel() {
     terminal.bumpSessionKey();
   }
 
-  // Clean up all runtimes on panel close
+  // On panel close, detach WebSocket connections and hide containers but keep
+  // xterm instances alive so that reopening the panel restores the terminal
+  // scrollback buffer (prompt, history, etc.) instantly.
   createEffect(() => {
     if (!terminal.visible()) {
-      // Synchronous cleanup — no delay needed.
-      // beforeunload/pagehide handlers above already handle page navigation.
-      for (const [id, rt] of runtimes) {
-        destroyRuntime(rt);
+      for (const [, rt] of runtimes) {
+        detachRuntime(rt);
       }
-      runtimes.clear();
     }
   });
 
@@ -466,13 +505,14 @@ export default function TerminalPanel() {
   return (
     <Show when={terminal.visible()}>
       {(() => {
-        // Ensure xterm instances are disposed while their container DOM nodes
-        // are still attached. SolidJS runs this before removing DOM when `when` becomes false.
+        // On panel close, detach connections but keep xterm alive.
+        // Containers are dynamically created and live outside SolidJS's DOM
+        // tree, so they survive the <Show> teardown. We just need to
+        // disconnect the WebSocket and mark the runtime as detached.
         onCleanup(() => {
           for (const [, rt] of runtimes) {
-            destroyRuntime(rt);
+            detachRuntime(rt);
           }
-          runtimes.clear();
         });
         return (
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
