@@ -35,6 +35,8 @@ type API interface {
 	// GoDiagnostics runs Go static analysis passes for deep diagnostics.
 	GoDiagnostics(ctx context.Context, directory string, limit int) (*GoDiagnosticResult, error)
 	Stats(ctx context.Context, directory string) (*IndexStats, error)
+	// Explore bundles search + callers + callees + refs count into a single call (D1).
+	Explore(ctx context.Context, q Query, callerLimit, calleeLimit int) ([]ExploreResult, error)
 	SyncFile(ctx context.Context, directory, relPath string) error
 	// SyncFiles re-indexes several files in one pass, sharing the lookup tables.
 	SyncFiles(ctx context.Context, directory string, relPaths []string) (*SyncReport, error)

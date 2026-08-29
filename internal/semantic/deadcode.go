@@ -224,10 +224,13 @@ func (e *Engine) ReferencesDetailed(ctx context.Context, ref SymbolRef, limit in
 	return out, nil
 }
 
-// ReachableSymbolHit is a symbol reached from a root, with its hop count.
+// ReachableSymbolHit is a symbol reached from a root, with its hop count
+// and the edge that first reached it (via).
 type ReachableSymbolHit struct {
-	Symbol SymbolHit `json:"symbol"`
-	Depth  int       `json:"depth"`
+	Symbol      SymbolHit `json:"symbol"`
+	Depth       int       `json:"depth"`
+	ViaCallerID int64     `json:"viaCallerId,omitempty"`
+	ViaCallType CallType  `json:"viaCallType,omitempty"`
 }
 
 // Reachable walks outward from a symbol over call and implementation edges.
@@ -236,13 +239,18 @@ func (e *Engine) Reachable(ctx context.Context, directory string, symbolID int64
 	if e.Index == nil {
 		return nil, fmt.Errorf("semantic index unavailable")
 	}
-	recs, err := e.Index.ReachableFrom(directory, symbolID, maxDepth)
+	recs, err := e.Index.ReachableFromWithEdges(directory, symbolID, maxDepth)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]ReachableSymbolHit, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, ReachableSymbolHit{Symbol: recordToHit(r.SymbolRecord), Depth: r.Depth})
+		out = append(out, ReachableSymbolHit{
+			Symbol:      recordToHit(r.SymbolRecord),
+			Depth:       r.Depth,
+			ViaCallerID: r.ViaCallerID,
+			ViaCallType: r.ViaCallType,
+		})
 	}
 	return out, nil
 }

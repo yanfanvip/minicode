@@ -163,6 +163,57 @@ func (e *Engine) Stats(ctx context.Context, directory string) (*IndexStats, erro
 	return &IndexStats{}, nil
 }
 
+// Explore bundles search + callers + callees + refs count into a single call.
+// D1: reduces the typical 4-call exploration pattern to 1.
+func (e *Engine) Explore(ctx context.Context, q Query, callerLimit, calleeLimit int) ([]ExploreResult, error) {
+	hits, err := e.Search(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	if callerLimit <= 0 {
+		callerLimit = 5
+	}
+	if calleeLimit <= 0 {
+		calleeLimit = 5
+	}
+	results := make([]ExploreResult, len(hits))
+	for i, sym := range hits {
+		ref := SymbolRef{ID: sym.ID, Directory: sym.Directory}
+		type pair struct {
+			edges []CallEdgeHit
+			err   error
+		}
+		cc, ce := make(chan pair, 1), make(chan pair, 1)
+		go func() {
+			c, _ := e.Callers(ctx, ref, callerLimit)
+			cc <- pair{edges: c}
+		}()
+		go func() {
+			c, _ := e.Callees(ctx, ref, calleeLimit)
+			ce <- pair{edges: c}
+		}()
+		cr := <-cc
+		cl := <-ce
+		var refsCount int
+		if e.Index != nil {
+			// Count callers + callees as a lightweight refs estimate.
+			refsCount = len(cr.edges) + len(cl.edges)
+		}
+		results[i] = ExploreResult{
+			Symbol:      sym,
+			Score:       sym.Score,
+			Callers:     cr.edges,
+			Callees:     cl.edges,
+			RefsCount:   refsCount,
+			IsTopResult: i == 0,
+		}
+	}
+	return results, nil
+}
+
 func recordsToHits(recs []semindex.SymbolRecord) []SymbolHit {
 	out := make([]SymbolHit, len(recs))
 	for i, r := range recs {

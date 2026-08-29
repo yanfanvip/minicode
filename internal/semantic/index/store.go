@@ -20,14 +20,15 @@ func NewStore(database *db.DB) *Store {
 }
 
 func (s *Store) Stats(directory string) (symbols, imports, calls int, err error) {
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM symbol_index WHERE directory = ?`, directory).Scan(&symbols); err != nil {
-		return 0, 0, 0, err
-	}
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM import_index WHERE directory = ?`, directory).Scan(&imports); err != nil {
-		return 0, 0, 0, err
-	}
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM call_index WHERE directory = ?`, directory).Scan(&calls); err != nil {
-		return 0, 0, 0, err
+	// D5: merge three COUNT queries into one.
+	err = s.db.QueryRow(`
+		SELECT
+			(SELECT COUNT(*) FROM symbol_index WHERE directory = ?),
+			(SELECT COUNT(*) FROM import_index WHERE directory = ?),
+			(SELECT COUNT(*) FROM call_index WHERE directory = ?)`,
+		directory, directory, directory).Scan(&symbols, &imports, &calls)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("stats: %w", err)
 	}
 	return symbols, imports, calls, nil
 }
@@ -132,9 +133,9 @@ func (s *Store) SearchSymbols(f SearchFilter) ([]SymbolRecord, error) {
 
 // searchSymbolsFTS uses the symbol_search_fts FTS5 table with BM25 ranking.
 func (s *Store) searchSymbolsFTS(f SearchFilter, symbolCols string) ([]SymbolRecord, error) {
-	// FTS5 MATCH query: use simple prefix matching for code symbols.
-	// Add * suffix so "DocRetrieve" matches "DocRetrieveTool" etc.
-	ftsQuery := f.Text + "*"
+	// A1: Tokenize multi-word queries with per-token wildcards and OR.
+	// "Doc Retrieve" → "Doc* OR Retrieve*" so each word matches independently.
+	ftsQuery := buildFTSQuery(f.Text)
 
 	baseQuery := `SELECT s.` + symbolCols + `
 		FROM symbol_index s
@@ -171,6 +172,108 @@ func (s *Store) searchSymbolsFTS(f SearchFilter, symbolCols string) ([]SymbolRec
 			return nil, err
 		}
 		out = append(out, *rec)
+	}
+	return out, rows.Err()
+}
+
+// buildFTSQuery tokenizes multi-word input into per-token wildcards joined by OR.
+// Single words keep the original prefix-match: "RunLoop" → "RunLoop*".
+// Multi words split on whitespace and join with OR: "Doc Retrieve" → "Doc* OR Retrieve*".
+func buildFTSQuery(text string) string {
+	words := strings.Fields(strings.TrimSpace(text))
+	if len(words) == 0 {
+		return text + "*"
+	}
+	if len(words) == 1 {
+		return words[0] + "*"
+	}
+	parts := make([]string, 0, len(words))
+	for _, w := range words {
+		parts = append(parts, w+"*")
+	}
+	return strings.Join(parts, " OR ")
+}
+
+// ScoredSymbol pairs a symbol record with its BM25 relevance score.
+type ScoredSymbol struct {
+	Symbol SymbolRecord
+	Score  float64
+}
+
+// SearchSymbolsWithScore returns symbols with their BM25 score for result quality filtering (B1).
+func (s *Store) SearchSymbolsWithScore(f SearchFilter) ([]ScoredSymbol, error) {
+	if f.Limit <= 0 {
+		f.Limit = 20
+	}
+	if f.Limit > 100 {
+		f.Limit = 100
+	}
+	if f.Text == "" {
+		recs, err := s.SearchSymbols(f)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]ScoredSymbol, len(recs))
+		for i, r := range recs {
+			out[i] = ScoredSymbol{Symbol: r}
+		}
+		return out, nil
+	}
+	scoreCols := `s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path, s.line, s.end_line,
+			       s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at, bm25(symbol_search_fts, 1.0, 0.5, 0.3, 0.2, 0.1) AS rank`
+	baseQuery := `SELECT ` + scoreCols + `
+		FROM symbol_index s
+		INNER JOIN symbol_search_fts fts ON fts.symbol_id = s.id
+		WHERE symbol_search_fts MATCH ? AND s.directory = ?`
+	ftsQuery := buildFTSQuery(f.Text)
+	args := []any{ftsQuery, f.Directory}
+	if f.Package != "" {
+		baseQuery += ` AND s.package = ?`
+		args = append(args, f.Package)
+	}
+	if f.File != "" {
+		baseQuery += ` AND s.file_path LIKE ?`
+		args = append(args, "%"+f.File+"%")
+	}
+	if f.Kind != "" {
+		baseQuery += ` AND s.kind = ?`
+		args = append(args, string(f.Kind))
+	}
+	baseQuery += ` ORDER BY rank LIMIT ?`
+	args = append(args, f.Limit)
+	rows, err := s.db.Query(baseQuery, args...)
+	if err != nil {
+		// Fallback to non-scored search.
+		recs, ferr := s.SearchSymbols(f)
+		if ferr != nil {
+			return nil, ferr
+		}
+		out := make([]ScoredSymbol, len(recs))
+		for i, r := range recs {
+			out[i] = ScoredSymbol{Symbol: r}
+		}
+		return out, nil
+	}
+	defer rows.Close()
+	var out []ScoredSymbol
+	for rows.Next() {
+		var r SymbolRecord
+		var kind string
+		var rank float64
+		if err := rows.Scan(&r.ID, &r.Directory, &r.Language, &r.Package, &r.Name, &r.QualifiedName, &kind,
+			&r.FilePath, &r.Line, &r.EndLine, &r.Signature, &r.Doc, &r.StartByte, &r.EndByte, &r.CreatedAt, &r.UpdatedAt, &rank); err != nil {
+			return nil, err
+		}
+		r.Kind = callgraph.NodeKind(kind)
+		out = append(out, ScoredSymbol{Symbol: r, Score: rank})
+	}
+	if len(out) == 0 {
+		// FTS returned no results, try LIKE fallback.
+		recs, _ := s.searchSymbolsLike(f, `id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+			       signature, doc, start_byte, end_byte, created_at, updated_at`)
+		for _, r := range recs {
+			out = append(out, ScoredSymbol{Symbol: r})
+		}
 	}
 	return out, rows.Err()
 }

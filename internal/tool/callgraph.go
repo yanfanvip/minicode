@@ -38,7 +38,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
+						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
 					},
 					"directory": {
 						"type": "string",
@@ -72,10 +72,14 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 						"type": "string",
 						"description": "search 时可选文件路径过滤"
 					},
-					"max_depth": {
-						"type": "integer",
-						"description": "reachable 最大深度（默认 5，最大 10）"
-					},
+											"max_depth": {
+							"type": "integer",
+							"description": "reachable 最大深度（默认 5，最大 10）"
+						},
+						"depth": {
+							"type": "integer",
+							"description": "neighbors 的展开深度（默认 1，最大 3）。1=直接邻居，2=邻居的邻居"
+						},
 					"node": {
 						"type": "object",
 						"description": "用于 upsert_node 操作的节点数据",
@@ -145,6 +149,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		Kind      string `json:"kind"`
 		Query     string `json:"query"`
 		Limit     int    `json:"limit"`
+		Depth     int    `json:"depth"`
 		MaxDepth  int    `json:"max_depth"`
 		Node      *struct {
 			Package   string `json:"package"`
@@ -194,6 +199,8 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.lookup(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind)
 	case "search":
 		return t.search(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind, false)
+	case "explore":
+		return t.explore(ctx, dir, params.Query, params.Limit, params.Depth)
 	case "module":
 		return t.module(ctx, dir, params.Query, params.Limit)
 	case "refs":
@@ -215,7 +222,7 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	case "unreferenced":
 		return t.unreferenced(ctx, dir, params.Kind, params.Limit)
 	case "neighbors":
-		return t.neighbors(ctx, dir, params.Query, params.Limit)
+		return t.neighbors(ctx, dir, params.Query, params.Limit, params.Depth)
 	case "nodes":
 		return t.nodes(ctx, dir, params.Package, params.Kind)
 	case "edges":
@@ -305,6 +312,35 @@ func formatSymbolLine(id int64, pkg, name, file string, line int, kind, sig, doc
 	return lineOut
 }
 
+// formatSymbolCompact produces a single-line representation with score and
+// in/out degree when available (C1: remove start_byte/end_byte/created_at/updated_at).
+func formatSymbolCompact(h semantic.SymbolHit) string {
+	var score string
+	if h.Score != 0 {
+		score = fmt.Sprintf(" [score=%.2f]", h.Score)
+	}
+	lang := ""
+	if h.Language != "" {
+		lang = " " + h.Language
+	}
+	sig := h.Signature
+	if sig != "" {
+		sig = " " + sig
+	}
+	degree := ""
+	if h.CallersCount > 0 || h.CalleesCount > 0 {
+		degree = fmt.Sprintf(" [in=%d out=%d]", h.CallersCount, h.CalleesCount)
+	}
+	doc := h.Doc
+	if doc != "" {
+		if len(doc) > 80 {
+			doc = doc[:80] + "..."
+		}
+		doc = formatDoc(doc)
+	}
+	return fmt.Sprintf("[%d] %s.%s (%s:%d) %s%s%s%s%s%s", h.ID, h.Package, h.Name, h.FilePath, h.Line, h.Kind, lang, sig, score, degree, doc)
+}
+
 func (t CallGraphTool) nodes(ctx context.Context, dir, pkg, kind string) (Result, error) {
 	_ = ctx
 	if pkg == "" && kind == "" {
@@ -332,9 +368,14 @@ func (t CallGraphTool) edges(ctx context.Context, dir string, nodeID int64, pkg 
 	if nodeID == 0 && pkg == "" {
 		return Result{Title: "CallGraph", Output: "edges 需要 node_id 或 package 过滤；请改用 callers/callees。"}, nil
 	}
+	// D2: for semantic store, use SQL JOIN instead of full-table-load.
+	if t.Semantic != nil {
+		return t.edgesSemantic(ctx, dir, nodeID, pkg)
+	}
 	if t.Store == nil {
 		return Result{Title: "CallGraph 边", Output: "未找到边。"}, nil
 	}
+	// Legacy fallback: still loads all edges (the legacy store has no JOIN-friendly schema).
 	edges, err := t.Store.ListEdgesByDirectory(dir)
 	if err != nil {
 		return Result{}, err
@@ -363,6 +404,55 @@ func (t CallGraphTool) edges(ctx context.Context, dir string, nodeID int64, pkg 
 		lines = append(lines, fmt.Sprintf("[%d] %s.%s → %s.%s (%s)", e.ID, caller.Package, caller.Symbol, callee.Package, callee.Symbol, e.CallType))
 		if len(lines) >= 50 {
 			break
+		}
+	}
+	if len(lines) == 0 {
+		return Result{Title: "CallGraph 边", Output: "未找到边。"}, nil
+	}
+	return Result{Title: "CallGraph 边", Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
+}
+
+// edgesSemantic uses SQL JOINs to find edges without loading all data (D2).
+func (t CallGraphTool) edgesSemantic(ctx context.Context, dir string, nodeID int64, pkg string) (Result, error) {
+	var lines []string
+	if nodeID != 0 {
+		// Get callers and callees for this specific node.
+		callers, err := t.Semantic.Callers(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, 50)
+		if err == nil {
+			for _, r := range callers {
+				c := r.Caller
+				lines = append(lines, fmt.Sprintf("  ← [%d] %s.%s (%s:%d) [%s]", c.ID, c.Package, c.Name, c.FilePath, c.Line, r.CallType))
+			}
+		}
+		callees, err := t.Semantic.Callees(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, 50)
+		if err == nil {
+			for _, r := range callees {
+				c := r.Callee
+				lines = append(lines, fmt.Sprintf("  → [%d] %s.%s (%s:%d) [%s]", c.ID, c.Package, c.Name, c.FilePath, c.Line, r.CallType))
+			}
+		}
+	} else if pkg != "" {
+		// D2: for package filter, search symbols in the package and get their edges.
+		hits, err := t.Semantic.Search(ctx, semantic.Query{
+			Directory: dir, Package: pkg, Limit: 30,
+		})
+		if err == nil {
+			for _, h := range hits {
+				ref := semantic.SymbolRef{ID: h.ID, Directory: dir}
+				callers, _ := t.Semantic.Callers(ctx, ref, 5)
+				callees, _ := t.Semantic.Callees(ctx, ref, 5)
+				for _, r := range callers {
+					c := r.Caller
+					lines = append(lines, fmt.Sprintf("[%d] %s.%s → %s.%s (%s)", r.ID, c.Package, c.Name, h.Package, h.Name, r.CallType))
+				}
+				for _, r := range callees {
+					cl := r.Callee
+					lines = append(lines, fmt.Sprintf("[%d] %s.%s → %s.%s (%s)", r.ID, h.Package, h.Name, cl.Package, cl.Name, r.CallType))
+				}
+				if len(lines) >= 50 {
+					break
+				}
+			}
 		}
 	}
 	if len(lines) == 0 {
@@ -475,8 +565,13 @@ func (t CallGraphTool) reachable(ctx context.Context, dir string, nodeID int64, 
 					depth = h.Depth
 					fmt.Fprintf(&sb, "\n跳数 %d:\n", depth)
 				}
-				fmt.Fprintf(&sb, "  [%d] %s.%s (%s:%d)\n",
-					h.Symbol.ID, h.Symbol.Package, h.Symbol.Name, h.Symbol.FilePath, h.Symbol.Line)
+				// C2: show via edge info when available.
+				via := ""
+				if h.ViaCallerID != 0 {
+					via = fmt.Sprintf(" via [%d] (%s)", h.ViaCallerID, h.ViaCallType)
+				}
+				fmt.Fprintf(&sb, "  [%d] %s.%s (%s:%d)%s\n",
+					h.Symbol.ID, h.Symbol.Package, h.Symbol.Name, h.Symbol.FilePath, h.Symbol.Line, via)
 			}
 			sb.WriteString("\n注意：反射、未能结构匹配的接口分派与工作区外调用不在图中。\n")
 			return Result{Title: "CallGraph 可达节点", Output: limitCallgraphOutput(sb.String())}, nil
@@ -545,11 +640,7 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	}
 	var lines []string
 	for _, n := range hits {
-		if compact {
-			lines = append(lines, formatSymbolLine(n.ID, n.Package, n.Name, n.FilePath, n.Line, string(n.Kind), n.Signature, n.Doc, 60))
-		} else {
-			lines = append(lines, formatSymbolLine(n.ID, n.Package, n.Name, n.FilePath, n.Line, string(n.Kind), n.Signature, n.Doc, 100))
-		}
+		lines = append(lines, formatSymbolCompact(n))
 	}
 	action := "搜索"
 	if compact {
@@ -558,7 +649,7 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	return Result{Title: fmt.Sprintf("CallGraph %s：%q（%d 个结果）", action, query, len(hits)), Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
 }
 
-func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit int) (Result, error) {
+func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit, depth int) (Result, error) {
 	if query == "" {
 		return Result{Title: "CallGraph", Output: "neighbors 需要 query 参数。"}, nil
 	}
@@ -568,9 +659,12 @@ func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit i
 	if limit <= 0 {
 		limit = 10
 	}
+	if depth <= 0 {
+		depth = 1
+	}
 	res, err := t.Semantic.Neighbors(ctx, semantic.Query{
 		Directory: dir, Text: query, Limit: limit,
-	}, 1)
+	}, depth)
 	if err != nil {
 		return Result{}, err
 	}
@@ -598,6 +692,68 @@ func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit i
 		}
 	}
 	return Result{Title: "CallGraph Neighbors", Output: limitCallgraphOutput(b.String())}, nil
+}
+
+// explore (D1) performs search + callers + callees in a single call.
+func (t CallGraphTool) explore(ctx context.Context, dir, query string, limit, depth int) (Result, error) {
+	if query == "" {
+		return Result{Title: "CallGraph", Output: "explore 操作需要 query 参数。"}, nil
+	}
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	if depth <= 0 {
+		depth = 5
+	}
+	results, err := t.Semantic.Explore(ctx, semantic.Query{
+		Directory: dir, Text: query, Limit: limit,
+	}, depth, depth)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(results) == 0 {
+		return Result{Title: "CallGraph Explore", Output: fmt.Sprintf("未找到 %q 的结果。", query)}, nil
+	}
+	var sb strings.Builder
+	for i, r := range results {
+		if i > 0 {
+			sb.WriteString("\n---\n")
+		}
+		s := r.Symbol
+		fmt.Fprintf(&sb, "[%d] %s.%s (%s:%d) %s", s.ID, s.Package, s.Name, s.FilePath, s.Line, s.Kind)
+		if s.Language != "" {
+			fmt.Fprintf(&sb, " %s", s.Language)
+		}
+		if r.Score != 0 {
+			fmt.Fprintf(&sb, " [score=%.2f]", r.Score)
+		}
+		sb.WriteString("\n")
+		if s.Doc != "" {
+			doc := s.Doc
+			if len(doc) > 120 {
+				doc = doc[:120] + "..."
+			}
+			fmt.Fprintf(&sb, "  %s\n", doc)
+		}
+		if len(r.Callers) > 0 {
+			fmt.Fprintf(&sb, "  callers (%d):\n", len(r.Callers))
+			for _, c := range r.Callers {
+				cr := c.Caller
+				fmt.Fprintf(&sb, "    ← [%d] %s.%s (%s:%d)\n", cr.ID, cr.Package, cr.Name, cr.FilePath, cr.Line)
+			}
+		}
+		if len(r.Callees) > 0 {
+			fmt.Fprintf(&sb, "  callees (%d):\n", len(r.Callees))
+			for _, c := range r.Callees {
+				cl := c.Callee
+				fmt.Fprintf(&sb, "    → [%d] %s.%s (%s:%d)\n", cl.ID, cl.Package, cl.Name, cl.FilePath, cl.Line)
+			}
+		}
+	}
+	return Result{Title: fmt.Sprintf("CallGraph Explore：%q（%d 个结果）", query, len(results)), Output: limitCallgraphOutput(sb.String())}, nil
 }
 
 func (t CallGraphTool) upsertNode(dir string, node *struct {
@@ -1105,6 +1261,16 @@ func (t CallGraphTool) architecture(ctx context.Context, dir string) (Result, er
 		fmt.Fprintf(&sb, "\n循环依赖 %d 组：\n", len(res.Cycles))
 		for _, c := range res.Cycles {
 			fmt.Fprintf(&sb, "  %s\n", strings.Join(c.Packages, " -> "))
+		}
+	}
+	// C5: top fan-in/fan-out symbols (most connected nodes).
+	if svc, ok := t.Semantic.(*semantic.Service); ok && svc.IndexStore() != nil {
+		topSymbols, err := svc.IndexStore().TopDegreeSymbols(dir, 5)
+		if err == nil && len(topSymbols) > 0 {
+			sb.WriteString("\n关键符号（扇入+扇出最高）：\n")
+			for _, s := range topSymbols {
+				fmt.Fprintf(&sb, "  [%d] %s.%s (%s:%d) degree=%d\n", s.ID, s.Package, s.Name, s.FilePath, s.Line, s.Degree)
+			}
 		}
 	}
 	sb.WriteString("\n局限：\n")

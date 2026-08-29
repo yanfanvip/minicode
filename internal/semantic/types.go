@@ -52,6 +52,12 @@ type SymbolHit struct {
 	Signature     string     `json:"signature,omitempty"`
 	Doc           string     `json:"doc,omitempty"`
 	Confidence    Confidence `json:"confidence,omitempty"`
+	// Score is the BM25 relevance score (negative; lower = better match). Zero when unavailable.
+	Score float64 `json:"score,omitempty"`
+	// CallersCount is the in-degree (number of callers). Zero when not loaded.
+	CallersCount int `json:"callersCount,omitempty"`
+	// CalleesCount is the out-degree (number of callees). Zero when not loaded.
+	CalleesCount int `json:"calleesCount,omitempty"`
 }
 
 // CallEdgeHit is a directed relationship between two symbols.
@@ -120,4 +126,15 @@ type SyncReport struct {
 // Changed reports whether the index differs from the source tree.
 func (r *SyncReport) Changed() bool {
 	return len(r.Added)+len(r.Modified)+len(r.Removed) > 0
+}
+
+// ExploreResult bundles search + callers + callees + refs count for a single symbol
+// into one call, reducing typical exploration from 4 tool calls to 1 (D1).
+type ExploreResult struct {
+	Symbol      SymbolHit     `json:"symbol"`
+	Score       float64       `json:"score,omitempty"`
+	Callers     []CallEdgeHit `json:"callers,omitempty"`
+	Callees     []CallEdgeHit `json:"callees,omitempty"`
+	RefsCount   int           `json:"refsCount,omitempty"`
+	IsTopResult bool          `json:"isTopResult,omitempty"`
 }

@@ -386,6 +386,45 @@ func (s *Store) ListGraphSymbols(directory, pkg, kind string, limit int, include
 	return out, rows.Err()
 }
 
+// DegreeSymbol is a symbol with its combined in+out degree.
+type DegreeSymbol struct {
+	SymbolRecord
+	Degree int
+}
+
+// TopDegreeSymbols returns the most-connected symbols (highest call edge count).
+func (s *Store) TopDegreeSymbols(directory string, limit int) ([]DegreeSymbol, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	rows, err := s.db.Query(`
+		SELECT s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+		       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at,
+		       (SELECT COUNT(*) FROM call_index c
+		         WHERE c.caller_symbol_id = s.id OR c.callee_symbol_id = s.id) AS degree
+		FROM symbol_index s
+		WHERE s.directory = ?
+		ORDER BY degree DESC, s.package, s.name
+		LIMIT ?`, directory, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DegreeSymbol
+	for rows.Next() {
+		var d DegreeSymbol
+		var kind string
+		if err := rows.Scan(&d.ID, &d.Directory, &d.Language, &d.Package, &d.Name, &d.QualifiedName, &kind,
+			&d.FilePath, &d.Line, &d.EndLine, &d.Signature, &d.Doc, &d.StartByte, &d.EndByte,
+			&d.CreatedAt, &d.UpdatedAt, &d.Degree); err != nil {
+			return nil, err
+		}
+		d.Kind = callgraph.NodeKind(kind)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 // GraphEdge is a relationship between two displayed symbols.
 type GraphEdge struct {
 	CallerID int64
@@ -455,43 +494,128 @@ type ReachableSymbol struct {
 	Depth int
 }
 
+// ReachableSymbolWithEdges is a reachable symbol together with the edge that
+// first reached it (zero values for the root symbol).
+type ReachableSymbolWithEdges struct {
+	SymbolRecord
+	Depth       int
+	ViaCallerID int64
+	ViaCallType callgraph.CallType
+}
+
 // ReachableFrom walks call edges outward from symbolID, breadth first.
-//
-// Traversal follows both call and implementation edges: a call that lands on an
-// interface continues into the types that satisfy it, which is the only way a
-// dispatched call keeps a chain going in a graph without type information.
 func (s *Store) ReachableFrom(directory string, symbolID int64, maxDepth int) ([]ReachableSymbol, error) {
+	recs, err := s.ReachableFromWithEdges(directory, symbolID, maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReachableSymbol, len(recs))
+	for i, r := range recs {
+		out[i] = ReachableSymbol{SymbolRecord: r.SymbolRecord, Depth: r.Depth}
+	}
+	return out, nil
+}
+
+// ReachableFromWithEdges walks call edges outward and returns both the symbols
+// reached and the edge (caller + call type) that first reached each one.
+// D3: merges calleeIDs + symbolsByIDs into a single JOIN per BFS layer.
+func (s *Store) ReachableFromWithEdges(directory string, symbolID int64, maxDepth int) ([]ReachableSymbolWithEdges, error) {
 	if maxDepth <= 0 {
 		maxDepth = 5
 	}
 	visited := map[int64]struct{}{symbolID: {}}
 	frontier := []int64{symbolID}
-	var out []ReachableSymbol
+	var out []ReachableSymbolWithEdges
 
 	for depth := 1; depth <= maxDepth && len(frontier) > 0; depth++ {
-		next, err := s.calleeIDs(directory, frontier)
+		// D3: single JOIN query to get callee symbols and edge info at once.
+		nextRecs, err := s.calleeIDsWithEdges(directory, frontier)
 		if err != nil {
 			return nil, err
 		}
-		var fresh []int64
-		for _, id := range next {
-			if _, seen := visited[id]; seen {
+		var fresh []ReachableSymbolWithEdges
+		for _, nr := range nextRecs {
+			if _, seen := visited[nr.SymbolRecord.ID]; seen {
 				continue
 			}
-			visited[id] = struct{}{}
-			fresh = append(fresh, id)
+			visited[nr.SymbolRecord.ID] = struct{}{}
+			nr.Depth = depth
+			fresh = append(fresh, nr)
 		}
 		if len(fresh) == 0 {
 			break
 		}
-		recs, err := s.symbolsByIDs(fresh)
+		out = append(out, fresh...)
+		newFrontier := make([]int64, len(fresh))
+		for i, f := range fresh {
+			newFrontier[i] = f.SymbolRecord.ID
+		}
+		frontier = newFrontier
+	}
+	return out, nil
+}
+
+// calleeIDsWithEdges returns callee symbols together with the edge that
+// reached them, for one BFS hop. D3: replaces two separate queries (calleeIDs
+// + symbolsByIDs) with a single JOIN.
+func (s *Store) calleeIDsWithEdges(directory string, from []int64) ([]ReachableSymbolWithEdges, error) {
+	if len(from) == 0 {
+		return nil, nil
+	}
+	var out []ReachableSymbolWithEdges
+	for start := 0; start < len(from); start += sqlChunk {
+		end := start + sqlChunk
+		if end > len(from) {
+			end = len(from)
+		}
+		chunk := from[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk)*2+2)
+		args = append(args, directory)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, directory)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.db.Query(`
+			SELECT s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+			       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at,
+			       c.caller_symbol_id, c.call_type
+			FROM call_index c
+			JOIN symbol_index s ON s.id = c.callee_symbol_id
+			WHERE c.directory = ? AND c.caller_symbol_id IN (`+placeholders+`)
+			UNION ALL
+			SELECT s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
+			       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at,
+			       r.from_symbol_id, 'implementation'
+			FROM symbol_relation r
+			JOIN symbol_index s ON s.id = r.from_symbol_id
+			WHERE r.directory = ? AND r.kind = 'implementation' AND r.to_symbol_id IN (`+placeholders+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range recs {
-			out = append(out, ReachableSymbol{SymbolRecord: r, Depth: depth})
+		for rows.Next() {
+			var rec ReachableSymbolWithEdges
+			var kind, ct string
+			if err := rows.Scan(
+				&rec.ID, &rec.Directory, &rec.Language, &rec.Package, &rec.Name, &rec.QualifiedName, &kind,
+				&rec.FilePath, &rec.Line, &rec.EndLine, &rec.Signature, &rec.Doc, &rec.StartByte, &rec.EndByte,
+				&rec.CreatedAt, &rec.UpdatedAt, &rec.ViaCallerID, &ct,
+			); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rec.Kind = callgraph.NodeKind(kind)
+			rec.ViaCallType = callgraph.CallType(ct)
+			out = append(out, rec)
 		}
-		frontier = fresh
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
 	return out, nil
 }
