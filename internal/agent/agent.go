@@ -51,7 +51,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "notebook", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
+	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "codebase_map", "notebook", "notebook_manage", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
 	AllowMCP:    false,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
@@ -75,7 +75,7 @@ var BreakdownAgent = Agent{
 	ID:          "breakdown",
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
-	Tools:       []string{"read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "notebook", "submit_task_breakdown"},
+	Tools:       []string{"read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "notebook", "notebook_manage", "submit_task_breakdown"},
 	AllowMCP:    false,
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
 
