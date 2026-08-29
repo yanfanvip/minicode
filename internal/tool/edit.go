@@ -18,15 +18,7 @@ func (EditTool) ID() string            { return "edit" }
 func (EditTool) PermitsParallel() bool { return false }
 
 func (EditTool) Description() string {
-	return `对文件应用单次搜索并替换编辑。
-old_string 需唯一匹配；空白/引号/换行不完全一致时会自动容错，并可用字符相似度匹配。
-匹配失败且未提供 start_line 时，若相似度足够高会自动按行号范围回退替换。
-
-支持三种匹配模式（可同时提供 old_string 与 start_line）：
-1. 默认模式：精确 + 空白/Tab/引号/换行容错 + 相似度匹配
-2. 正则模式：use_regex=true
-3. 行范围模式：start_line/end_line
-优先级：old_string（或正则）→ 显式行范围 → 自动行号回退。`
+	return `对文件应用单次搜索替换编辑。old_string 需唯一匹配；有空白/引号/换行容错和相似度回退。支持正则（use_regex=true）和行范围（start_line/end_line）模式。`
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -39,7 +31,7 @@ func (EditTool) Parameters() json.RawMessage {
 			},
 			"old_string": {
 				"type": "string",
-				"description": "要替换的文本。默认精确匹配；use_regex=true 时作为正则表达式。可与 start_line 同时提供（优先匹配 old_string）"
+				"description": "要替换的文本（默认精确匹配；use_regex=true 时作为正则）"
 			},
 			"new_string": {
 				"type": "string",
@@ -51,7 +43,7 @@ func (EditTool) Parameters() json.RawMessage {
 			},
 			"start_line": {
 				"type": "integer",
-				"description": "替换起始行号（1-based，含）。可与 old_string 同时提供：old_string 无唯一匹配时回退到行范围"
+				"description": "替换起始行号（1-based，含）。old_string 无唯一匹配时回退到行范围"
 			},
 			"end_line": {
 				"type": "integer",

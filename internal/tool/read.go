@@ -13,7 +13,7 @@ type ReadTool struct{}
 
 func (ReadTool) ID() string          { return "read" }
 func (ReadTool) Description() string {
-	return "读取文件内容，或列出目录树（默认 max_depth=3）。对于带主题标签的带标签项目结构，优先使用 codebase_map 而非 read 来读取目录。"
+	return "读取文件内容（支持 offset/limit 分页），或列出目录树（默认 max_depth=3）。"
 }
 func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{

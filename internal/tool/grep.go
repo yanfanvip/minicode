@@ -14,7 +14,7 @@ import (
 type GrepTool struct{}
 
 func (GrepTool) ID() string          { return "grep" }
-func (GrepTool) Description() string { return "搜索文件内容中的模式" }
+func (GrepTool) Description() string { return "正则搜索文件内容（可按文件 glob 过滤）" }
 func (GrepTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
