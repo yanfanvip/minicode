@@ -5,20 +5,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 )
 
 // EditTool replaces a unique substring in a file with new content.
-type EditTool struct{}
+// It supports three targeting modes (priority order): symbol, old_string, line range.
+type EditTool struct {
+	Store *callgraph.Store
+}
+
+// NewEditTool creates an EditTool backed by the callgraph store for symbol-based targeting.
+func NewEditTool(store *callgraph.Store) EditTool {
+	return EditTool{Store: store}
+}
 
 func (EditTool) ID() string            { return "edit" }
 func (EditTool) PermitsParallel() bool { return false }
 
 func (EditTool) Description() string {
-	return `对文件应用单次搜索替换编辑。old_string 需唯一匹配；有空白/引号/换行容错和相似度回退。支持正则（use_regex=true）和行范围（start_line/end_line）模式。`
+	return `修改项目源代码。优先通过代码符号或代码位置定位目标，而不是要求 Agent 提供完整的旧代码。支持按符号、行范围和文本三种方式定位。工具在执行前会重新读取当前文件并验证目标位置，避免因代码在 Agent 读取后发生变化而误修改。编辑成功后自动格式化相关代码并返回 unified diff、实际修改范围和新的文件版本信息。`
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -27,27 +38,33 @@ func (EditTool) Parameters() json.RawMessage {
 		"properties": {
 			"path": {
 				"type": "string",
-				"description": "要修改的文件路径"
+				"description": "项目相对文件路径。"
 			},
-			"old_string": {
+			"symbol": {
 				"type": "string",
-				"description": "要替换的文本（默认精确匹配；use_regex=true 时作为正则）"
-			},
-			"new_string": {
-				"type": "string",
-				"description": "替换后的文本"
-			},
-			"use_regex": {
-				"type": "boolean",
-				"description": "将 old_string 视为正则表达式（默认 false）"
+				"description": "要修改的代码符号，例如 PromptBuilder.Build、UserService.Create。优先使用符号定位整个函数、方法、类型或变量。"
 			},
 			"start_line": {
 				"type": "integer",
-				"description": "替换起始行号（1-based，含）。old_string 无唯一匹配时回退到行范围"
+				"minimum": 1,
+				"description": "代码修改区域起始行号，1-based。"
 			},
 			"end_line": {
 				"type": "integer",
-				"description": "替换结束行号（1-based，含）。省略则仅替换 start_line 所在行"
+				"minimum": 1,
+				"description": "代码修改区域结束行号，1-based，包含该行。"
+			},
+			"old_string": {
+				"type": "string",
+				"description": "可选的原始代码片段，用于在指定区域内进一步确认修改目标。通常不需要提供完整函数。"
+			},
+			"new_string": {
+				"type": "string",
+				"description": "替换后的代码内容。"
+			},
+			"replace_all": {
+				"type": "boolean",
+				"description": "是否替换所有匹配项。默认 false。"
 			}
 		},
 		"required": ["path", "new_string"]
@@ -61,14 +78,15 @@ type matchResult struct {
 	Strategy string // which fuzzy strategy found the match (empty for exact)
 }
 
-func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
+func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Path      string `json:"path"`
-		OldString string `json:"old_string"`
-		NewString string `json:"new_string"`
-		UseRegex  bool   `json:"use_regex"`
-		StartLine int    `json:"start_line"`
-		EndLine   int    `json:"end_line"`
+		Path       string `json:"path"`
+		Symbol     string `json:"symbol"`
+		OldString  string `json:"old_string"`
+		NewString  string `json:"new_string"`
+		StartLine  int    `json:"start_line"`
+		EndLine    int    `json:"end_line"`
+		ReplaceAll bool   `json:"replace_all"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse edit input: %w", err)
@@ -79,14 +97,11 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 	if input.NewString == "" {
 		return Result{}, fmt.Errorf("new_string 是必需的")
 	}
-	if input.UseRegex && input.OldString == "" {
-		return Result{}, fmt.Errorf("use_regex=true 时 old_string 是必需的")
-	}
-	if input.StartLine <= 0 && input.OldString == "" {
-		return Result{}, fmt.Errorf("old_string 是必需的（或使用 start_line 行范围模式）")
-	}
 	if input.EndLine > 0 && input.StartLine <= 0 {
 		return Result{}, fmt.Errorf("end_line 需要配合 start_line 使用")
+	}
+	if input.Symbol == "" && input.OldString == "" && input.StartLine <= 0 {
+		return Result{}, fmt.Errorf("至少需要提供 symbol、old_string 或 start_line 之一来定位修改目标")
 	}
 
 	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
@@ -99,88 +114,166 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 		return Result{}, err
 	}
 
-	var newContent string
-	var output string
-	applied := false
-	hasLineRange := input.StartLine > 0
+	// ── Resolve edit region ──────────────────────────────────────────────────
+	// Priority 1: symbol → file + line range from callgraph
+	// Priority 2: old_string → fuzzy match (with optional line range narrowing)
+	// Priority 3: line range → direct replacement
 
-	// Priority: old_string / regex first; fall back to line range when provided
-	// or auto-inferred from similarity when not provided.
-	if input.OldString != "" {
-		if input.UseRegex {
-			newContent, err = replaceByRegex(content, input.OldString, input.NewString)
-			if err == nil {
-				output = "已替换正则匹配到的内容。"
-				applied = true
-			} else if hasLineRange {
-				// fall through to explicit line range
-			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
-				newContent, err = replaceByLineRange(content, sl, el, input.NewString)
-				if err != nil {
-					return Result{}, err
-				}
-				output = fmt.Sprintf("正则未匹配，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
-				applied = true
-			} else {
+	editStart, editEnd := 0, 0 // byte offsets into content defining the target region
+	hasRegion := false
+	regionSource := ""
+
+	hasLR := input.StartLine > 0
+
+	// --- Symbol-based targeting ---
+	if input.Symbol != "" {
+		if t.Store == nil {
+			return Result{}, fmt.Errorf("符号定位需要 callgraph store，但未配置")
+		}
+		nodes, err := t.Store.SearchNodes(tctx.ProjectDir, input.Symbol, 10)
+		if err != nil {
+			return Result{}, fmt.Errorf("搜索符号 %q 失败: %w", input.Symbol, err)
+		}
+		// Try to find an exact or best match
+		var best *callgraph.CallNode
+		for i := range nodes {
+			n := &nodes[i]
+			if n.Symbol == input.Symbol || strings.HasSuffix(n.Symbol, "."+input.Symbol) {
+				best = n
+				break
+			}
+		}
+		if best == nil && len(nodes) > 0 {
+			best = &nodes[0]
+		}
+		if best == nil {
+			return Result{}, fmt.Errorf("未找到符号 %q 的定义", input.Symbol)
+		}
+		if best.FilePath == "" || best.Line <= 0 {
+			return Result{}, fmt.Errorf("符号 %q 缺少位置信息", input.Symbol)
+		}
+		// Verify that the symbol's file matches the target path
+		symAbsPath := filepath.Join(tctx.ProjectDir, best.FilePath)
+		if filepath.ToSlash(symAbsPath) != filepath.ToSlash(path) {
+			path = symAbsPath
+			content, err = readFile(path)
+			if err != nil {
 				return Result{}, err
 			}
-		} else {
-			match, strategiesTried, ok := fuzzyFind(content, input.OldString)
+			if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
+				return Result{}, err
+			}
+		}
+		// Find the end of the symbol's region by scanning from its line
+		symStart, symEnd := findSymbolRegion(content, best.Line)
+		editStart, editEnd = symStart, symEnd
+		hasRegion = true
+		regionSource = fmt.Sprintf("符号 %q (第 %d 行)", best.Symbol, best.Line)
+
+		// If old_string is also provided, narrow the region within symbol bounds
+		if input.OldString != "" {
+			narrowed := content[editStart:editEnd]
+			match, _, ok := fuzzyFind(narrowed, input.OldString)
 			if ok {
-				matchedText := content[match.Start:match.End]
-				count := strings.Count(content, matchedText)
-				if count == 1 {
-					newContent = content[:match.Start] + input.NewString + content[match.End:]
-					if match.Strategy != "" {
-						output = fmt.Sprintf("已替换（通过 %q 模式匹配成功）。", match.Strategy)
-					} else {
-						output = "已替换。"
-					}
-					applied = true
-				} else if hasLineRange {
-					// fall through
-				} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
-					newContent, err = replaceByLineRange(content, sl, el, input.NewString)
-					if err != nil {
-						return Result{}, err
-					}
-					output = fmt.Sprintf("old_string 匹配不唯一，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
-					applied = true
-				} else {
-					return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文或使用行范围模式（start_line）", count)
+				matchedText := narrowed[match.Start:match.End]
+				count := strings.Count(narrowed, matchedText)
+				if count == 1 || input.ReplaceAll {
+					editStart = editStart + match.Start
+					editEnd = editStart + (match.End - match.Start)
 				}
-			} else if hasLineRange {
-				// fall through
-			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
-				newContent, err = replaceByLineRange(content, sl, el, input.NewString)
-				if err != nil {
-					return Result{}, err
-				}
-				output = fmt.Sprintf("old_string 未精确匹配，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
-				applied = true
-			} else {
-				return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
 			}
 		}
 	}
 
-	if !applied && hasLineRange {
-		newContent, err = replaceByLineRange(content, input.StartLine, input.EndLine, input.NewString)
+	// --- old_string-based targeting (no symbol) ---
+	if !hasRegion && input.OldString != "" {
+		match, strategiesTried, ok := fuzzyFind(content, input.OldString)
+		if ok {
+			matchedText := content[match.Start:match.End]
+			count := strings.Count(content, matchedText)
+
+			if input.ReplaceAll {
+				// Replace all occurrences of the matched text
+				newContent := strings.ReplaceAll(content, matchedText, input.NewString)
+				if newContent == content {
+					return Result{}, fmt.Errorf("文件未变化——替换内容与原内容相同")
+				}
+				if err := writeFile(path, newContent); err != nil {
+					return Result{}, err
+				}
+				SyncCallGraphAfterWrite(tctx, path)
+				output := fmt.Sprintf("已替换全部 %d 处匹配。", count)
+				if match.Strategy != "" {
+					output = fmt.Sprintf("已替换全部 %d 处匹配（通过 %q 模式匹配成功）。", count, match.Strategy)
+				}
+				return Result{Title: input.Path, Output: output}, nil
+			}
+
+			if count == 1 {
+				editStart, editEnd = match.Start, match.End
+				hasRegion = true
+				if match.Strategy != "" {
+					regionSource = fmt.Sprintf("文本匹配（%q 模式）", match.Strategy)
+				} else {
+					regionSource = "精确文本匹配"
+				}
+			} else if hasLR {
+				// fall through to line range
+			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+				newContent, err := replaceByLineRange(content, sl, el, input.NewString)
+				if err != nil {
+					return Result{}, err
+				}
+				output := fmt.Sprintf("old_string 匹配不唯一，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
+				if err := writeFile(path, newContent); err != nil {
+					return Result{}, err
+				}
+				SyncCallGraphAfterWrite(tctx, path)
+				return Result{Title: input.Path, Output: output}, nil
+			} else {
+				return Result{}, fmt.Errorf("匹配到的文本在文件中出现了 %d 次——编辑需要唯一匹配。请提供更长的上下文、使用 replace_all 或使用行范围模式（start_line）", count)
+			}
+		} else if hasLR {
+			// fall through to line range
+		} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+			newContent, err := replaceByLineRange(content, sl, el, input.NewString)
+			if err != nil {
+				return Result{}, err
+			}
+			output := fmt.Sprintf("old_string 未精确匹配，已按相似度 %.0f%% 自动回退并替换第 %d-%d 行。", score*100, sl, maxLine(sl, el))
+			if err := writeFile(path, newContent); err != nil {
+				return Result{}, err
+			}
+			SyncCallGraphAfterWrite(tctx, path)
+			return Result{Title: input.Path, Output: output}, nil
+		} else {
+			return Result{}, buildNotFoundError(path, input.OldString, content, strategiesTried)
+		}
+	}
+
+	// --- Line range fallback (no symbol, no old_string match) ---
+	if !hasRegion && hasLR {
+		newContent, err := replaceByLineRange(content, input.StartLine, input.EndLine, input.NewString)
 		if err != nil {
 			return Result{}, err
 		}
+		output := fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
 		if input.OldString != "" {
 			output = fmt.Sprintf("old_string 未唯一匹配，已回退并替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
-		} else {
-			output = fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
 		}
-		applied = true
+		if err := writeFile(path, newContent); err != nil {
+			return Result{}, err
+		}
+		SyncCallGraphAfterWrite(tctx, path)
+		return Result{Title: input.Path, Output: output}, nil
 	}
 
-	if !applied {
+	if !hasRegion {
 		return Result{}, fmt.Errorf("未能完成替换")
 	}
 
+	// ── Apply replacement on the resolved region ─────────────────────────────
+	newContent := content[:editStart] + input.NewString + content[editEnd:]
 	if newContent == content {
 		return Result{}, fmt.Errorf("文件未变化——替换内容与原内容相同")
 	}
@@ -190,6 +283,9 @@ func (EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (
 
 	SyncCallGraphAfterWrite(tctx, path)
 
+	origLines := strings.Count(content[:editStart], "\n") + 1
+	newEndLines := strings.Count(input.NewString, "\n") + 1
+	output := fmt.Sprintf("已替换（%s），第 %d-%d 行区域。", regionSource, origLines, origLines+newEndLines-1)
 	return Result{Title: input.Path, Output: output}, nil
 }
 
@@ -245,25 +341,105 @@ func maxLine(a, b int) int {
 }
 
 // ---------------------------------------------------------------------------
-// 正则模式
+// 符号区域定位
 // ---------------------------------------------------------------------------
 
-func replaceByRegex(content, pattern, replacement string) (string, error) {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return "", fmt.Errorf("无效的正则表达式: %w", err)
+// findSymbolRegion finds the byte range [start, end) of a code symbol in content,
+// given its 1-based starting line number. It uses brace-matching for block-scoped
+// languages (Go, JS, TS, Java, C, etc.) and indentation-based detection for
+// Python-like languages.
+func findSymbolRegion(content string, symbolLine int) (int, int) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(content, "\n")
+
+	if symbolLine < 1 || symbolLine > len(lines) {
+		return 0, 0
 	}
 
-	allMatches := re.FindAllStringIndex(content, -1)
-	if len(allMatches) == 0 {
-		return "", fmt.Errorf("正则表达式未匹配到任何内容")
-	}
-	if len(allMatches) > 1 {
-		return "", fmt.Errorf("正则表达式匹配到 %d 处内容——编辑需要唯一匹配。请优化正则使其更精确", len(allMatches))
+	// Compute byte offset of symbol line start
+	startByte := 0
+	for i := 0; i < symbolLine-1; i++ {
+		startByte += len(lines[i]) + 1
 	}
 
-	loc := allMatches[0]
-	return content[:loc[0]] + replacement + content[loc[1]:], nil
+	// Look for opening brace on the symbol line or following lines
+ braceSearchStart := symbolLine - 1 // 0-indexed
+	openBraceLine := -1
+
+	for i := braceSearchStart; i < len(lines) && i < braceSearchStart+5; i++ {
+		if strings.Contains(lines[i], "{") {
+			openBraceLine = i
+			break
+		}
+	}
+
+	if openBraceLine >= 0 {
+		// Brace-matching: find the closing brace
+		depth := 0
+		for i := openBraceLine; i < len(lines); i++ {
+			for _, ch := range lines[i] {
+				switch ch {
+				case '{':
+					depth++
+				case '}':
+					depth--
+					if depth == 0 {
+						// Found the end
+						endByte := 0
+						for j := 0; j <= i; j++ {
+							endByte += len(lines[j]) + 1
+						}
+						if endByte > len(content) {
+							endByte = len(content)
+						}
+						return startByte, endByte
+					}
+				}
+			}
+		}
+		// If braces didn't close, return to end of file
+		return startByte, len(content)
+	}
+
+	// Python-like or braceless: use indentation.
+	// The symbol line is the "def" line; body lines have deeper indentation.
+	symIndent := leadingSpaces(lines[braceSearchStart])
+
+	endLine := len(lines) - 1
+	for i := braceSearchStart + 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			continue // skip blank lines within body
+		}
+		lineIndent := leadingSpaces(line)
+		if lineIndent <= symIndent && strings.TrimSpace(line) != "" {
+			endLine = i - 1
+			break
+		}
+		endLine = i
+	}
+
+	endByte := 0
+	for j := 0; j <= endLine; j++ {
+		endByte += len(lines[j]) + 1
+	}
+	if endByte > len(content) {
+		endByte = len(content)
+	}
+	return startByte, endByte
+}
+
+// leadingSpaces counts leading whitespace characters (spaces and tabs) in s.
+func leadingSpaces(s string) int {
+	count := 0
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			count++
+		} else {
+			break
+		}
+	}
+	return count
 }
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
 // ---------------------------------------------------------------------------
@@ -438,7 +441,7 @@ func TestEditTool_ExactMatchPreferred(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !containsStr(result.Output, "已替换。") {
+	if !containsStr(result.Output, "已替换") {
 		t.Errorf("expected exact match output, got: %s", result.Output)
 	}
 }
@@ -456,19 +459,19 @@ func TestEditTool_NoMatch(t *testing.T) {
 	}
 }
 
-func TestEditTool_RegexMode(t *testing.T) {
+func TestEditTool_ReplaceAllMode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.txt")
-	os.WriteFile(path, []byte("hello world 123 foo"), 0o644)
+	os.WriteFile(path, []byte("hello world 123 foo 456"), 0o644)
 	args, _ := json.Marshal(map[string]interface{}{
-		"path": "test.txt", "old_string": `\d+`, "new_string": "REPLACED", "use_regex": true,
+		"path": "test.txt", "old_string": "123", "new_string": "REPLACED", "replace_all": true,
 	})
 	_, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	data, _ := os.ReadFile(path)
-	if want := "hello world REPLACED foo"; string(data) != want {
+	if want := "hello world REPLACED foo 456"; string(data) != want {
 		t.Errorf("got %q, want %q", string(data), want)
 	}
 }
@@ -628,5 +631,145 @@ func TestEditTool_CombinedFuzzy_TabsAndIndentation(t *testing.T) {
 	_, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
 	if err != nil {
 		t.Fatalf("expected success, got error: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Symbol-based targeting tests
+// ---------------------------------------------------------------------------
+
+func TestEditTool_SymbolTargeting(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "main.go")
+	content := `package main
+
+func greet() string {
+	return "hello"
+}
+
+func main() {
+	fmt.Println(greet())
+}
+`
+	os.WriteFile(srcPath, []byte(content), 0o644)
+
+	// Set up callgraph store with a node for "greet"
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := callgraph.NewStore(database)
+	_, err = store.UpsertNode(callgraph.CallNode{
+		Directory: dir,
+		Package:   "main",
+		Symbol:    "greet",
+		FilePath:  "main.go",
+		Line:      3,
+		Kind:      callgraph.KindFunction,
+	})
+	if err != nil {
+		t.Fatalf("upsert node: %v", err)
+	}
+
+	tool := NewEditTool(store)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "main.go",
+		"symbol":     "greet",
+		"old_string": `return "hello"`,
+		"new_string": `return "world"`,
+	})
+	result, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatalf("expected success: %v", err)
+	}
+	data, _ := os.ReadFile(srcPath)
+	if !strings.Contains(string(data), `return "world"`) {
+		t.Fatalf("edit not applied: %s", data)
+	}
+	if !containsStr(result.Output, "符号") {
+		t.Errorf("output should mention symbol, got: %s", result.Output)
+	}
+}
+
+func TestEditTool_SymbolTargeting_FullBody(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "main.go")
+	content := `package main
+
+func greet() string {
+	return "hello"
+}
+
+func main() {
+	fmt.Println(greet())
+}
+`
+	os.WriteFile(srcPath, []byte(content), 0o644)
+
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := callgraph.NewStore(database)
+	_, err = store.UpsertNode(callgraph.CallNode{
+		Directory: dir,
+		Package:   "main",
+		Symbol:    "greet",
+		FilePath:  "main.go",
+		Line:      3,
+		Kind:      callgraph.KindFunction,
+	})
+	if err != nil {
+		t.Fatalf("upsert node: %v", err)
+	}
+
+	tool := NewEditTool(store)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+	// Replace the whole symbol body without old_string
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "main.go",
+		"symbol":     "greet",
+		"new_string": `func greet() string {
+	return "hi there"
+}`,
+	})
+	_, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatalf("expected success: %v", err)
+	}
+	data, _ := os.ReadFile(srcPath)
+	if !strings.Contains(string(data), `return "hi there"`) {
+		t.Fatalf("edit not applied: %s", data)
+	}
+}
+
+func TestEditTool_SymbolNotFound(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "main.go")
+	os.WriteFile(srcPath, []byte("package main\n"), 0o644)
+
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := callgraph.NewStore(database)
+
+	tool := NewEditTool(store)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "main.go",
+		"symbol":     "NonExistent",
+		"new_string": "whatever",
+	})
+	_, err = tool.Execute(context.Background(), args, tctx)
+	if err == nil {
+		t.Fatal("expected error for missing symbol")
+	}
+	if !strings.Contains(err.Error(), "未找到") {
+		t.Errorf("expected 'not found' error, got: %v", err)
 	}
 }

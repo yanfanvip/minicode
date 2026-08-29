@@ -382,7 +382,7 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	reg.Register(tool.BashTool{})
 	reg.Register(tool.ReadTool{})
 	reg.Register(tool.WriteTool{})
-	reg.Register(tool.EditTool{})
+	reg.Register(tool.NewEditTool(h.CallgraphStore))
 	reg.Register(tool.GlobTool{})
 	reg.Register(tool.GrepTool{})
 	reg.Register(tool.BreakdownTool{})
