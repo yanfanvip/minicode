@@ -19,7 +19,7 @@ func (s *Server) docIndexFinalizeOptions(ws *WorkspaceHandle, dir string) docind
 	}
 	return docindex.FinalizeOptions{
 		WorkspaceDir: dir,
-		NoteStore:    ws.NoteStore,
+		NoteStore:    nil, // 不再自动同步文档索引到笔记
 		Embedder:     embedder,
 		SectionText: func(docPath string, pageNum int) (string, error) {
 			pages, err := indexer.ExtractTextFile(docPath)
