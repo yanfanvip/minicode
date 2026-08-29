@@ -1,5 +1,5 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
-import { createSignal, createEffect, on } from 'solid-js';
+import { createSignal, createEffect, on, onCleanup } from 'solid-js';
 import {
   type Plan,
   type PlanDocument,
@@ -1019,6 +1019,25 @@ export const PlanProvider: ParentComponent = (props) => {
   createEffect(on(server.directory, (dir) => {
     if (dir) refresh();
   }));
+
+  // 后台标签页节流兜底：浏览器在页面非活动（background tab）时会显著节流
+  // setInterval 轮询与 SSE/WS 事件处理，导致 ask_user 等阻塞型面板在切回前台后
+  // 长时间不出现。当页面从非活动返回活动时主动刷新一次当前 plan，确保待处理的
+  // ask_user 选项面板及消息更新能及时弹出。
+  const handleVisibilityChange = () => {
+    if (document.visibilityState !== 'visible') return;
+    const plan = activePlan();
+    if (!plan) return;
+    refreshCurrentMessageWindow(plan.id).then(() => {
+      if (activePlan()?.id !== plan.id) return;
+      lastSSEUpdate = Date.now();
+      server.markPush?.();
+    }).catch(() => {
+      // 非关键路径：失败忽略，后续轮询/SSE 仍会兜底。
+    });
+  };
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  onCleanup(() => document.removeEventListener('visibilitychange', handleVisibilityChange));
 
   // Track memory token savings for the active plan session
   createEffect(on(server.eventTick, () => {
