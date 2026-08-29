@@ -204,6 +204,12 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.architecture(ctx, dir)
 	case "scan_rules":
 		return t.scanRules(ctx, dir, params.Limit)
+	case "api_misuse":
+		return t.apiMisuse(ctx, dir, params.Limit)
+	case "unused_deps":
+		return t.unusedDeps(ctx, dir)
+	case "go_diagnostics":
+		return t.goDiagnostics(ctx, dir, params.Limit)
 	case "implementations":
 		return t.implementations(ctx, dir, params.NodeID, params.Query)
 	case "unreferenced":
@@ -1136,4 +1142,104 @@ func (t CallGraphTool) scanRules(ctx context.Context, dir string, limit int) (Re
 		fmt.Fprintf(&sb, "  - %s\n", l)
 	}
 	return Result{Title: "CallGraph Rule Scan", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// apiMisuse reports API misuse patterns detected from the semantic index.
+func (t CallGraphTool) apiMisuse(ctx context.Context, dir string, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.APIMisuse(ctx, dir, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "API 误用检测：发现 %d 条线索\n", len(res.Findings))
+	byRule := map[string]int{}
+	for _, f := range res.Findings {
+		byRule[f.Rule]++
+	}
+	for rule, count := range byRule {
+		fmt.Fprintf(&sb, "  %s: %d 条\n", rule, count)
+	}
+	for _, f := range res.Findings {
+		fmt.Fprintf(&sb, "\n[%s] %s\n  %s → %s\n  %s:%d\n  %s\n",
+			f.Severity, f.Title, f.Caller.Name, f.Callee.Name, f.FilePath, f.Line, f.Why)
+	}
+	if res.Truncated {
+		sb.WriteString("\n结果已截断。\n")
+	}
+	sb.WriteString("\n局限：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	return Result{Title: "CallGraph API Misuse", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// unusedDeps reports declared but unused dependencies.
+func (t CallGraphTool) unusedDeps(ctx context.Context, dir string) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.UnusedDeps(ctx, dir)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "依赖使用分析：声明 %d 个，实际使用 %d 个，未使用 %d 个\n",
+		res.TotalDeclared, res.TotalUsed, len(res.Findings))
+	if len(res.Findings) > 0 {
+		sb.WriteString("\n未使用的依赖：\n")
+		for _, f := range res.Findings {
+			fmt.Fprintf(&sb, "  [%s] %s — %s\n", f.DeclaredIn, f.Module, f.Reason)
+		}
+	} else {
+		sb.WriteString("\n所有声明的依赖均被使用。\n")
+	}
+	sb.WriteString("\n局限：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	return Result{Title: "CallGraph Unused Deps", Output: limitCallgraphOutput(sb.String())}, nil
+}
+
+// goDiagnostics runs Go static analysis passes.
+func (t CallGraphTool) goDiagnostics(ctx context.Context, dir string, limit int) (Result, error) {
+	if t.Semantic == nil {
+		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
+	}
+	res, err := t.Semantic.GoDiagnostics(ctx, dir, limit)
+	if err != nil {
+		return Result{}, err
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Go 深度诊断：扫描 %d 个文件，发现 %d 个问题\n", res.FilesAnalyzed, len(res.Findings))
+	byPass := map[string]int{}
+	for _, f := range res.Findings {
+		byPass[f.Pass]++
+	}
+	if len(byPass) > 0 {
+		sb.WriteString("\n按分析器分类：\n")
+		for pass, count := range byPass {
+			fmt.Fprintf(&sb, "  %s: %d\n", pass, count)
+		}
+	}
+	for _, f := range res.Findings {
+		fmt.Fprintf(&sb, "\n[%s/%s] %s\n  %s:%d\n",
+			f.Pass, f.Severity, f.Title, f.FilePath, f.Line)
+	}
+	if res.Truncated {
+		sb.WriteString("\n结果已截断。\n")
+	}
+	if len(res.Errors) > 0 {
+		sb.WriteString("\n错误：\n")
+		for _, e := range res.Errors {
+			fmt.Fprintf(&sb, "  - %s\n", e)
+		}
+	}
+	sb.WriteString("\n局限：\n")
+	for _, l := range res.Limitations {
+		fmt.Fprintf(&sb, "  - %s\n", l)
+	}
+	return Result{Title: "CallGraph Go Diagnostics", Output: limitCallgraphOutput(sb.String())}, nil
 }

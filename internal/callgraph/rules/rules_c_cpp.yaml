@@ -1,0 +1,92 @@
+# C/C++ 语言安全规则
+# 覆盖缓冲区溢出、格式化字符串、内存安全等
+
+- id: "buffer-overflow-c"
+  title: "使用不安全的字符串/缓冲区函数"
+  severity: "high"
+  why: "strcpy/strcat/sprintf/gets 不检查边界，可导致缓冲区溢出和代码执行；应使用 strncpy/strncat/snprintf/fgets"
+  queries:
+    c: |
+      (call_expression function: (identifier) @match)
+    cpp: |
+      (call_expression function: (identifier) @match)
+  match_gate: "^(strcpy|strcat|sprintf|gets|scanf)$"
+
+- id: "format-string-c"
+  title: "格式化字符串函数参数可能来自用户输入"
+  severity: "high"
+  why: "printf/scanf 的格式化字符串来自变量时，攻击者可读写栈内存；格式化字符串必须是字面量"
+  queries:
+    c: |
+      (call_expression
+        function: (identifier) @name
+        arguments: (argument_list (identifier) @match))
+    cpp: |
+      (call_expression
+        function: (identifier) @name
+        arguments: (argument_list (identifier) @match))
+  name_gate: "^(printf|fprintf|sprintf|snprintf|scanf|sscanf)$"
+
+- id: "malloc-no-check-c"
+  title: "malloc/calloc 返回值未检查"
+  severity: "medium"
+  why: "内存分配失败返回 NULL，解引用会导致段错误；应检查返回值或使用安全的分配包装"
+  queries:
+    c: |
+      (assignment_expression
+        left: (identifier) @match
+        right: (call_expression function: (identifier) @name))
+    cpp: |
+      (assignment_expression
+        left: (identifier) @match
+        right: (call_expression function: (identifier) @name))
+  name_gate: "^(malloc|calloc|realloc)$"
+
+- id: "use-after-free-pattern"
+  title: "free 后可能继续使用指针"
+  severity: "high"
+  why: "释放后继续使用是未定义行为，可能导致崩溃或代码执行；free 后应将指针置 NULL"
+  queries:
+    c: |
+      (call_expression function: (identifier) @match)
+    cpp: |
+      (call_expression function: (identifier) @match)
+  match_gate: "^(free|delete|delete\\[\\])$"
+
+- id: "gets-deprecated"
+  title: "gets() 函数已废弃且不安全"
+  severity: "high"
+  why: "gets() 无法限制输入长度，是缓冲区溢出的经典来源；C11 已将其从标准中移除，应使用 fgets"
+  queries:
+    c: |
+      (call_expression function: (identifier) @match)
+    cpp: |
+      (call_expression function: (identifier) @match)
+  match_gate: "^gets$"
+
+- id: "hardcoded-secret-c"
+  title: "疑似硬编码凭据"
+  severity: "high"
+  why: "凭据应来自环境变量或密钥管理而非源码字面量；请确认这不是占位值"
+  queries:
+    c: |
+      (init_declarator
+        declarator: (identifier) @name
+        value: (string_literal) @match)
+    cpp: |
+      (init_declarator
+        declarator: (identifier) @name
+        value: (string_literal) @match)
+  name_gate: "(?i)(password|passwd|secret|api_?key|apikey|token|credential|private_?key|access_?key)"
+  confirm: "looks_like_placeholder"
+
+- id: "system-call-c"
+  title: "使用 system() 执行命令"
+  severity: "high"
+  why: "system() 通过 shell 执行命令，参数含用户输入时可导致命令注入；应使用 exec 系列函数"
+  queries:
+    c: |
+      (call_expression function: (identifier) @match)
+    cpp: |
+      (call_expression function: (identifier) @match)
+  match_gate: "^system$"

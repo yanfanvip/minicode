@@ -28,6 +28,12 @@ type API interface {
 	ScanRules(ctx context.Context, directory string, limit int) (*RuleScanResult, error)
 	// Unreferenced reports symbols no indexed reference reaches, as candidates.
 	Unreferenced(ctx context.Context, directory string, kinds []string, limit int) (*UnreferencedResult, error)
+	// APIMisuse detects common API misuse patterns from the semantic index.
+	APIMisuse(ctx context.Context, directory string, limit int) (*APIMisuseResult, error)
+	// UnusedDeps reports declared but unused dependencies.
+	UnusedDeps(ctx context.Context, directory string) (*UnusedDepResult, error)
+	// GoDiagnostics runs Go static analysis passes for deep diagnostics.
+	GoDiagnostics(ctx context.Context, directory string, limit int) (*GoDiagnosticResult, error)
 	Stats(ctx context.Context, directory string) (*IndexStats, error)
 	SyncFile(ctx context.Context, directory, relPath string) error
 	// SyncFiles re-indexes several files in one pass, sharing the lookup tables.

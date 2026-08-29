@@ -129,6 +129,8 @@ const apiKey = "sk_live_9f3Xq2Lm8Zt4Wv6Bn1Kd"
 func TestRules_AllQueriesCompile(t *testing.T) {
 	samples := map[string]string{
 		"go": "a.go", "python": "a.py", "typescript": "a.ts", "javascript": "a.js",
+		"rust": "a.rs", "java": "a.java", "c": "a.c", "cpp": "a.cpp",
+		"c_sharp": "a.cs", "csharp": "a.cs",
 	}
 	for _, rule := range RuleCatalog() {
 		for lang, query := range rule.Queries {
@@ -227,5 +229,134 @@ function bad(target) {
 `))
 	if got["prototype-pollution"] != 1 {
 		t.Errorf("expected 1 prototype pollution finding, got %v", got)
+	}
+}
+
+// ── Go 安全规则测试 ─────────────────────────────────────────────
+
+func TestRules_UnsafeRandom(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.go", `package app
+
+import "math/rand"
+`))
+	if got["unsafe-random"] != 1 {
+		t.Errorf("expected 1 unsafe-random finding, got %v", got)
+	}
+}
+
+func TestRules_DeferRecover(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.go", `package app
+
+func f() {
+	defer recover()
+}
+`))
+	if got["defer-panic-recover"] != 1 {
+		t.Errorf("expected 1 defer-panic-recover finding, got %v", got)
+	}
+}
+
+func TestRules_HardcodedIPAddress(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.go", `package app
+
+const addr = "192.168.1.1:8080"
+const name = "localhost"
+`))
+	if got["hardcoded-ip-address"] != 1 {
+		t.Errorf("expected 1 hardcoded-ip-address finding, got %v", got)
+	}
+}
+
+func TestRules_OsExecShell(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.go", `package app
+
+import "os/exec"
+
+func f() { exec.Command("ls") }
+`))
+	if got["os-exec-shell"] != 1 {
+		t.Errorf("expected 1 os-exec-shell finding, got %v", got)
+	}
+}
+
+// ── Python 安全规则测试 ──────────────────────────────────────────
+
+func TestRules_SubprocessShellTrue(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.py", `
+import subprocess
+subprocess.call(cmd, shell=True)
+`))
+	if got["subprocess-shell-true"] != 1 {
+		t.Errorf("expected 1 subprocess-shell-true finding, got %v", got)
+	}
+}
+
+func TestRules_YamlLoadUnsafe(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.py", `
+import yaml
+yaml.load(data)
+`))
+	if got["yaml-load-unsafe"] != 1 {
+		t.Errorf("expected 1 yaml-load-unsafe finding, got %v", got)
+	}
+}
+
+func TestRules_AssertUsage(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.py", `
+def f(x):
+    assert x > 0
+`))
+	if got["assert-usage"] != 1 {
+		t.Errorf("expected 1 assert-usage finding, got %v", got)
+	}
+}
+
+// ── Rust 规则测试 ────────────────────────────────────────────────
+
+func TestRules_UnsafeUsageRust(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.rs", `
+fn f() {
+    unsafe { let p = &mut x as *mut i32; }
+}
+`))
+	if got["unsafe-usage"] != 1 {
+		t.Errorf("expected 1 unsafe-usage finding, got %v", got)
+	}
+}
+
+func TestRules_UnwrapPanicRust(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.rs", `
+fn f() {
+    let x = some_option.unwrap();
+}
+`))
+	if got["unwrap-panic"] != 1 {
+		t.Errorf("expected 1 unwrap-panic finding, got %v", got)
+	}
+}
+
+// ── C/C++ 规则测试 ───────────────────────────────────────────────
+
+func TestRules_BufferOverflowC(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.c", `
+void f() {
+    char buf[10];
+    strcpy(buf, src);
+}
+`))
+	if got["buffer-overflow-c"] != 1 {
+		t.Errorf("expected 1 buffer-overflow-c finding, got %v", got)
+	}
+}
+
+func TestRules_GetsDeprecatedC(t *testing.T) {
+	got := ruleIDs(scanSource(t, "a.c", `
+void f() {
+    char buf[100];
+    gets(buf);
+}
+`))
+	if got["gets-deprecated"] != 1 {
+		t.Errorf("expected 1 gets-deprecated finding, got %v", got)
 	}
 }

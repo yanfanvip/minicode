@@ -1,0 +1,70 @@
+# Java 语言安全规则
+# 覆盖反序列化、运行时命令执行、SQL 注入等
+
+- id: "deserialization-unsafe-java"
+  title: "使用 ObjectInputStream 反序列化不可信数据"
+  severity: "high"
+  why: "Java 原生反序列化可执行任意代码，是远程代码执行的常见攻击向量；应使用 JSON/Protobuf 等安全格式替代"
+  queries:
+    java: |
+      (object_creation_expression
+        type: (identifier) @match)
+  match_gate: "^ObjectInputStream$"
+
+- id: "runtime-exec-java"
+  title: "Runtime.exec 或 ProcessBuilder 执行命令"
+  severity: "medium"
+  why: "exec 参数如含用户输入可导致命令注入；应使用参数列表形式而非单字符串拼接"
+  queries:
+    java: |
+      (method_invocation
+        object: (identifier) @name
+        name: (identifier) @match)
+  name_gate: "(?i)^runtime$"
+  match_gate: "(?i)^(exec|execCommand)$"
+
+- id: "sql-injection-java"
+  title: "Statement.executeQuery 使用字符串拼接"
+  severity: "high"
+  why: "字符串拼接构造 SQL 是注入攻击的前提；应使用 PreparedStatement 参数化查询"
+  queries:
+    java: |
+      (method_invocation
+        object: (identifier) @name
+        name: (identifier) @match
+        arguments: (argument_list (binary_expression)))
+  name_gate: "(?i)^(stmt|statement|conn|connection)$"
+  match_gate: "(?i)^(executeQuery|executeUpdate|execute)$"
+
+- id: "hardcoded-secret-java"
+  title: "疑似硬编码凭据"
+  severity: "high"
+  why: "凭据应来自环境变量或密钥管理而非源码字面量；请确认这不是占位值"
+  queries:
+    java: |
+      (field_declaration
+        declarator: (variable_declarator name: (identifier) @name value: (string_literal) @match))
+      (local_variable_declaration
+        declarator: (variable_declarator name: (identifier) @name value: (string_literal) @match))
+  name_gate: "(?i)(password|passwd|secret|api_?key|apikey|token|credential|private_?key|access_?key)"
+  confirm: "looks_like_placeholder"
+
+- id: "weak-cipher-java"
+  title: "使用已被削弱的加密算法"
+  severity: "medium"
+  why: "DES/3DES/RC4 等算法已被证明不安全；应使用 AES-GCM 或 ChaCha20-Poly1305"
+  queries:
+    java: |
+      (method_invocation
+        name: (identifier) @match)
+  match_gate: "(?i)^(getInstance|Cipher\\.getInstance)$"
+
+- id: "xpath-injection-java"
+  title: "XPath 表达式可能被注入"
+  severity: "medium"
+  why: "XPath 表达式通过字符串拼接构造时，攻击者可注入条件绕过权限检查；应使用参数化 XPath 查询"
+  queries:
+    java: |
+      (method_invocation
+        name: (identifier) @match)
+  match_gate: "(?i)^(evaluate|selectNodes|selectSingleNode)$"

@@ -1,0 +1,67 @@
+# Python 安全深度规则
+# 覆盖 subprocess、文件操作、反序列化、临时文件等
+
+- id: "subprocess-shell-true"
+  title: "subprocess 使用 shell=True"
+  severity: "high"
+  why: "shell=True 会通过系统 shell 执行命令，输入含元字符时可导致命令注入；应使用列表形式的 args 并省略 shell 参数"
+  queries:
+    python: |
+      (keyword_argument name: (identifier) @name value: (true) @match)
+  name_gate: "(?i)^shell$"
+
+- id: "path-traversal"
+  title: "os.path.join 拼接用户输入可能路径穿越"
+  severity: "medium"
+  why: "os.path.join 会解析 .. 组件；若用户输入未经净化直接拼接，可穿越到目标目录之外——拼接后应调用 os.path.realpath 检查前缀"
+  queries:
+    python: |
+      (call function: (attribute object: (identifier) @name attribute: (identifier) @match))
+  name_gate: "(?i)^os\\.path$"
+  match_gate: "(?i)^(join|abspath)$"
+
+- id: "yaml-load-unsafe"
+  title: "使用 yaml.load() 反序列化不可信数据"
+  severity: "high"
+  why: "yaml.load() 在未指定 Loader 时可执行任意 Python 对象构造；应使用 yaml.safe_load() 或显式指定 yaml.SafeLoader"
+  queries:
+    python: |
+      (call function: (attribute object: (identifier) @name attribute: (identifier) @match))
+  name_gate: "(?i)^yaml$"
+  match_gate: "^load$"
+
+- id: "requests-verify-false"
+  title: "requests 禁用 SSL 证书验证"
+  severity: "high"
+  why: "verify=False 使 HTTPS 请求可被中间人攻击；若仅用于开发/测试环境应通过配置控制而非硬编码"
+  queries:
+    python: |
+      (keyword_argument name: (identifier) @name value: (false) @match)
+  name_gate: "(?i)^verify$"
+
+- id: "tempfile-insecure"
+  title: "使用临时文件但未设置安全权限"
+  severity: "low"
+  why: "tempfile.mktemp 创建临时文件名但不创建文件，存在 TOCTOU 竞争条件；应使用 tempfile.mkstemp 或 tempfile.NamedTemporaryFile"
+  queries:
+    python: |
+      (call function: (attribute object: (identifier) @name attribute: (identifier) @match))
+  name_gate: "(?i)^tempfile$"
+  match_gate: "^mktemp$"
+
+- id: "print-sensitive-data"
+  title: "print() 可能输出敏感信息"
+  severity: "low"
+  why: "print 语句在生产代码中可能将密码、令牌等敏感数据输出到日志；应使用 logging 模块并设置适当的日志级别"
+  queries:
+    python: |
+      (call function: (identifier) @match)
+  match_gate: "^print$"
+
+- id: "assert-usage"
+  title: "assert 语句用于运行时检查"
+  severity: "low"
+  why: "assert 在 -O 优化模式下会被跳过，不应作为输入验证或安全检查的手段；关键检查应使用 if + raise"
+  queries:
+    python: |
+      (assert_statement) @match
