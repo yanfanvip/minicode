@@ -11,7 +11,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
-	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/orient"
 )
 
@@ -24,7 +23,6 @@ const (
 type ProjectContextOpts struct {
 	DocStore      *docindex.Store
 	Callgraph     *callgraph.Store
-	NoteStore     *note.Store
 	Memory        func() *memory.Memory
 	DocEmbedOK    bool
 	CallGraphOn   bool
@@ -45,7 +43,7 @@ func (ProjectContextTool) ID() string { return "project_context" }
 
 func (ProjectContextTool) Description() string {
 	return `项目上下文查询，通过 action 参数选择查询方案。
-action=overview（默认）：返回项目全能力定向快照——文档索引状态、调用图规模、笔记路径、Agentic Memory 与 embedding 可用性。
+action=overview（默认）：返回项目全能力定向快照——文档索引状态、调用图规模、Agentic Memory 与 embedding 可用性。
 action=doc_tree：返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码；源码符号请用 callgraph search。`
 }
 
@@ -57,10 +55,6 @@ func (ProjectContextTool) Parameters() json.RawMessage {
 				"type": "string",
 				"enum": ["overview", "doc_tree"],
 				"description": "查询方案：overview（默认，项目全貌快照）或 doc_tree（已索引文档目录树）"
-			},
-			"include_notes": {
-				"type": "boolean",
-				"description": "overview 时是否包含笔记路径列表（默认 true）"
 			},
 			"subdir": {
 				"type": "string",
@@ -76,11 +70,10 @@ func (ProjectContextTool) Parameters() json.RawMessage {
 
 func (t ProjectContextTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var params struct {
-		Action       *string `json:"action"`
-		IncludeNotes *bool   `json:"include_notes"`
-		Subdir       string  `json:"subdir"`
-		Path         string  `json:"path"`
-		MaxDepth     *int    `json:"max_depth"`
+		Action   *string `json:"action"`
+		Subdir   string  `json:"subdir"`
+		Path     string  `json:"path"`
+		MaxDepth *int    `json:"max_depth"`
 	}
 	if args != nil {
 		_ = json.Unmarshal(args, &params)
@@ -95,7 +88,7 @@ func (t ProjectContextTool) Execute(ctx context.Context, args json.RawMessage, t
 	case "doc_tree":
 		return t.executeDocTree(params, tctx)
 	default: // "overview"
-		return t.executeOverview(params, ctx, tctx)
+		return t.executeOverview(ctx, tctx)
 	}
 }
 
@@ -103,18 +96,7 @@ func (t ProjectContextTool) Execute(ctx context.Context, args json.RawMessage, t
 // overview action (原 project_overview 逻辑)
 // ---------------------------------------------------------------------------
 
-func (t ProjectContextTool) executeOverview(params struct {
-	Action       *string `json:"action"`
-	IncludeNotes *bool   `json:"include_notes"`
-	Subdir       string  `json:"subdir"`
-	Path         string  `json:"path"`
-	MaxDepth     *int    `json:"max_depth"`
-}, _ context.Context, tctx Context) (Result, error) {
-	includeNotes := true
-	if params.IncludeNotes != nil {
-		includeNotes = *params.IncludeNotes
-	}
-
+func (t ProjectContextTool) executeOverview(_ context.Context, tctx Context) (Result, error) {
 	var mem *memory.Memory
 	if t.Memory != nil {
 		mem = t.Memory()
@@ -130,7 +112,6 @@ func (t ProjectContextTool) executeOverview(params struct {
 		SessionID:     string(tctx.SessionID),
 		DocStore:      t.DocStore,
 		Callgraph:     t.Callgraph,
-		NoteStore:     t.NoteStore,
 		Memory:        mem,
 		DocEmbedOK:    t.DocEmbedOK,
 		MemoryEmbedOK: memEmbedOK,
@@ -139,11 +120,6 @@ func (t ProjectContextTool) executeOverview(params struct {
 	}
 
 	out := orient.BuildFull(in)
-	if !includeNotes {
-		// BuildFull always includes notes; for false, use lite + docs only path
-		out = orient.BuildLite(in)
-	}
-
 	out = TruncateToolOutput(out, OverviewToolOutputBytes)
 	return Result{
 		Title:  "项目概览",
@@ -156,11 +132,10 @@ func (t ProjectContextTool) executeOverview(params struct {
 // ---------------------------------------------------------------------------
 
 func (t ProjectContextTool) executeDocTree(params struct {
-	Action       *string `json:"action"`
-	IncludeNotes *bool   `json:"include_notes"`
-	Subdir       string  `json:"subdir"`
-	Path         string  `json:"path"`
-	MaxDepth     *int    `json:"max_depth"`
+	Action   *string `json:"action"`
+	Subdir   string  `json:"subdir"`
+	Path     string  `json:"path"`
+	MaxDepth *int    `json:"max_depth"`
 }, tctx Context) (Result, error) {
 	if t.DocStore == nil {
 		return Result{Title: "项目索引", Output: "文档索引存储不可用——请先运行「索引文档」来构建项目索引"}, nil

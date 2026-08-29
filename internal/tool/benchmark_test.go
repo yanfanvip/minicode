@@ -249,16 +249,14 @@ func BenchmarkTool_ProjectContext_Overview(b *testing.B) {
 	t := NewProjectContextTool(ProjectContextOpts{
 		DocStore:    env.docindex,
 		Callgraph:   env.callgraph,
-		NoteStore:   env.note,
 		Memory:      func() *memory.Memory { return nil },
 		DocEmbedOK:  false,
 		CallGraphOn: true,
 	})
-	args := mustJSON(map[string]any{"include_notes": true})
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		t.Execute(context.Background(), args, env.tctx())
+		t.Execute(context.Background(), nil, env.tctx())
 	}
 }
 
@@ -346,7 +344,7 @@ func BenchmarkRegistry_List(b *testing.B) {
 	reg.Register(BreakdownTool{})
 	reg.Register(NewCallGraphTool(nil, env.callgraph))
 	reg.Register(NewProjectContextTool(ProjectContextOpts{
-		DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
+		DocStore: env.docindex, Callgraph: env.callgraph,
 		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 	}))
 	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note))
@@ -395,7 +393,7 @@ func BenchmarkAllTools(b *testing.B) {
 			"action": "doc_tree", "max_depth": 1,
 		})},
 		{"project_context/overview", NewProjectContextTool(ProjectContextOpts{
-			DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
+			DocStore: env.docindex, Callgraph: env.callgraph,
 			Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 		}), mustJSON(map[string]any{})},
 		{"notebook", NewNotebookTool(env.note), mustJSON(map[string]any{

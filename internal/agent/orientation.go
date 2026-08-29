@@ -25,7 +25,6 @@ func (lr *LoopRunner) collectOrientationInput(
 		SessionID:     sessionID,
 		DocStore:      lr.docindexStoreOf(ctx, storeDir),
 		Callgraph:     lr.callgraphStoreOf(ctx, storeDir),
-		NoteStore:     lr.noteStoreOf(ctx),
 		Memory:        lr.memoryOf(ctx),
 		DocEmbedOK:    docEmbedOK,
 		MemoryEmbedOK: memoryEmbedOK,

@@ -7,7 +7,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
-	"github.com/prasenjeet-symon/minicode/internal/note"
 )
 
 const (
@@ -24,7 +23,6 @@ type Input struct {
 	SessionID     string
 	DocStore      *docindex.Store
 	Callgraph     *callgraph.Store
-	NoteStore     *note.Store
 	Memory        *memory.Memory
 	DocEmbedOK    bool
 	MemoryEmbedOK bool
@@ -40,14 +38,10 @@ type Snapshot struct {
 	DocEmbedOK    bool
 	CGNodes       int
 	CGEdges       int
-	NoteTotal     int
-	NoteIndex     int
-	NoteInsight   int
 	MemoryOn      bool
 	MemoryFacts   int
 	MemoryEmbedOK bool
 	TopDocTitles  []docEntry
-	TopNotes      []noteEntry
 }
 
 type docEntry struct {
@@ -56,14 +50,7 @@ type docEntry struct {
 	Summary string
 }
 
-type noteEntry struct {
-	ID     string
-	Title  string
-	Path   string
-	Source string
-}
-
-// storeDir returns the workspace key for DB-backed stores (notes, doc index).
+// storeDir returns the workspace key for DB-backed stores (doc index).
 func storeDir(in Input) string {
 	if in.ProjectDir != "" {
 		return in.ProjectDir
@@ -97,22 +84,6 @@ func Collect(in Input) Snapshot {
 		if err == nil {
 			snap.CGNodes = n
 			snap.CGEdges = e
-		}
-	}
-
-	if in.NoteStore != nil && persistDir != "" {
-		notes, err := in.NoteStore.List(persistDir)
-		if err == nil {
-			snap.NoteTotal = len(notes)
-			for _, n := range notes {
-				if n.Source == note.SourceIndex || strings.HasPrefix(n.Query, "doc-index:") {
-					snap.NoteIndex++
-				}
-				if n.Source == note.SourceInsight || strings.HasPrefix(n.Query, "insight:") {
-					snap.NoteInsight++
-				}
-			}
-			snap.TopNotes = topNotes(notes, 5)
 		}
 	}
 
@@ -161,38 +132,6 @@ func topDocs(docs []*docindex.DocSummary, n int) []docEntry {
 	return out
 }
 
-func topNotes(notes []*note.Note, n int) []noteEntry {
-	if n <= 0 {
-		return nil
-	}
-	var insight, other []*note.Note
-	for _, nt := range notes {
-		if nt.Status != note.StatusDone {
-			continue
-		}
-		if nt.Source == note.SourceInsight || strings.HasPrefix(nt.Query, "insight:") {
-			insight = append(insight, nt)
-		} else {
-			other = append(other, nt)
-		}
-	}
-	ordered := append(insight, other...)
-	out := make([]noteEntry, 0, n)
-	for _, nt := range ordered {
-		if len(out) >= n {
-			break
-		}
-		path := ".minicode/notes/" + nt.ID + ".md"
-		out = append(out, noteEntry{
-			ID:     nt.ID,
-			Title:  nt.Title,
-			Path:   path,
-			Source: nt.Source,
-		})
-	}
-	return out
-}
-
 func formatLite(snap Snapshot, in Input) string {
 	var b strings.Builder
 	b.WriteString("## 项目定向\n\n")
@@ -203,7 +142,6 @@ func formatLite(snap Snapshot, in Input) string {
 	} else {
 		b.WriteString("- 调用图: 未启用\n")
 	}
-	fmt.Fprintf(&b, "- 笔记: %d 篇 (%d 索引 / %d 沉淀)\n", snap.NoteTotal, snap.NoteIndex, snap.NoteInsight)
 	if snap.MemoryOn {
 		fmt.Fprintf(&b, "- Agentic Memory: 开 / %d facts / embed: %s\n",
 			snap.MemoryFacts, yesNo(snap.MemoryEmbedOK))
@@ -217,22 +155,6 @@ func formatLite(snap Snapshot, in Input) string {
 	}
 	b.WriteString("- 下一步: ")
 	b.WriteString(nextStepHint(snap, in))
-	if len(snap.TopNotes) > 0 {
-		b.WriteString("\n- 笔记: ")
-		for i, nt := range snap.TopNotes {
-			if i >= 3 {
-				break
-			}
-			if i > 0 {
-				b.WriteString("; ")
-			}
-			title := nt.Title
-			if len(title) > 24 {
-				title = title[:24] + "..."
-			}
-			fmt.Fprintf(&b, "%s (%s)", title, nt.Path)
-		}
-	}
 	if len(snap.TopDocTitles) > 0 {
 		b.WriteString("\n- 文档: ")
 		for i, d := range snap.TopDocTitles {
@@ -285,14 +207,6 @@ func BuildFull(in Input) string {
 				fmt.Fprintf(&b, " — %s", d.Summary)
 			}
 			b.WriteString("\n")
-		}
-	}
-	b.WriteString("\n### 笔记路径 (top)\n")
-	if len(snap.TopNotes) == 0 {
-		b.WriteString("(无笔记)\n")
-	} else {
-		for _, nt := range snap.TopNotes {
-			fmt.Fprintf(&b, "- %s — %s (source=%s)\n", nt.Path, nt.Title, nt.Source)
 		}
 	}
 	b.WriteString("\n### 探索顺序\n")

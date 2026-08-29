@@ -395,7 +395,6 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	reg.Register(tool.NewProjectContextTool(tool.ProjectContextOpts{
 		DocStore:    h.DocindexStore,
 		Callgraph:   h.CallgraphStore,
-		NoteStore:   h.NoteStore,
 		Memory:      func() *memory.Memory { return p.Memory(h) },
 		DocEmbedOK:  docEmbedOK,
 		CallGraphOn: true,
