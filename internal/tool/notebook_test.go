@@ -20,7 +20,7 @@ func TestNotebook_CreateAndUpdate(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 	tctx := Context{SessionDir: dir, ProjectDir: dir, SessionID: "ses_test"}
 
 	args, _ := json.Marshal(map[string]string{
@@ -71,7 +71,7 @@ func TestNotebook_Create_WithAction(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 	tctx := Context{SessionDir: dir, ProjectDir: dir, SessionID: "ses_test"}
 
 	// Explicit "create" action should work the same as omitting it.
@@ -98,7 +98,7 @@ func TestNotebook_RejectsLongContent(t *testing.T) {
 	}
 	defer database.Close()
 
-	tool := NewNotebookTool(note.NewStore(database))
+	tool := NewNotebookTool(note.NewStore(database), nil)
 	long := strings.Repeat("字", maxInsightChars+1)
 	args, _ := json.Marshal(map[string]string{
 		"category": "flow",
@@ -156,7 +156,7 @@ func TestNotebook_SavesToDatabase(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 	args, _ := json.Marshal(map[string]string{
 		"category": "convention",
 		"topic":    "冲突裁决",
@@ -187,7 +187,7 @@ func TestNotebook_Delete(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 	tctx := Context{SessionDir: dir, ProjectDir: dir}
 
 	// Create a note first
@@ -240,7 +240,7 @@ func TestNotebook_Delete_NotFound(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 
 	delArgs, _ := json.Marshal(map[string]string{
 		"action": "delete",
@@ -262,7 +262,7 @@ func TestNotebook_Delete_NoID(t *testing.T) {
 	}
 	defer database.Close()
 
-	tool := NewNotebookTool(note.NewStore(database))
+	tool := NewNotebookTool(note.NewStore(database), nil)
 	args, _ := json.Marshal(map[string]string{
 		"action": "delete",
 	})
@@ -286,7 +286,7 @@ func TestNotebook_Search(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewNotebookTool(store)
+	tool := NewNotebookTool(store, nil)
 	tctx := Context{SessionDir: dir, ProjectDir: dir}
 
 	// Create some notes
@@ -301,22 +301,22 @@ func TestNotebook_Search(t *testing.T) {
 		tool.Execute(context.Background(), args, tctx)
 	}
 
-	// Search all
-	searchArgs, _ := json.Marshal(map[string]string{
-		"action": "search",
+	// List all (using list action)
+	listArgs, _ := json.Marshal(map[string]string{
+		"action": "list",
 	})
-	searchRes, err := tool.Execute(context.Background(), searchArgs, tctx)
+	listRes, err := tool.Execute(context.Background(), listArgs, tctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !contains(searchRes.Output, "3 条笔记") {
-		t.Fatalf("expected 3 notes: %s", searchRes.Output)
+	if !contains(listRes.Output, "3 条笔记") {
+		t.Fatalf("expected 3 notes: %s", listRes.Output)
 	}
-	if !contains(searchRes.Output, "id:") {
-		t.Fatalf("expected id in output: %s", searchRes.Output)
+	if !contains(listRes.Output, "id:") {
+		t.Fatalf("expected id in output: %s", listRes.Output)
 	}
 
-	// Search with keyword (FTS)
+	// Search with keyword (hybrid: FTS5 + vector)
 	searchArgs2, _ := json.Marshal(map[string]string{
 		"action":  "search",
 		"keyword": "Agent",
@@ -341,7 +341,7 @@ func TestNotebook_Search_Empty(t *testing.T) {
 	}
 	defer database.Close()
 
-	tool := NewNotebookTool(note.NewStore(database))
+	tool := NewNotebookTool(note.NewStore(database), nil)
 	args, _ := json.Marshal(map[string]string{
 		"action":  "search",
 		"keyword": "nonexistent",
@@ -362,7 +362,7 @@ func TestNotebook_InvalidAction(t *testing.T) {
 	}
 	defer database.Close()
 
-	tool := NewNotebookTool(note.NewStore(database))
+	tool := NewNotebookTool(note.NewStore(database), nil)
 	args, _ := json.Marshal(map[string]string{
 		"action": "invalid",
 	})
@@ -370,7 +370,309 @@ func TestNotebook_InvalidAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !contains(res.Output, "须为 create") {
+	if !contains(res.Output, "须为 create") || !contains(res.Output, "update") {
 		t.Fatalf("expected action error: %s", res.Output)
+	}
+}
+
+// --- Update tests ---
+
+func TestNotebook_Update(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create a note first
+	args, _ := json.Marshal(map[string]string{
+		"category": "architecture",
+		"topic":    "测试更新",
+		"content":  "原始内容。",
+	})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已保存") {
+		t.Fatalf("expected saved: %s", res.Output)
+	}
+
+	notes, _ := store.List(dir)
+	if len(notes) != 1 {
+		t.Fatalf("expected 1 note, got %d", len(notes))
+	}
+	noteID := notes[0].ID
+
+	// Update the note content
+	updateArgs, _ := json.Marshal(map[string]string{
+		"action":  "update",
+		"id":      noteID,
+		"content": "更新后的内容。",
+	})
+	updateRes, err := tool.Execute(context.Background(), updateArgs, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(updateRes.Output, "已更新笔记") {
+		t.Fatalf("expected updated message: %s", updateRes.Output)
+	}
+
+	updated, _ := store.Get(noteID)
+	if updated == nil {
+		t.Fatal("note not found after update")
+	}
+	if !contains(updated.Content, "更新后的内容") {
+		t.Fatalf("expected updated content: %s", updated.Content)
+	}
+}
+
+func TestNotebook_Update_WithTitle(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create a note
+	args, _ := json.Marshal(map[string]string{
+		"category": "flow",
+		"topic":    "标题更新测试",
+		"content":  "原始。",
+	})
+	tool.Execute(context.Background(), args, tctx)
+	notes, _ := store.List(dir)
+	noteID := notes[0].ID
+
+	// Update with new title
+	updateArgs, _ := json.Marshal(map[string]string{
+		"action":  "update",
+		"id":      noteID,
+		"title":   "新标题",
+		"content": "新内容。",
+	})
+	updateRes, err := tool.Execute(context.Background(), updateArgs, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(updateRes.Output, "新标题") {
+		t.Fatalf("expected new title in output: %s", updateRes.Output)
+	}
+
+	updated, _ := store.Get(noteID)
+	if updated.Title != "新标题" {
+		t.Fatalf("expected title '新标题', got %q", updated.Title)
+	}
+}
+
+func TestNotebook_Update_NoID(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	args, _ := json.Marshal(map[string]string{
+		"action":  "update",
+		"content": "新内容",
+	})
+	res, err := tool.Execute(context.Background(), args, Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "id 为必填") {
+		t.Fatalf("expected id error: %s", res.Output)
+	}
+}
+
+func TestNotebook_Update_NoContent(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	args, _ := json.Marshal(map[string]string{
+		"action": "update",
+		"id":     "note_123",
+	})
+	res, err := tool.Execute(context.Background(), args, Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "content 为必填") {
+		t.Fatalf("expected content error: %s", res.Output)
+	}
+}
+
+func TestNotebook_Update_NotFound(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	args, _ := json.Marshal(map[string]string{
+		"action":  "update",
+		"id":      "note_nonexistent",
+		"content": "新内容",
+	})
+	res, err := tool.Execute(context.Background(), args, Context{ProjectDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "未找到") {
+		t.Fatalf("expected not found: %s", res.Output)
+	}
+}
+
+func TestNotebook_Update_RejectsLongContent(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create a note
+	args, _ := json.Marshal(map[string]string{
+		"category": "convention",
+		"topic":    "长内容测试",
+		"content":  "短内容",
+	})
+	tool.Execute(context.Background(), args, tctx)
+	notes, _ := store.List(dir)
+	noteID := notes[0].ID
+
+	long := strings.Repeat("字", maxInsightChars+1)
+	updateArgs, _ := json.Marshal(map[string]string{
+		"action":  "update",
+		"id":      noteID,
+		"content": long,
+	})
+	res, err := tool.Execute(context.Background(), updateArgs, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "超过") {
+		t.Fatalf("expected length error: %s", res.Output)
+	}
+}
+
+// --- List tests ---
+
+func TestNotebook_List(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create multiple notes
+	for _, tc := range []struct {
+		Category, Topic, Content string
+	}{
+		{"architecture", "列表测试A", "内容A"},
+		{"flow", "列表测试B", "内容B"},
+	} {
+		args, _ := json.Marshal(tc)
+		tool.Execute(context.Background(), args, tctx)
+	}
+
+	// List all
+	listArgs, _ := json.Marshal(map[string]string{
+		"action": "list",
+	})
+	res, err := tool.Execute(context.Background(), listArgs, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "2 条笔记") {
+		t.Fatalf("expected 2 notes: %s", res.Output)
+	}
+	if !contains(res.Output, "列表测试A") || !contains(res.Output, "列表测试B") {
+		t.Fatalf("expected both notes in output: %s", res.Output)
+	}
+}
+
+func TestNotebook_List_Empty(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	listArgs, _ := json.Marshal(map[string]string{
+		"action": "list",
+	})
+	res, err := tool.Execute(context.Background(), listArgs, Context{ProjectDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "暂无笔记") {
+		t.Fatalf("expected empty message: %s", res.Output)
+	}
+}
+
+func TestNotebook_List_WithMax(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create 3 notes
+	for _, tc := range []struct {
+		Category, Topic, Content string
+	}{
+		{"architecture", "限数测试1", "内容1"},
+		{"flow", "限数测试2", "内容2"},
+		{"convention", "限数测试3", "内容3"},
+	} {
+		args, _ := json.Marshal(tc)
+		tool.Execute(context.Background(), args, tctx)
+	}
+
+	// List with max=2
+	listArgs, _ := json.Marshal(map[string]any{
+		"action": "list",
+		"max":    2,
+	})
+	res, err := tool.Execute(context.Background(), listArgs, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "3 条笔记") || !contains(res.Output, "显示前 2 条") {
+		t.Fatalf("expected 3 total / 2 shown: %s", res.Output)
 	}
 }

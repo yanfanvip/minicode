@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,22 +23,27 @@ const (
 var insightSlugPattern = regexp.MustCompile(`[^a-z0-9]+`)
 
 // NotebookTool persists concise task insights (architecture, flows, conventions)
-// that are hard to verify from code alone, and supports delete/search operations.
+// that are hard to verify from code alone, and supports CRUD + hybrid search operations.
 type NotebookTool struct {
 	NoteStore *note.Store
+	Embedder  DocEmbedder // optional; enables vector search in search action
 }
 
-func NewNotebookTool(store *note.Store) NotebookTool {
-	return NotebookTool{NoteStore: store}
+func NewNotebookTool(store *note.Store, embedder DocEmbedder) NotebookTool {
+	return NotebookTool{NoteStore: store, Embedder: embedder}
 }
 
 func (NotebookTool) ID() string { return "notebook" }
 
 func (NotebookTool) Description() string {
-	return `笔记工具：沉淀精简任务笔记（整体框架、流程设计、约定/意图），或按 ID 删除/按关键词搜索。
-action 省略或 create 时为写入/更新（同 category+topic 并非重复创建）；delete 按 id 删除；search 搜索笔记列表。
+	return `笔记工具：沉淀精简任务笔记（整体框架、流程设计、约定/意图），支持完整 CRUD 与混合检索。
+action 省略或 create 时为写入/更新（同 category+topic 并非重复创建）；
+update 按 id 更新已有笔记内容；
+delete 按 id 删除；
+list 列出当前项目下所有笔记；
+search 支持向量语义 + FTS5 关键词混合检索。
 已沉淀的笔记会自动在 doc_retrieve 搜索时内联展示。
-参数: action(create|delete|search), category, topic, content(写入时), id(delete时), keyword(search时), max(search时)`
+参数: action(create|update|delete|list|search), category, topic, content(写入时), title(update时新标题), id(update/delete时), keyword(search时), max(search/list时)`
 }
 
 func (NotebookTool) Parameters() json.RawMessage {
@@ -46,8 +52,8 @@ func (NotebookTool) Parameters() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["create", "delete", "search"],
-				"description": "create=写入/更新笔记(默认), delete=按ID删除, search=搜索笔记列表"
+				"enum": ["create", "update", "delete", "list", "search"],
+				"description": "create=写入/更新笔记(默认), update=按ID更新笔记内容/标题, delete=按ID删除, list=列出所有笔记, search=混合检索(向量+关键词)"
 			},
 			"category": {
 				"type": "string",
@@ -60,19 +66,23 @@ func (NotebookTool) Parameters() json.RawMessage {
 			},
 			"content": {
 				"type": "string",
-				"description": "精简要点（≤2000字），优先 bullet；勿写 callgraph 可查的实现细节 (create时必填)"
+				"description": "精简要点（≤2000字），优先 bullet；勿写 callgraph 可查的实现细节 (create/update时必填)"
+			},
+			"title": {
+				"type": "string",
+				"description": "新标题 (update时可选，不填则保留原标题)"
 			},
 			"id": {
 				"type": "string",
-				"description": "笔记ID（delete时必填）"
+				"description": "笔记ID（update/delete时必填）"
 			},
 			"keyword": {
 				"type": "string",
-				"description": "搜索关键词（search时可选，支持 FTS5 匹配语法）"
+				"description": "搜索关键词（search时必填，支持语义和 FTS5 匹配）"
 			},
 			"max": {
 				"type": "integer",
-				"description": "搜索最大返回数（search时可选，默认20，最大100）"
+				"description": "搜索/列表最大返回数（search/list时可选，默认20，最大100）"
 			}
 		}
 	}`)
@@ -88,6 +98,7 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 		Category string `json:"category"`
 		Topic    string `json:"topic"`
 		Content  string `json:"content"`
+		Title    string `json:"title"`
 		ID       string `json:"id"`
 		Keyword  string `json:"keyword"`
 		Max      int    `json:"max"`
@@ -107,12 +118,16 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 	switch action {
 	case "create":
 		return t.executeCreate(params.Category, params.Topic, params.Content, tctx)
+	case "update":
+		return t.executeUpdate(params.ID, params.Title, params.Content, tctx)
 	case "delete":
 		return t.executeDelete(params.ID, tctx)
+	case "list":
+		return t.executeList(params.Max, tctx)
 	case "search":
 		return t.executeSearch(params.Keyword, params.Max, tctx)
 	default:
-		return Result{Title: "笔记", Output: "action 须为 create、delete 或 search。"}, nil
+		return Result{Title: "笔记", Output: "action 须为 create、update、delete、list 或 search。"}, nil
 	}
 }
 
@@ -205,15 +220,119 @@ func (t NotebookTool) executeDelete(noteID string, tctx Context) (Result, error)
 	}, nil
 }
 
-// --- search ---
+// --- update ---
 
-func (t NotebookTool) executeSearch(keyword string, max int, tctx Context) (Result, error) {
-	items, err := t.NoteStore.SearchLite(keyword, "", max)
-	if err != nil {
-		return Result{}, fmt.Errorf("search notes: %w", err)
+func (t NotebookTool) executeUpdate(noteID, newTitle, newContent string, tctx Context) (Result, error) {
+	noteID = strings.TrimSpace(noteID)
+	newContent = strings.TrimSpace(newContent)
+	if noteID == "" {
+		return Result{Title: "更新笔记", Output: "id 为必填参数。"}, nil
+	}
+	if newContent == "" {
+		return Result{Title: "更新笔记", Output: "content 为必填参数。"}, nil
+	}
+	if utf8.RuneCountInString(newContent) > maxInsightChars {
+		return Result{Title: "更新笔记", Output: fmt.Sprintf("content 超过 %d 字上限，请精简后重试。", maxInsightChars)}, nil
 	}
 
-	if len(items) == 0 {
+	existing, err := t.NoteStore.Get(noteID)
+	if err != nil {
+		return Result{}, fmt.Errorf("lookup note: %w", err)
+	}
+	if existing == nil {
+		return Result{Title: "更新笔记", Output: fmt.Sprintf("未找到 ID 为 %s 的笔记。", noteID)}, nil
+	}
+
+	title := existing.Title
+	if strings.TrimSpace(newTitle) != "" {
+		title = strings.TrimSpace(newTitle)
+	}
+	body := formatInsightBodyFromTitle(title, newContent)
+
+	if err := t.NoteStore.SaveContent(noteID, title, body); err != nil {
+		return Result{}, fmt.Errorf("update note: %w", err)
+	}
+
+	return Result{
+		Title:  "更新笔记",
+		Output: fmt.Sprintf("已更新笔记 %s（%s）。", noteID, title),
+	}, nil
+}
+
+// --- list ---
+
+func (t NotebookTool) executeList(max int, tctx Context) (Result, error) {
+	dir := NoteWorkspaceDir(tctx)
+	notes, err := t.NoteStore.List(dir)
+	if err != nil {
+		return Result{}, fmt.Errorf("list notes: %w", err)
+	}
+
+	if len(notes) == 0 {
+		return Result{Title: "笔记列表", Output: "当前项目下暂无笔记。"}, nil
+	}
+
+	if max <= 0 {
+		max = 20
+	}
+	if max > 100 {
+		max = 100
+	}
+
+	var b strings.Builder
+	shown := len(notes)
+	if shown > max {
+		shown = max
+	}
+	b.WriteString(fmt.Sprintf("共 %d 条笔记（显示前 %d 条）：\n\n", len(notes), shown))
+	for i := 0; i < shown; i++ {
+		n := notes[i]
+		b.WriteString(fmt.Sprintf("%d. **%s** (id: `%s`, 更新: %s)\n",
+			i+1, n.Title, n.ID, formatNoteTime(n.UpdatedAt)))
+	}
+
+	return Result{
+		Title:  "笔记列表",
+		Output: b.String(),
+	}, nil
+}
+
+// --- search (hybrid: vector + FTS5) ---
+
+func (t NotebookTool) executeSearch(keyword string, max int, tctx Context) (Result, error) {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return Result{Title: "搜索笔记", Output: "keyword 为必填参数。"}, nil
+	}
+	if max <= 0 {
+		max = 20
+	}
+	if max > 100 {
+		max = 100
+	}
+
+	dir := NoteWorkspaceDir(tctx)
+
+	// --- FTS5 keyword search ---
+	ftsHits := noteFTSSearch(t.NoteStore, dir, keyword, max*2)
+
+	// --- Vector semantic search (if embedder available) ---
+	var vecHits []rankedNoteHit
+	if t.Embedder != nil {
+		emb, err := t.Embedder()
+		if err == nil && emb != nil {
+			ctx := context.Background()
+			qVecs, err := emb.Embed(ctx, []string{keyword})
+			if err == nil && len(qVecs) > 0 {
+				vecHits = noteVectorSearch(ctx, t.NoteStore, emb, dir, qVecs[0], max*2)
+			}
+		}
+	}
+
+	// --- RRF merge ---
+	hits := rrfMergeNoteHits(vecHits, ftsHits, max)
+
+	if len(hits) == 0 {
 		return Result{
 			Title:  "搜索笔记",
 			Output: "未找到匹配的笔记。",
@@ -221,9 +340,9 @@ func (t NotebookTool) executeSearch(keyword string, max int, tctx Context) (Resu
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("找到 %d 条笔记：\n\n", len(items)))
-	for i, item := range items {
-		b.WriteString(fmt.Sprintf("%d. **%s** (id: `%s`)\n", i+1, item.Topic, item.ID))
+	b.WriteString(fmt.Sprintf("找到 %d 条笔记：\n\n", len(hits)))
+	for i, h := range hits {
+		b.WriteString(fmt.Sprintf("%d. **%s** (id: `%s`, score: %.3f)\n", i+1, h.title, h.id, h.score))
 	}
 
 	return Result{
@@ -322,4 +441,23 @@ func normalizeInsightContent(content string) string {
 		return content
 	}
 	return strings.Join(out, "\n")
+}
+
+// formatInsightBodyFromTitle builds a note body using an existing title (e.g. "架构 · Agent 分层").
+func formatInsightBodyFromTitle(title, content string) string {
+	var b strings.Builder
+	b.WriteString("# ")
+	b.WriteString(title)
+	b.WriteString("\n\n")
+	b.WriteString(normalizeInsightContent(content))
+	return b.String()
+}
+
+// formatNoteTime formats a millisecond timestamp into a human-readable short form.
+func formatNoteTime(ms int64) string {
+	if ms == 0 {
+		return "unknown"
+	}
+	t := time.UnixMilli(ms)
+	return t.Format("2006-01-02 15:04")
 }
