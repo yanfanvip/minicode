@@ -14,7 +14,7 @@ const (
 	ReadToolOutputBytes = 6 * 1024
 	// BashToolOutputBytes caps shell command output.
 	BashToolOutputBytes = 6 * 1024
-	// MapToolOutputBytes caps codebase_map output.
+	// MapToolOutputBytes caps doc_index_map output.
 	MapToolOutputBytes = 8 * 1024
 	// DocRetrieveToolOutputBytes caps doc_retrieve inline excerpts.
 	DocRetrieveToolOutputBytes = 6 * 1024
@@ -32,7 +32,7 @@ func TruncateToolOutput(s string, maxBytes int) string {
 		return s
 	}
 	trimmed := strings.TrimRight(s[:maxBytes], " \t\n\r")
-	return trimmed + fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on codebase_map, or a narrower query]", maxBytes)
+	return trimmed + fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on doc_index_map, or a narrower query]", maxBytes)
 }
 
 // LimitToolOutput applies the default MaxToolOutputBytes cap.
@@ -47,7 +47,7 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return TruncateToolOutput(s, ReadToolOutputBytes)
 	case "bash":
 		return TruncateToolOutput(s, BashToolOutputBytes)
-	case "codebase_map":
+	case "doc_index_map":
 		return TruncateToolOutput(s, MapToolOutputBytes)
 	case "doc_retrieve":
 		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)

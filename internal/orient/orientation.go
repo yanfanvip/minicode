@@ -300,7 +300,7 @@ func BuildFull(in Input) string {
 	if in.DocEmbedModel != "" {
 		fmt.Fprintf(&b, "\n文档 embedding 模型: %s\n", in.DocEmbedModel)
 	}
-	b.WriteString("\n说明: codebase_map 仅含已索引文档，不含 .go 源码。\n")
+	b.WriteString("\n说明: doc_index_map 仅含已索引文档，不含 .go 源码。\n")
 	out := b.String()
 	if len(out) > MaxFullBytes {
 		out = strings.TrimRight(out[:MaxFullBytes], " \t\n\r") + "\n...(概览已截断)"

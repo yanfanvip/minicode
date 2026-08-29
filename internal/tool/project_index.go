@@ -27,7 +27,7 @@ func NewProjectIndexTool(store *docindex.Store) ProjectIndexTool {
 	return ProjectIndexTool{Store: store}
 }
 
-func (ProjectIndexTool) ID() string { return "codebase_map" }
+func (ProjectIndexTool) ID() string { return "doc_index_map" }
 
 func (ProjectIndexTool) Description() string {
 	return "返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码。源码符号请用 callgraph search。默认 max_depth=2，每目录最多 15 个文件。每行可有 [主题标签]。用 subdir 限定范围(如 \"documents\")。源码导航勿用本工具。"
@@ -96,7 +96,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个文件 / %d 节）", title, files, len(entries)),
-		Output: LimitToolOutputForTool("codebase_map", out),
+		Output: LimitToolOutputForTool("doc_index_map", out),
 	}, nil
 }
 

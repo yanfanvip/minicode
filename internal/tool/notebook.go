@@ -22,7 +22,7 @@ const (
 var insightSlugPattern = regexp.MustCompile(`[^a-z0-9]+`)
 
 // NotebookTool persists concise task insights (architecture, flows, conventions)
-// that are hard to verify from code alone.
+// that are hard to verify from code alone, and supports delete/search operations.
 type NotebookTool struct {
 	NoteStore *note.Store
 }
@@ -34,27 +34,45 @@ func NewNotebookTool(store *note.Store) NotebookTool {
 func (NotebookTool) ID() string { return "notebook" }
 
 func (NotebookTool) Description() string {
-	return `沉淀精简任务笔记：整体框架、流程设计、代码难验证的约定/意图。每条≤600字；同 category+topic 更新而非重复创建。
-参数: category(architecture|flow|convention), topic(短标题), content(精简要点，建议 bullet)`
+	return `笔记工具：沉淀精简任务笔记（整体框架、流程设计、约定/意图），或按 ID 删除/按关键词搜索。
+action 省略或 create 时为写入/更新（同 category+topic 并非重复创建）；delete 按 id 删除；search 搜索笔记列表。
+已沉淀的笔记会自动在 doc_retrieve 搜索时内联展示。
+参数: action(create|delete|search), category, topic, content(写入时), id(delete时), keyword(search时), max(search时)`
 }
 
 func (NotebookTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
-		"required": ["category", "topic", "content"],
 		"properties": {
+			"action": {
+				"type": "string",
+				"enum": ["create", "delete", "search"],
+				"description": "create=写入/更新笔记(默认), delete=按ID删除, search=搜索笔记列表"
+			},
 			"category": {
 				"type": "string",
 				"enum": ["architecture", "flow", "convention"],
-				"description": "architecture=整体框架, flow=流程设计, convention=隐性约定/设计意图"
+				"description": "architecture=整体框架, flow=流程设计, convention=隐性约定/设计意图 (create时必填)"
 			},
 			"topic": {
 				"type": "string",
-				"description": "短标题，如「Agent 探索流程」「KV Cache 分层」"
+				"description": "短标题，如「Agent 探索流程」「KV Cache 分层」 (create时必填)"
 			},
 			"content": {
 				"type": "string",
-				"description": "精简要点（≤600字），优先 bullet；勿写 callgraph 可查的实现细节"
+				"description": "精简要点（≤600字），优先 bullet；勿写 callgraph 可查的实现细节 (create时必填)"
+			},
+			"id": {
+				"type": "string",
+				"description": "笔记ID（delete时必填）"
+			},
+			"keyword": {
+				"type": "string",
+				"description": "搜索关键词（search时可选，支持 FTS5 匹配语法）"
+			},
+			"max": {
+				"type": "integer",
+				"description": "搜索最大返回数（search时可选，默认20，最大100）"
 			}
 		}
 	}`)
@@ -62,20 +80,48 @@ func (NotebookTool) Parameters() json.RawMessage {
 
 func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.NoteStore == nil {
-		return Result{Title: "沉淀笔记", Output: "笔记存储不可用。"}, nil
+		return Result{Title: "笔记", Output: "笔记存储不可用。"}, nil
 	}
+
 	var params struct {
+		Action   string `json:"action"`
 		Category string `json:"category"`
 		Topic    string `json:"topic"`
 		Content  string `json:"content"`
+		ID       string `json:"id"`
+		Keyword  string `json:"keyword"`
+		Max      int    `json:"max"`
 	}
-	if err := json.Unmarshal(args, &params); err != nil {
-		return Result{}, fmt.Errorf("parse notebook args: %w", err)
+	if args != nil {
+		if err := json.Unmarshal(args, &params); err != nil {
+			return Result{}, fmt.Errorf("parse notebook args: %w", err)
+		}
 	}
 
-	category := strings.TrimSpace(strings.ToLower(params.Category))
-	topic := strings.TrimSpace(params.Topic)
-	content := strings.TrimSpace(params.Content)
+	action := strings.TrimSpace(strings.ToLower(params.Action))
+	// Default to create when action is omitted (backward compatibility).
+	if action == "" {
+		action = "create"
+	}
+
+	switch action {
+	case "create":
+		return t.executeCreate(params.Category, params.Topic, params.Content, tctx)
+	case "delete":
+		return t.executeDelete(params.ID, tctx)
+	case "search":
+		return t.executeSearch(params.Keyword, params.Max, tctx)
+	default:
+		return Result{Title: "笔记", Output: "action 须为 create、delete 或 search。"}, nil
+	}
+}
+
+// --- create ---
+
+func (t NotebookTool) executeCreate(category, topic, content string, tctx Context) (Result, error) {
+	category = strings.TrimSpace(strings.ToLower(category))
+	topic = strings.TrimSpace(topic)
+	content = strings.TrimSpace(content)
 	if category == "" || topic == "" || content == "" {
 		return Result{Title: "沉淀笔记", Output: "category、topic、content 均为必填。"}, nil
 	}
@@ -132,6 +178,61 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 		Output: fmt.Sprintf("已保存 %s\n路径: %s\n类别: %s", title, path, categoryLabel(category)),
 	}, nil
 }
+
+// --- delete ---
+
+func (t NotebookTool) executeDelete(noteID string, tctx Context) (Result, error) {
+	noteID = strings.TrimSpace(noteID)
+	if noteID == "" {
+		return Result{Title: "删除笔记", Output: "id 为必填参数。"}, nil
+	}
+
+	existing, err := t.NoteStore.Get(noteID)
+	if err != nil {
+		return Result{}, fmt.Errorf("lookup note: %w", err)
+	}
+	if existing == nil {
+		return Result{Title: "删除笔记", Output: fmt.Sprintf("未找到 ID 为 %s 的笔记。", noteID)}, nil
+	}
+
+	if err := t.NoteStore.Delete(noteID); err != nil {
+		return Result{}, fmt.Errorf("delete note: %w", err)
+	}
+
+	return Result{
+		Title:  "删除笔记",
+		Output: fmt.Sprintf("已删除笔记 %s（%s）。", noteID, existing.Title),
+	}, nil
+}
+
+// --- search ---
+
+func (t NotebookTool) executeSearch(keyword string, max int, tctx Context) (Result, error) {
+	items, err := t.NoteStore.SearchLite(keyword, "", max)
+	if err != nil {
+		return Result{}, fmt.Errorf("search notes: %w", err)
+	}
+
+	if len(items) == 0 {
+		return Result{
+			Title:  "搜索笔记",
+			Output: "未找到匹配的笔记。",
+		}, nil
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("找到 %d 条笔记：\n\n", len(items)))
+	for i, item := range items {
+		b.WriteString(fmt.Sprintf("%d. **%s** (id: `%s`)\n", i+1, item.Topic, item.ID))
+	}
+
+	return Result{
+		Title:  "搜索笔记",
+		Output: b.String(),
+	}, nil
+}
+
+// --- helpers ---
 
 func isInsightCategory(c string) bool {
 	switch c {

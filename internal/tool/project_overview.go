@@ -35,7 +35,7 @@ func (ProjectOverviewTool) ID() string { return "project_overview" }
 
 func (ProjectOverviewTool) Description() string {
 	return `返回项目全能力定向快照：文档索引状态、调用图规模、笔记路径、Agentic Memory 与 embedding 可用性。
-在 L0「项目定向」信息不足时调用一次，可替代 codebase_map + callgraph stats + glob notes 组合摸底。
+	在 L0「项目定向」信息不足时调用一次，可替代 doc_index_map + callgraph stats + glob notes 组合摸底。
 参数 include_notes（默认 true）控制是否列出笔记路径。`
 }
 

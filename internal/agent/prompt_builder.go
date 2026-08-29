@@ -27,7 +27,7 @@ func projectIndexPrompt(role string) string {
 	}
 	recallLine := ""
 	grepNum := "7"
-	codebaseLine := "4. codebase_map — 仅已索引文档目录树(不含 .go 源码); 用 subdir 缩小范围\n5. read — 读取具体文件(大文件用 offset/limit)\n"
+	codebaseLine := "4. doc_index_map — 仅已索引文档目录树(不含 .go 源码); 用 subdir 缩小范围\n5. read — 读取具体文件(大文件用 offset/limit)\n"
 	if role == "breakdown" {
 		codebaseLine = "4. read — 读取具体文件(大文件用 offset/limit)\n"
 		grepNum = "5"

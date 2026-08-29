@@ -594,7 +594,7 @@ func isWriteTool(name string) bool {
 func isReadTool(name string) bool {
 	switch name {
 	case "read", "grep", "glob", "bash", "web_search",
-		"callgraph", "doc_retrieve", "codebase_map",
+		"callgraph", "doc_retrieve", "doc_index_map",
 		"project_overview", "memory_recall", "read_plan":
 		return true
 	default:
@@ -606,7 +606,7 @@ func isReadTool(name string) bool {
 func isOrientationTool(name string) bool {
 	switch name {
 	case "project_overview", "doc_retrieve", "notebook",
-		"codebase_map", "callgraph", "memory_recall":
+		"doc_index_map", "callgraph", "memory_recall":
 		return true
 	default:
 		return false
@@ -685,7 +685,7 @@ var compactToolDescriptions = map[string]string{
 	"glob":         "按 glob 查找文件",
 	"grep":         "正则搜索文件内容",
 	"callgraph":    "查询调用图",
-	"codebase_map": "代码库结构图",
+	"doc_index_map": "文档索引结构图",
 	"doc_retrieve":        "文档检索+摘录",
 	"notebook":        "沉淀精简任务笔记",
 	"project_overview": "项目全能力定向快照",

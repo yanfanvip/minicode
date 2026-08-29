@@ -392,7 +392,7 @@ func BenchmarkAllTools(b *testing.B) {
 		{"callgraph/search", NewCallGraphTool(nil, env.callgraph), mustJSON(map[string]any{
 			"action": "search", "directory": env.dir, "query": "main",
 		})},
-		{"codebase_map", NewProjectIndexTool(env.docindex), mustJSON(map[string]any{
+		{"doc_index_map", NewProjectIndexTool(env.docindex), mustJSON(map[string]any{
 			"max_depth": 1,
 		})},
 		{"project_overview", NewProjectOverviewTool(ProjectOverviewOpts{
