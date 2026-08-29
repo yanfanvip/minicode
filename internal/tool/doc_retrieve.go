@@ -39,7 +39,7 @@ func NewDocRetrieveTool(
 func (DocRetrieveTool) ID() string { return "doc_retrieve" }
 
 func (DocRetrieveTool) Description() string {
-	return `混合检索已索引文档+笔记（向量语义 + FTS5 关键词），返回纯内容摘录。参数: query(必填), subdir, top_k(默认3), max_excerpt(默认1200)`
+	return `混合检索已索引文档+笔记（向量语义 + FTS5 关键词），返回带路径和标签的内容摘录。参数: query(必填), subdir, top_k(默认5), max_excerpt(默认2000)`
 }
 
 func (DocRetrieveTool) Parameters() json.RawMessage {
@@ -57,11 +57,11 @@ func (DocRetrieveTool) Parameters() json.RawMessage {
 			},
 			"top_k": {
 				"type": "integer",
-				"description": "最大结果数（默认 3）"
+				"description": "最大结果数（默认 5）"
 			},
 			"max_excerpt": {
 				"type": "integer",
-				"description": "每条命中内容最大字符数（默认 1200）"
+				"description": "每条命中内容最大字符数（默认 2000）"
 			}
 		}
 	}`)
@@ -94,17 +94,17 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 
 	topK := params.TopK
 	if topK <= 0 {
-		topK = 3
+		topK = 5
 	}
 	if topK > 10 {
 		topK = 10
 	}
 	maxExcerpt := params.MaxExcerpt
 	if maxExcerpt <= 0 {
-		maxExcerpt = defaultExcerptChars
+		maxExcerpt = 2000
 	}
-	if maxExcerpt > 3000 {
-		maxExcerpt = 3000
+	if maxExcerpt > 5000 {
+		maxExcerpt = 5000
 	}
 
 	prefix := tctx.SessionDir
@@ -395,7 +395,23 @@ func writeDocContent(sb *strings.Builder, idx int, h rankedDocHit, maxChars int)
 	if len(runes) > maxChars {
 		content = string(runes[:maxChars]) + "\n...(摘录已截断)"
 	}
-	sb.WriteString(fmt.Sprintf("%d. %s\n", idx, content))
+	// Prepend file path and section title for context.
+	header := ""
+	relPath := h.DocPath
+	if idx := strings.LastIndex(h.DocPath, "/"); idx >= 0 {
+		relPath = h.DocPath[idx+1:]
+	}
+	if h.SectionTitle != "" {
+		header = fmt.Sprintf("%d. [%s > %s]\n", idx, relPath, h.SectionTitle)
+	} else {
+		header = fmt.Sprintf("%d. [%s]\n", idx, relPath)
+	}
+	if len(h.Labels) > 0 {
+		header += fmt.Sprintf("   标签: %s\n", strings.Join(h.Labels, ", "))
+	}
+	sb.WriteString(header)
+	sb.WriteString(content)
+	sb.WriteString("\n")
 }
 
 func writeNoteContent(sb *strings.Builder, idx int, h rankedNoteHit, maxChars int) {
@@ -407,7 +423,11 @@ func writeNoteContent(sb *strings.Builder, idx int, h rankedNoteHit, maxChars in
 	if len(runes) > maxChars {
 		content = string(runes[:maxChars]) + "\n...(摘录已截断)"
 	}
-	sb.WriteString(fmt.Sprintf("%d. [笔记] %s\n", idx, content))
+	title := h.title
+	if title == "" {
+		title = "(无标题)"
+	}
+	sb.WriteString(fmt.Sprintf("%d. [笔记] %s\n%s\n", idx, title, content))
 }
 
 // dotCosine computes cosine similarity between two vectors.

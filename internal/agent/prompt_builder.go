@@ -46,8 +46,8 @@ func projectIndexPrompt(role string) string {
 
 0. 阅读 L0「项目定向」块（零工具）— 索引/调用图/笔记/记忆状态
 1. project_context — 定向信息不足时一次获取完整快照
-2. callgraph search — 定位函数/类/类型符号(名称、路径、行号、签名)
-3. doc_retrieve — 语义检索文档并内联摘录（含 callgraph 校验）
+2. doc_retrieve — 语义检索文档+笔记并内联摘录（含路径和标签，优先用于架构/流程问题）
+3. callgraph search — 定位函数/类/类型符号(名称、路径、行号、签名、doc)
 ` + codebaseLine + recallLine + grepNum + `. grep/glob — 仅字符串字面量、注释或索引未就绪时回退` + tail
 }
 

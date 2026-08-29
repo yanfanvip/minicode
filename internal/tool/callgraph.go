@@ -540,7 +540,7 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	var lines []string
 	for _, n := range hits {
 		if compact {
-			lines = append(lines, fmt.Sprintf("[%d] %s.%s (%s:%d) %s", n.ID, n.Package, n.Name, n.FilePath, n.Line, n.Kind))
+			lines = append(lines, formatSymbolLine(n.ID, n.Package, n.Name, n.FilePath, n.Line, string(n.Kind), n.Signature, n.Doc, 60))
 		} else {
 			lines = append(lines, formatSymbolLine(n.ID, n.Package, n.Name, n.FilePath, n.Line, string(n.Kind), n.Signature, n.Doc, 100))
 		}

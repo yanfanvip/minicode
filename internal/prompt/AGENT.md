@@ -18,8 +18,8 @@
 
 1. **阅读 L0「项目定向」** — 零工具，了解索引/调用图/笔记/记忆状态
 2. **project_overview** — L0 不足时一次完整快照
-3. **callgraph search** + **doc_retrieve** — 可并行；doc_retrieve 内联笔记摘录并 callgraph 校验符号
-4. **read 源码** — 验证实现；`doc_retrieve` 标 ⚠ 或涉及行为时必须 read（大文件用 offset/limit）
+3. **doc_retrieve** + **callgraph search** — 可并行；doc_retrieve 检索文档+笔记内容（含路径和标签），适合架构/流程问题；callgraph search 定位具体符号
+4. **read 源码** — 验证实现；涉及行为或实现细节时必须 read（大文件用 offset/limit）
 5. **codebase_map(subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
 6. 索引未覆盖或需精确字符串时，回退 **glob/grep**
 7. 历史决策 → **memory_recall** → **`.minicode/MEMORY.md`**（L0 已注入）
@@ -27,8 +27,8 @@
 
 ### 文档与代码不一致
 
-1. **doc_retrieve** 输出含 callgraph 校验（✓ / ⚠）
-2. ⚠ 或实现/行为问题 → **read 源码** 确认
+1. **doc_retrieve** 输出含文件路径和标签，可定位源码位置
+2. 实现/行为问题 → **read 源码** 确认
 3. 冲突时以 **callgraph + read 源码** 为准
 
 ### 知识沉淀（任务执行中）
@@ -50,6 +50,7 @@
 - 禁止 `glob **/*.go` 或全仓库 read 摸底
 - 同一轮新 read 源文件 ≤5 个
 - 定位阶段优先 **doc_retrieve** / **callgraph**（勿重复 read 笔记）
+- doc_retrieve 已内联带路径和标签的内容摘录；具体实现细节用 read 源码验证
 
 ### 范围提示
 

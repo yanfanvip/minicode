@@ -83,10 +83,101 @@ func (s *Store) SearchSymbols(f SearchFilter) ([]SymbolRecord, error) {
 	if f.Limit > 100 {
 		f.Limit = 100
 	}
-	query := `
-		SELECT id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
-		       signature, doc, start_byte, end_byte, created_at, updated_at
-		FROM symbol_index WHERE directory = ?`
+
+	symbolCols := `id, directory, language, package, name, qualified_name, kind, file_path, line, end_line,
+			       signature, doc, start_byte, end_byte, created_at, updated_at`
+
+	// When text search is requested and FTS5 is available, use BM25 ranking.
+	if f.Text != "" {
+		if rows, err := s.searchSymbolsFTS(f, symbolCols); err == nil && len(rows) > 0 {
+			return rows, nil
+		}
+		// Fallback to LIKE if FTS5 table is missing or empty.
+		return s.searchSymbolsLike(f, symbolCols)
+	}
+
+	// No text query: simple listing with optional filters.
+	query := `SELECT ` + symbolCols + ` FROM symbol_index WHERE directory = ?`
+	args := []any{f.Directory}
+	if f.Package != "" {
+		query += ` AND package = ?`
+		args = append(args, f.Package)
+	}
+	if f.File != "" {
+		query += ` AND file_path LIKE ?`
+		args = append(args, "%"+f.File+"%")
+	}
+	if f.Kind != "" {
+		query += ` AND kind = ?`
+		args = append(args, string(f.Kind))
+	}
+	query += ` ORDER BY package, name LIMIT ?`
+	args = append(args, f.Limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search symbols: %w", err)
+	}
+	defer rows.Close()
+	var out []SymbolRecord
+	for rows.Next() {
+		rec, err := scanSymbolRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rec)
+	}
+	return out, rows.Err()
+}
+
+// searchSymbolsFTS uses the symbol_search_fts FTS5 table with BM25 ranking.
+func (s *Store) searchSymbolsFTS(f SearchFilter, symbolCols string) ([]SymbolRecord, error) {
+	// FTS5 MATCH query: use simple prefix matching for code symbols.
+	// Add * suffix so "DocRetrieve" matches "DocRetrieveTool" etc.
+	ftsQuery := f.Text + "*"
+
+	baseQuery := `SELECT s.` + symbolCols + `
+		FROM symbol_index s
+		INNER JOIN symbol_search_fts fts ON fts.symbol_id = s.id
+		WHERE symbol_search_fts MATCH ? AND s.directory = ?`
+	args := []any{ftsQuery, f.Directory}
+
+	if f.Package != "" {
+		baseQuery += ` AND s.package = ?`
+		args = append(args, f.Package)
+	}
+	if f.File != "" {
+		baseQuery += ` AND s.file_path LIKE ?`
+		args = append(args, "%"+f.File+"%")
+	}
+	if f.Kind != "" {
+		baseQuery += ` AND s.kind = ?`
+		args = append(args, string(f.Kind))
+	}
+
+	// BM25 ranking: negative scores so ORDER BY ASC gives best matches first.
+	baseQuery += ` ORDER BY bm25(symbol_search_fts, 1.0, 0.5, 0.3, 0.2, 0.1) LIMIT ?`
+	args = append(args, f.Limit)
+
+	rows, err := s.db.Query(baseQuery, args...)
+	if err != nil {
+		return nil, fmt.Errorf("fts search symbols: %w", err)
+	}
+	defer rows.Close()
+	var out []SymbolRecord
+	for rows.Next() {
+		rec, err := scanSymbolRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rec)
+	}
+	return out, rows.Err()
+}
+
+// searchSymbolsLike is the original LIKE-based fallback.
+func (s *Store) searchSymbolsLike(f SearchFilter, symbolCols string) ([]SymbolRecord, error) {
+	query := `SELECT ` + symbolCols + ` FROM symbol_index WHERE directory = ?`
 	args := []any{f.Directory}
 	if f.Text != "" {
 		pat := "%" + strings.ToLower(f.Text) + "%"
