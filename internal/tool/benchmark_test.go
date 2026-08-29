@@ -321,7 +321,7 @@ func BenchmarkTool_WebSearch_ParseArgs(b *testing.B) {
 func BenchmarkTool_DocRetrieve(b *testing.B) {
 	env := newBenchEnv(b)
 	// Embedder 为 nil 时会直接返回错误
-	t := NewDocRetrieveTool(env.docindex, nil, env.note, nil)
+	t := NewDocRetrieveTool(env.docindex, nil, env.note)
 	args := mustJSON(map[string]any{"query": "测试查询"})
 
 	b.ResetTimer()
@@ -349,7 +349,7 @@ func BenchmarkRegistry_List(b *testing.B) {
 		DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
 		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 	}))
-	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note, nil))
+	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note))
 			reg.Register(NewNotebookTool(env.note))
 	
 	b.ResetTimer()
@@ -404,7 +404,7 @@ func BenchmarkAllTools(b *testing.B) {
 		{"memory_recall", NewMemoryRecallTool(nil, nil), mustJSON(map[string]any{
 			"question": "test",
 		})},
-		{"doc_retrieve", NewDocRetrieveTool(env.docindex, nil, env.note, nil), mustJSON(map[string]any{
+		{"doc_retrieve", NewDocRetrieveTool(env.docindex, nil, env.note), mustJSON(map[string]any{
 			"query": "test",
 		})},
 	}

@@ -23,6 +23,7 @@ type Note struct {
 	Status    string `json:"status"`
 	Source    string `json:"source"`
 	Version   int    `json:"version"`
+	Embedding []byte `json:"-"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 }

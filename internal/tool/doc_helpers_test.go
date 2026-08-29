@@ -1,40 +1,14 @@
 package tool
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/prasenjeet-symon/minicode/internal/docindex"
-)
-
-func TestExtractVerifyCandidates(t *testing.T) {
-	hit := docindex.SearchResult{
-		SectionTitle: "PlanContext",
-		Labels:       []string{"RunLoop", "compaction"},
-		Summary:      "See `internal/agent/loop.go` and PlanContext function.",
-	}
-	cands := extractVerifyCandidates(hit)
-	if len(cands) == 0 {
-		t.Fatal("expected candidates")
-	}
-	found := false
-	for _, c := range cands {
-		if c == "PlanContext" || c == "internal/agent/loop.go" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected symbol or path in %v", cands)
+func TestDefaultExcerptChars(t *testing.T) {
+	if defaultExcerptChars <= 0 {
+		t.Fatalf("defaultExcerptChars must be positive, got %d", defaultExcerptChars)
 	}
 }
 
-func TestExcerptForHit_UsesSummary(t *testing.T) {
-	hit := docindex.SearchResult{Summary: "## Title\n\nBody line one.\nBody line two."}
-	ex := excerptForHit(nil, hit, "", 100)
-	if ex == "" || !contains(ex, "Body line one") {
-		t.Fatalf("unexpected excerpt: %q", ex)
-	}
-}
-
+// contains reports whether s contains sub as a substring.
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
 }

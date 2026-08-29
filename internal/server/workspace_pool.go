@@ -401,7 +401,7 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 		CallGraphOn: true,
 	}))
 	if docEmbedder != nil {
-		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore, h.Semantic))
+		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore))
 	}
 	reg.Register(tool.NewNotebookTool(h.NoteStore))
 	return reg

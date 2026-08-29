@@ -30,7 +30,8 @@ func floatsToBytes(f []float32) []byte {
 	return buf
 }
 
-func bytesToFloats(b []byte) []float32 {
+// BytesToFloats decodes a little-endian float32 vector from bytes.
+func BytesToFloats(b []byte) []float32 {
 	if len(b)%4 != 0 {
 		return nil
 	}

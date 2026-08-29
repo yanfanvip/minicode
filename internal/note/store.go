@@ -25,15 +25,17 @@ func NewStore(database *db.DB) *Store {
 	return &Store{db: database}
 }
 
+const noteSelectCols = `id, directory, title, query, content, session_id, status, source, version, embedding, time_created, time_updated`
+
 func (s *Store) Create(note *Note) error {
 	src := note.Source
 	if src == "" {
 		src = SourceAI
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO note (id, directory, title, query, content, session_id, status, source, version, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		note.ID, note.Directory, note.Title, note.Query, note.Content, note.SessionID, note.Status, src, note.Version, note.CreatedAt, note.UpdatedAt,
+		`INSERT INTO note (id, directory, title, query, content, session_id, status, source, version, embedding, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		note.ID, note.Directory, note.Title, note.Query, note.Content, note.SessionID, note.Status, src, note.Version, note.Embedding, note.CreatedAt, note.UpdatedAt,
 	)
 	if err != nil {
 		return err
@@ -44,7 +46,7 @@ func (s *Store) Create(note *Note) error {
 
 func (s *Store) Get(id string) (*Note, error) {
 	row := s.db.QueryRow(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE id = ?`, id,
 	)
 	return scanNote(row)
@@ -52,7 +54,7 @@ func (s *Store) Get(id string) (*Note, error) {
 
 func (s *Store) GetBySessionID(sessionID string) (*Note, error) {
 	row := s.db.QueryRow(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE session_id = ?`, sessionID,
 	)
 	return scanNote(row)
@@ -60,7 +62,7 @@ func (s *Store) GetBySessionID(sessionID string) (*Note, error) {
 
 func (s *Store) GetByQuery(directory, query string) (*Note, error) {
 	row := s.db.QueryRow(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE directory = ? AND query = ?`, directory, query,
 	)
 	n, err := scanNote(row)
@@ -72,7 +74,7 @@ func (s *Store) GetByQuery(directory, query string) (*Note, error) {
 
 func (s *Store) List(directory string) ([]*Note, error) {
 	rows, err := s.db.Query(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE directory = ? ORDER BY time_updated DESC`, directory,
 	)
 	if err != nil {
@@ -120,7 +122,7 @@ func (s *Store) ListPage(directory, query string, page, pageSize int) (*Page, er
 	listArgs := append([]any{}, args...)
 	listArgs = append(listArgs, pageSize, offset)
 	rows, err := s.db.Query(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE `+where+` ORDER BY time_updated DESC LIMIT ? OFFSET ?`,
 		listArgs...,
 	)
@@ -155,6 +157,47 @@ func (s *Store) UpdateContent(id, title, content, status string, version int) er
 		title, content, status, version, now, id,
 	)
 	return err
+}
+
+// SaveEmbedding stores the vector embedding for a note.
+func (s *Store) SaveEmbedding(noteID string, embedding []byte) error {
+	now := Now()
+	_, err := s.db.Exec(
+		`UPDATE note SET embedding = ?, time_updated = ? WHERE id = ?`,
+		embedding, now, noteID,
+	)
+	return err
+}
+
+// ListForSemantic returns notes that have embedding vectors under the given directory.
+func (s *Store) ListForSemantic(directory string) ([]*Note, error) {
+	rows, err := s.db.Query(
+		`SELECT `+noteSelectCols+`
+		 FROM note WHERE directory = ? AND embedding IS NOT NULL AND length(embedding) > 0 AND status = ?
+		 ORDER BY time_updated DESC`, directory, StatusDone,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list semantic notes: %w", err)
+	}
+	defer rows.Close()
+
+	var notes []*Note
+	for rows.Next() {
+		n, err := scanNoteRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	return notes, rows.Err()
+}
+
+// NoteSearchHit is a single result from combined semantic + FTS note search.
+type NoteSearchHit struct {
+	ID    string  `json:"id"`
+	Title string  `json:"title"`
+	Content string `json:"content"`
+	Score float64 `json:"score"`
 }
 
 // FinalizeBySession is called when the note agent loop completes. It increments
@@ -241,7 +284,7 @@ func (s *Store) SaveContent(noteID, title, content string) error {
 // loop was interrupted by a server restart or crash.
 func (s *Store) RecoverStuckNotes() ([]*Note, error) {
 	rows, err := s.db.Query(
-		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		`SELECT `+noteSelectCols+`
 		 FROM note WHERE status = ?`, StatusGenerating,
 	)
 	if err != nil {
@@ -394,6 +437,49 @@ func (s *Store) SearchLite(keyword, category string, max int) ([]*SearchLiteItem
 	return items, nil
 }
 
+// SearchContent performs FTS5 search and returns full note data (including content)
+// suitable for doc_retrieve hybrid results.
+func (s *Store) SearchContent(directory, keyword string, max int) ([]*NoteSearchHit, error) {
+	if max <= 0 {
+		max = 10
+	}
+	if max > 50 {
+		max = 50
+	}
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return nil, nil
+	}
+
+	rows, err := s.db.Query(
+		`SELECT n.id, n.title, n.content FROM note n
+		 INNER JOIN note_fts f ON f.note_id = n.id
+		 WHERE note_fts MATCH ? AND n.directory = ? AND n.status = ?
+		 ORDER BY n.time_updated DESC LIMIT ?`,
+		keyword, directory, StatusDone, max,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("fts search content: %w", err)
+	}
+	defer rows.Close()
+
+	var hits []*NoteSearchHit
+	for rows.Next() {
+		var h NoteSearchHit
+		if err := rows.Scan(&h.ID, &h.Title, &h.Content); err != nil {
+			return nil, err
+		}
+		hits = append(hits, &h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if hits == nil {
+		hits = []*NoteSearchHit{}
+	}
+	return hits, nil
+}
+
 // DeleteIndexNotes removes notes generated by document indexing for a workspace.
 func (s *Store) DeleteIndexNotes(directory string) (int, error) {
 	notes, err := s.List(directory)
@@ -416,7 +502,7 @@ func (s *Store) DeleteIndexNotes(directory string) (int, error) {
 func scanNote(row *sql.Row) (*Note, error) {
 	var n Note
 	var sessionID sql.NullString
-	err := row.Scan(&n.ID, &n.Directory, &n.Title, &n.Query, &n.Content, &sessionID, &n.Status, &n.Source, &n.Version, &n.CreatedAt, &n.UpdatedAt)
+	err := row.Scan(&n.ID, &n.Directory, &n.Title, &n.Query, &n.Content, &sessionID, &n.Status, &n.Source, &n.Version, &n.Embedding, &n.CreatedAt, &n.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -433,7 +519,7 @@ func scanNote(row *sql.Row) (*Note, error) {
 func scanNoteRow(rows *sql.Rows) (*Note, error) {
 	var n Note
 	var sessionID sql.NullString
-	err := rows.Scan(&n.ID, &n.Directory, &n.Title, &n.Query, &n.Content, &sessionID, &n.Status, &n.Source, &n.Version, &n.CreatedAt, &n.UpdatedAt)
+	err := rows.Scan(&n.ID, &n.Directory, &n.Title, &n.Query, &n.Content, &sessionID, &n.Status, &n.Source, &n.Version, &n.Embedding, &n.CreatedAt, &n.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

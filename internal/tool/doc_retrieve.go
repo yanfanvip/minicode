@@ -4,44 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/note"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 )
 
 // DocEmbedder lazily opens the embedding provider for semantic doc search.
 type DocEmbedder func() (docindex.Embedder, error)
 
-// DocRetrieveTool performs semantic doc search and returns inline excerpts
-// with optional callgraph symbol verification.
+// DocRetrieveTool performs hybrid doc+note search (vector + FTS5) and returns
+// plain content excerpts. No callgraph verification; no paths in output.
 type DocRetrieveTool struct {
-	Store         *docindex.Store
-	Embedder      DocEmbedder
-	NoteStore     *note.Store
-	Semantic   semantic.API
+	Store     *docindex.Store
+	Embedder  DocEmbedder
+	NoteStore *note.Store
 }
 
 func NewDocRetrieveTool(
 	store *docindex.Store,
 	embedder DocEmbedder,
 	noteStore *note.Store,
-	sem semantic.API,
 ) DocRetrieveTool {
 	return DocRetrieveTool{
-		Store:      store,
-		Embedder:   embedder,
-		NoteStore:  noteStore,
-		Semantic:   sem,
+		Store:     store,
+		Embedder:  embedder,
+		NoteStore: noteStore,
 	}
 }
 
 func (DocRetrieveTool) ID() string { return "doc_retrieve" }
 
 func (DocRetrieveTool) Description() string {
-	return `语义检索已索引文档并内联笔记/摘要摘录；自动 callgraph 校验符号。无需再 read 笔记。参数: query(必填), subdir, top_k(默认3), verify_code(默认true), max_excerpt(默认1200)`
+	return `混合检索已索引文档+笔记（向量语义 + FTS5 关键词），返回纯内容摘录。参数: query(必填), subdir, top_k(默认3), max_excerpt(默认1200)`
 }
 
 func (DocRetrieveTool) Parameters() json.RawMessage {
@@ -61,13 +59,9 @@ func (DocRetrieveTool) Parameters() json.RawMessage {
 				"type": "integer",
 				"description": "最大结果数（默认 3）"
 			},
-			"verify_code": {
-				"type": "boolean",
-				"description": "是否用 callgraph 校验文档中的符号（默认 true）"
-			},
 			"max_excerpt": {
 				"type": "integer",
-				"description": "每条命中内联摘录最大字符数（默认 1200）"
+				"description": "每条命中内容最大字符数（默认 1200）"
 			}
 		}
 	}`)
@@ -86,11 +80,10 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	var params struct {
-		Query       string `json:"query"`
-		Subdir      string `json:"subdir"`
-		TopK        int    `json:"top_k"`
-		VerifyCode  *bool  `json:"verify_code"`
-		MaxExcerpt  int    `json:"max_excerpt"`
+		Query      string `json:"query"`
+		Subdir     string `json:"subdir"`
+		TopK       int    `json:"top_k"`
+		MaxExcerpt int    `json:"max_excerpt"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return Result{}, fmt.Errorf("parse doc_retrieve args: %w", err)
@@ -106,10 +99,6 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	if topK > 10 {
 		topK = 10
 	}
-	verifyCode := true
-	if params.VerifyCode != nil {
-		verifyCode = *params.VerifyCode
-	}
 	maxExcerpt := params.MaxExcerpt
 	if maxExcerpt <= 0 {
 		maxExcerpt = defaultExcerptChars
@@ -119,70 +108,321 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	prefix := tctx.SessionDir
-	title := "文档检索"
 	if params.Subdir != "" {
 		prefix = filepath.Join(tctx.SessionDir, filepath.FromSlash(params.Subdir))
-		title = fmt.Sprintf("文档检索 / %s", params.Subdir)
 	}
 
-	hits, err := t.Store.SemanticSearch(ctx, embedder, prefix, params.Query, topK)
-	if err != nil {
-		return Result{Title: title, Output: fmt.Sprintf("检索失败：%v", err)}, nil
+	// --- Embed the query once ---
+	qVec, err := embedder.Embed(ctx, []string{params.Query})
+	if err != nil || len(qVec) == 0 {
+		return Result{Title: "文档检索", Output: fmt.Sprintf("嵌入查询失败：%v", err)}, nil
 	}
-	if len(hits) == 0 {
-		msg := "未找到匹配的已索引文档——请先构建文档索引，或扩大 subdir 范围。"
+
+	// --- Doc search: vector + FTS, then RRF merge ---
+	docVecHits := docVectorSearch(ctx, t.Store, embedder, prefix, params.Query, topK*2)
+	docFTSHits := docFTSSearch(t.Store, prefix, params.Query, topK*2)
+	docHits := rrfMergeDocHits(docVecHits, docFTSHits, topK)
+
+	// --- Note search: vector + FTS, then RRF merge ---
+	noteVecHits := noteVectorSearch(ctx, t.NoteStore, embedder, NoteWorkspaceDir(tctx), qVec[0], topK)
+	noteFTSHits := noteFTSSearch(t.NoteStore, NoteWorkspaceDir(tctx), params.Query, topK)
+	noteHits := rrfMergeNoteHits(noteVecHits, noteFTSHits, topK)
+
+	// --- Build output: interleaved doc + note excerpts ---
+	if len(docHits) == 0 && len(noteHits) == 0 {
+		msg := "未找到匹配内容——请先构建文档索引，或扩大 subdir 范围。"
 		if params.Subdir != "" {
 			msg = fmt.Sprintf("在 %q 下未找到匹配结果。", params.Subdir)
 		}
-		return Result{Title: title, Output: msg}, nil
+		return Result{Title: "文档检索", Output: msg}, nil
 	}
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("查询：%s\n\n", params.Query))
-	for i, hit := range hits {
-		rel := hit.DocPath
-		if relPath, err := filepath.Rel(tctx.SessionDir, hit.DocPath); err == nil {
-			rel = filepath.ToSlash(relPath)
+
+	idx := 0
+	di, ni := 0, 0
+	for di < len(docHits) && ni < len(noteHits) {
+		idx++
+		if docHits[di].score >= noteHits[ni].score {
+			writeDocContent(&sb, idx, docHits[di], maxExcerpt)
+			di++
+		} else {
+			writeNoteContent(&sb, idx, noteHits[ni], maxExcerpt)
+			ni++
 		}
-		sb.WriteString(fmt.Sprintf("%d. %s", i+1, rel))
-		if hit.SectionTitle != "" {
-			sb.WriteString(fmt.Sprintf(" § %s", hit.SectionTitle))
-		} else if hit.PageNum > 1 {
-			sb.WriteString(fmt.Sprintf(" (p%d)", hit.PageNum))
-		}
-		sb.WriteString(fmt.Sprintf("  (score=%.3f)\n", hit.Score))
-		if len(hit.Labels) > 0 {
-			sb.WriteString("   标签: ")
-			sb.WriteString(strings.Join(hit.Labels, ", "))
-			sb.WriteByte('\n')
-		}
-		notePath := notePathForDocHit(t.NoteStore, NoteWorkspaceDir(tctx), rel, hit.PageNum)
-		if notePath != "" {
-			sb.WriteString("   笔记: ")
-			sb.WriteString(notePath)
-			sb.WriteByte('\n')
-		}
-		if ex := excerptForHit(t.NoteStore, hit, notePath, maxExcerpt); ex != "" {
-			sb.WriteString("   --- 摘录 ---\n")
-			for _, line := range strings.Split(ex, "\n") {
-				sb.WriteString("   ")
-				sb.WriteString(line)
-				sb.WriteByte('\n')
-			}
-		}
-		if verifyCode {
-			if v := verifyHitWithSemantic(t.Semantic, tctx.SessionDir, hit); v != "" {
-				sb.WriteString(v)
-				sb.WriteByte('\n')
-			}
-		}
-		sb.WriteByte('\n')
 	}
-	sb.WriteString("摘录已内联；实现细节或 ⚠ 符号请 read 源码验证（冲突以源码为准）。")
-	appendMatchingInsightNotes(&sb, t.NoteStore, NoteWorkspaceDir(tctx), params.Query, 2)
+	for di < len(docHits) {
+		idx++
+		writeDocContent(&sb, idx, docHits[di], maxExcerpt)
+		di++
+	}
+	for ni < len(noteHits) {
+		idx++
+		writeNoteContent(&sb, idx, noteHits[ni], maxExcerpt)
+		ni++
+	}
 
 	return Result{
-		Title:  fmt.Sprintf("%s（%d 条）", title, len(hits)),
+		Title:  fmt.Sprintf("文档检索（%d 条）", len(docHits)+len(noteHits)),
 		Output: LimitToolOutputForTool("doc_retrieve", sb.String()),
 	}, nil
+}
+
+// --- internal types for ranked results ---
+
+type rankedDocHit struct {
+	docindex.SearchResult
+	score float64
+}
+
+type rankedNoteHit struct {
+	id      string
+	title   string
+	content string
+	score   float64
+}
+
+// --- doc search helpers ---
+
+func docVectorSearch(ctx context.Context, store *docindex.Store, emb docindex.Embedder, prefix, query string, limit int) []rankedDocHit {
+	hits, err := store.SemanticSearch(ctx, emb, prefix, query, limit)
+	if err != nil || len(hits) == 0 {
+		return nil
+	}
+	var out []rankedDocHit
+	for _, h := range hits {
+		out = append(out, rankedDocHit{SearchResult: h, score: h.Score})
+	}
+	return out
+}
+
+func docFTSSearch(store *docindex.Store, prefix, query string, limit int) []rankedDocHit {
+	hits, err := store.FTSSearch(prefix, query, limit)
+	if err != nil || len(hits) == 0 {
+		return nil
+	}
+	var out []rankedDocHit
+	for _, h := range hits {
+		out = append(out, rankedDocHit{SearchResult: h, score: 1.0})
+	}
+	return out
+}
+
+// --- note search helpers ---
+
+func noteVectorSearch(ctx context.Context, ns *note.Store, emb docindex.Embedder, dir string, qVec []float32, limit int) []rankedNoteHit {
+	if ns == nil || dir == "" {
+		return nil
+	}
+	notes, err := ns.ListForSemantic(dir)
+	if err != nil || len(notes) == 0 {
+		return nil
+	}
+	type scored struct {
+		n     *note.Note
+		score float64
+	}
+	var scoredNotes []scored
+	for _, n := range notes {
+		dvec := docindex.BytesToFloats(n.Embedding)
+		if dvec == nil || len(dvec) != len(qVec) {
+			continue
+		}
+		s := dotCosine(qVec, dvec)
+		if s < 0 {
+			s = 0
+		}
+		scoredNotes = append(scoredNotes, scored{n: n, score: s})
+	}
+	sort.Slice(scoredNotes, func(i, j int) bool { return scoredNotes[i].score > scoredNotes[j].score })
+	if len(scoredNotes) > limit {
+		scoredNotes = scoredNotes[:limit]
+	}
+	var out []rankedNoteHit
+	for _, s := range scoredNotes {
+		out = append(out, rankedNoteHit{
+			id:      s.n.ID,
+			title:   s.n.Title,
+			content: s.n.Content,
+			score:   s.score,
+		})
+	}
+	return out
+}
+
+func noteFTSSearch(ns *note.Store, dir, query string, limit int) []rankedNoteHit {
+	if ns == nil || dir == "" || query == "" {
+		return nil
+	}
+	hits, err := ns.SearchContent(dir, query, limit)
+	if err != nil || len(hits) == 0 {
+		return nil
+	}
+	var out []rankedNoteHit
+	for _, h := range hits {
+		out = append(out, rankedNoteHit{
+			id:      h.ID,
+			title:   h.Title,
+			content: h.Content,
+			score:   1.0,
+		})
+	}
+	return out
+}
+
+// --- RRF merge ---
+
+const rrfK = 60.0 // standard Reciprocal Rank Fusion constant
+
+func rrfMergeDocHits(vecHits, ftsHits []rankedDocHit, topK int) []rankedDocHit {
+	ranks := make(map[string]float64)
+
+	for rank, h := range vecHits {
+		key := docKey(h)
+		ranks[key] += 1.0 / (rrfK + float64(rank+1))
+	}
+	for rank, h := range ftsHits {
+		key := docKey(h)
+		ranks[key] += 1.0 / (rrfK + float64(rank+1))
+	}
+
+	type kv struct {
+		key   string
+		score float64
+	}
+	var sorted []kv
+	for k, v := range ranks {
+		sorted = append(sorted, kv{k, v})
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].score > sorted[j].score })
+	if len(sorted) > topK {
+		sorted = sorted[:topK]
+	}
+
+	all := make(map[string]rankedDocHit)
+	for _, h := range vecHits {
+		all[docKey(h)] = h
+	}
+	for _, h := range ftsHits {
+		k := docKey(h)
+		if _, ok := all[k]; !ok {
+			all[k] = h
+		}
+	}
+
+	var out []rankedDocHit
+	for _, s := range sorted {
+		if h, ok := all[s.key]; ok {
+			h.score = s.score
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func rrfMergeNoteHits(vecHits, ftsHits []rankedNoteHit, topK int) []rankedNoteHit {
+	ranks := make(map[string]float64)
+
+	for rank, h := range vecHits {
+		ranks[h.id] += 1.0 / (rrfK + float64(rank+1))
+	}
+	for rank, h := range ftsHits {
+		ranks[h.id] += 1.0 / (rrfK + float64(rank+1))
+	}
+
+	type kv struct {
+		id    string
+		score float64
+	}
+	var sorted []kv
+	for k, v := range ranks {
+		sorted = append(sorted, kv{k, v})
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].score > sorted[j].score })
+	if len(sorted) > topK {
+		sorted = sorted[:topK]
+	}
+
+	all := make(map[string]rankedNoteHit)
+	for _, h := range vecHits {
+		all[h.id] = h
+	}
+	for _, h := range ftsHits {
+		if _, ok := all[h.id]; !ok {
+			all[h.id] = h
+		}
+	}
+
+	var out []rankedNoteHit
+	for _, s := range sorted {
+		if h, ok := all[s.id]; ok {
+			h.score = s.score
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func docKey(h rankedDocHit) string {
+	return fmt.Sprintf("%s#%d", h.DocPath, h.PageNum)
+}
+
+// --- output helpers ---
+
+func writeDocContent(sb *strings.Builder, idx int, h rankedDocHit, maxChars int) {
+	text := strings.TrimSpace(h.Summary)
+	if text == "" {
+		return
+	}
+	// Strip markdown headings and metadata lines, keep body
+	lines := strings.Split(text, "\n")
+	var body []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") ||
+			strings.HasPrefix(trimmed, "**路径") || strings.HasPrefix(trimmed, "**章节") ||
+			strings.HasPrefix(trimmed, "**知识点") {
+			continue
+		}
+		body = append(body, trimmed)
+	}
+	content := strings.Join(body, "\n")
+	if content == "" {
+		content = text
+	}
+	runes := []rune(content)
+	if len(runes) > maxChars {
+		content = string(runes[:maxChars]) + "\n...(摘录已截断)"
+	}
+	sb.WriteString(fmt.Sprintf("%d. %s\n", idx, content))
+}
+
+func writeNoteContent(sb *strings.Builder, idx int, h rankedNoteHit, maxChars int) {
+	content := strings.TrimSpace(h.content)
+	if content == "" {
+		return
+	}
+	runes := []rune(content)
+	if len(runes) > maxChars {
+		content = string(runes[:maxChars]) + "\n...(摘录已截断)"
+	}
+	sb.WriteString(fmt.Sprintf("%d. [笔记] %s\n", idx, content))
+}
+
+// dotCosine computes cosine similarity between two vectors.
+func dotCosine(a, b []float32) float64 {
+	if len(a) != len(b) || len(a) == 0 {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }

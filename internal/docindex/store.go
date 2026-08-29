@@ -179,7 +179,7 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 		if err != nil {
 			continue
 		}
-		dvec := bytesToFloats(entry.Embedding)
+		dvec := BytesToFloats(entry.Embedding)
 		if dvec == nil || len(dvec) != len(qvec) {
 			continue
 		}
@@ -336,4 +336,57 @@ func scanEntryWithEmbedding(rows *sql.Rows) (*PageEntry, error) {
 		e.Labels = []string{}
 	}
 	return &e, nil
+}
+
+// FTSSearch performs full-text search on doc_page_index via the FTS5 index.
+// It returns SearchResults for pages whose section_title/summary/labels match the query.
+func (s *Store) FTSSearch(dirPrefix, query string, topK int) ([]SearchResult, error) {
+	if topK <= 0 {
+		topK = 8
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+
+	rows, err := s.db.Query(
+		`SELECT p.id, p.doc_path, p.page_num, p.section_title, p.heading_level, p.keywords, p.labels, p.summary, p.content_hash, p.indexed_at
+		 FROM doc_page_index p
+		 INNER JOIN doc_page_fts f ON f.page_id = p.id
+		 WHERE doc_page_fts MATCH ? AND p.doc_path LIKE ? ESCAPE '`+likeEscape+`'
+		 ORDER BY p.doc_path ASC, p.page_num ASC
+		 LIMIT ?`,
+		query, likePrefix(dirPrefix), topK,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("fts search docs: %w", err)
+	}
+	defer rows.Close()
+
+	var hits []SearchResult
+	for rows.Next() {
+		var e PageEntry
+		var keywordsJSON, labelsJSON string
+		if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &e.SectionTitle, &e.HeadingLevel, &keywordsJSON, &labelsJSON, &e.Summary, &e.ContentHash, &e.IndexedAt); err != nil {
+			continue
+		}
+		_ = json.Unmarshal([]byte(keywordsJSON), &e.Keywords)
+		_ = json.Unmarshal([]byte(labelsJSON), &e.Labels)
+		hits = append(hits, SearchResult{
+			DocPath:      e.DocPath,
+			PageNum:      e.PageNum,
+			SectionTitle: e.SectionTitle,
+			Labels:       e.Labels,
+			Summary:      e.Summary,
+			Score:        1.0, // FTS exact match gets base score
+			IndexedAt:    e.IndexedAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if hits == nil {
+		hits = []SearchResult{}
+	}
+	return hits, nil
 }
