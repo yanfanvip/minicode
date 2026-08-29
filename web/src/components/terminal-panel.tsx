@@ -248,7 +248,7 @@ export default function TerminalPanel() {
 
       const term = new Terminal({
         cursorBlink: true,
-        fontSize: 13,
+        fontSize: window.innerWidth < 768 ? 11 : 13,
         fontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
         theme: {
           background: '#0d0d10',
@@ -486,20 +486,26 @@ export default function TerminalPanel() {
     }
   });
 
-  const startResize = (e: MouseEvent) => {
+  const startResize = (e: MouseEvent | TouchEvent) => {
     e.preventDefault();
-    const startY = e.clientY;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const startY = clientY;
     const startH = terminal.height();
-    const onMove = (ev: MouseEvent) => {
-      const delta = startY - ev.clientY;
+    const onMove = (ev: MouseEvent | TouchEvent) => {
+      const cy = 'touches' in ev ? ev.touches[0].clientY : ev.clientY;
+      const delta = startY - cy;
       terminal.setHeight(startH + delta);
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
+      document.removeEventListener('touchmove', onMove);
+      document.removeEventListener('touchend', onUp);
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
+    document.addEventListener('touchmove', onMove, { passive: false });
+    document.addEventListener('touchend', onUp);
   };
 
   return (
@@ -520,6 +526,7 @@ export default function TerminalPanel() {
         <div
           class="terminal-panel-drag-bar"
           onmousedown={startResize}
+          ontouchstart={startResize}
           title="拖拽调整高度"
         />
         <div class="terminal-panel-content">

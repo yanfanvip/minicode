@@ -58,7 +58,7 @@ function TaskDrawer(props: { task: Task | null; onClose: () => void; onOpenAgent
       </Show>
       <div
         class={`fixed top-0 right-0 h-[100dvh] z-[150] flex flex-col border-l border-[color:var(--border-subtle)] shadow-2xl transition-transform duration-250 ease-out
-          w-full sm:w-[420px] sm:max-w-[95vw] ${t() ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+          w-full sm:w-[420px] sm:max-w-[95vw] safe-top safe-bottom ${t() ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
         style={{ background: 'var(--bg-surface)' }}
       >
         <Show when={!!t()}>

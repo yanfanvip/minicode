@@ -531,6 +531,13 @@ textarea.auto-resize {
   overflow: hidden;
 }
 
+/* Mobile: stack manager above terminal */
+@media (max-width: 767px) {
+  .terminal-panel-content {
+    flex-direction: column-reverse;
+  }
+}
+
 .terminal-panel-body {
   flex: 1;
   min-height: 0;
@@ -553,6 +560,49 @@ textarea.auto-resize {
   background: var(--bg-surface);
   font-size: 12px;
   overflow-y: auto;
+}
+
+/* Mobile: horizontal compact bar */
+@media (max-width: 767px) {
+  .terminal-manager {
+    width: 100%;
+    flex-direction: row;
+    order: 0;
+    border-left: none;
+    border-bottom: 1px solid var(--border-default);
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: 40px;
+    min-height: 40px;
+  }
+  .terminal-manager-header {
+    border-bottom: none;
+    border-right: 1px solid var(--border-default);
+    padding: 4px 10px;
+    white-space: nowrap;
+  }
+  .terminal-manager-list {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 4px;
+    gap: 2px;
+    align-items: center;
+  }
+  .terminal-manager-item {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .terminal-manager-disconnect-btn {
+    display: none;
+  }
+  /* Wider touch target for drag bar on mobile */
+  .terminal-panel-drag-bar {
+    height: 8px;
+  }
 }
 
 .terminal-manager-header {

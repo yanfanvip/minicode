@@ -189,7 +189,7 @@ export default function NoteDetailPage() {
           <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
 
             {/* Top bar: breadcrumb + actions */}
-            <div class="flex items-center gap-2 px-4 pt-3 pb-2">
+            <div class="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 pt-3 pb-2 overflow-x-auto hide-scrollbar">
               <button
                 onClick={() => navigate('/notes')}
                 class="flex items-center gap-1.5 text-[12px] text-zinc-500 hover:text-zinc-200 transition shrink-0"
@@ -313,9 +313,9 @@ export default function NoteDetailPage() {
             </div>
 
             {/* Title + meta */}
-            <div class="px-6 pb-4">
+            <div class="px-4 sm:px-6 pb-4">
               <Show when={isEditing()} fallback={
-                <h1 class="text-[20px] font-semibold text-zinc-100 leading-snug tracking-tight">
+                <h1 class="text-[18px] sm:text-[20px] font-semibold text-zinc-100 leading-snug tracking-tight">
                   {currentNote()?.title || currentNote()?.query || '…'}
                 </h1>
               }>

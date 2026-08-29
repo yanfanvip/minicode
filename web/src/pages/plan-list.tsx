@@ -202,11 +202,11 @@ function PlanListContent() {
                   placeholder="描述你的项目或需求…"
                   disabled={submitting()}
                   rows={2}
-                  class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-100
+                  class="block w-full resize-none bg-transparent px-4 sm:px-5 pt-4 pb-2 text-[15px] text-zinc-100
                          placeholder-zinc-500 focus:outline-none disabled:opacity-60
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
-                <div class="flex items-center gap-2 px-3 pb-2.5 pt-1">
+                <div class="flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 px-2 sm:px-3 pb-2.5 pt-1">
                   <ModelSelector
                     selectedModel={plan.selectedModel}
                     models={plan.models}

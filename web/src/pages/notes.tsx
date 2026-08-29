@@ -61,7 +61,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
         </Show>
       </div>
 
-      <div class="shrink-0 flex flex-col items-end justify-between px-3 py-3 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-base)]/30 min-w-[88px]">
+      <div class="shrink-0 flex flex-col items-end justify-between px-3 py-3 border-l border-[color:var(--border-subtle)] bg-[color:var(--bg-base)]/30 min-w-[88px] max-sm:min-w-[64px] max-sm:px-2">
         <div class="flex items-center gap-1.5">
           <Show when={n().source === 'index'}>
             <span class="text-[10px] text-sky-400/90 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">

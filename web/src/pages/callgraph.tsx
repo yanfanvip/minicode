@@ -1069,7 +1069,7 @@ export default function CallGraphExplorer() {
             {/* Legend. Present whenever the graph draws more than one family, so
                 identity is never carried by colour alone. */}
             <Show when={cg.semantic() && filteredNodes().length > 0}>
-              <div class="absolute bottom-3 left-3 z-20 rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/95 px-3 py-2.5 shadow-lg backdrop-blur-sm max-w-[248px]">
+              <div class="absolute bottom-3 left-3 z-20 rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/95 px-3 py-2.5 shadow-lg backdrop-blur-sm max-w-[248px] max-sm:max-w-[180px] max-sm:px-2 max-sm:py-2 hidden sm:block">
                 <div class="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1.5">图例</div>
 
                 <div class="flex flex-wrap gap-x-3 gap-y-1 mb-2">
@@ -1142,7 +1142,7 @@ export default function CallGraphExplorer() {
                 dash pattern now, with a single neutral stroke. */}
             <Show when={filteredNodes().length > 0}>
               {/* Zoom controls */}
-              <div class="absolute bottom-3 right-3 flex flex-col gap-1">
+              <div class="absolute bottom-3 right-3 max-sm:bottom-16 max-sm:right-2 flex flex-col gap-1">
                 <button
                   onClick={() => {
                     if (svgRef && zoomBehavior && d3Api) {

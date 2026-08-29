@@ -205,7 +205,7 @@ function HomeContent() {
                   placeholder="向 MiniCode 发送消息…"
                   disabled={submitting()}
                   rows={2}
-                  class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-100
+                  class="block w-full resize-none bg-transparent px-4 sm:px-5 pt-4 pb-2 text-[15px] text-zinc-100
                          placeholder-zinc-500 focus:outline-none disabled:opacity-60
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
