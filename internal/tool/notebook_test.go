@@ -32,7 +32,7 @@ func TestNotebook_CreateAndUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Output == "" || !contains(res.Output, ".minicode/notes/") {
+	if res.Output == "" || !contains(res.Output, "已保存") {
 		t.Fatalf("unexpected output: %s", res.Output)
 	}
 

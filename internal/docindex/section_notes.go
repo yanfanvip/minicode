@@ -292,14 +292,10 @@ func buildParentSectionNoteContent(relPath string, entry *PageEntry, sectionText
 	return strings.TrimSpace(b.String())
 }
 
-func writeSectionMeta(b *strings.Builder, relPath string, entry *PageEntry) {
-	b.WriteString("**文档:** `")
-	b.WriteString(filepath.ToSlash(relPath))
-	b.WriteString("`")
+func writeSectionMeta(b *strings.Builder, _ string, entry *PageEntry) {
 	if entry.HeadingLevel > 0 {
-		fmt.Fprintf(b, " · **级别:** H%d", entry.HeadingLevel)
+		fmt.Fprintf(b, "**级别:** H%d\n\n", entry.HeadingLevel)
 	}
-	b.WriteString("\n\n")
 	if len(entry.Labels) > 0 {
 		b.WriteString("**知识点:** ")
 		b.WriteString(strings.Join(entry.Labels, " · "))
@@ -320,9 +316,9 @@ func sectionTitle(entry *PageEntry) string {
 	return "文档概述"
 }
 
-// sectionNoteRelativeLink returns a workspace-relative path to the note markdown file.
+// sectionNoteRelativeLink returns a plain note reference for cross-note linking.
 func sectionNoteRelativeLink(noteID string) string {
-	return ".minicode/notes/" + noteID + ".md"
+	return "note:" + noteID
 }
 
 func excerptPlain(text string, maxRunes int) string {

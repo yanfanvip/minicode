@@ -114,7 +114,7 @@ func TestFnMDNoteSyncIntegration(t *testing.T) {
 	if addPage == nil {
 		t.Fatal("missing leaf note 2. 添加静态页面")
 	}
-	if !strings.Contains(createApp.Content, "子章节") || !strings.Contains(createApp.Content, ".minicode/notes/") {
+	if !strings.Contains(createApp.Content, "子章节") || !strings.Contains(createApp.Content, "note:") {
 		t.Fatalf("parent note missing child links: %s", truncate(createApp.Content, 400))
 	}
 	if !strings.Contains(addPage.Content, "index.html") || !strings.Contains(addPage.Content, "Hello fnOS") {

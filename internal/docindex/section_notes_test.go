@@ -39,7 +39,7 @@ func TestBuildSectionTreeAndParentNote(t *testing.T) {
 		2: "note-child-1",
 		3: "note-child-2",
 	})
-	if !strings.Contains(parentNote, "子章节一") || !strings.Contains(parentNote, ".minicode/notes/note-child-1.md") {
+	if !strings.Contains(parentNote, "子章节一") || !strings.Contains(parentNote, "note:note-child-1") {
 		t.Fatalf("parent note missing child link: %q", parentNote)
 	}
 	if !strings.Contains(parentNote, "父章节自己的介绍") {

@@ -183,9 +183,7 @@ func projectNotesPrompt(canWriteFiles bool) string {
 
 doc_retrieve 内联索引笔记摘录；任务中发现架构/流程/隐性约定且代码难验证时，用 notebook 沉淀精简笔记（≤600字，优先 bullet）。`
 	if canWriteFiles {
-		prompt += ` 极短跨会话事实写 .minicode/MEMORY.md；勿用 write 直接改 .minicode/notes/。`
-	} else {
-		prompt += ` .minicode/notes/ 文件只读（notebook 与 NoteAgent 管理）。`
+		prompt += ` 极短跨会话事实写 .minicode/MEMORY.md。`
 	}
 	return prompt
 }

@@ -163,10 +163,9 @@ func (t NotebookTool) executeCreate(category, topic, content string, tctx Contex
 		if err := t.NoteStore.SaveContent(existing.ID, title, body); err != nil {
 			return Result{}, fmt.Errorf("update insight note: %w", err)
 		}
-		path := ".minicode/notes/" + existing.ID + ".md"
 		return Result{
 			Title:  "更新沉淀笔记",
-			Output: fmt.Sprintf("已更新 %s\n路径: %s\n类别: %s", title, path, categoryLabel(category)),
+			Output: fmt.Sprintf("已更新 %s (id: %s)\n类别: %s", title, existing.ID, categoryLabel(category)),
 		}, nil
 	}
 
@@ -187,10 +186,9 @@ func (t NotebookTool) executeCreate(category, topic, content string, tctx Contex
 	if err := t.NoteStore.Create(n); err != nil {
 		return Result{}, fmt.Errorf("create insight note: %w", err)
 	}
-	path := ".minicode/notes/" + n.ID + ".md"
 	return Result{
 		Title:  "沉淀笔记",
-		Output: fmt.Sprintf("已保存 %s\n路径: %s\n类别: %s", title, path, categoryLabel(category)),
+		Output: fmt.Sprintf("已保存 %s (id: %s)\n类别: %s", title, n.ID, categoryLabel(category)),
 	}, nil
 }
 
