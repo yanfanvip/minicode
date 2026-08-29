@@ -266,7 +266,7 @@ func TestCompressToolResultsSmart_LargeReadExceedsThreshold(t *testing.T) {
 func TestCompressToolResultsSmart_OrientationToolsSkipped(t *testing.T) {
 	orientationContent := "project overview content here"
 	msgs := []provider.ModelMessage{
-		{Role: "tool", Name: "project_overview", Content: mustJSONStr(orientationContent)},
+		{Role: "tool", Name: "project_context", Content: mustJSONStr(orientationContent)},
 		{Role: "tool", Name: "doc_retrieve", Content: mustJSONStr("doc content")},
 	}
 	cfg := DefaultToolCompressionConfig()

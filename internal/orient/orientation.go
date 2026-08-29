@@ -13,7 +13,7 @@ import (
 const (
 	// MaxLiteBytes caps L0 orientation block size for KV cache stability.
 	MaxLiteBytes = 800
-	// MaxFullBytes caps project_overview tool output before outer tool limit.
+	// MaxFullBytes caps project_context overview output before outer tool limit.
 	MaxFullBytes = 4096
 )
 
@@ -266,7 +266,7 @@ func BuildLite(in Input) string {
 	return out
 }
 
-// BuildFull returns a detailed snapshot for project_overview (<= MaxFullBytes).
+// BuildFull returns a detailed snapshot for project_context overview (<= MaxFullBytes).
 func BuildFull(in Input) string {
 	snap := Collect(in)
 	var b strings.Builder
@@ -300,7 +300,7 @@ func BuildFull(in Input) string {
 	if in.DocEmbedModel != "" {
 		fmt.Fprintf(&b, "\n文档 embedding 模型: %s\n", in.DocEmbedModel)
 	}
-	b.WriteString("\n说明: doc_index_map 仅含已索引文档，不含 .go 源码。\n")
+	b.WriteString("\n说明: project_context doc_tree 仅含已索引文档，不含 .go 源码。\n")
 	out := b.String()
 	if len(out) > MaxFullBytes {
 		out = strings.TrimRight(out[:MaxFullBytes], " \t\n\r") + "\n...(概览已截断)"
@@ -325,5 +325,5 @@ func nextStepHint(snap Snapshot, in Input) string {
 	if snap.CGNodes == 0 && in.CallGraphOn {
 		return "调用图为空 → 后台自动构建中；先用 doc_retrieve/read 源码"
 	}
-	return "信息不足时 project_overview；架构 doc_retrieve；符号 callgraph search"
+	return "信息不足时 project_context；架构 doc_retrieve；符号 callgraph search"
 }

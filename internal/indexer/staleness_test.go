@@ -107,7 +107,7 @@ func TestRun_skipsUnchangedDoc(t *testing.T) {
 	}
 }
 
-// A removed source file must not keep answering doc_index_map and doc_retrieve.
+// A removed source file must not keep answering project_context/doc_tree and doc_retrieve.
 func TestRun_prunesDeletedDocs(t *testing.T) {
 	dir := t.TempDir()
 	keep := filepath.Join(dir, "keep.md")

@@ -10,7 +10,7 @@ import (
 func TestCompressStaleToolResults_SkipsOrientationTools(t *testing.T) {
 	full := stringsRepeat("x", 500)
 	msgs := []provider.ModelMessage{
-		{Role: "tool", Name: "project_overview", Content: mustJSONStr(full)},
+		{Role: "tool", Name: "project_context", Content: mustJSONStr(full)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
@@ -19,7 +19,7 @@ func TestCompressStaleToolResults_SkipsOrientationTools(t *testing.T) {
 	var overview string
 	_ = json.Unmarshal(out[0].Content, &overview)
 	if overview != full {
-		t.Fatal("project_overview should not be compressed")
+		t.Fatal("project_context should not be compressed")
 	}
 	var last string
 	_ = json.Unmarshal(out[3].Content, &last)

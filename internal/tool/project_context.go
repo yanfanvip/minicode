@@ -8,7 +8,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/orient"
 )
 
 const (
@@ -16,50 +20,150 @@ const (
 	maxFilesPerDir             = 15 // 减少每个目录显示的文件数
 )
 
-// ProjectIndexTool returns a labeled directory tree of indexed document files
-// in the session directory, so the agent can navigate the project by topic
-// without knowing file paths upfront.
-type ProjectIndexTool struct {
-	Store *docindex.Store
+// ProjectContextOpts wires workspace stores for project_context.
+type ProjectContextOpts struct {
+	DocStore      *docindex.Store
+	Callgraph     *callgraph.Store
+	NoteStore     *note.Store
+	Memory        func() *memory.Memory
+	DocEmbedOK    bool
+	CallGraphOn   bool
+	DocEmbedModel string
 }
 
-func NewProjectIndexTool(store *docindex.Store) ProjectIndexTool {
-	return ProjectIndexTool{Store: store}
+// ProjectContextTool unifies project_overview and doc_index_map behind an
+// action parameter: overview (default) or doc_tree.
+type ProjectContextTool struct {
+	ProjectContextOpts
 }
 
-func (ProjectIndexTool) ID() string { return "doc_index_map" }
-
-func (ProjectIndexTool) Description() string {
-	return "返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码。源码符号请用 callgraph search。默认 max_depth=2，每目录最多 15 个文件。每行可有 [主题标签]。用 subdir 限定范围(如 \"documents\")。源码导航勿用本工具。"
+func NewProjectContextTool(opts ProjectContextOpts) ProjectContextTool {
+	return ProjectContextTool{ProjectContextOpts: opts}
 }
 
-func (ProjectIndexTool) Parameters() json.RawMessage {
+func (ProjectContextTool) ID() string { return "project_context" }
+
+func (ProjectContextTool) Description() string {
+	return `项目上下文查询，通过 action 参数选择查询方案。
+action=overview（默认）：返回项目全能力定向快照——文档索引状态、调用图规模、笔记路径、Agentic Memory 与 embedding 可用性。
+action=doc_tree：返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码；源码符号请用 callgraph search。`
+}
+
+func (ProjectContextTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
+			"action": {
+				"type": "string",
+				"enum": ["overview", "doc_tree"],
+				"description": "查询方案：overview（默认，项目全貌快照）或 doc_tree（已索引文档目录树）"
+			},
+			"include_notes": {
+				"type": "boolean",
+				"description": "overview 时是否包含笔记路径列表（默认 true）"
+			},
 			"subdir": {
 				"type": "string",
-				"description": "可选的相对于项目根目录的子目录路径（例如 \"internal/auth\"）。将结果限定到该文件夹及其子项。省略以返回完整项目索引。"
+				"description": "doc_tree 时可选的相对于项目根目录的子目录路径（如 \"documents\"）。省略以返回完整项目索引。"
 			},
 			"max_depth": {
 				"type": "integer",
-				"description": "展开的最大目录深度（默认 3）。深度 1 = 根目录的直接子项。更深的内容摘要为 \"… (+N files, M subdirs)\"。设为 0 表示无限制。"
+				"description": "doc_tree 展开的最大目录深度（默认 2）。深度 1 = 根目录的直接子项。设为 0 表示无限制。"
 			}
 		}
 	}`)
 }
 
-func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
-	if t.Store == nil {
-		return Result{Title: "项目索引", Output: "文档索引存储不可用——请先运行「索引文档」来构建项目索引"}, nil
-	}
+func (t ProjectContextTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var params struct {
-		Subdir   string `json:"subdir"`
-		Path     string `json:"path"`
-		MaxDepth *int   `json:"max_depth"`
+		Action       *string `json:"action"`
+		IncludeNotes *bool   `json:"include_notes"`
+		Subdir       string  `json:"subdir"`
+		Path         string  `json:"path"`
+		MaxDepth     *int    `json:"max_depth"`
 	}
 	if args != nil {
 		_ = json.Unmarshal(args, &params)
+	}
+
+	action := "overview"
+	if params.Action != nil && *params.Action != "" {
+		action = *params.Action
+	}
+
+	switch action {
+	case "doc_tree":
+		return t.executeDocTree(params, tctx)
+	default: // "overview"
+		return t.executeOverview(params, ctx, tctx)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// overview action (原 project_overview 逻辑)
+// ---------------------------------------------------------------------------
+
+func (t ProjectContextTool) executeOverview(params struct {
+	Action       *string `json:"action"`
+	IncludeNotes *bool   `json:"include_notes"`
+	Subdir       string  `json:"subdir"`
+	Path         string  `json:"path"`
+	MaxDepth     *int    `json:"max_depth"`
+}, _ context.Context, tctx Context) (Result, error) {
+	includeNotes := true
+	if params.IncludeNotes != nil {
+		includeNotes = *params.IncludeNotes
+	}
+
+	var mem *memory.Memory
+	if t.Memory != nil {
+		mem = t.Memory()
+	}
+	memEmbedOK := false
+	if mem != nil && mem.Enabled() && mem.Graph != nil && mem.Graph.Embed != nil {
+		memEmbedOK = true
+	}
+
+	in := orient.Input{
+		WorkDir:       tctx.SessionDir,
+		ProjectDir:    tctx.ProjectDir,
+		SessionID:     string(tctx.SessionID),
+		DocStore:      t.DocStore,
+		Callgraph:     t.Callgraph,
+		NoteStore:     t.NoteStore,
+		Memory:        mem,
+		DocEmbedOK:    t.DocEmbedOK,
+		MemoryEmbedOK: memEmbedOK,
+		CallGraphOn:   t.CallGraphOn,
+		DocEmbedModel: t.DocEmbedModel,
+	}
+
+	out := orient.BuildFull(in)
+	if !includeNotes {
+		// BuildFull always includes notes; for false, use lite + docs only path
+		out = orient.BuildLite(in)
+	}
+
+	out = TruncateToolOutput(out, OverviewToolOutputBytes)
+	return Result{
+		Title:  "项目概览",
+		Output: out,
+	}, nil
+}
+
+// ---------------------------------------------------------------------------
+// doc_tree action (原 doc_index_map 逻辑)
+// ---------------------------------------------------------------------------
+
+func (t ProjectContextTool) executeDocTree(params struct {
+	Action       *string `json:"action"`
+	IncludeNotes *bool   `json:"include_notes"`
+	Subdir       string  `json:"subdir"`
+	Path         string  `json:"path"`
+	MaxDepth     *int    `json:"max_depth"`
+}, tctx Context) (Result, error) {
+	if t.DocStore == nil {
+		return Result{Title: "项目索引", Output: "文档索引存储不可用——请先运行「索引文档」来构建项目索引"}, nil
 	}
 	if params.Subdir == "" && params.Path != "" {
 		params.Subdir = subdirFromPath(params.Path, tctx.SessionDir)
@@ -78,7 +182,7 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 		rootLabel = filepath.ToSlash(params.Subdir)
 	}
 
-	entries, err := t.Store.ListDocFiles(prefix)
+	entries, err := t.DocStore.ListDocFiles(prefix)
 	if err != nil {
 		return Result{}, fmt.Errorf("list text files: %w", err)
 	}
@@ -96,9 +200,13 @@ func (t ProjectIndexTool) Execute(_ context.Context, args json.RawMessage, tctx 
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个文件 / %d 节）", title, files, len(entries)),
-		Output: LimitToolOutputForTool("doc_index_map", out),
+		Output: TruncateToolOutput(out, MapToolOutputBytes),
 	}, nil
 }
+
+// ---------------------------------------------------------------------------
+// tree rendering helpers (保持原有 doc_index_map 的树构建逻辑)
+// ---------------------------------------------------------------------------
 
 func resolveProjectTreeMaxDepth(p *int) int {
 	if p == nil {
@@ -231,7 +339,10 @@ func writeProjectTreeNodes(sb *strings.Builder, node map[string]any, depth, maxD
 	}
 
 	for _, name := range dirKeys {
-		child := node[name].(map[string]any)
+		child, ok := node[name].(map[string]any)
+		if !ok {
+			continue
+		}
 		childPath := name
 		if relPath != "" {
 			childPath = relPath + "/" + name

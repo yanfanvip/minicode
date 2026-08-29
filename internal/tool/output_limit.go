@@ -14,13 +14,13 @@ const (
 	ReadToolOutputBytes = 6 * 1024
 	// BashToolOutputBytes caps shell command output.
 	BashToolOutputBytes = 6 * 1024
-	// MapToolOutputBytes caps doc_index_map output.
+	// MapToolOutputBytes caps project_context doc_tree output.
 	MapToolOutputBytes = 8 * 1024
 	// DocRetrieveToolOutputBytes caps doc_retrieve inline excerpts.
 	DocRetrieveToolOutputBytes = 6 * 1024
 	// CallGraphToolOutputBytes caps callgraph search results.
 	CallGraphToolOutputBytes = 6 * 1024
-	// OverviewToolOutputBytes caps project_overview output.
+	// OverviewToolOutputBytes caps project_context overview output.
 	OverviewToolOutputBytes = 4 * 1024
 	// GrepMaxMatches limits grep hits before truncation.
 	GrepMaxMatches = 30
@@ -32,7 +32,7 @@ func TruncateToolOutput(s string, maxBytes int) string {
 		return s
 	}
 	trimmed := strings.TrimRight(s[:maxBytes], " \t\n\r")
-	return trimmed + fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on doc_index_map, or a narrower query]", maxBytes)
+	return trimmed + fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on project_context, or a narrower query]", maxBytes)
 }
 
 // LimitToolOutput applies the default MaxToolOutputBytes cap.
@@ -47,14 +47,10 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return TruncateToolOutput(s, ReadToolOutputBytes)
 	case "bash":
 		return TruncateToolOutput(s, BashToolOutputBytes)
-	case "doc_index_map":
-		return TruncateToolOutput(s, MapToolOutputBytes)
 	case "doc_retrieve":
 		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)
 	case "callgraph":
 		return TruncateToolOutput(s, CallGraphToolOutputBytes)
-	case "project_overview":
-		return TruncateToolOutput(s, OverviewToolOutputBytes)
 	default:
 		return LimitToolOutput(s)
 	}

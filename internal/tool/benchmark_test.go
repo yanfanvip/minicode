@@ -233,10 +233,10 @@ func BenchmarkTool_CallGraph_Search(b *testing.B) {
 	}
 }
 
-func BenchmarkTool_CodebaseMap(b *testing.B) {
+func BenchmarkTool_ProjectContext_DocTree(b *testing.B) {
 	env := newBenchEnv(b)
-	t := NewProjectIndexTool(env.docindex)
-	args := mustJSON(map[string]any{"max_depth": 2})
+	t := NewProjectContextTool(ProjectContextOpts{DocStore: env.docindex})
+	args := mustJSON(map[string]any{"action": "doc_tree", "max_depth": 2})
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -244,9 +244,9 @@ func BenchmarkTool_CodebaseMap(b *testing.B) {
 	}
 }
 
-func BenchmarkTool_ProjectOverview(b *testing.B) {
+func BenchmarkTool_ProjectContext_Overview(b *testing.B) {
 	env := newBenchEnv(b)
-	t := NewProjectOverviewTool(ProjectOverviewOpts{
+	t := NewProjectContextTool(ProjectContextOpts{
 		DocStore:    env.docindex,
 		Callgraph:   env.callgraph,
 		NoteStore:   env.note,
@@ -345,8 +345,7 @@ func BenchmarkRegistry_List(b *testing.B) {
 	reg.Register(GrepTool{})
 	reg.Register(BreakdownTool{})
 	reg.Register(NewCallGraphTool(nil, env.callgraph))
-	reg.Register(NewProjectIndexTool(env.docindex))
-	reg.Register(NewProjectOverviewTool(ProjectOverviewOpts{
+	reg.Register(NewProjectContextTool(ProjectContextOpts{
 		DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
 		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 	}))
@@ -392,10 +391,10 @@ func BenchmarkAllTools(b *testing.B) {
 		{"callgraph/search", NewCallGraphTool(nil, env.callgraph), mustJSON(map[string]any{
 			"action": "search", "directory": env.dir, "query": "main",
 		})},
-		{"doc_index_map", NewProjectIndexTool(env.docindex), mustJSON(map[string]any{
-			"max_depth": 1,
+		{"project_context/doc_tree", NewProjectContextTool(ProjectContextOpts{DocStore: env.docindex}), mustJSON(map[string]any{
+			"action": "doc_tree", "max_depth": 1,
 		})},
-		{"project_overview", NewProjectOverviewTool(ProjectOverviewOpts{
+		{"project_context/overview", NewProjectContextTool(ProjectContextOpts{
 			DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
 			Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 		}), mustJSON(map[string]any{})},

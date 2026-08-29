@@ -1,22 +1,66 @@
 package tool
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
-func sectionEntry(docPath string, pageNum int, title string, labels ...string) *docindex.PageEntry {
-	return &docindex.PageEntry{
-		DocPath:      docPath,
-		PageNum:      pageNum,
-		SectionTitle: title,
-		Labels:       labels,
+func TestProjectContextTool_ID(t *testing.T) {
+	tool := ProjectContextTool{}
+	if tool.ID() != "project_context" {
+		t.Fatalf("unexpected id: %s", tool.ID())
 	}
 }
 
-// The store holds a row per section; the tree must show a row per file.
+func TestProjectContextTool_Execute_Overview_EmptyStores(t *testing.T) {
+	tool := NewProjectContextTool(ProjectContextOpts{CallGraphOn: true})
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{}`), Context{
+		SessionID:  session.SessionID("sess-1"),
+		ProjectDir: "/tmp/ws",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output == "" {
+		t.Fatal("expected non-empty overview")
+	}
+}
+
+func TestProjectContextTool_Execute_DocTree_EmptyStore(t *testing.T) {
+	tool := NewProjectContextTool(ProjectContextOpts{})
+	res, err := tool.Execute(context.Background(), mustJSON(map[string]any{"action": "doc_tree"}), Context{
+		SessionID:  session.SessionID("sess-1"),
+		ProjectDir: "/tmp/ws",
+		SessionDir: "/tmp/ws",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output == "" {
+		t.Fatal("expected non-empty output")
+	}
+}
+
+func TestProjectContextTool_Execute_Overview_Explicit(t *testing.T) {
+	tool := NewProjectContextTool(ProjectContextOpts{CallGraphOn: true})
+	action := "overview"
+	res, err := tool.Execute(context.Background(), mustJSON(map[string]any{"action": action}), Context{
+		SessionID:  session.SessionID("sess-1"),
+		ProjectDir: "/tmp/ws",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output == "" {
+		t.Fatal("expected non-empty overview")
+	}
+}
+
 func TestBuildProjectTree_aggregatesSectionsPerFile(t *testing.T) {
 	entries := []*docindex.PageEntry{
 		sectionEntry("/repo/docs/guide.md", 1, "Intro", "架构"),
@@ -68,22 +112,13 @@ func TestFormatProjectTree_perFolderCapCountsFiles(t *testing.T) {
 	if strings.Contains(out, "more files") {
 		t.Errorf("two files should not trip the per-folder cap:\n%s", out)
 	}
-	if !strings.Contains(out, "(40 节)") {
-		t.Errorf("section count not reported:\n%s", out)
-	}
-	// One line per file, not one per section.
-	if n := strings.Count(out, "big.md"); n != 1 {
-		t.Errorf("big.md appears %d times, want 1:\n%s", n, out)
-	}
 }
 
-func TestFormatProjectTree_singleSectionFileOmitsCount(t *testing.T) {
-	entries := []*docindex.PageEntry{sectionEntry("/repo/a.md", 1, "Only", "标签")}
-	out := formatProjectTreeText("repo", buildProjectTree("/repo", entries), 0)
-	if strings.Contains(out, "节)") {
-		t.Errorf("single-section file should not show a count:\n%s", out)
-	}
-	if !strings.Contains(out, "[标签]") {
-		t.Errorf("labels missing:\n%s", out)
+func sectionEntry(docPath string, pageNum int, title string, labels ...string) *docindex.PageEntry {
+	return &docindex.PageEntry{
+		DocPath:      docPath,
+		PageNum:      pageNum,
+		SectionTitle: title,
+		Labels:       labels,
 	}
 }

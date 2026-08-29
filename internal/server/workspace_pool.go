@@ -391,9 +391,8 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	reg.Register(tool.NewEditPlanTool(h.PlanStore))
 	reg.Register(tool.NewCallGraphTool(h.Semantic, h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
-	reg.Register(tool.NewProjectIndexTool(h.DocindexStore))
 	docEmbedOK := docEmbedder != nil
-	reg.Register(tool.NewProjectOverviewTool(tool.ProjectOverviewOpts{
+	reg.Register(tool.NewProjectContextTool(tool.ProjectContextOpts{
 		DocStore:    h.DocindexStore,
 		Callgraph:   h.CallgraphStore,
 		NoteStore:   h.NoteStore,

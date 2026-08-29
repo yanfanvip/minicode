@@ -41,7 +41,7 @@ func TestBuildLite_EmptyIndexHint(t *testing.T) {
 
 func TestNextStepHint(t *testing.T) {
 	hint := nextStepHint(Snapshot{DocFiles: 5, CGNodes: 10}, Input{CallGraphOn: true})
-	if !strings.Contains(hint, "project_overview") {
+	if !strings.Contains(hint, "project_context") {
 		t.Fatalf("expected overview hint: %q", hint)
 	}
 }

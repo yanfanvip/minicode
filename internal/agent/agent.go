@@ -18,9 +18,9 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "doc_index_map", "notebook", "web_search", "ask_user"},
-	AllowMCP:    false,
-	System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
+			Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "web_search", "ask_user"},
+		AllowMCP:    false,
+		System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
 无 bash/write/edit；用 read/glob/grep 查阅代码。勿尝试改文件。
 
 ` + projectIndexPrompt("chat") + `
@@ -34,7 +34,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "doc_index_map", "notebook", "web_search", "ask_user"},
+			Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "web_search", "ask_user"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -51,7 +51,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_overview", "callgraph", "doc_retrieve", "doc_index_map", "notebook", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
+			Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "web_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
 	AllowMCP:    false,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
@@ -75,7 +75,7 @@ var BreakdownAgent = Agent{
 	ID:          "breakdown",
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
-	Tools:       []string{"read", "glob", "grep", "project_overview", "callgraph", "doc_retrieve", "notebook", "submit_task_breakdown"},
+			Tools:       []string{"read", "glob", "grep", "project_context", "callgraph", "doc_retrieve", "notebook", "submit_task_breakdown"},
 	AllowMCP:    false,
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
 
@@ -179,7 +179,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-	Tools:       []string{"bash", "read", "glob", "grep", "web_search", "project_overview", "doc_retrieve", "doc_index_map", "callgraph"},
+			Tools:       []string{"bash", "read", "glob", "grep", "web_search", "project_context", "doc_retrieve", "callgraph"},
 	AllowMCP:    true,
 	System: `笔记代理。工作流见 AGENT.md「Note 模式」。输出完整 markdown（从 # 标题开始，无前言）。
 
