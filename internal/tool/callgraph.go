@@ -28,7 +28,7 @@ const validNodeKindList = "function, method, constructor, init, type, interface,
 const validCallTypeList = "direct, dynamic, interface, callback, async, implements, extends, overrides, instantiates, contains, aliases, imports, uses, reads, writes, decorates, throws"
 
 func (CallGraphTool) Description() string {
-	return `读取或更新持久化的代码知识图谱（符号和关系）。定位用 lookup/search；关系用 callers/callees/reachable；包依赖用 architecture。详细 action 说明见 Parameters。`
+	return `查询代码符号索引和调用关系图谱（非文档/笔记搜索，那是 doc_retrieve 的职责）。通过符号名/签名搜索代码函数→用 search/lookup/explore；查调用链→用 callers/callees/reachable；查包依赖→用 architecture。详细 action 说明见 Parameters。`
 }
 
 func (t CallGraphTool) Parameters() json.RawMessage {
@@ -38,7 +38,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
+						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
 					},
 					"directory": {
 						"type": "string",
@@ -62,7 +62,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 					},
 					"query": {
 						"type": "string",
-						"description": "用于 search 操作的搜索查询。匹配符号名称、文档文本和函数签名（不区分大小写的子串）。用于通过名称或概念发现函数，无需知道确切名称。"
+						"description": "search/lookup/explore 时的代码符号查询：匹配函数名、方法名、类型名、签名（不区分大小写的子串）。注意：这是搜索代码符号，不是搜索文档内容（文档搜索请用 doc_retrieve）。"
 					},
 					"limit": {
 						"type": "integer",
