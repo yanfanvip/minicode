@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -26,8 +25,6 @@ var textExtensions = map[string]struct{}{
 	".yaml": {}, ".yml": {}, ".json": {}, ".toml": {}, ".ini": {}, ".sql": {},
 }
 
-var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
-
 // IsTextFile reports whether ext (e.g. ".go") is a supported text/code extension.
 func IsTextFile(ext string) bool {
 	_, ok := textExtensions[strings.ToLower(ext)]
@@ -35,20 +32,22 @@ func IsTextFile(ext string) bool {
 }
 
 // ExtractTextFile reads a whitelisted document and returns page texts for indexing.
-// Markdown files are split by heading structure; PDF/PPTX use one page per slide/page.
+// Only Markdown/RST/TXT text files are supported.
 func ExtractTextFile(filePath string) ([]PageText, error) {
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
-	case ".pdf":
-		return extractPDF(filePath)
-	case ".docx":
-		return extractDOCX(filePath)
-	case ".pptx":
-		return extractPPTX(filePath)
-	case ".xlsx":
-		return extractXLSX(filePath)
-	case ".doc", ".ppt", ".xls":
-		return nil, unsupportedLegacyOffice(ext)
+	case ".md", ".mdc":
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("read file %s: %w", filePath, err)
+		}
+		return SplitMarkdownByHeadings(string(data)), nil
+	case ".rst":
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("read file %s: %w", filePath, err)
+		}
+		return SplitRSTByHeadings(string(data)), nil
 	default:
 		return extractPlainTextFile(filePath)
 	}
@@ -59,15 +58,11 @@ func extractPlainTextFile(filePath string) ([]PageText, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read file %s: %w", filePath, err)
 	}
-	text := string(data)
-	ext := strings.ToLower(filepath.Ext(filePath))
-	switch ext {
-	case ".html", ".htm", ".xml":
-		text = htmlTagRe.ReplaceAllString(text, " ")
-	case ".md", ".mdc":
-		return SplitMarkdownByHeadings(text), nil
-	case ".rst":
-		return SplitRSTByHeadings(text), nil
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		return nil, nil
 	}
-	return []PageText{{PageNum: 1, Text: text}}, nil
+	return []PageText{
+		{PageNum: 1, Text: text},
+	}, nil
 }

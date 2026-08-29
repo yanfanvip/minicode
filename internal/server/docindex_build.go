@@ -9,9 +9,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
 )
 
-// docIndexFinalizeOptions wires embedding and section-note sync for a workspace.
-// Shared by the manual build endpoint and the automatic background build so the
-// two cannot drift apart.
+// docIndexFinalizeOptions wires embedding for a workspace.
 func (s *Server) docIndexFinalizeOptions(ws *WorkspaceHandle, dir string) docindex.FinalizeOptions {
 	embedder, err := s.docEmbedder()
 	if err != nil {
@@ -19,7 +17,6 @@ func (s *Server) docIndexFinalizeOptions(ws *WorkspaceHandle, dir string) docind
 	}
 	return docindex.FinalizeOptions{
 		WorkspaceDir: dir,
-		NoteStore:    nil, // 不再自动同步文档索引到笔记
 		Embedder:     embedder,
 		SectionText: func(docPath string, pageNum int) (string, error) {
 			pages, err := indexer.ExtractTextFile(docPath)
@@ -30,27 +27,6 @@ func (s *Server) docIndexFinalizeOptions(ws *WorkspaceHandle, dir string) docind
 				return pt.Text, nil
 			}
 			return "", fmt.Errorf("page %d not found", pageNum)
-		},
-		ListSections: func(docPath string) ([]docindex.SectionSource, error) {
-			pages, err := indexer.ExtractTextFile(docPath)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]docindex.SectionSource, len(pages))
-			for i, p := range pages {
-				out[i] = docindex.SectionSource{
-					PageNum:      p.PageNum,
-					SectionTitle: p.SectionTitle,
-					HeadingLevel: p.HeadingLevel,
-					Text:         p.Text,
-				}
-			}
-			return out, nil
-		},
-		OnNotesSynced: func(_ string, count int) {
-			if count > 0 {
-				s.bus.Publish("notes.synced", map[string]any{"directory": dir, "count": count})
-			}
 		},
 	}
 }
@@ -78,18 +54,8 @@ func (s *Server) scheduleDocIndexEnsureOnce(dir string) {
 	go s.EnsureDocIndexBuilt(dir)
 }
 
-// EnsureDocIndexBuilt indexes documents that can be labeled from their own
-// heading structure, in the background, without spending any LLM tokens.
-//
-// Documents needing an LLM pass (PDF, Office, headingless text) are deliberately
-// left out: the agent's exploration workflow leans on this index, so it should
-// not stay empty until someone finds the button — but an automatic build must
-// never quietly start billing sessions either. Those formats remain a manual
-// build away, and the run logs exactly which files it passed over.
+// EnsureDocIndexBuilt indexes documents in the background without any LLM tokens.
 func (s *Server) EnsureDocIndexBuilt(dir string) {
-	if s == nil || s.loopRunner == nil {
-		return
-	}
 	dir = NormalizePath(dir)
 	if dir == "" {
 		return
@@ -122,8 +88,7 @@ func (s *Server) EnsureDocIndexBuilt(dir string) {
 		return
 	}
 
-	idx := indexer.New(dir, ws.DocindexStore, s.loopRunner).
-		WithAutoOnly(true).
+	idx := indexer.New(dir, ws.DocindexStore).
 		WithFinalize(s.docIndexFinalizeOptions(ws, dir))
 
 	s.docindexMu.Lock()

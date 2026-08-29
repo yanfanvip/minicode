@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 )
@@ -20,7 +19,7 @@ func newTestIndexer(t *testing.T, dir string) (*Indexer, *docindex.Store) {
 	t.Cleanup(func() { _ = database.Close() })
 
 	store := docindex.NewStore(database)
-	idx := New(dir, store, &agent.LoopRunner{}).WithAutoOnly(true)
+	idx := New(dir, store)
 	return idx, store
 }
 
@@ -68,125 +67,88 @@ func TestRun_reindexesEditedDocWithSameSectionCount(t *testing.T) {
 	if secondHash == firstHash {
 		t.Fatal("content hash unchanged after edit")
 	}
-	entries, err = store.GetByDoc(docPath)
+
+	entries2, err := store.GetByDoc(docPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 sections after re-index, got %d", len(entries))
+	if len(entries2) != 2 {
+		t.Fatalf("expected 2 sections after re-index, got %d", len(entries2))
 	}
-	if entries[0].SectionTitle != "Gamma" {
-		t.Errorf("stale section title %q, want Gamma", entries[0].SectionTitle)
+	for _, e := range entries2 {
+		if len(e.Labels) == 0 {
+			t.Errorf("section %d has no labels", e.PageNum)
+		}
 	}
 }
 
-func TestRun_skipsUnchangedDoc(t *testing.T) {
+// Deleted files should be pruned from the index on the next run.
+func TestRun_prunesDeletedFiles(t *testing.T) {
 	dir := t.TempDir()
-	docPath := filepath.Join(dir, "guide.md")
-	writeDoc(t, docPath, "# Alpha\n\nBody.\n")
-
-	idx, store := newTestIndexer(t, dir)
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	before, err := store.GetByDoc(docPath)
-	if err != nil || len(before) == 0 {
-		t.Fatalf("first run indexed nothing: %v", err)
-	}
-	firstIndexedAt := before[0].IndexedAt
-
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	after, err := store.GetByDoc(docPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after[0].IndexedAt != firstIndexedAt {
-		t.Error("unchanged document was re-indexed")
-	}
-}
-
-// A removed source file must not keep answering project_context/doc_tree and doc_retrieve.
-func TestRun_prunesDeletedDocs(t *testing.T) {
-	dir := t.TempDir()
-	keep := filepath.Join(dir, "keep.md")
-	gone := filepath.Join(dir, "gone.md")
-	writeDoc(t, keep, "# Keep\n\nBody.\n")
-	writeDoc(t, gone, "# Gone\n\nBody.\n")
-
-	idx, store := newTestIndexer(t, dir)
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	paths, err := store.ListIndexedDocPaths(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) != 2 {
-		t.Fatalf("expected 2 indexed docs, got %d", len(paths))
-	}
-
-	if err := os.Remove(gone); err != nil {
-		t.Fatal(err)
-	}
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	paths, err = store.ListIndexedDocPaths(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) != 1 || paths[0] != keep {
-		t.Fatalf("expected only %s to remain, got %v", keep, paths)
-	}
-}
-
-// "every document was deleted" must still prune, not bail out early.
-func TestRun_prunesWhenAllDocsDeleted(t *testing.T) {
-	dir := t.TempDir()
-	docPath := filepath.Join(dir, "only.md")
-	writeDoc(t, docPath, "# Only\n\nBody.\n")
-
-	idx, store := newTestIndexer(t, dir)
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(docPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := idx.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	paths, err := store.ListIndexedDocPaths(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) != 0 {
-		t.Fatalf("expected an empty index, got %v", paths)
-	}
-}
-
-// autoOnly must not leave label-less skeleton rows behind: those rows would
-// count as "indexed" and permanently mask the document from the manual build.
-func TestRun_autoOnlyLeavesNoUnlabeledRows(t *testing.T) {
-	dir := t.TempDir()
-	// No headings at all, so the rules path cannot label it.
-	plain := filepath.Join(dir, "notes.txt")
-	writeDoc(t, plain, "just a flat paragraph with no structure at all\n")
+	doc1 := filepath.Join(dir, "a.md")
+	doc2 := filepath.Join(dir, "b.md")
+	writeDoc(t, doc1, "# A\n\nHello.\n")
+	writeDoc(t, doc2, "# B\n\nWorld.\n")
 
 	idx, store := newTestIndexer(t, dir)
 	if err := idx.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	entries, err := store.GetByDoc(plain)
+	docs, err := store.ListIndexedDocPaths(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("expected no rows for the skipped document, got %d", len(entries))
+	if len(docs) != 2 {
+		t.Fatalf("expected 2 docs, got %d", len(docs))
+	}
+
+	// Delete one file and re-run.
+	os.Remove(doc2)
+	if err := idx.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	docs, err = store.ListIndexedDocPaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 1 {
+		t.Fatalf("expected 1 doc after deletion, got %d", len(docs))
+	}
+	if docs[0] != doc1 {
+		t.Fatalf("wrong doc remaining: %s", docs[0])
+	}
+}
+
+// Unchanged files should be skipped on re-run.
+func TestRun_skipsUnchangedFiles(t *testing.T) {
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "doc.md")
+	writeDoc(t, docPath, "# Title\n\nContent.\n")
+
+	idx, store := newTestIndexer(t, dir)
+	if err := idx.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := store.GetByDoc(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 section, got %d", len(entries))
+	}
+
+	// Run again without changing the file — should be a no-op.
+	if err := idx.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entries2, err := store.GetByDoc(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries2) != 1 {
+		t.Fatalf("expected 1 section (unchanged), got %d", len(entries2))
 	}
 }

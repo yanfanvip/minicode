@@ -390,3 +390,51 @@ func (s *Store) FTSSearch(dirPrefix, query string, topK int) ([]SearchResult, er
 	}
 	return hits, nil
 }
+
+// RRFMerge combines FTS and vector search results using Reciprocal Rank Fusion.
+// k controls the RRF constant (higher = less top-heavy). Returns the topK highest-scored results.
+func RRFMerge(ftsHits, vecHits []SearchResult, topK int) []SearchResult {
+	if topK <= 0 {
+		topK = 10
+	}
+	const rrfK = 60.0 // standard RRF constant
+
+	type scored struct {
+		hit  SearchResult
+		score float64
+	}
+	merged := make(map[string]*scored)
+
+	// Add FTS hits with rank-based score.
+	for rank, hit := range ftsHits {
+		key := fmt.Sprintf("%s:%d", hit.DocPath, hit.PageNum)
+		if existing, ok := merged[key]; ok {
+			existing.score += 1.0 / (rrfK + float64(rank+1))
+		} else {
+			merged[key] = &scored{hit: hit, score: 1.0 / (rrfK + float64(rank+1))}
+		}
+	}
+
+	// Add vector hits with rank-based score.
+	for rank, hit := range vecHits {
+		key := fmt.Sprintf("%s:%d", hit.DocPath, hit.PageNum)
+		if existing, ok := merged[key]; ok {
+			existing.score += 1.0 / (rrfK + float64(rank+1))
+		} else {
+			merged[key] = &scored{hit: hit, score: 1.0 / (rrfK + float64(rank+1))}
+		}
+	}
+
+	// Sort by RRF score descending.
+	result := make([]SearchResult, 0, len(merged))
+	for _, m := range merged {
+		h := m.hit
+		h.Score = m.score
+		result = append(result, h)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Score > result[j].Score })
+	if len(result) > topK {
+		result = result[:topK]
+	}
+	return result
+}

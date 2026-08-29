@@ -15,7 +15,7 @@ import (
 // maxEmbedContentRunes limits section body text included in an embedding input.
 // Path/title/labels are added separately and the final string is capped again
 // by embedmodel.MaxInputRunes inside the local embedder.
-const maxEmbedContentRunes = 320
+const maxEmbedContentRunes = 1024
 
 // Embedder computes vector embeddings for semantic search.
 type Embedder interface {
@@ -101,11 +101,11 @@ func BuildSectionSummary(relPath, sectionTitle string, labels []string, sectionT
 		b.WriteString(strings.Join(labels, " · "))
 		b.WriteString("\n\n")
 	}
-	preview := strings.TrimSpace(sectionText)
+			preview := strings.TrimSpace(sectionText)
 	if preview != "" {
 		runes := []rune(preview)
-		if len(runes) > 800 {
-			preview = string(runes[:800]) + "…"
+		if len(runes) > 1000 {
+			preview = string(runes[:1000]) + "…"
 		}
 		b.WriteString(preview)
 		b.WriteString("\n")

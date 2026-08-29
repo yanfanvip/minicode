@@ -1301,10 +1301,27 @@ export function getDocIndexBuildStatus(): Promise<DocIndexBuildStatus> {
   return fetchAPI('/docindex/build');
 }
 
-export function buildDocIndex(directory?: string, rebuild = false, model?: string): Promise<{ running: boolean }> {
+export function buildDocIndex(directory?: string, rebuild = false): Promise<{ running: boolean }> {
   return fetchAPI('/docindex/build', {
     method: 'POST',
-    body: JSON.stringify({ directory, rebuild, model }),
+    body: JSON.stringify({ directory, rebuild }),
+  });
+}
+
+export interface DocSearchResult {
+  docPath: string;
+  pageNum: number;
+  sectionTitle?: string;
+  labels: string[];
+  summary?: string;
+  score: number;
+  indexedAt: number;
+}
+
+export function searchDocIndex(query: string, directory?: string, subdir?: string, topK?: number): Promise<DocSearchResult[]> {
+  return fetchAPI('/docindex/search', {
+    method: 'POST',
+    body: JSON.stringify({ query, directory, subdir, topK }),
   });
 }
 

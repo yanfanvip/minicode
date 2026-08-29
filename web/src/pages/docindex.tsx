@@ -1,21 +1,13 @@
-import { createSignal, Show, For, createMemo } from 'solid-js';
+import { createSignal, Show, For, createMemo, onCleanup } from 'solid-js';
 import { useDocIndex } from '../context/docindex';
-import { getIndexedDocDetail, type DocSummary } from '../api/client';
+import { searchDocIndex, type DocSearchResult } from '../api/client';
 import { useServer } from '../context/server';
 import SessionSidebar from '../components/session-sidebar';
 import MobileHeader from '../components/mobile-header';
 import IndexProgressBar from '../components/index-progress-bar';
-import FileSlidePanel from '../components/file-slide-panel';
-import DocKnowledgeSidebar from '../components/docindex-knowledge-sidebar';
 
 function docBasename(docPath: string): string {
   return docPath.split('/').pop() || docPath;
-}
-
-function docExt(docPath: string): string {
-  const name = docBasename(docPath);
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
 function formatDate(ms: number): string {
@@ -23,67 +15,24 @@ function formatDate(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-// Find the longest common directory prefix across all doc paths.
-function commonPrefix(docs: DocSummary[]): string {
-  if (docs.length === 0) return '';
-  const parts = docs.map(d => d.docPath.split('/').slice(0, -1));
-  const minLen = Math.min(...parts.map(p => p.length));
-  let len = 0;
-  for (let i = 0; i < minLen; i++) {
-    if (parts.every(p => p[i] === parts[0][i])) len = i + 1;
-    else break;
-  }
-  return parts[0].slice(0, len).join('/');
+function scorePercent(score: number): string {
+  // Normalize RRF score to a 0-100 visual percentage
+  const pct = Math.min(100, Math.round(score * 800));
+  return `${pct}%`;
 }
 
-interface FolderGroup {
-  relPath: string; // relative to project root, '' = root
-  files: DocSummary[];
-}
-
-function buildFolderGroups(docs: DocSummary[]): FolderGroup[] {
-  if (docs.length === 0) return [];
-  const prefix = commonPrefix(docs);
-  const map = new Map<string, DocSummary[]>();
-  for (const doc of docs) {
-    const dir = doc.docPath.split('/').slice(0, -1).join('/');
-    let rel = dir === prefix ? '' : dir.startsWith(prefix + '/') ? dir.slice(prefix.length + 1) : dir;
-    if (!map.has(rel)) map.set(rel, []);
-    map.get(rel)!.push(doc);
-  }
-  return [...map.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([relPath, files]) => ({ relPath, files }));
-}
-
-const extColors: Record<string, string> = {
-  md:   'text-zinc-300 bg-zinc-300/10 border-zinc-300/20',
-  mdc:  'text-zinc-300 bg-zinc-300/10 border-zinc-300/20',
-  txt:  'text-zinc-400 bg-zinc-400/10 border-zinc-400/20',
-  pdf:  'text-red-400 bg-red-400/10 border-red-400/20',
-  doc:  'text-blue-400 bg-blue-400/10 border-blue-400/20',
-  docx: 'text-blue-400 bg-blue-400/10 border-blue-400/20',
-  ppt:  'text-orange-400 bg-orange-400/10 border-orange-400/20',
-  pptx: 'text-orange-400 bg-orange-400/10 border-orange-400/20',
-  xls:  'text-emerald-400 bg-emerald-400/10 border-emerald-400/20',
-  xlsx: 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20',
-};
-
-function ExtBadge(props: { ext: string }) {
-  const cls = () => extColors[props.ext] || 'text-zinc-500 bg-zinc-500/10 border-zinc-500/20';
-  return (
-    <span class={`shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border font-mono ${cls()}`}>
-      {props.ext || '文件'}
-    </span>
-  );
-}
-
-function FileIcon() {
-  return (
-    <svg class="w-3.5 h-3.5 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-      <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-    </svg>
-  );
+function labelColor(label: string): string {
+  const colors = [
+    'text-violet-300 bg-violet-400/10 border-violet-400/25',
+    'text-sky-300 bg-sky-400/10 border-sky-400/25',
+    'text-emerald-300 bg-emerald-400/10 border-emerald-400/25',
+    'text-amber-300 bg-amber-400/10 border-amber-400/25',
+    'text-rose-300 bg-rose-400/10 border-rose-400/25',
+    'text-cyan-300 bg-cyan-400/10 border-cyan-400/25',
+  ];
+  let h = 0;
+  for (let i = 0; i < label.length; i++) h = (h * 31 + label.charCodeAt(i)) >>> 0;
+  return colors[h % colors.length];
 }
 
 export default function DocIndexPage() {
@@ -91,11 +40,13 @@ export default function DocIndexPage() {
   const server = useServer();
   const [showBuildModal, setShowBuildModal] = createSignal(false);
   const [isRebuild, setIsRebuild] = createSignal(false);
-  const [search, setSearch] = createSignal('');
-  const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
-  const [selectedDoc, setSelectedDoc] = createSignal<DocSummary | null>(null);
-  const [selectedLabel, setSelectedLabel] = createSignal<string | null>(null);
-  const [detailLoading, setDetailLoading] = createSignal(false);
+  const [query, setQuery] = createSignal('');
+  const [searchResults, setSearchResults] = createSignal<DocSearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = createSignal(false);
+  const [searched, setSearched] = createSignal(false);
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  onCleanup(() => { if (searchTimer) clearTimeout(searchTimer); });
 
   const openBuildModal = (rebuild: boolean) => {
     setIsRebuild(rebuild);
@@ -107,52 +58,36 @@ export default function DocIndexPage() {
     docIndex.build(isRebuild());
   };
 
-  const filteredDocs = createMemo(() => {
-    const q = search().toLowerCase().trim();
-    if (!q) return docIndex.docs();
-    return docIndex.docs().filter(d => {
-      if (d.docPath.toLowerCase().includes(q)) return true;
-      return (d.labels || []).some(l => l.toLowerCase().includes(q));
-    });
-  });
-
-  const openDocDetail = async (doc: DocSummary) => {
-    setSelectedDoc(doc);
-    setSelectedLabel(null);
-    setDetailLoading(true);
-    try {
-      const detail = await getIndexedDocDetail(doc.docPath, server.directory() || undefined);
-      setSelectedDoc(detail);
-    } catch (e) {
-      console.error('load doc detail failed:', e);
-    } finally {
-      setDetailLoading(false);
+  // Debounced search
+  const doSearch = (q: string) => {
+    setQuery(q);
+    if (searchTimer) clearTimeout(searchTimer);
+    if (!q.trim()) {
+      setSearchResults([]);
+      setSearched(false);
+      return;
     }
+    searchTimer = setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const hits = await searchDocIndex(q, server.directory() || undefined);
+        setSearchResults(hits || []);
+        setSearched(true);
+      } catch (e) {
+        console.error('docindex search failed:', e);
+        setSearchResults([]);
+        setSearched(true);
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 300);
   };
 
-  const folderGroups = createMemo(() => buildFolderGroups(filteredDocs()));
-
   const totalPages = () => docIndex.docs().reduce((s, d) => s + d.pageCount, 0);
-  const totalSections = () => docIndex.docs().reduce((s, d) => s + (d.sectionCount || d.pageCount || 0), 0);
-  const totalKnowledgePoints = () => docIndex.docs().reduce((s, d) => s + (d.labelCount || d.labels?.length || 0), 0);
   const lastIndexed = () => {
     const dates = docIndex.docs().map(d => d.indexedAt).filter(Boolean);
     if (!dates.length) return null;
     return Math.max(...dates);
-  };
-
-  const closeDocDetail = () => {
-    setSelectedDoc(null);
-    setSelectedLabel(null);
-  };
-
-  const toggleExpand = (path: string) => {
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
   };
 
   return (
@@ -160,14 +95,14 @@ export default function DocIndexPage() {
       <SessionSidebar />
 
       <div class="app-main overflow-hidden bg-[color:var(--bg-base)] flex flex-col min-h-0 min-w-0">
-        <MobileHeader title="文档索引" />
+        <MobileHeader title="文档知识库" />
         {/* Header */}
         <div class="hidden md:flex app-header border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-2.5 items-center gap-3">
           <div class="flex items-center gap-2 shrink-0">
             <svg class="w-4 h-4 text-[color:var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
             </svg>
-            <h1 class="text-[14px] font-semibold text-zinc-100">文档索引</h1>
+            <h1 class="text-[14px] font-semibold text-zinc-100">文档知识库</h1>
           </div>
 
           <Show when={docIndex.building()}>
@@ -184,6 +119,12 @@ export default function DocIndexPage() {
 
           <div class="flex-1" />
 
+          <div class="text-[11px] text-zinc-500 hidden lg:flex items-center gap-2">
+            <span class="text-zinc-300 font-medium">{docIndex.docs().length}</span> 个文件
+            <span class="text-zinc-700">·</span>
+            <span class="text-zinc-300 font-medium">{totalPages()}</span> 个章节
+          </div>
+
           <Show when={docIndex.docs().length > 0}>
             <button
               onClick={() => openBuildModal(true)}
@@ -198,28 +139,13 @@ export default function DocIndexPage() {
           </Show>
 
           <button
-            onClick={() => docIndex.refresh()}
-            disabled={docIndex.loading() || docIndex.building()}
-            class="h-7 px-2.5 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-400 hover:text-zinc-200 hover:border-[color:var(--border-default)] disabled:opacity-50 transition flex items-center gap-1.5"
-          >
-            <Show when={docIndex.loading()} fallback={
-              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            }>
-              <div class="w-3 h-3 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
-            </Show>
-            刷新
-          </button>
-
-          <button
             onClick={() => openBuildModal(false)}
             disabled={docIndex.building() || docIndex.loading()}
             class="h-7 px-3 rounded-md text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5"
           >
             <Show when={docIndex.building()} fallback={
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
               </svg>
             }>
               <div class="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -254,7 +180,7 @@ export default function DocIndexPage() {
               </svg>
               <p class="text-[14px] font-semibold text-zinc-300">暂无已索引文档</p>
               <p class="text-[12px] text-zinc-500 mt-1.5 max-w-[320px] leading-relaxed">
-                扫描工作区中的文档文件（Markdown、TXT、PDF、Word、PPT、Excel 等）并建立语义索引，供 Agent 搜索使用。
+                索引工作区中的 Markdown / TXT 文档，构建向量+关键词知识库，支持语义检索。
               </p>
               <Show when={!docIndex.building()}>
                 <button
@@ -277,143 +203,165 @@ export default function DocIndexPage() {
             </div>
           </Show>
 
-          {/* Document list */}
+          {/* RAG search interface */}
           <Show when={docIndex.docs().length > 0}>
             <div class="flex-1 min-h-0 overflow-y-auto">
-              <div class="w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 min-w-0">
+              <div class="w-full max-w-4xl mx-auto px-4 sm:px-6 py-5 min-w-0">
 
-                {/* Stats + search row */}
-                <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
-                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-500">
-                    <span class="text-zinc-300 font-medium">{docIndex.docs().length}</span> 个文件
-                    <span class="text-zinc-700 hidden sm:inline">·</span>
-                    <span class="text-zinc-300 font-medium">{totalPages()}</span> 页
-                    <span class="text-zinc-700 hidden sm:inline">·</span>
-                    <span class="text-zinc-300 font-medium">{totalSections()}</span> 章节
-                    <span class="text-zinc-700 hidden sm:inline">·</span>
-                    <span class="text-zinc-300 font-medium">{totalKnowledgePoints()}</span> 知识点
-                    <Show when={lastIndexed()}>
-                      <span class="text-zinc-700 hidden sm:inline">·</span>
-                      <span>上次索引 {formatDate(lastIndexed()!)}</span>
-                    </Show>
-                  </div>
-                  <div class="flex-1" />
-                  <div class="relative w-full sm:w-auto">
-                    <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                {/* Search bar */}
+                <div class="mb-6">
+                  <div class="relative">
+                    <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
                     </svg>
                     <input
                       type="text"
-                      placeholder="筛选文件或知识点…"
-                      value={search()}
-                      onInput={e => setSearch(e.currentTarget.value)}
-                      class="h-8 pl-7 pr-3 w-full sm:w-44 rounded-md text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-[color:var(--accent)] transition"
+                      placeholder="搜索文档内容…（支持关键词和语义检索）"
+                      value={query()}
+                      onInput={e => doSearch(e.currentTarget.value)}
+                      class="h-11 pl-11 pr-4 w-full rounded-xl text-[13px] bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent)]/20 transition"
                     />
+                    <Show when={query()}>
+                      <button
+                        onClick={() => { setQuery(''); setSearchResults([]); setSearched(false); }}
+                        class="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-zinc-500 hover:text-zinc-300 hover:bg-[color:var(--bg-elevated)] transition"
+                      >
+                        <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </Show>
+                  </div>
+                  <div class="flex items-center gap-3 mt-2 text-[11px] text-zinc-600">
+                    <span>
+                      <span class="text-zinc-400 font-medium">{docIndex.docs().length}</span> 个文件已索引
+                    </span>
+                    <span>·</span>
+                    <span>
+                      <span class="text-zinc-400 font-medium">{totalPages()}</span> 个章节
+                    </span>
+                    <Show when={lastIndexed()}>
+                      <span>·</span>
+                      <span>上次索引 {formatDate(lastIndexed()!)}</span>
+                    </Show>
                   </div>
                 </div>
 
-                {/* No results */}
-                <Show when={search() && folderGroups().length === 0}>
-                  <p class="text-[12px] text-zinc-600 text-center py-12">没有匹配 "{search()}" 的文件</p>
+                {/* Search loading */}
+                <Show when={searchLoading()}>
+                  <div class="flex items-center justify-center py-12">
+                    <div class="flex items-center gap-2 text-[12px] text-zinc-500">
+                      <div class="w-4 h-4 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                      检索中…
+                    </div>
+                  </div>
                 </Show>
 
-                {/* Folder groups */}
-                <div class="space-y-1 pb-4">
-                  <For each={folderGroups()}>
-                    {(group) => {
-                      const isCollapsed = () => !expanded().has(group.relPath);
-                      return (
-                        <div class="rounded-xl border border-[color:var(--border-subtle)] overflow-hidden">
-                          <button
-                            onClick={() => toggleExpand(group.relPath)}
-                            class="w-full flex items-center gap-2.5 px-4 py-2.5 bg-[color:var(--bg-surface)] hover:bg-[color:var(--bg-elevated)] transition-colors text-left"
-                          >
-                            <svg
-                              class={`w-3 h-3 text-zinc-500 transition-transform shrink-0 ${isCollapsed() ? '-rotate-90' : ''}`}
-                              fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"
-                            >
-                              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-                            </svg>
-                            <svg class="w-3.5 h-3.5 text-yellow-500/80 shrink-0" fill="currentColor" viewBox="0 0 24 24">
-                              <path d="M19.5 21a3 3 0 003-3v-4.5a3 3 0 00-3-3h-15a3 3 0 00-3 3V18a3 3 0 003 3h15zM1.5 10.146V6a3 3 0 013-3h5.379a2.25 2.25 0 011.59.659l2.122 2.121c.14.141.331.22.53.22H19.5a3 3 0 013 3v1.146A4.483 4.483 0 0019.5 9h-15a4.483 4.483 0 00-3 1.146z" />
-                            </svg>
-                            <span class="text-[12px] font-medium text-zinc-300 truncate flex-1">
-                              {group.relPath || <span class="text-zinc-500 italic">项目根目录</span>}
-                            </span>
-                            <span class="text-[10px] text-zinc-600 shrink-0">
-                              {group.files.length} 个文件
-                            </span>
-                          </button>
-
-                          <Show when={!isCollapsed()}>
-                            <div class="bg-[color:var(--bg-base)]">
-                              <For each={group.files}>
-                                {(doc, i) => {
-                                  const ext = docExt(doc.docPath);
-                                  const name = docBasename(doc.docPath);
-                                  const isLast = () => i() === group.files.length - 1;
-                                  const isSelected = () => selectedDoc()?.docPath === doc.docPath;
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() => openDocDetail(doc)}
-                                      class={`w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-[color:var(--bg-surface)] transition-colors ${!isLast() ? 'border-b border-[color:var(--border-subtle)]/40' : ''} ${isSelected() ? 'bg-[color:var(--bg-surface)] ring-1 ring-inset ring-[color:var(--accent)]/30' : ''}`}
-                                    >
-                                      <div class="w-4 shrink-0 flex justify-center">
-                                        <FileIcon />
-                                      </div>
-                                      <span class="flex-1 text-[12px] text-zinc-300 truncate font-mono min-w-0" title={doc.docPath}>
-                                        {name}
-                                      </span>
-                                      <Show when={(doc.labelCount || 0) > 0}>
-                                        <span class="text-[10px] text-violet-400/90 shrink-0 tabular-nums hidden sm:inline">
-                                          {doc.labelCount} 知识点
-                                        </span>
-                                      </Show>
-                                      <ExtBadge ext={ext} />
-                                      <span class="text-[11px] text-zinc-600 w-12 text-right shrink-0 hidden sm:block">
-                                        {formatDate(doc.indexedAt)}
-                                      </span>
-                                      <svg class="w-3.5 h-3.5 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                                      </svg>
-                                    </button>
-                                  );
-                                }}
-                              </For>
+                {/* Search results */}
+                <Show when={!searchLoading() && searched()}>
+                  <Show
+                    when={searchResults().length > 0}
+                    fallback={
+                      <div class="text-center py-12">
+                        <p class="text-[13px] text-zinc-500">没有找到匹配 "{query()}" 的内容</p>
+                      </div>
+                    }
+                  >
+                    <div class="space-y-2">
+                      <For each={searchResults()}>
+                        {(hit) => (
+                          <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] p-4 hover:border-[color:var(--border-default)] transition group">
+                            {/* Header: filename + score */}
+                            <div class="flex items-center gap-2 mb-2">
+                              <svg class="w-3.5 h-3.5 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                              </svg>
+                              <span class="text-[12px] text-zinc-300 font-mono truncate">{docBasename(hit.docPath)}</span>
+                              <Show when={hit.sectionTitle}>
+                                <span class="text-[11px] text-zinc-600">·</span>
+                                <span class="text-[11px] text-zinc-500 truncate">{hit.sectionTitle}</span>
+                              </Show>
+                              <div class="flex-1" />
+                              <div class="flex items-center gap-1.5">
+                                <div class="h-1 w-10 rounded-full bg-zinc-800 overflow-hidden">
+                                  <div
+                                    class="h-full rounded-full bg-[color:var(--accent)]/60"
+                                    style={{ width: scorePercent(hit.score) }}
+                                  />
+                                </div>
+                                <span class="text-[10px] text-zinc-600 tabular-nums font-mono">{scorePercent(hit.score)}</span>
+                              </div>
                             </div>
-                          </Show>
-                        </div>
-                      );
-                    }}
-                  </For>
-                </div>
+
+                            {/* Labels */}
+                            <Show when={hit.labels && hit.labels.length > 0}>
+                              <div class="flex flex-wrap gap-1 mb-2">
+                                <For each={hit.labels}>
+                                  {(label) => (
+                                    <span class={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${labelColor(label)}`}>
+                                      {label}
+                                    </span>
+                                  )}
+                                </For>
+                              </div>
+                            </Show>
+
+                            {/* Summary */}
+                            <Show when={hit.summary}>
+                              <p class="text-[12px] text-zinc-400 leading-relaxed line-clamp-3">
+                                {hit.summary}
+                              </p>
+                            </Show>
+
+                            {/* Footer: path + date */}
+                            <div class="flex items-center gap-2 mt-2 pt-2 border-t border-[color:var(--border-subtle)]/40 text-[10px] text-zinc-600">
+                              <span class="truncate font-mono" title={hit.docPath}>{hit.docPath}</span>
+                              <div class="flex-1" />
+                              <Show when={hit.indexedAt}>
+                                <span>{formatDate(hit.indexedAt)}</span>
+                              </Show>
+                            </div>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </Show>
+
+                {/* Initial state: show docs overview when no search */}
+                <Show when={!searched()}>
+                  <div class="space-y-1.5">
+                    <For each={docIndex.docs()}>
+                      {(doc) => {
+                        const ext = docBasename(doc.docPath).split('.').pop()?.toLowerCase() || '';
+                        return (
+                          <div class="rounded-lg border border-[color:var(--border-subtle)]/60 bg-[color:var(--bg-surface)]/50 px-4 py-2.5 flex items-center gap-3 group hover:bg-[color:var(--bg-surface)] transition">
+                            <svg class="w-3.5 h-3.5 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                            </svg>
+                            <span class="text-[12px] text-zinc-400 font-mono truncate flex-1">{docBasename(doc.docPath)}</span>
+                            <span class={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border font-mono
+                              ${ext === 'md' || ext === 'mdc' ? 'text-zinc-300 bg-zinc-300/10 border-zinc-300/20' :
+                                ext === 'rst' ? 'text-sky-300 bg-sky-400/10 border-sky-400/20' :
+                                'text-zinc-400 bg-zinc-400/10 border-zinc-400/20'}`}>
+                              {ext || 'txt'}
+                            </span>
+                            <Show when={(doc.labelCount || 0) > 0}>
+                              <span class="text-[10px] text-zinc-600 tabular-nums">{doc.labelCount} 标签</span>
+                            </Show>
+                            <span class="text-[10px] text-zinc-700 tabular-nums">{doc.pageCount} 页</span>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Show>
+
               </div>
             </div>
           </Show>
         </div>
       </div>
-
-      {/* Knowledge points sidebar — desktop slide-over + mobile full-screen drawer */}
-      <FileSlidePanel
-        open={() => selectedDoc() !== null}
-        onClose={closeDocDetail}
-        title="文档知识点"
-        hideHeader
-        panelClass="md:w-[min(460px,92vw)]"
-      >
-        <Show when={selectedDoc()} keyed>
-          {(doc) => (
-            <DocKnowledgeSidebar
-              doc={doc}
-              loading={detailLoading()}
-              selectedLabel={selectedLabel()}
-              onSelectLabel={setSelectedLabel}
-              onClose={closeDocDetail}
-            />
-          )}
-        </Show>
-      </FileSlidePanel>
 
       {/* Build modal */}
       <Show when={showBuildModal()}>
@@ -421,8 +369,8 @@ export default function DocIndexPage() {
           class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setShowBuildModal(false); }}
         >
-          <div class="w-full max-w-[440px] bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden">
-            <div class="px-6 pt-6 pb-4 border-b border-[color:var(--border-subtle)]">
+          <div class="w-full max-w-[400px] bg-[color:var(--bg-surface)] border border-[color:var(--border-default)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden">
+            <div class="px-6 pt-6 pb-4">
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <h2 class="text-[15px] font-semibold text-zinc-100">
@@ -430,8 +378,8 @@ export default function DocIndexPage() {
                   </h2>
                   <p class="text-[12px] text-zinc-500 mt-1 leading-relaxed">
                     {isRebuild()
-                      ? '从头重新分析所有文档。'
-                      : 'Markdown 按章节自动提取知识点（无需 LLM）；PDF/Office 等格式使用所选模型生成标签，并为每个知识点写入笔记。'}
+                      ? '从头重新扫描并索引所有文档。'
+                      : '扫描工作区中的 Markdown / TXT 文档，自动提取关键词、生成摘要并建立向量索引。无需 LLM。'}
                   </p>
                 </div>
                 <button
@@ -445,71 +393,6 @@ export default function DocIndexPage() {
               </div>
             </div>
 
-            <div class="px-3 py-2 max-h-[320px] overflow-y-auto">
-              <Show when={docIndex.models().filter(m => m.enabled).length === 0}>
-                <div class="px-3 py-8 text-center text-[12px] text-zinc-500">
-                  暂无可用模型。请在设置中配置服务商。
-                </div>
-              </Show>
-              <For each={[...new Set(docIndex.models().filter(m => m.enabled).map(m => m.providerId))]}>
-                {(providerId) => {
-                  const pModels = () => docIndex.models().filter(m => m.enabled && m.providerId === providerId);
-                  const providerLabel: Record<string, string> = {
-                    anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter',
-                    google: 'Google', mistral: 'Mistral', ollama: 'Ollama',
-                  };
-                  const providerColor: Record<string, string> = {
-                    anthropic: '#fb923c', openai: '#34d399', openrouter: '#a78bfa',
-                    google: '#60a5fa', mistral: '#f43f5e', ollama: '#14b8a6',
-                  };
-                  return (
-                    <div class="mb-1">
-                      <div class="flex items-center gap-2 px-2 py-1.5">
-                        <span class="w-1.5 h-1.5 rounded-full" style={{ background: providerColor[providerId] || '#71717a' }} />
-                        <span class="text-[10px] font-semibold uppercase tracking-wider" style={{ color: providerColor[providerId] || '#71717a' }}>
-                          {providerLabel[providerId] || providerId}
-                        </span>
-                      </div>
-                      <For each={pModels()}>
-                        {(model) => {
-                          const isSel = () => docIndex.selectedModel() === model.id;
-                          return (
-                            <button
-                              onClick={() => docIndex.selectModel(model.id)}
-                              class={`w-full text-left px-3 py-2.5 rounded-lg mb-0.5 flex items-center justify-between gap-3 transition-colors
-                                ${isSel() ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent)]' : 'text-zinc-200 hover:bg-[color:var(--bg-elevated)]'}`}
-                            >
-                              <div class="flex items-center gap-2.5 min-w-0">
-                                <div class={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0
-                                  ${isSel() ? 'border-[color:var(--accent)] bg-[color:var(--accent)]' : 'border-zinc-600'}`}>
-                                  <Show when={isSel()}>
-                                    <svg class="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                                      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
-                                    </svg>
-                                  </Show>
-                                </div>
-                                <span class="text-[13px] font-medium truncate">{model.name}</span>
-                                <Show when={model.default}>
-                                  <span class="text-[9px] text-zinc-500 uppercase tracking-wider">默认</span>
-                                </Show>
-                              </div>
-                              <Show when={model.inputPricePerM > 0}>
-                                <span class="text-[10px] text-zinc-500 font-mono">
-                                  ${model.inputPricePerM % 1 === 0 ? model.inputPricePerM : model.inputPricePerM.toFixed(2)}
-                                  <span class="text-zinc-700">/</span>
-                                  ${model.outputPricePerM % 1 === 0 ? model.outputPricePerM : model.outputPricePerM.toFixed(2)}
-                                </span>
-                              </Show>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
-
             <div class="px-6 py-4 border-t border-[color:var(--border-subtle)] flex items-center justify-end gap-3">
               <button
                 onClick={() => setShowBuildModal(false)}
@@ -519,13 +402,12 @@ export default function DocIndexPage() {
               </button>
               <button
                 onClick={handleConfirmBuild}
-                disabled={!docIndex.selectedModel()}
-                class="h-8 px-4 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5"
+                class="h-8 px-4 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] transition flex items-center gap-1.5"
               >
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />
                 </svg>
-                {isRebuild() ? '重建' : '索引文档'}
+                {isRebuild() ? '重建' : '开始索引'}
               </button>
             </div>
           </div>

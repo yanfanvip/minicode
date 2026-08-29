@@ -11,7 +11,6 @@ require (
 	github.com/go-chi/chi/v5 v5.2.5
 	github.com/joho/godotenv v1.5.1
 	github.com/knights-analytics/hugot v0.7.5
-	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/mark3labs/mcp-go v0.49.0
 	github.com/odvcencio/gotreesitter v0.20.5
 	github.com/oklog/ulid/v2 v2.1.1

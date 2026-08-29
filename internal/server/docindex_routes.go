@@ -38,7 +38,6 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Directory string `json:"directory"`
 		Rebuild   bool   `json:"rebuild"`
-		Model     string `json:"model,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -74,11 +73,6 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if deleted, err := ws.NoteStore.DeleteIndexNotes(dir); err != nil {
-			slog.Warn("delete index notes on rebuild failed", "dir", dir, "err", err)
-		} else if deleted > 0 {
-			slog.Info("deleted index notes on rebuild", "dir", dir, "count", deleted)
-		}
 	}
 
 	docStore := ws.DocindexStore
@@ -94,11 +88,8 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 			s.bus.Publish("docindex.built", map[string]string{"directory": dir})
 		}()
 
-		idx := indexer.New(dir, docStore, s.loopRunner)
-		if input.Model != "" {
-			idx = idx.WithModel(input.Model)
-		}
-		idx = idx.WithFinalize(s.docIndexFinalizeOptions(ws, dir))
+		idx := indexer.New(dir, docStore).
+			WithFinalize(s.docIndexFinalizeOptions(ws, dir))
 
 		// Store progress tracker so the status endpoint can report progress.
 		s.docindexMu.Lock()
@@ -177,20 +168,37 @@ func (s *Server) handleDocIndexSearch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "query is required", http.StatusBadRequest)
 		return
 	}
-	embedder, err := s.docEmbedder()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	prefix := ws.Dir
 	if input.Subdir != "" {
 		prefix = filepath.Join(ws.Dir, filepath.FromSlash(input.Subdir))
 	}
-	hits, err := ws.DocindexStore.SemanticSearch(r.Context(), embedder, prefix, input.Query, input.TopK)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+
+	// Hybrid search: FTS5 keyword matching + vector similarity via RRF fusion.
+	topK := input.TopK
+	if topK <= 0 {
+		topK = 10
 	}
+
+	// Step 1: FTS5 keyword search (fast, always available).
+	ftsHits, err := ws.DocindexStore.FTSSearch(prefix, input.Query, topK*2)
+	if err != nil {
+		slog.Warn("fts search failed", "err", err)
+		ftsHits = nil
+	}
+
+	// Step 2: Vector similarity search (if embedder available).
+	embedder, embedErr := s.docEmbedder()
+	var vecHits []docindex.SearchResult
+	if embedErr == nil {
+		vecHits, err = ws.DocindexStore.SemanticSearch(r.Context(), embedder, prefix, input.Query, topK*2)
+		if err != nil {
+			slog.Warn("vector search failed", "err", err)
+			vecHits = nil
+		}
+	}
+
+	// Step 3: RRF (Reciprocal Rank Fusion) merge.
+	hits := docindex.RRFMerge(ftsHits, vecHits, topK)
 	if hits == nil {
 		hits = []docindex.SearchResult{}
 	}

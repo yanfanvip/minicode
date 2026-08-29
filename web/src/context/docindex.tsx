@@ -1,10 +1,9 @@
 import { createContext, useContext, type ParentComponent } from 'solid-js';
 import { createSignal, createEffect, on } from 'solid-js';
 import {
-  type DocSummary, type ModelInfo,
-  getDocIndexBuildStatus, buildDocIndex, getIndexedDocs, getModels,
+  type DocSummary,
+  getDocIndexBuildStatus, buildDocIndex, getIndexedDocs,
 } from '../api/client';
-import { defaultSelectableModel, selectableModels } from '../lib/models';
 import { useServer } from './server';
 
 interface IndexProgress {
@@ -18,9 +17,6 @@ interface DocIndexContextValue {
   docs: () => DocSummary[];
   loading: () => boolean;
   building: () => boolean;
-  models: () => ModelInfo[];
-  selectedModel: () => string;
-  selectModel: (id: string) => void;
   refresh: () => Promise<void>;
   build: (rebuild?: boolean) => Promise<void>;
   progress: () => IndexProgress | null;
@@ -33,41 +29,8 @@ export const DocIndexProvider: ParentComponent = (props) => {
   const [docs, setDocs] = createSignal<DocSummary[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [building, setBuilding] = createSignal(false);
-  const [models, setModels] = createSignal<ModelInfo[]>([]);
-  const [selectedModelId, setSelectedModelId] = createSignal<string>('');
   const [progress, setProgress] = createSignal<IndexProgress | null>(null);
 
-  // Load models whenever the directory changes
-  createEffect(on(server.directory, () => {
-    getModels()
-      .then((list) => setModels(list || []))
-      .catch((e) => console.error('docindex: load models failed:', e));
-  }));
-
-  const selectedModel = (): string => {
-    const id = selectedModelId();
-    const available = selectableModels(models());
-    if (id && available.some((m) => m.id === id)) return id;
-    return defaultSelectableModel(models())?.id || '';
-  };
-
-  const selectModel = (id: string) => setSelectedModelId(id);
-
-  async function refresh() {
-    const dir = server.directory();
-    if (!dir) return;
-    setLoading(true);
-    try {
-      const d = await getIndexedDocs(dir);
-      setDocs(d || []);
-    } catch (e) {
-      console.error('docindex refresh failed:', e);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Poll for progress while building
   let progressTimer: ReturnType<typeof setInterval> | null = null;
 
   function startProgressPolling() {
@@ -83,9 +46,6 @@ export const DocIndexProvider: ParentComponent = (props) => {
             percent: status.percent ?? 0,
           });
         } else if (building()) {
-          // Build finished (or crashed) — polling is the reliable fallback
-          // when SSE events (docindex.built / docindex.progress phase=done)
-          // are missed due to bus drops or reconnection gaps.
           setBuilding(false);
           setProgress(null);
           stopProgressPolling();
@@ -110,12 +70,26 @@ export const DocIndexProvider: ParentComponent = (props) => {
     setProgress({ total: 0, completed: 0, failed: 0, percent: 0 });
     startProgressPolling();
     try {
-      await buildDocIndex(server.directory() || undefined, rebuild, selectedModel() || undefined);
+      await buildDocIndex(server.directory() || undefined, rebuild);
     } catch (e) {
       console.error('start docindex build failed:', e);
       setBuilding(false);
       setProgress(null);
       stopProgressPolling();
+    }
+  }
+
+  async function refresh() {
+    const dir = server.directory();
+    if (!dir) return;
+    setLoading(true);
+    try {
+      const d = await getIndexedDocs(dir);
+      setDocs(d || []);
+    } catch (e) {
+      console.error('docindex refresh failed:', e);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -183,9 +157,6 @@ export const DocIndexProvider: ParentComponent = (props) => {
     docs,
     loading,
     building,
-    models,
-    selectedModel,
-    selectModel,
     refresh,
     build,
     progress,

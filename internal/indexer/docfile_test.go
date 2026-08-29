@@ -12,11 +12,13 @@ func TestIsDocFile(t *testing.T) {
 		{".md", true},
 		{".MD", true},
 		{".mdc", true},
+		{".rst", true},
 		{".txt", true},
-		{".pdf", true},
-		{".docx", true},
-		{".pptx", true},
-		{".xlsx", true},
+		// Binary formats are no longer supported
+		{".pdf", false},
+		{".docx", false},
+		{".pptx", false},
+		{".xlsx", false},
 		{".go", false},
 		{".ts", false},
 		{".json", false},
@@ -26,14 +28,5 @@ func TestIsDocFile(t *testing.T) {
 		if got := IsDocFile(tt.ext); got != tt.want {
 			t.Errorf("IsDocFile(%q) = %v, want %v", tt.ext, got, tt.want)
 		}
-	}
-}
-
-func TestXMLToPlain(t *testing.T) {
-	in := `<w:document><w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:t> &amp; world</w:t></w:r></w:p></w:document>`
-	got := xmlToPlain(in)
-	want := "Hello & world"
-	if got != want {
-		t.Fatalf("xmlToPlain() = %q, want %q", got, want)
 	}
 }

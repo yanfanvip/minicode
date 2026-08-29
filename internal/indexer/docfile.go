@@ -6,20 +6,12 @@ import (
 )
 
 // docFileExtensions is the whitelist of file types indexed as project documents.
+// Only text-based formats are supported — no PDF, Office, or binary formats.
 var docFileExtensions = map[string]struct{}{
-	// Plain text / markdown
 	".txt": {}, ".md": {}, ".mdc": {}, ".rst": {},
-	// PDF
-	".pdf": {},
-	// Microsoft Word
-	".doc": {}, ".docx": {},
-	// Microsoft PowerPoint
-	".ppt": {}, ".pptx": {},
-	// Microsoft Excel
-	".xls": {}, ".xlsx": {},
 }
 
-// IsDocFile reports whether ext (e.g. ".pdf") is an indexable document extension.
+// IsDocFile reports whether ext (e.g. ".md") is an indexable document extension.
 func IsDocFile(ext string) bool {
 	_, ok := docFileExtensions[strings.ToLower(ext)]
 	return ok
