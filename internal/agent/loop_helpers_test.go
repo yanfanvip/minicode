@@ -35,8 +35,8 @@ func TestToolNeedsSerialExecution(t *testing.T) {
 	if !tool.NeedsSerialExecution("Bash", nil, reg, nil) {
 		t.Fatal("bash should be serial")
 	}
-	if !tool.NeedsSerialExecution("save_insight", nil, reg, nil) {
-		t.Fatal("save_insight should be serial")
+	if !tool.NeedsSerialExecution("notebook", nil, reg, nil) {
+		t.Fatal("notebook should be serial")
 	}
 	if tool.NeedsSerialExecution("read", nil, reg, nil) {
 		t.Fatal("read should be parallel")

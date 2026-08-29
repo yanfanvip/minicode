@@ -11,7 +11,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 )
 
-func TestSaveInsight_CreateAndUpdate(t *testing.T) {
+func TestNotebook_CreateAndUpdate(t *testing.T) {
 	dir := t.TempDir()
 	database, err := db.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -20,7 +20,7 @@ func TestSaveInsight_CreateAndUpdate(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewSaveInsightTool(store)
+	tool := NewNotebookTool(store)
 	tctx := Context{SessionDir: dir, ProjectDir: dir, SessionID: "ses_test"}
 
 	args, _ := json.Marshal(map[string]string{
@@ -62,7 +62,7 @@ func TestSaveInsight_CreateAndUpdate(t *testing.T) {
 	}
 }
 
-func TestSaveInsight_RejectsLongContent(t *testing.T) {
+func TestNotebook_RejectsLongContent(t *testing.T) {
 	dir := t.TempDir()
 	database, err := db.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -70,7 +70,7 @@ func TestSaveInsight_RejectsLongContent(t *testing.T) {
 	}
 	defer database.Close()
 
-	tool := NewSaveInsightTool(note.NewStore(database))
+	tool := NewNotebookTool(note.NewStore(database))
 	long := strings.Repeat("字", maxInsightChars+1)
 	args, _ := json.Marshal(map[string]string{
 		"category": "flow",
@@ -119,7 +119,7 @@ func TestNormalizeInsightContent_Bullets(t *testing.T) {
 	}
 }
 
-func TestSaveInsight_SavesToDatabase(t *testing.T) {
+func TestNotebook_SavesToDatabase(t *testing.T) {
 	dir := t.TempDir()
 	database, err := db.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -128,7 +128,7 @@ func TestSaveInsight_SavesToDatabase(t *testing.T) {
 	defer database.Close()
 
 	store := note.NewStore(database)
-	tool := NewSaveInsightTool(store)
+	tool := NewNotebookTool(store)
 	args, _ := json.Marshal(map[string]string{
 		"category": "convention",
 		"topic":    "冲突裁决",

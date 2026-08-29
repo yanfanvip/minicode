@@ -264,9 +264,9 @@ func BenchmarkTool_ProjectOverview(b *testing.B) {
 
 
 
-func BenchmarkTool_SaveInsight(b *testing.B) {
+func BenchmarkTool_Notebook(b *testing.B) {
 	env := newBenchEnv(b)
-	t := NewSaveInsightTool(env.note)
+	t := NewNotebookTool(env.note)
 	args := mustJSON(map[string]any{
 		"category": "architecture",
 		"topic":    "benchmark test",
@@ -351,7 +351,7 @@ func BenchmarkRegistry_List(b *testing.B) {
 		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 	}))
 	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note, nil))
-	reg.Register(NewSaveInsightTool(env.note))
+			reg.Register(NewNotebookTool(env.note))
 	
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -399,7 +399,7 @@ func BenchmarkAllTools(b *testing.B) {
 			DocStore: env.docindex, Callgraph: env.callgraph, NoteStore: env.note,
 			Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 		}), mustJSON(map[string]any{})},
-		{"save_insight", NewSaveInsightTool(env.note), mustJSON(map[string]any{
+		{"notebook", NewNotebookTool(env.note), mustJSON(map[string]any{
 			"category": "architecture", "topic": "bench", "content": "- note",
 		})},
 		{"memory_recall", NewMemoryRecallTool(nil, nil), mustJSON(map[string]any{

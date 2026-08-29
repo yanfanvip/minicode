@@ -605,7 +605,7 @@ func isReadTool(name string) bool {
 // isOrientationTool returns true for tools that should never be compressed.
 func isOrientationTool(name string) bool {
 	switch name {
-	case "project_overview", "doc_retrieve", "save_insight",
+	case "project_overview", "doc_retrieve", "notebook",
 		"codebase_map", "callgraph", "memory_recall":
 		return true
 	default:
@@ -687,7 +687,7 @@ var compactToolDescriptions = map[string]string{
 	"callgraph":    "查询调用图",
 	"codebase_map": "代码库结构图",
 	"doc_retrieve":        "文档检索+摘录",
-	"save_insight":        "沉淀精简任务笔记",
+	"notebook":        "沉淀精简任务笔记",
 	"project_overview": "项目全能力定向快照",
 	"web_search":   "网络搜索",
 	"memory_recall": "检索历史记忆",

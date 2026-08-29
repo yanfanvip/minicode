@@ -208,16 +208,16 @@ func TestCompressToolResultsSmart_WriteToolsGetStatusSummary(t *testing.T) {
 
 func TestCompressToolResultsSmart_WriteToolsGetStatusSummary_WithOrientation(t *testing.T) {
 	msgs := []provider.ModelMessage{
-		{Role: "tool", Name: "save_insight", Content: mustJSONStr("saved")},
+		{Role: "tool", Name: "notebook", Content: mustJSONStr("saved")},
 	}
 	cfg := DefaultToolCompressionConfig()
 	out := compressToolResultsSmart(msgs, cfg)
 
-	// save_insight is both write and orientation → orientation wins, skipped.
+	// notebook is both write and orientation → orientation wins, skipped.
 	var result string
 	_ = json.Unmarshal(out[0].Content, &result)
 	if result != "saved" {
-		t.Fatalf("save_insight is orientation tool, should be preserved, got %q", result)
+		t.Fatalf("notebook is orientation tool, should be preserved, got %q", result)
 	}
 }
 

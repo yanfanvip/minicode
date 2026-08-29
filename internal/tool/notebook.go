@@ -21,24 +21,24 @@ const (
 
 var insightSlugPattern = regexp.MustCompile(`[^a-z0-9]+`)
 
-// SaveInsightTool persists concise task insights (architecture, flows, conventions)
+// NotebookTool persists concise task insights (architecture, flows, conventions)
 // that are hard to verify from code alone.
-type SaveInsightTool struct {
+type NotebookTool struct {
 	NoteStore *note.Store
 }
 
-func NewSaveInsightTool(store *note.Store) SaveInsightTool {
-	return SaveInsightTool{NoteStore: store}
+func NewNotebookTool(store *note.Store) NotebookTool {
+	return NotebookTool{NoteStore: store}
 }
 
-func (SaveInsightTool) ID() string { return "save_insight" }
+func (NotebookTool) ID() string { return "notebook" }
 
-func (SaveInsightTool) Description() string {
+func (NotebookTool) Description() string {
 	return `沉淀精简任务笔记：整体框架、流程设计、代码难验证的约定/意图。每条≤600字；同 category+topic 更新而非重复创建。
 参数: category(architecture|flow|convention), topic(短标题), content(精简要点，建议 bullet)`
 }
 
-func (SaveInsightTool) Parameters() json.RawMessage {
+func (NotebookTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"required": ["category", "topic", "content"],
@@ -60,7 +60,7 @@ func (SaveInsightTool) Parameters() json.RawMessage {
 	}`)
 }
 
-func (t SaveInsightTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.NoteStore == nil {
 		return Result{Title: "沉淀笔记", Output: "笔记存储不可用。"}, nil
 	}
@@ -70,7 +70,7 @@ func (t SaveInsightTool) Execute(ctx context.Context, args json.RawMessage, tctx
 		Content  string `json:"content"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
-		return Result{}, fmt.Errorf("parse save_insight args: %w", err)
+		return Result{}, fmt.Errorf("parse notebook args: %w", err)
 	}
 
 	category := strings.TrimSpace(strings.ToLower(params.Category))
