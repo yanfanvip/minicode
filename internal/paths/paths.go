@@ -3,7 +3,7 @@
 // Global settings (providers, models, MCP, caches) live under GlobalRoot()
 // (default: <cwd>/.global, overridable via --data-dir).
 //
-// Workspace-scoped data (sessions, call graph, notes, agent memory, plans)
+// Workspace-scoped data (sessions, call graph, agent memory, plans)
 // lives under <workspace>/.minicode/.
 package paths
 
@@ -77,11 +77,6 @@ func MemoryDB(workspace string) string {
 	return WorkspaceDB(workspace)
 }
 
-// NotesDir returns the directory for note markdown files.
-func NotesDir(workspace string) string {
-	return filepath.Join(StateRoot(workspace), "notes")
-}
-
 // PlansDir returns the directory for in-progress and locked plan markdown files.
 func PlansDir(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "plan")
@@ -116,11 +111,6 @@ func LightpandaDir() string {
 		return env
 	}
 	return filepath.Join(GlobalRoot(), "lightpanda")
-}
-
-// NotesGlobPattern returns a glob pattern (for the glob tool) covering note files.
-func NotesGlobPattern(workspace string) string {
-	return relOrAbsGlob(workspace, NotesDir(workspace))
 }
 
 // PlansRelDir returns a path suitable for agent prompts (relative to workspace when possible).
@@ -176,7 +166,7 @@ func IsTaskWorktreeCheckout(dir string) bool {
 // EnsureStateDirs creates standard subdirectories under the workspace state root.
 func EnsureStateDirs(workspace string) error {
 	root := StateRoot(workspace)
-	for _, sub := range []string{"notes", "plan", "archives", "worktrees", "chain-merges"} {
+	for _, sub := range []string{"plan", "archives", "worktrees", "chain-merges"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
 			return err
 		}

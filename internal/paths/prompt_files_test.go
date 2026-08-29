@@ -32,16 +32,12 @@ func TestIsAgentWritableStateFile(t *testing.T) {
 	stateRoot := StateRoot(dir)
 	agent := AgentMDPath(dir)
 	memory := MemoryMDPath(dir)
-	notes := filepath.Join(stateRoot, "notes", "foo.md")
 
 	if !IsAgentWritableStateFile(stateRoot, agent) {
 		t.Fatal("AGENT.md should be writable")
 	}
 	if !IsAgentWritableStateFile(stateRoot, memory) {
 		t.Fatal("MEMORY.md should be writable")
-	}
-	if IsAgentWritableStateFile(stateRoot, notes) {
-		t.Fatal("notes should not be writable via prompt whitelist")
 	}
 	if IsAgentWritableStateFile(stateRoot, filepath.Join(dir, "main.go")) {
 		t.Fatal("project source should not match")
