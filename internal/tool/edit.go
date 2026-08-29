@@ -164,9 +164,25 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 				return Result{}, err
 			}
 		}
-		// Find the end of the symbol's region by scanning from its line
-		symStart, symEnd := findSymbolRegion(content, best.Line)
-		editStart, editEnd = symStart, symEnd
+		// Find the end of the symbol's region.
+		// Prefer end_line from callgraph (tree-sitter derived), fallback to brace matching.
+		if best.EndLine > 0 && best.EndLine >= best.Line {
+			// Compute byte range from line numbers
+			startByte := lineToByteOffset(content, best.Line)
+			endByte := lineToByteOffset(content, best.EndLine)
+			// endByte points to start of endLine; include the whole end line.
+			lines := strings.Split(content, "\n")
+			if best.EndLine-1 < len(lines) {
+				endByte += len(lines[best.EndLine-1]) + 1 // +1 for \n
+			}
+			if endByte > len(content) {
+				endByte = len(content)
+			}
+			editStart, editEnd = startByte, endByte
+		} else {
+			symStart, symEnd := findSymbolRegion(content, best.Line)
+			editStart, editEnd = symStart, symEnd
+		}
 		hasRegion = true
 		regionSource = fmt.Sprintf("符号 %q (第 %d 行)", best.Symbol, best.Line)
 
@@ -340,6 +356,19 @@ func maxLine(a, b int) int {
 	return a
 }
 
+// lineToByteOffset returns the byte offset of the start of the given 1-based line number.
+func lineToByteOffset(content string, line int) int {
+	if line <= 1 {
+		return 0
+	}
+	offset := 0
+	lines := strings.Split(content, "\n")
+	for i := 0; i < line-1 && i < len(lines); i++ {
+		offset += len(lines[i]) + 1 // +1 for \n
+	}
+	return offset
+}
+
 // ---------------------------------------------------------------------------
 // 符号区域定位
 // ---------------------------------------------------------------------------
@@ -363,31 +392,78 @@ func findSymbolRegion(content string, symbolLine int) (int, int) {
 	}
 
 	// Look for opening brace on the symbol line or following lines
- braceSearchStart := symbolLine - 1 // 0-indexed
+	braceSearchStart := symbolLine - 1 // 0-indexed
 	openBraceLine := -1
 
 	for i := braceSearchStart; i < len(lines) && i < braceSearchStart+5; i++ {
-		if strings.Contains(lines[i], "{") {
+		if containsRealBrace(lines[i], '{') {
 			openBraceLine = i
 			break
 		}
 	}
 
 	if openBraceLine >= 0 {
-		// Brace-matching: find the closing brace
+		// Brace-matching with string/comment awareness
 		depth := 0
 		for i := openBraceLine; i < len(lines); i++ {
-			for _, ch := range lines[i] {
-				switch ch {
-				case '{':
+			braceInStringOrComment := false
+			inStrChar := byte(0) // 0 = not in string, '"' or '\'' = in that string
+			escaped := false
+			for j := 0; j < len(lines[i]); j++ {
+				ch := lines[i][j]
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' && inStrChar != 0 {
+					escaped = true
+					continue
+				}
+				if inStrChar != 0 {
+					if ch == inStrChar {
+						inStrChar = 0
+					}
+					continue
+				}
+				// Not in a string — check for string start, line comment, block comment
+				if ch == '"' || ch == '\'' || ch == '`' {
+					inStrChar = ch
+					continue
+				}
+				if ch == '/' {
+					if j+1 < len(lines[i]) && lines[i][j+1] == '/' {
+						break // line comment — ignore rest of line
+					}
+					if j+1 < len(lines[i]) && lines[i][j+1] == '*' {
+						// block comment: scan to closing */
+						braceInStringOrComment = true
+						j += 2
+						for j < len(lines[i])-1 {
+							if lines[i][j] == '*' && lines[i][j+1] == '/' {
+								j += 2
+								break
+							}
+							j++
+						}
+						continue
+					}
+				}
+				if ch == '#' && (j == 0 || !isAlphaNum(lines[i][j-1])) {
+					// Python/ruby line comment (only at start or after non-alpha)
+					if j == 0 || lines[i][j-1] == ' ' || lines[i][j-1] == '\t' {
+						break // line comment
+					}
+				}
+				// Count braces only outside strings and comments
+				if ch == '{' {
 					depth++
-				case '}':
+				} else if ch == '}' {
 					depth--
 					if depth == 0 {
 						// Found the end
 						endByte := 0
-						for j := 0; j <= i; j++ {
-							endByte += len(lines[j]) + 1
+						for k := 0; k <= i; k++ {
+							endByte += len(lines[k]) + 1
 						}
 						if endByte > len(content) {
 							endByte = len(content)
@@ -396,6 +472,7 @@ func findSymbolRegion(content string, symbolLine int) (int, int) {
 					}
 				}
 			}
+			_ = braceInStringOrComment
 		}
 		// If braces didn't close, return to end of file
 		return startByte, len(content)
@@ -427,6 +504,49 @@ func findSymbolRegion(content string, symbolLine int) (int, int) {
 		endByte = len(content)
 	}
 	return startByte, endByte
+}
+
+// containsRealBrace checks if the line contains the target brace character
+// outside of string literals and line comments.
+func containsRealBrace(line string, target byte) bool {
+	inStr := byte(0)
+	escaped := false
+	for j := 0; j < len(line); j++ {
+		ch := line[j]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inStr != 0 {
+			escaped = true
+			continue
+		}
+		if inStr != 0 {
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '/' && j+1 < len(line) && line[j+1] == '/' {
+			break // line comment
+		}
+		if ch == '#' && (j == 0 || line[j-1] == ' ' || line[j-1] == '\t') {
+			break // Python line comment
+		}
+		if ch == target {
+			return true
+		}
+	}
+	return false
+}
+
+// isAlphaNum reports whether b is an ASCII letter or digit.
+func isAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 // leadingSpaces counts leading whitespace characters (spaces and tabs) in s.

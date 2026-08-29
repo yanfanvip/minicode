@@ -35,6 +35,7 @@ type CallNode struct {
 	Symbol    string   `json:"symbol"`
 	FilePath  string   `json:"filePath"`
 	Line      int      `json:"line"`
+	EndLine   int      `json:"endLine,omitempty"`
 	Kind      NodeKind `json:"kind"`
 	Signature string   `json:"signature,omitempty"`
 	Doc       string   `json:"doc,omitempty"`

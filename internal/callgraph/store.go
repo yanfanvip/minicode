@@ -30,11 +30,12 @@ func NewStore(database *db.DB) *Store {
 // happened to be inserted last — a different node's id, silently attaching that
 // node's edges to this symbol on every rebuild.
 const upsertNodeSQL = `
-	INSERT INTO call_node (directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO call_node (directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(directory, package, symbol) DO UPDATE SET
 		file_path = excluded.file_path,
 		line = excluded.line,
+		end_line = excluded.end_line,
 		kind = excluded.kind,
 		signature = excluded.signature,
 		doc = excluded.doc,
@@ -42,7 +43,7 @@ const upsertNodeSQL = `
 	RETURNING id`
 
 func upsertNodeArgs(n CallNode, now int64) []any {
-	return []any{n.Directory, n.Package, n.Symbol, n.FilePath, n.Line,
+	return []any{n.Directory, n.Package, n.Symbol, n.FilePath, n.Line, n.EndLine,
 		string(n.Kind), n.Signature, n.Doc, now, now}
 }
 
@@ -98,7 +99,7 @@ func (s *Store) UpsertNodesBatch(nodes []CallNode) ([]int64, error) {
 // GetNode retrieves a call node by its row ID.
 func (s *Store) GetNode(id int64) (*CallNode, error) {
 	row := s.db.QueryRow(`
-		SELECT id, directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at
+		SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at
 		FROM call_node WHERE id = ?
 	`, id)
 	return scanNode(row)
@@ -107,7 +108,7 @@ func (s *Store) GetNode(id int64) (*CallNode, error) {
 // GetNodeBySymbol retrieves a call node by directory + package + symbol.
 func (s *Store) GetNodeBySymbol(directory, pkg, symbol string) (*CallNode, error) {
 	row := s.db.QueryRow(`
-		SELECT id, directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at
+		SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at
 		FROM call_node WHERE directory = ? AND package = ? AND symbol = ?
 	`, directory, pkg, symbol)
 	return scanNode(row)
@@ -115,7 +116,7 @@ func (s *Store) GetNodeBySymbol(directory, pkg, symbol string) (*CallNode, error
 
 // ListNodesByDirectory returns all call nodes for a directory, optionally filtered by package or kind.
 func (s *Store) ListNodesByDirectory(directory string, pkgFilter string, kindFilter NodeKind) ([]CallNode, error) {
-	query := `SELECT id, directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at
+	query := `SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at
 			  FROM call_node WHERE directory = ?`
 	args := []any{directory}
 	if pkgFilter != "" {
@@ -173,7 +174,7 @@ func (s *Store) ListKeyNodesByDirectory(directory string, pkgFilter string, kind
 	query += `
 			GROUP BY n.id
 		)
-		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
+		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.end_line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
 		FROM call_node n
 		JOIN degree d ON d.id = n.id
 		ORDER BY d.degree DESC, n.package, n.symbol
@@ -446,7 +447,7 @@ func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, err
 	// Try FTS5 first. If the virtual table does not exist the query will fail,
 	// in which case we fall back to the LIKE-based search.
 	rows, err := s.db.Query(`
-		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
+		SELECT n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.end_line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
 		FROM call_node_fts f
 		JOIN call_node n ON n.id = f.rowid
 		WHERE n.directory = ?
@@ -479,7 +480,7 @@ func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, err
 	// Fallback: LIKE-based substring search.
 	pattern := "%" + strings.ToLower(query) + "%"
 	rows, err = s.db.Query(`
-		SELECT id, directory, package, symbol, file_path, line, kind, signature, doc, created_at, updated_at
+		SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at
 		FROM call_node
 		WHERE directory = ?
 		  AND (LOWER(symbol) LIKE ? OR LOWER(doc) LIKE ? OR LOWER(signature) LIKE ?)
@@ -601,7 +602,7 @@ func scanEdgeRow(rows *sql.Rows) (CallEdge, error) {
 func scanNode(row *sql.Row) (*CallNode, error) {
 	var n CallNode
 	var kind string
-	err := row.Scan(&n.ID, &n.Directory, &n.Package, &n.Symbol, &n.FilePath, &n.Line, &kind, &n.Signature, &n.Doc, &n.CreatedAt, &n.UpdatedAt)
+	err := row.Scan(&n.ID, &n.Directory, &n.Package, &n.Symbol, &n.FilePath, &n.Line, &n.EndLine, &kind, &n.Signature, &n.Doc, &n.CreatedAt, &n.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -615,7 +616,7 @@ func scanNode(row *sql.Row) (*CallNode, error) {
 func scanNodeRows(rows *sql.Rows) (*CallNode, error) {
 	var n CallNode
 	var kind string
-	err := rows.Scan(&n.ID, &n.Directory, &n.Package, &n.Symbol, &n.FilePath, &n.Line, &kind, &n.Signature, &n.Doc, &n.CreatedAt, &n.UpdatedAt)
+	err := rows.Scan(&n.ID, &n.Directory, &n.Package, &n.Symbol, &n.FilePath, &n.Line, &n.EndLine, &kind, &n.Signature, &n.Doc, &n.CreatedAt, &n.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

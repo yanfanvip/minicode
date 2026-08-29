@@ -69,6 +69,7 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recvByNameByte map[uint32]string) {
 	for _, tag := range tags {
 		line := int(tag.Range.StartPoint.Row) + 1
+		endLine := byteToLine(src, tag.Range.EndByte)
 		switch tag.Kind {
 		case "definition.function":
 			out.Defs = append(out.Defs, SymbolDef{
@@ -76,6 +77,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				Symbol:    tag.Name,
 				Kind:      KindFunction,
 				Line:      line,
+				EndLine:   endLine,
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
@@ -91,6 +93,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				Symbol:    symbol,
 				Kind:      KindMethod,
 				Line:      line,
+				EndLine:   endLine,
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
@@ -99,25 +102,25 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 		case "definition.type":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindType,
-				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				Line: line, EndLine: endLine, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.interface":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindInterface,
-				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				Line: line, EndLine: endLine, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.constant":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindConst,
-				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				Line: line, EndLine: endLine, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.variable":
 			out.Defs = append(out.Defs, SymbolDef{
 				Package: pkg, Symbol: tag.Name, Kind: KindVariable,
-				Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+				Line: line, EndLine: endLine, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
 			})
 		case "definition.field":
@@ -127,7 +130,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				// CallContains edge from the owning type to the field's type.
 				out.Defs = append(out.Defs, SymbolDef{
 					Package: pkg, Symbol: tag.Name, Kind: KindField,
-					Line: line, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
+					Line: line, EndLine: endLine, StartByte: tag.Range.StartByte, EndByte: tag.Range.EndByte,
 					NameStart: tag.NameRange.StartByte,
 				})
 		case "reference.call":

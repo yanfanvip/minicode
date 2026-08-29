@@ -22,6 +22,7 @@ type SymbolDef struct {
 	Symbol    string
 	Kind      NodeKind
 	Line      int
+	EndLine   int // last line (1-based), computed from EndByte during extraction
 	StartByte uint32
 	EndByte   uint32
 	// NameStart is the start byte of the declared name, which is where scope
@@ -206,6 +207,20 @@ func packageName(langName, relPath string, src []byte) string {
 		return filepath.Base(strings.TrimSuffix(relPath, filepath.Ext(relPath)))
 	}
 	return strings.ReplaceAll(dir, string(filepath.Separator), "/")
+}
+
+// byteToLine converts a byte offset in src to a 1-based line number.
+func byteToLine(src []byte, offset uint32) int {
+	if offset == 0 {
+		return 1
+	}
+	n := uint32(1)
+	for i := uint32(0); i < offset && i < uint32(len(src)); i++ {
+		if src[i] == '\n' {
+			n++
+		}
+	}
+	return int(n)
 }
 
 func extractGenericFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {

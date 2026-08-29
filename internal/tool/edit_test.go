@@ -773,3 +773,204 @@ func TestEditTool_SymbolNotFound(t *testing.T) {
 		t.Errorf("expected 'not found' error, got: %v", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Symbol targeting with EndLine (from callgraph)
+// ---------------------------------------------------------------------------
+
+func TestEditTool_SymbolTargeting_WithEndLine(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "main.go")
+	content := `package main
+
+func greet() string {
+	return "hello"
+}
+
+func main() {
+	fmt.Println(greet())
+}
+`
+	os.WriteFile(srcPath, []byte(content), 0o644)
+
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := callgraph.NewStore(database)
+	// Use EndLine to precisely define the symbol region (line 3-5)
+	_, err = store.UpsertNode(callgraph.CallNode{
+		Directory: dir,
+		Package:   "main",
+		Symbol:    "greet",
+		FilePath:  "main.go",
+		Line:      3,
+		EndLine:   5,
+		Kind:      callgraph.KindFunction,
+	})
+	if err != nil {
+		t.Fatalf("upsert node: %v", err)
+	}
+
+	tool := NewEditTool(store)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+	// Replace whole function body using EndLine-based region
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "main.go",
+		"symbol":     "greet",
+		"new_string": `func greet() string {
+	return "world"
+}`,
+	})
+	_, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatalf("expected success: %v", err)
+	}
+	data, _ := os.ReadFile(srcPath)
+	if !strings.Contains(string(data), `return "world"`) {
+		t.Fatalf("edit not applied: %s", data)
+	}
+}
+
+func TestEditTool_SymbolTargeting_EndLineFallback(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "main.go")
+	content := `package main
+
+func greet() string {
+	return "hello"
+}
+
+func main() {
+	fmt.Println(greet())
+}
+`
+	os.WriteFile(srcPath, []byte(content), 0o644)
+
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := callgraph.NewStore(database)
+	// No EndLine — should fallback to brace matching
+	_, err = store.UpsertNode(callgraph.CallNode{
+		Directory: dir,
+		Package:   "main",
+		Symbol:    "greet",
+		FilePath:  "main.go",
+		Line:      3,
+		Kind:      callgraph.KindFunction,
+	})
+	if err != nil {
+		t.Fatalf("upsert node: %v", err)
+	}
+
+	tool := NewEditTool(store)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+	args, _ := json.Marshal(map[string]interface{}{
+		"path":       "main.go",
+		"symbol":     "greet",
+		"new_string": `func greet() string {
+	return "hi"
+}`,
+	})
+	_, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatalf("expected success with fallback: %v", err)
+	}
+	data, _ := os.ReadFile(srcPath)
+	if !strings.Contains(string(data), `return "hi"`) {
+		t.Fatalf("edit not applied: %s", data)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// findSymbolRegion — braces in strings/comments
+// ---------------------------------------------------------------------------
+
+func TestFindSymbolRegion_BraceInString(t *testing.T) {
+	// Function with a string literal containing { }
+	content := "func hello() {\n\tmsg := \"use {braces} here\"\n\treturn msg\n}\n"
+	start, end := findSymbolRegion(content, 1)
+	got := strings.TrimSpace(content[start:end])
+	want := "func hello() {\n\tmsg := \"use {braces} here\"\n\treturn msg\n}"
+	if got != want {
+		t.Errorf("brace-in-string:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFindSymbolRegion_BraceInComment(t *testing.T) {
+	// Function with a line comment containing {
+	content := "func hello() {\n\t// this has { braces\n\treturn nil\n}\n"
+	start, end := findSymbolRegion(content, 1)
+	got := strings.TrimSpace(content[start:end])
+	want := "func hello() {\n\t// this has { braces\n\treturn nil\n}"
+	if got != want {
+		t.Errorf("brace-in-comment:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFindSymbolRegion_BraceInMultiLineComment(t *testing.T) {
+	// Function with a block comment containing {
+	content := "func hello() {\n\t/* multi\n\t   { brace */\n\treturn nil\n}\n"
+	start, end := findSymbolRegion(content, 1)
+	got := strings.TrimSpace(content[start:end])
+	want := "func hello() {\n\t/* multi\n\t   { brace */\n\treturn nil\n}"
+	if got != want {
+		t.Errorf("brace-in-block-comment:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// containsRealBrace
+// ---------------------------------------------------------------------------
+
+func TestContainsRealBrace(t *testing.T) {
+	tests := []struct {
+		line   string
+		target byte
+		want   bool
+	}{
+		{"func hello() {", '{', true},
+		{"return \"}\"", '{', false},
+		{"s := `use {`", '{', false},
+		{"// comment { here", '{', false},
+		{"return \"}\"", '}', false},  // } is inside a string literal
+		{"return nil}", '}', true},     // } is real
+		{"x := 1 // end }", '}', false},
+		{`x := "hello"`, '"', false}, // " starts a string, never "real"
+		{"func()", '{', false},        // no brace
+		{"fmt.Println(\"{a}\") + func() {}", '{', true}, // { inside string is skipped, outer { is real
+		{"s := \"hello\" // comment { done }", '}', false}, // } in comment
+	}
+	for _, tt := range tests {
+		got := containsRealBrace(tt.line, tt.target)
+		if got != tt.want {
+			t.Errorf("containsRealBrace(%q, %c) = %v, want %v", tt.line, tt.target, got, tt.want)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// lineToByteOffset
+// ---------------------------------------------------------------------------
+
+func TestLineToByteOffset(t *testing.T) {
+	content := "line1\nline2\nline3\n"
+	tests := []struct {
+		line int
+		want int
+	}{
+		{1, 0},
+		{2, 6},  // after "line1\n"
+		{3, 12}, // after "line1\nline2\n"
+	}
+	for _, tt := range tests {
+		got := lineToByteOffset(content, tt.line)
+		if got != tt.want {
+			t.Errorf("lineToByteOffset(%d) = %d, want %d", tt.line, got, tt.want)
+		}
+	}
+}

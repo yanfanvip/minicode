@@ -173,6 +173,7 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 				Symbol:    d.Symbol,
 				FilePath:  fs.RelPath,
 				Line:      d.Line,
+				EndLine:   d.EndLine,
 				Kind:      d.Kind,
 				Signature: d.Signature,
 			})
