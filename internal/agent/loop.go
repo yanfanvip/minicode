@@ -771,11 +771,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if streamErr == nil {
 				break
 			}
-			slog.Info("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
+			slog.Debug("stream chat attempt failed, will retry",
+				"session", sessionID, "attempt", attempt, "max_retries", maxRetries,
+				"err", streamErr, "provider", p.ID())
 			if attempt < maxRetries && isTransientError(streamErr) {
 				// Exponential backoff 5s → … → 30s (capped at 30s).
 				backoff := loopRetryBackoff(attempt)
-				slog.Debug("retrying stream chat", "session", sessionID, "backoff", backoff)
 				select {
 				case <-ctx.Done():
 					exitReason = "aborted"
@@ -784,13 +785,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 				continue
 			}
-			// Non-transient or exhausted retries
+			// Non-transient or exhausted retries — 记录完整错误上下文
 			errStr := streamErr.Error()
 			assistantMsg.Error = &errStr
 			finish := "error"
 			assistantMsg.Finish = &finish
 			lr.storeOf(ctx).UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
+			// 重试全部耗尽或遇到不可重试错误，打印一次 Error 级别日志
+			slog.Error("stream chat failed",
+				"session", sessionID,
+				"attempts", attempt,
+				"max_retries", maxRetries,
+				"err", streamErr,
+				"provider", p.ID(),
+			)
 			return fmt.Errorf("stream chat: %w", streamErr)
 		}
 		// Guard: loop exhausted all attempts via continue without returning (edge case)
@@ -801,6 +810,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			assistantMsg.Finish = &finish
 			lr.storeOf(ctx).UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
+			slog.Error("stream chat exhausted all retries",
+				"session", sessionID,
+				"max_retries", maxRetries,
+				"last_err", streamErr,
+				"provider", p.ID(),
+			)
 			return fmt.Errorf("stream chat: %w", streamErr)
 		}
 
@@ -2349,7 +2364,7 @@ func mustMarshal(v any) json.RawMessage {
 }
 
 // isTransientError returns true for errors that are worth retrying
-// (rate limits, timeouts, connection resets, server errors, and 400 API errors).
+// (rate limits, timeouts, connection resets, server errors).
 func isTransientError(err error) bool {
 	if err == nil {
 		return false
@@ -2362,10 +2377,6 @@ func isTransientError(err error) bool {
 	}
 	// Server errors
 	if strings.Contains(lower, "500") || strings.Contains(lower, "502") || strings.Contains(lower, "503") || strings.Contains(lower, "504") {
-		return true
-	}
-	// 400 API errors (e.g. custom/sensenova API error 400) — retry as transient
-	if strings.Contains(lower, "api error 400") || strings.Contains(lower, "400 bad request") {
 		return true
 	}
 	// Connection-level issues
