@@ -712,6 +712,50 @@ textarea.auto-resize {
   text-align: center;
 }
 
+/* ============================================================
+   Mobile long-press context menu for session deletion
+   ============================================================ */
+.terminal-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: transparent;
+}
+.terminal-ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 120px;
+  background: var(--bg-elevated, #1a1a2e);
+  border: 1px solid var(--border-default, #333);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+  padding: 4px 0;
+  transform: translate(-50%, 8px);
+}
+.terminal-ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+.terminal-ctx-menu-item:active {
+  background: rgba(255,255,255,0.08);
+}
+.terminal-ctx-menu-delete {
+  color: #ef4444;
+}
+.terminal-ctx-menu-delete:active {
+  background: rgba(239,68,68,0.15);
+}
+
 .terminal-xterm-host {
   width: 100%;
   height: 100%;

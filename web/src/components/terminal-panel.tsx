@@ -73,6 +73,8 @@ interface SessionRuntime {
   connectionId: number;
   disposed: boolean;
   cleanupFns: (() => void)[];
+  /** Number of consecutive reconnect attempts since the last successful connection. */
+  reconnectAttempts: number;
 }
 
 // Global registry of session runtimes so the panel can manage them.
@@ -84,10 +86,13 @@ export default function TerminalPanel() {
   let contentRef: HTMLDivElement | undefined;
   const [xtermLoaded, setXtermLoaded] = createSignal(false);
 
-  // Delay between auto-reconnect attempts after a dropped WebSocket. The
-  // server keeps the PTY alive for a grace period and reuses the id, so this
-  // modest retry resumes the existing shell on transient blips.
-  const RECONNECT_DELAY_MS = 1500;
+  // Reconnect back-off: starts at 1.5 s and doubles up to 30 s. After
+  // MAX_RECONNECT_ATTEMPTS consecutive failures we give up and show a manual
+  // retry prompt instead of looping forever (which can freeze the page on
+  // mobile when the PTY is gone and every attempt immediately fails).
+  const RECONNECT_BASE_MS = 1500;
+  const RECONNECT_MAX_MS = 30_000;
+  const MAX_RECONNECT_ATTEMPTS = 10;
   // Track the single pending reconnect timer so faster scheduling replaces it.
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -177,7 +182,7 @@ export default function TerminalPanel() {
       }
     }
     if (!rt) {
-      rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [] };
+      rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [], reconnectAttempts: 0 };
       runtimes.set(sessionId, rt);
     }
 
@@ -298,10 +303,19 @@ export default function TerminalPanel() {
 
   // Reconnect a session whose socket dropped. The server keeps the PTY alive
   // for a grace period and reuses the same id, so retrying with the same id
-  // resumes the existing shell. Stops once the runtime is disposed or the
-  // session is no longer tracked locally.
+  // resumes the existing shell. Uses exponential backoff and gives up after
+  // MAX_RECONNECT_ATTEMPTS to avoid infinite reconnect loops (which can freeze
+  // the page on mobile).
   function scheduleReconnect(rt: SessionRuntime, dir: string, label?: string) {
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    const attempt = rt.reconnectAttempts;
+    if (attempt >= MAX_RECONNECT_ATTEMPTS) {
+      rt.term?.writeln('\r\n\x1b[31m[重连失败，请刷新页面重试]\x1b[0m');
+      rt.reconnectAttempts = 0;
+      return;
+    }
+    const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, attempt), RECONNECT_MAX_MS);
+    rt.reconnectAttempts = attempt + 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       // Bail if the runtime was torn down, is no longer tracked, or another
@@ -311,7 +325,7 @@ export default function TerminalPanel() {
       if (rt.conn?.isConnected()) return;
       rt.connectionId++;
       connectSession(rt, dir, rt.connectionId, label);
-    }, RECONNECT_DELAY_MS);
+    }, delay);
   }
 
   function connectSession(rt: SessionRuntime, dir: string, thisConnId: number, label?: string) {
@@ -336,6 +350,8 @@ export default function TerminalPanel() {
     const offConnect = conn.onConnect((sessId) => {
       if (thisConnId !== rt!.connectionId) return;
       if (!sessId) return;
+      // Successful connection — reset the backoff counter.
+      rt!.reconnectAttempts = 0;
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: true } : s
       ));
@@ -417,6 +433,45 @@ export default function TerminalPanel() {
 
   // Track session IDs that are being deleted to prevent poll from re-adding them
   const deletingSessions = new Set<string>();
+
+  // --- Mobile long-press context menu for session items ---
+  const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; sessionId: string } | null>(null);
+  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function onSessionTouchStart(e: TouchEvent, sessionId: string) {
+    const touch = e.touches[0];
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      setContextMenu({ x: touch.clientX, y: touch.clientY, sessionId });
+    }, 500);
+  }
+
+  function onSessionTouchEnd() {
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  }
+
+  function onSessionTouchMove(e: TouchEvent) {
+    // Cancel long-press if the user moves their finger
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  }
+
+  function closeContextMenu() {
+    setContextMenu(null);
+  }
+
+  function deleteFromContextMenu() {
+    const menu = contextMenu();
+    if (menu) {
+      disconnectSession(menu.sessionId);
+      setContextMenu(null);
+    }
+  }
 
   function disconnectSession(id: string) {
     const rt = runtimes.get(id);
@@ -521,6 +576,7 @@ export default function TerminalPanel() {
           }
         });
         return (
+      <>
       <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
         {/* Drag handle at top edge */}
         <div
@@ -551,6 +607,9 @@ export default function TerminalPanel() {
                   <div
                     class={`terminal-manager-item ${sess.id === terminal.activeSessionId() ? 'active' : ''}`}
                     onClick={() => switchSession(sess.id)}
+                    onTouchStart={(e) => onSessionTouchStart(e, sess.id)}
+                    onTouchEnd={onSessionTouchEnd}
+                    onTouchMove={onSessionTouchMove}
                   >
                     <span
                       class={`terminal-manager-dot ${sess.connected ? 'connected' : 'disconnected'}`}
@@ -578,6 +637,22 @@ export default function TerminalPanel() {
           <div ref={contentRef} class="terminal-panel-body" />
         </div>
       </div>
+      {/* Mobile long-press context menu for session deletion */}
+      <Show when={contextMenu()}>
+        <div class="terminal-ctx-backdrop" onClick={closeContextMenu} onTouchEnd={closeContextMenu} />
+        <div
+          class="terminal-ctx-menu"
+          style={{ left: `${contextMenu()!.x}px`, top: `${contextMenu()!.y}px` }}
+        >
+          <button class="terminal-ctx-menu-item terminal-ctx-menu-delete" onClick={deleteFromContextMenu}>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+              <path d="M2 3h8M4 3V2h4v1M3 3v7.5a.5.5 0 00.5.5h5a.5.5 0 00.5-.5V3" />
+            </svg>
+            删除会话
+          </button>
+        </div>
+      </Show>
+      </>
         );
       })()}
       </Show>

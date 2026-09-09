@@ -109,6 +109,11 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-ticker.C:
 				if err := conn.Ping(ctx); err != nil {
+					// Ping failure means the connection is dead. Close it
+					// so the handler select unblocks and the session enters
+					// the grace period (instead of lingering as a half-open
+					// connection that can never recover).
+					conn.Close(websocket.StatusNormalClosure, "ping failed")
 					return
 				}
 			}
