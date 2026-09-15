@@ -38,12 +38,13 @@ func (NotebookTool) ID() string { return "notebook" }
 func (NotebookTool) Description() string {
 	return `笔记工具：沉淀精简任务笔记（整体框架、流程设计、约定/意图），支持完整 CRUD 与混合检索。
 action 省略或 create 时为写入/更新（同 category+topic 并非重复创建）；
+source=todolist 时为任务进度跟踪（topic 作为标题，无需 category，同 topic 自动替换）；
 update 按 id 更新已有笔记内容；
 delete 按 id 删除；
-list 列出当前项目下所有笔记；
+list 列出当前项目下所有笔记（可选 source 过滤）；
 search 支持向量语义 + FTS5 关键词混合检索。
 已沉淀的笔记会自动在 doc_retrieve 搜索时内联展示。
-参数: action(create|update|delete|list|search), category, topic, content(写入时), title(update时新标题), id(update/delete时), keyword(search时), max(search/list时)`
+参数: action(create|update|delete|list|search), source(insight|todolist), category, topic, content(写入时), title(update时新标题), id(update/delete时), keyword(search时), max(search/list时)`
 }
 
 func (NotebookTool) Parameters() json.RawMessage {
@@ -55,10 +56,15 @@ func (NotebookTool) Parameters() json.RawMessage {
 				"enum": ["create", "update", "delete", "list", "search"],
 				"description": "create=写入/更新笔记(默认), update=按ID更新笔记内容/标题, delete=按ID删除, list=列出所有笔记, search=混合检索(向量+关键词)"
 			},
+			"source": {
+				"type": "string",
+				"enum": ["insight", "todolist"],
+				"description": "笔记来源：insight=沉淀笔记(默认), todolist=任务进度跟踪。create时指定可跳过category要求"
+			},
 			"category": {
 				"type": "string",
 				"enum": ["architecture", "flow", "convention"],
-				"description": "architecture=整体框架, flow=流程设计, convention=隐性约定/设计意图 (create时必填)"
+				"description": "architecture=整体框架, flow=流程设计, convention=隐性约定/设计意图 (insight create时必填)"
 			},
 			"topic": {
 				"type": "string",
@@ -95,6 +101,7 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 	var params struct {
 		Action   string `json:"action"`
+		Source   string `json:"source"`
 		Category string `json:"category"`
 		Topic    string `json:"topic"`
 		Content  string `json:"content"`
@@ -117,13 +124,13 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 	switch action {
 	case "create":
-		return t.executeCreate(params.Category, params.Topic, params.Content, tctx)
+		return t.executeCreate(params.Source, params.Category, params.Topic, params.Content, tctx)
 	case "update":
 		return t.executeUpdate(params.ID, params.Title, params.Content, tctx)
 	case "delete":
 		return t.executeDelete(params.ID, tctx)
 	case "list":
-		return t.executeList(params.Max, tctx)
+		return t.executeList(params.Source, params.Max, tctx)
 	case "search":
 		return t.executeSearch(params.Keyword, params.Max, tctx)
 	default:
@@ -133,10 +140,21 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 
 // --- create ---
 
-func (t NotebookTool) executeCreate(category, topic, content string, tctx Context) (Result, error) {
-	category = strings.TrimSpace(strings.ToLower(category))
+func (t NotebookTool) executeCreate(source, category, topic, content string, tctx Context) (Result, error) {
+	source = strings.TrimSpace(strings.ToLower(source))
+	if source == "" {
+		source = note.SourceInsight
+	}
 	topic = strings.TrimSpace(topic)
 	content = strings.TrimSpace(content)
+
+	// Todolist mode: category not required, source=todolist
+	if source == note.SourceTodoList {
+		return t.executeCreateTodoList(topic, content, tctx)
+	}
+
+	// Insight mode: category required
+	category = strings.TrimSpace(strings.ToLower(category))
 	if category == "" || topic == "" || content == "" {
 		return Result{Title: "沉淀笔记", Output: "category、topic、content 均为必填。"}, nil
 	}
@@ -189,6 +207,61 @@ func (t NotebookTool) executeCreate(category, topic, content string, tctx Contex
 	return Result{
 		Title:  "沉淀笔记",
 		Output: fmt.Sprintf("已保存 %s (id: %s)\n类别: %s", title, n.ID, categoryLabel(category)),
+	}, nil
+}
+
+// executeCreateTodoList handles todolist-specific create: topic as title, no category, source=todolist.
+// Same topic replaces (upsert) existing todolist entry.
+func (t NotebookTool) executeCreateTodoList(topic, content string, tctx Context) (Result, error) {
+	if topic == "" || content == "" {
+		return Result{Title: "任务进度", Output: "topic、content 均为必填。"}, nil
+	}
+	if utf8.RuneCountInString(content) > maxInsightChars {
+		return Result{Title: "任务进度", Output: fmt.Sprintf("content 超过 %d 字上限，请精简后重试。", maxInsightChars)}, nil
+	}
+
+	dir := tctx.ProjectDir
+	if dir == "" {
+		dir = tctx.SessionDir
+	}
+	queryKey := todolistQueryKey(topic)
+	title := topic
+	body := formatInsightBody("todolist", topic, content)
+
+	existing, err := t.NoteStore.GetByQuery(dir, queryKey)
+	if err != nil {
+		return Result{}, fmt.Errorf("lookup todolist note: %w", err)
+	}
+	if existing != nil {
+		if err := t.NoteStore.SaveContent(existing.ID, title, body); err != nil {
+			return Result{}, fmt.Errorf("update todolist note: %w", err)
+		}
+		return Result{
+			Title:  "更新任务进度",
+			Output: fmt.Sprintf("已更新 %s (id: %s)", title, existing.ID),
+		}, nil
+	}
+
+	now := note.Now()
+	n := &note.Note{
+		ID:        id.NewNoteID(),
+		Directory: dir,
+		Title:     title,
+		Query:     queryKey,
+		Content:   body,
+		SessionID: string(tctx.SessionID),
+		Status:    note.StatusDone,
+		Source:    note.SourceTodoList,
+		Version:   0,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := t.NoteStore.Create(n); err != nil {
+		return Result{}, fmt.Errorf("create todolist note: %w", err)
+	}
+	return Result{
+		Title:  "任务进度",
+		Output: fmt.Sprintf("已保存 %s (id: %s)", title, n.ID),
 	}, nil
 }
 
@@ -259,9 +332,17 @@ func (t NotebookTool) executeUpdate(noteID, newTitle, newContent string, tctx Co
 
 // --- list ---
 
-func (t NotebookTool) executeList(max int, tctx Context) (Result, error) {
+func (t NotebookTool) executeList(source string, max int, tctx Context) (Result, error) {
 	dir := NoteWorkspaceDir(tctx)
-	notes, err := t.NoteStore.List(dir)
+	source = strings.TrimSpace(strings.ToLower(source))
+
+	var notes []*note.Note
+	var err error
+	if source == note.SourceTodoList {
+		notes, err = t.NoteStore.ListBySource(dir, source)
+	} else {
+		notes, err = t.NoteStore.List(dir)
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("list notes: %w", err)
 	}
@@ -362,6 +443,12 @@ func isInsightCategory(c string) bool {
 
 func insightQueryKey(category, topic string) string {
 	return insightQueryPrefix + category + ":" + insightSlug(topic)
+}
+
+const todolistQueryPrefix = "todolist:"
+
+func todolistQueryKey(topic string) string {
+	return todolistQueryPrefix + insightSlug(topic)
 }
 
 func insightSlug(topic string) string {

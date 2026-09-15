@@ -93,6 +93,28 @@ func (s *Store) List(directory string) ([]*Note, error) {
 	return notes, nil
 }
 
+// ListBySource returns notes filtered by source under the given directory.
+func (s *Store) ListBySource(directory, source string) ([]*Note, error) {
+	rows, err := s.db.Query(
+		`SELECT `+noteSelectCols+`
+		 FROM note WHERE directory = ? AND source = ? ORDER BY time_updated DESC`, directory, source,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list notes by source: %w", err)
+	}
+	defer rows.Close()
+
+	var notes []*Note
+	for rows.Next() {
+		n, err := scanNoteRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	return notes, nil
+}
+
 func (s *Store) ListPage(directory, query string, page, pageSize int) (*Page, error) {
 	if page < 1 {
 		page = 1

@@ -676,3 +676,174 @@ func TestNotebook_List_WithMax(t *testing.T) {
 		t.Fatalf("expected 3 total / 2 shown: %s", res.Output)
 	}
 }
+
+// --- TodoList tests ---
+
+func TestNotebook_TodoList_Create(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir, SessionID: "ses_todo"}
+
+	args, _ := json.Marshal(map[string]string{
+		"source":  "todolist",
+		"topic":   "实现 notebook todolist",
+		"content": "- 添加 source 参数\n- 添加 todolistQueryKey\n- 添加 ListBySource",
+	})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已保存") || !contains(res.Output, "实现 notebook todolist") {
+		t.Fatalf("unexpected output: %s", res.Output)
+	}
+
+	// Verify source is todolist
+	notes, _ := store.List(dir)
+	if len(notes) != 1 {
+		t.Fatalf("expected 1 note, got %d", len(notes))
+	}
+	if notes[0].Source != note.SourceTodoList {
+		t.Fatalf("expected source %q, got %q", note.SourceTodoList, notes[0].Source)
+	}
+	if notes[0].Title != "实现 notebook todolist" {
+		t.Fatalf("expected title '实现 notebook todolist', got %q", notes[0].Title)
+	}
+}
+
+func TestNotebook_TodoList_Upsert(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create
+	args1, _ := json.Marshal(map[string]string{
+		"source":  "todolist",
+		"topic":   "任务A",
+		"content": "进度 50%",
+	})
+	tool.Execute(context.Background(), args1, tctx)
+
+	// Upsert with same topic
+	args2, _ := json.Marshal(map[string]string{
+		"source":  "todolist",
+		"topic":   "任务A",
+		"content": "进度 100%",
+	})
+	res, err := tool.Execute(context.Background(), args2, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已更新") {
+		t.Fatalf("expected update message: %s", res.Output)
+	}
+
+	// Should still be only 1 note
+	notes, _ := store.List(dir)
+	if len(notes) != 1 {
+		t.Fatalf("expected 1 note after upsert, got %d", len(notes))
+	}
+}
+
+func TestNotebook_TodoList_NoCategoryRequired(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	// todolist without category should work
+	args, _ := json.Marshal(map[string]string{
+		"source":  "todolist",
+		"topic":   "无类别任务",
+		"content": "测试无需 category",
+	})
+	res, err := tool.Execute(context.Background(), args, Context{ProjectDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已保存") {
+		t.Fatalf("expected saved: %s", res.Output)
+	}
+}
+
+func TestNotebook_TodoList_MissingTopic(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	tool := NewNotebookTool(note.NewStore(database), nil)
+	args, _ := json.Marshal(map[string]string{
+		"source":  "todolist",
+		"content": "缺少 topic",
+	})
+	res, err := tool.Execute(context.Background(), args, Context{ProjectDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "必填") {
+		t.Fatalf("expected required error: %s", res.Output)
+	}
+}
+
+func TestNotebook_List_TodoListFiltered(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := note.NewStore(database)
+	tool := NewNotebookTool(store, nil)
+	tctx := Context{SessionDir: dir, ProjectDir: dir}
+
+	// Create 1 insight + 1 todolist
+	tool.Execute(context.Background(), mustJSON(map[string]string{
+		"category": "architecture",
+		"topic":    "架构测试",
+		"content":  "测试内容",
+	}), tctx)
+	tool.Execute(context.Background(), mustJSON(map[string]string{
+		"source":  "todolist",
+		"topic":   "任务进度",
+		"content": "进行中",
+	}), tctx)
+
+	// List all
+	listAll, _ := tool.Execute(context.Background(), mustJSON(map[string]string{
+		"action": "list",
+	}), tctx)
+	if !contains(listAll.Output, "2 条笔记") {
+		t.Fatalf("expected 2 total: %s", listAll.Output)
+	}
+
+	// List only todolist
+	listTodo, _ := tool.Execute(context.Background(), mustJSON(map[string]string{
+		"action": "list",
+		"source": "todolist",
+	}), tctx)
+	if !contains(listTodo.Output, "1 条笔记") || !contains(listTodo.Output, "任务进度") {
+		t.Fatalf("expected 1 todolist note: %s", listTodo.Output)
+	}
+	// Should NOT contain the insight note
+	if contains(listTodo.Output, "架构") {
+		t.Fatalf("todolist list should not contain insight note: %s", listTodo.Output)
+	}
+}

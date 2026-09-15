@@ -7,10 +7,11 @@ const (
 	StatusDone       = "done"
 	StatusError      = "error"
 
-	SourceAI      = "ai"
-	SourceManual  = "manual"
-	SourceIndex   = "index"
-	SourceInsight = "insight"
+	SourceAI       = "ai"
+	SourceManual   = "manual"
+	SourceIndex    = "index"
+	SourceInsight  = "insight"
+	SourceTodoList = "todolist"
 )
 
 type Note struct {
