@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/minicode/internal/git"
 	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
@@ -604,6 +605,8 @@ func (s *Server) autoCompleteTask(t *task.Task, repoDir string) {
 	t.Status = task.StatusCompleted
 	t.UpdatedAt = task.Now()
 
+	s.cleanupTaskProgressNotes(ws, t)
+
 	p, _ := ws.PlanStore.Get(t.PlanID)
 	s.completeTask(t, p)
 
@@ -1010,6 +1013,17 @@ func (s *Server) failTaskOnStartError(ws *WorkspaceHandle, t *task.Task, startEr
 	}
 }
 
+// cleanupTaskProgressNotes removes temporary progress notes that the agent
+// created during task execution (source="insight", category="flow", topic="任务进度").
+func (s *Server) cleanupTaskProgressNotes(ws *WorkspaceHandle, t *task.Task) {
+	if t.SessionID == nil || ws.NoteStore == nil {
+		return
+	}
+	if err := ws.NoteStore.DeleteBySessionSource(*t.SessionID, note.SourceInsight); err != nil {
+		slog.Warn("cleanup task progress notes", "task", t.ID, "err", err)
+	}
+}
+
 func (s *Server) autoFailTask(t *task.Task, repoDir string) {
 	ws, err := s.workspace(repoDir)
 	if err != nil {
@@ -1022,6 +1036,8 @@ func (s *Server) autoFailTask(t *task.Task, repoDir string) {
 	}
 	t.Status = task.StatusFailed
 	t.UpdatedAt = task.Now()
+
+	s.cleanupTaskProgressNotes(ws, t)
 
 	if t.WorktreePath != "" {
 		dir := repoDir
@@ -1066,6 +1082,8 @@ func (s *Server) handleCompleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t.Status = task.StatusCompleted
 	t.UpdatedAt = task.Now()
+
+	s.cleanupTaskProgressNotes(ws, t)
 
 	p, _ := ws.PlanStore.Get(t.PlanID)
 	s.completeTask(t, p)

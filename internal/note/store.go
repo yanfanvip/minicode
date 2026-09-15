@@ -336,6 +336,19 @@ func (s *Store) Delete(id string) error {
 	return err
 }
 
+// DeleteBySessionSource deletes all notes matching the given session ID and source.
+// Used to clean up temporary progress notes after a task completes or fails.
+func (s *Store) DeleteBySessionSource(sessionID, source string) error {
+	if sessionID == "" || source == "" {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`DELETE FROM note WHERE session_id = ? AND source = ?`,
+		sessionID, source,
+	)
+	return err
+}
+
 // SearchLiteItem is a lightweight search result containing only ID and topic (title).
 type SearchLiteItem struct {
 	ID    string `json:"id"`

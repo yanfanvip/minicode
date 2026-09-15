@@ -148,6 +148,11 @@ func buildTaskPrompt(title, branch, description string) string {
 			"git add -A && git commit -m 'feat: 用简体中文简要描述本次改动'\n"+
 			"```\n\n"+
 			"提交信息必须使用简体中文。\n\n"+
-			"仅关注此任务所需的内容。",
-		title, branch, description, branch)
+			"仅关注此任务所需的内容。\n\n"+
+			"### 进度记录\n\n"+
+			"如果任务较复杂，你在执行中做了子任务拆分或进度追踪，请用 notebook 工具记录：\n"+
+			"- action: create, category: flow, topic: \"任务进度\", content: 当前进度摘要（含已完成和待做事项）\n"+
+			"- 每次有新进展时更新同一条笔记（先用 notebook search \"任务进度\" 找到 id，再 action: update）\n"+
+			"- 任务完成时，用 action: delete 删除该笔记（不要保留临时进度记录）",
+			title, branch, description, branch)
 }
