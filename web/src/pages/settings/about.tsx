@@ -1,4 +1,5 @@
-import { For, Show } from 'solid-js';
+import { createSignal, For, onMount } from 'solid-js';
+import { getAppVersion } from '../../api/client';
 
 
 interface Highlight {
@@ -37,12 +38,29 @@ interface BuildRow {
 }
 
 const BUILD: BuildRow[] = [
+  { label: '版本', value: '加载中…', mono: true },
   { label: '前端', value: 'SolidJS · Vite',   mono: false },
   { label: '引擎',   value: 'Go',               mono: false },
   { label: '许可证',  value: 'MIT',              mono: false },
 ];
 
 export default function AboutSettings() {
+  const [version, setVersion] = createSignal('dev');
+
+  onMount(async () => {
+    try {
+      const { version: v } = await getAppVersion();
+      setVersion(v);
+    } catch {
+      // keep default 'dev'
+    }
+  });
+
+  const buildInfo = () => [
+    { ...BUILD[0], value: version() },
+    ...BUILD.slice(1),
+  ];
+
   return (
     <div class="page-shell">
       {/* Hero */}
@@ -56,7 +74,7 @@ export default function AboutSettings() {
               </svg>
             </div>
           </div>
-          <h1 class="text-3xl font-semibold tracking-tight text-zinc-50">MiniCode</h1>
+          <h1 class="text-3xl font-semibold tracking-tight text-zinc-50">MiniCode <span class="text-lg font-mono text-zinc-500">{version()}</span></h1>
           <p class="text-[14px] text-zinc-400 mt-2 max-w-md leading-relaxed">
             一款扎根于终端的编码 Agent — 搭配快速、现代的 Web UI 驱动。
           </p>
@@ -96,7 +114,7 @@ export default function AboutSettings() {
         </div>
         <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
           <div class="divide-y divide-[color:var(--border-subtle)]">
-            <For each={BUILD}>
+            <For each={buildInfo()}>
               {(row) => (
                 <div class="flex items-center justify-between px-5 py-3">
                   <span class="text-[12px] text-zinc-500">{row.label}</span>

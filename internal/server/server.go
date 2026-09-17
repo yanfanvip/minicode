@@ -49,6 +49,7 @@ type Server struct {
 	listenType ListenType
 	webRoot    string
 	socketPath string
+	version    string
 	globalDB   *db.DB // global config (providers, models, memory/search settings, …)
 	pool       *WorkspacePool
 	bus        *bus.Bus
@@ -106,6 +107,7 @@ type Options struct {
 	Mode       ServerMode
 	ListenType string // "tcp" (default) or "sockets"
 	WebRoot    string // e.g. "/app/minicode"
+	Version    string // Application version (injected at build time)
 }
 
 func New(opts Options) *Server {
@@ -115,6 +117,7 @@ func New(opts Options) *Server {
 		mode:       opts.Mode,
 		listenType: normalizeListenType(opts.ListenType),
 		webRoot:    normalizeWebRoot(opts.WebRoot),
+		version:    opts.Version,
 		running:      make(map[session.SessionID]context.CancelFunc),
 		runningToken: make(map[session.SessionID]uint64),
 		runningDir:   make(map[session.SessionID]string),

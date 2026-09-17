@@ -12,11 +12,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var port int
-var dataDir string
-var listenType string
-var webRoot string
-var socketPath string
+var (
+	port       int
+	dataDir    string
+	listenType string
+	webRoot    string
+	socketPath string
+	showVersion bool
+)
+
+// version is injected via -ldflags "-X main.version=..." at build time.
+// SetVersion is called from main.go to pass the value to this package.
+var version = "dev"
+
+func SetVersion(v string) {
+	version = v
+}
 
 var rootCmd = &cobra.Command{
 	Use:   "minicode",
@@ -41,12 +52,19 @@ func init() {
 	rootCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	rootCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
 	rootCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
+	rootCmd.Flags().BoolVarP(&showVersion, "version", "v", false, "Print version and exit")
 	serveCmd.Flags().IntVarP(&port, "port", "p", 9595, "Port to listen on (ignored when --type=sockets)")
 	serveCmd.Flags().StringVarP(&dataDir, "data-dir", "D", "", dataDirUsage)
 	serveCmd.Flags().StringVar(&listenType, "type", "", listenTypeUsage)
 	serveCmd.Flags().StringVar(&webRoot, "webroot", "", webRootUsage)
 	serveCmd.Flags().StringVar(&socketPath, "socket-path", "", socketPathUsage)
 	rootCmd.AddCommand(serveCmd)
+	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		if showVersion {
+			fmt.Println(version)
+			os.Exit(0)
+		}
+	}
 }
 
 func setupLogging() {
@@ -111,6 +129,7 @@ func serveWithMode(cmd *cobra.Command, args []string, mode server.ServerMode) er
 		Mode:       mode,
 		ListenType: lt,
 		WebRoot:    wr,
+		Version:    version,
 	})
 	return srv.Start()
 }

@@ -15,6 +15,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# Read version from fn-apps/manifest (default to "dev" if not found)
+VERSION_FILE="${ROOT}/../fn-apps/manifest"
+VERSION="dev"
+if [ -f "$VERSION_FILE" ]; then
+  VERSION=$(grep -E '^version\s*=' "$VERSION_FILE" | sed 's/.*=\s*//')
+fi
+echo "==> Building version: ${VERSION}"
+
 GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_set_core}"
 
 echo "==> Building web UI..."
@@ -42,7 +50,7 @@ mkdir -p dist
 build_one() {
   local goos=$1 goarch=$2 out=$3
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -tags "$GRAMMAR_TAGS" -ldflags "-s -w" -o "dist/${out}" .
+    go build -tags "$GRAMMAR_TAGS" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
 }
 
 # The targets share nothing — a separate build cache entry per GOOS, separate output

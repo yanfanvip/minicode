@@ -42,6 +42,7 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/terminal/ws", s.handleTerminalWS)
 		r.Delete("/terminal/sessions/{id}", s.handleDeleteTerminalSession)
 		r.Get("/path", s.handlePath)
+		r.Get("/version", s.handleVersion)
 		r.Get("/agent", s.handleAgents)
 		r.Get("/models", s.handleModels)
 		r.Post("/models/refresh", s.handleModelsRefresh)

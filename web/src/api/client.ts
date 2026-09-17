@@ -1567,3 +1567,8 @@ export function getOverallCacheStats(range: string = 'week'): Promise<OverallCac
     compactionSessions: data?.compactionSessions ?? [],
   }));
 }
+
+// App version API
+export function getAppVersion(): Promise<{ version: string }> {
+  return fetchAPI('/version');
+}
