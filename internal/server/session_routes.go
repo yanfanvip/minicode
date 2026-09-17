@@ -587,6 +587,7 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode)
 		if loopErr != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", loopErr)
+			s.writeLoopErrorMessage(ws, sessionID, agentName, loopErr)
 		} else if onSuccess != nil {
 			onSuccess()
 		}
@@ -614,6 +615,42 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 		}
 	}()
 }
+
+// writeLoopErrorMessage persists an assistant message with the error so the user
+// sees the failure in the chat. The message is created only when the loop
+// produced no assistant reply (the store's last-message check avoids duplicates
+// when thinking-overflow already wrote one).
+func (s *Server) writeLoopErrorMessage(ws *WorkspaceHandle, sessionID session.SessionID, agentName string, loopErr error) {
+	// Check the last message — if the loop already wrote an error message
+	// (e.g. thinking-overflow), skip to avoid duplication.
+	msgs, err := ws.Store.GetMessages(sessionID, "", 10)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+	last := msgs[len(msgs)-1]
+	if last.Info.Role == session.RoleAssistant && last.Info.Error != nil {
+		return // already has an error message
+	}
+
+	errStr := loopErr.Error()
+	errorID := session.NewMessageID()
+	errorMsg := &session.MessageInfo{
+		ID:        errorID,
+		SessionID: sessionID,
+		Role:      session.RoleAssistant,
+		Agent:     agentName,
+		Error:     &errStr,
+		Finish:    ptrString("error"),
+		CreatedAt: session.Now(),
+	}
+	if createErr := ws.Store.CreateMessage(errorMsg); createErr != nil {
+		slog.Error("failed to create loop error message", "session", sessionID, "err", createErr)
+		return
+	}
+	s.bus.Publish("message.updated", errorMsg)
+}
+
+func ptrString(s string) *string { return &s }
 
 // generateTitle uses the LLM to generate a short title and updates the session.
 // Runs in a goroutine — failures are logged but never block the user's prompt.
