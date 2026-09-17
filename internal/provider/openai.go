@@ -743,15 +743,15 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			if resp.StatusCode == http.StatusTooManyRequests {
 				shouldRetry = true
 			} else if resp.StatusCode == http.StatusBadRequest {
-				// Retry transient "failed to read request body" errors from cloud providers.
+				// Read body once so we can decide whether to retry.
 				bodyBytes, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
 				if strings.Contains(string(bodyBytes), "failed to read request body") {
 					slog.Warn("transient request body error, retrying", "provider", p.id, "attempt", attempt+1)
 					shouldRetry = true
-					// Reconstruct resp.Body so the generic error path can read it if all retries fail.
-					resp = &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(bodyBytes))}
 				}
+				// Always reconstruct resp.Body so the generic error path can log it.
+				resp = &http.Response{StatusCode: resp.StatusCode, Body: io.NopCloser(bytes.NewReader(bodyBytes))}
 			}
 		}
 		if !shouldRetry {
