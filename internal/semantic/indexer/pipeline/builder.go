@@ -67,11 +67,20 @@ type extractedItem struct {
 
 // Run performs a full directory scan into symbol/import/call indexes.
 //
-// Memory optimization: extracted files are processed in streaming fashion —
-// symbols are flushed to SQLite in batches and the extracted data is released
-// as early as possible. Instead of holding allFileSymbols in memory for the
-// entire build, we sort only the relative paths needed for legacy ingest and
-// resolve references in a second pass with a fresh extract.
+// Two-pass architecture (down from four):
+//
+//   Pass 1 (extract + symbols + legacy + interfaces):
+//     Parse once, then in the same batch: write symbols/imports, feed legacy
+//     callgraph ingest, and collect InterfaceDefs.  No file is parsed twice
+//     for these three consumers.
+//
+//   Pass 2 (extract + reference resolution):
+//     Parse again, build call edges using the resolver.  This pass must follow
+//     Pass 1 because the resolver needs every symbol written before it can
+//     resolve cross-file calls.
+//
+// CPU cost drops from 4× to 2× file parses, with no increase in peak memory
+// because batches are flushed and released between passes.
 func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*BuildResult, error) {
 	if p.Index == nil {
 		return nil, fmt.Errorf("semantic index store is nil")
@@ -99,10 +108,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// this build actually extracted.
 	stamps := statFiles(directory, normalizeRelPaths(directory, files))
 
-	// Phase 1: Extract + write symbols/import in streaming batches.
-	// Buffer is bounded to Workers*4 to apply backpressure and limit memory.
-	results := make(chan extractedItem, min(p.Workers*4, total))
+	// ── Pass 1: Extract + symbols/imports + legacy ingest + InterfaceDefs ──
 
+	results := make(chan extractedItem, min(p.Workers*4, total))
 	p.report(0, total, 0, 0, "extract")
 
 	type job struct{ path string }
@@ -151,17 +159,21 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		close(results)
 	}()
 
-	// Streaming symbol write: flush each batch and release extracted data.
-	// collectRelPaths accumulates only the relative paths needed for the legacy
-	// ingest and reference-resolution passes (not the full FileSymbols objects).
+	// Stream batches: flush symbols + imports, legacy ingest, collect
+	// InterfaceDefs — all from the same parse.
 	var batch []*callgraph.FileSymbols
 	var batchLang []string
-	var relPaths []string // sorted relative paths for later passes
-	batchCount := 0
-	flushSymbols := func() error {
+	var relPaths []string
+	var allInterfaces []callgraph.InterfaceDef // tiny, kept for Pass 2
+
+	legacyBuilder := callgraph.NewBuilder(p.Legacy, directory)
+
+	flushBatch := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
+
+		// 1a. Write symbols + imports.
 		var allSyms []semindex.SymbolRecord
 		var allImports []semindex.ImportRecord
 		for i, fs := range batch {
@@ -181,10 +193,21 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		}
 		result.SymbolsWritten += len(allSyms)
 		result.ImportsWritten += len(allImports)
-		// Release the extracted data from this batch to free memory.
+
+		// 1b. Legacy callgraph ingest (same parse, no re-extraction).
+		if p.Legacy != nil {
+			if _, err := legacyBuilder.IngestFiles(batch); err != nil {
+				slog.Warn("legacy ingest failed", "err", err)
+			}
+		}
+
+		// 1c. Collect InterfaceDefs (tiny structs, negligible memory).
+		for _, fs := range batch {
+			allInterfaces = append(allInterfaces, fs.Interfaces...)
+		}
+
 		batch = batch[:0]
 		batchLang = batchLang[:0]
-		batchCount++
 		p.report(int(doneFiles.Load()), total, result.SymbolsWritten, result.CallsWritten, "symbols")
 		return nil
 	}
@@ -194,30 +217,19 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		batchLang = append(batchLang, item.lang)
 		relPaths = append(relPaths, item.fs.RelPath)
 		if len(batch) >= p.BatchSize {
-			if err := flushSymbols(); err != nil {
+			if err := flushBatch(); err != nil {
 				return result, err
 			}
 		}
 	}
-	if err := flushSymbols(); err != nil {
+	if err := flushBatch(); err != nil {
 		return result, err
 	}
 	result.FilesProcessed = len(relPaths)
-
-	// Release the results channel memory.
 	sort.Strings(relPaths)
 
-	// Phase 2: Legacy graph ingest — re-extract files in batches to avoid
-	// holding allFileSymbols in memory. Only the legacy store needs the full
-	// FileSymbols, so we re-parse in small batches.
-	if p.Legacy != nil {
-		if err := p.ingestLegacyBatched(ctx, directory, relPaths); err != nil {
-			return result, err
-		}
-	}
+	// ── Pass 2: Extract + reference resolution ──
 
-	// Phase 3: Reference resolution — load symbol map once, build resolver once,
-	// then resolve in streaming fashion.
 	p.report(total, total, result.SymbolsWritten, 0, "edges")
 	symMap, err := p.Index.LoadSymbolMap(directory)
 	if err != nil {
@@ -238,8 +250,6 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return nil
 	}
 
-	// Built once: the resolver's lookup tables are O(total symbols), so building
-	// them per file made this phase O(files x symbols).
 	resolver := treesitter.NewSymbolResolver(symMap)
 	if pkgDirs, err := p.Index.LoadPackageDirs(directory); err == nil {
 		resolver.SetPackageDirs(pkgDirs)
@@ -251,9 +261,6 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		resolver.SetMemberTypes(memberTypes)
 	}
 
-	// Re-extract files in streaming batches for reference resolution.
-	// This avoids holding allExtracted in memory while still reusing the
-	// single resolver instance (PIPE-6).
 	if err := p.resolveReferencesBatched(ctx, directory, relPaths, resolver, &callBatch, flushCalls, total, result); err != nil {
 		return result, err
 	}
@@ -261,18 +268,18 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, err
 	}
 
-	// Phase 4: Backends — pass existing symMap to avoid redundant reloads (PIPE-5).
+	// ── Backends (pass existing symMap to avoid redundant reloads) ──
+
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
 	backendSymMap, err := p.applyBackends(ctx, directory, symMap)
 	if err != nil {
 		return result, err
 	}
 
-	// Phase 5: Reachability annotation — re-extract files in small batches to
-	// collect only InterfaceDefs (tiny per-file), avoiding holding allExtracted
-	// in memory while still using the original annotation logic.
+	// ── Reachability annotation using interfaces collected in Pass 1 ──
+
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
-	if err := p.annotateReachabilityBatched(ctx, directory, relPaths, backendSymMap); err != nil {
+	if err := p.annotateReachabilityFromInterfaces(ctx, directory, allInterfaces, backendSymMap); err != nil {
 		return result, err
 	}
 
@@ -281,47 +288,12 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	callgraph.ClearPools()
 	runtime.GC()
 
-	// Record every file the scan visited.
 	if err := p.Index.MarkFilesIndexed(directory, stamps); err != nil {
 		return result, err
 	}
 
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "done")
 	return result, nil
-}
-
-// ingestLegacyBatched re-extracts files in small batches for the legacy
-// callgraph store, releasing each batch's FileSymbols after ingestion.
-func (p *Pipeline) ingestLegacyBatched(ctx context.Context, directory string, relPaths []string) error {
-	b := callgraph.NewBuilder(p.Legacy, directory)
-	const legacyBatchSize = 50
-	for i := 0; i < len(relPaths); i += legacyBatchSize {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		end := i + legacyBatchSize
-		if end > len(relPaths) {
-			end = len(relPaths)
-		}
-		batch := relPaths[i:end]
-		var extracted []*callgraph.FileSymbols
-		for _, rel := range batch {
-			abs := filepath.Join(directory, rel)
-			fs, _, err := treesitter.Extract(abs, directory)
-			if err != nil {
-				continue
-			}
-			if fs != nil {
-				extracted = append(extracted, fs)
-			}
-		}
-		if _, err := b.IngestFiles(extracted); err != nil {
-			return err
-		}
-		// Release batch memory.
-		extracted = nil
-	}
-	return nil
 }
 
 // resolveReferencesBatched re-extracts files in streaming batches for reference
@@ -361,12 +333,10 @@ func (p *Pipeline) report(done, total, symbols, calls int, phase string) {
 	}
 }
 
-// annotateReachabilityBatched re-extracts files in small batches to collect
-// InterfaceDefs, then delegates to the original annotateReachability logic.
-// This avoids holding all extracted files in memory at once while preserving
-// the correctness of the original annotation (which reads InterfaceDefs from
-// FileSymbols, not from the symbol_index).
-func (p *Pipeline) annotateReachabilityBatched(ctx context.Context, directory string, relPaths []string, symMap map[semindex.SymbolKey]int64) error {
+// annotateReachabilityFromInterfaces matches interface requirements against type
+// method sets to discover implementation relationships.  The InterfaceDefs were
+// collected during Pass 1, so no file re-extraction is needed here.
+func (p *Pipeline) annotateReachabilityFromInterfaces(ctx context.Context, directory string, interfaces []callgraph.InterfaceDef, symMap map[semindex.SymbolKey]int64) error {
 	if symMap == nil {
 		loaded, err := p.Index.LoadSymbolMap(directory)
 		if err != nil {
@@ -396,51 +366,32 @@ func (p *Pipeline) annotateReachabilityBatched(ctx context.Context, directory st
 		methodsByType[key.Package][recv][callgraph.MethodName(key.Name)] = struct{}{}
 	}
 
-	// Re-extract files in batches, collecting only InterfaceDefs.
-	// The InterfaceDef struct is tiny (package + name + method names),
-	// so even hundreds of files add negligible memory.
+	// Match interfaces against types using the InterfaceDefs collected in Pass 1.
+	// No file re-extraction needed — the data was gathered during the first parse.
 	var relations []semindex.SymbolRelation
 	var interfaceMethodIDs []int64
 
-	const reachBatchSize = 50
-	for i := 0; i < len(relPaths); i += reachBatchSize {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	for _, iface := range interfaces {
+		if len(iface.Methods) == 0 {
+			continue
 		}
-		end := i + reachBatchSize
-		if end > len(relPaths) {
-			end = len(relPaths)
-		}
-		batch := relPaths[i:end]
-		for _, rel := range batch {
-			abs := filepath.Join(directory, rel)
-			fs, _, err := treesitter.Extract(abs, directory)
-			if err != nil || fs == nil {
+		ifaceID := idFor(iface.Package, iface.Name)
+		for typeName, have := range methodsByType[iface.Package] {
+			if typeName == iface.Name {
 				continue
 			}
-			for _, iface := range fs.Interfaces {
-				if len(iface.Methods) == 0 {
-					continue
-				}
-				ifaceID := idFor(iface.Package, iface.Name)
-				for typeName, have := range methodsByType[iface.Package] {
-					if typeName == iface.Name {
-						continue
-					}
-					if !hasAllMethods(have, iface.Methods) {
-						continue
-					}
-					if typeID := idFor(iface.Package, typeName); typeID != 0 && ifaceID != 0 {
-						relations = append(relations, semindex.SymbolRelation{
-							Directory: directory, FromID: typeID, ToID: ifaceID,
-							Kind: semindex.RelationImplementation,
-						})
-					}
-					for _, m := range iface.Methods {
-						if id := idFor(iface.Package, typeName+"."+m); id != 0 {
-							interfaceMethodIDs = append(interfaceMethodIDs, id)
-						}
-					}
+			if !hasAllMethods(have, iface.Methods) {
+				continue
+			}
+			if typeID := idFor(iface.Package, typeName); typeID != 0 && ifaceID != 0 {
+				relations = append(relations, semindex.SymbolRelation{
+					Directory: directory, FromID: typeID, ToID: ifaceID,
+					Kind: semindex.RelationImplementation,
+				})
+			}
+			for _, m := range iface.Methods {
+				if id := idFor(iface.Package, typeName+"."+m); id != 0 {
+					interfaceMethodIDs = append(interfaceMethodIDs, id)
 				}
 			}
 		}

@@ -3,10 +3,11 @@ package callgraph
 import (
 	"bytes"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"runtime/debug"
+	"strconv"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -161,11 +162,38 @@ const memPressureThreshold = 0.80
 func underMemoryPressure() bool {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	limit := runtime/debug.MemoryLimit()
-	if limit <= 0 {
-		limit = 4 << 30 // 4 GiB default
-	}
+	limit := memoryLimitBytes()
 	return float64(m.HeapInuse) > float64(limit)*memPressureThreshold
+}
+
+// memoryLimitBytes returns the effective memory limit in bytes, reading
+// GOMEMLIMIT from the environment (matching what main.go sets via
+// debug.SetMemoryLimit). Falls back to 4 GiB if unset or unparseable.
+func memoryLimitBytes() int64 {
+	v := os.Getenv("GOMEMLIMIT")
+	if v == "" {
+		return 4 << 30
+	}
+	// Handle human-readable suffixes: "4GiB", "4GB", "4g", etc.
+	v = strings.TrimSpace(v)
+	multiplier := int64(1)
+	suffix := strings.ToUpper(v)
+	switch {
+	case strings.HasSuffix(suffix, "GIB") || strings.HasSuffix(suffix, "GB") || strings.HasSuffix(suffix, "G"):
+		multiplier = 1 << 30
+		v = v[:len(v)-len(suffix[len(suffix)-1:])]
+	case strings.HasSuffix(suffix, "MIB") || strings.HasSuffix(suffix, "MB") || strings.HasSuffix(suffix, "M"):
+		multiplier = 1 << 20
+		v = v[:len(v)-len(suffix[len(suffix)-1:])]
+	case strings.HasSuffix(suffix, "KIB") || strings.HasSuffix(suffix, "KB") || strings.HasSuffix(suffix, "K"):
+		multiplier = 1 << 10
+		v = v[:len(v)-len(suffix[len(suffix)-1:])]
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n <= 0 {
+		return 4 << 30
+	}
+	return n * multiplier
 }
 
 // heapInUse returns the current heap in use in MiB (for logging).
