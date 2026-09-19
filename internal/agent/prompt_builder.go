@@ -199,9 +199,14 @@ func noPackageManagerDirsPrompt() string {
 func sessionSummaryPrompt() string {
 	return `## 任务总结（会话结束前必须执行）
 
-**每次会话的最后**，你必须调用 task_summary 工具写入本次会话的总结：
+**任务进行中**，调用 task_summary 更新进度（可多次，覆盖上一次）：
 ` + "```" + `json
-{"content":"<总结内容>"}
+{"action":"progress", "topic":"<任务标题>", "content":"<当前进度>"}
+` + "```" + `
+
+**每次会话的最后**，调用 task_summary 写入最终总结：
+` + "```" + `json
+{"action":"create", "content":"<总结内容>"}
 ` + "```" + `
 - content ≤500 字：做了什么、改了哪些文件/模块、关键决策、最终结果
 - 不复述对话，只提炼关键信息

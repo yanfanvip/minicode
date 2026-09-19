@@ -11,7 +11,6 @@ const (
 	SourceManual        = "manual"
 	SourceIndex         = "index"
 	SourceInsight  = "insight"
-	SourceTodoList = "todolist"
 )
 
 type Note struct {
