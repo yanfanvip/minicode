@@ -23,20 +23,20 @@ func (s *Store) DB() *db.DB { return s.db }
 
 func (s *Store) Create(session *Session) error {
 	_, err := s.db.Exec(
-		`INSERT INTO session (id, project_id, directory, title, model, session_type, permission, compaction_summary, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		session.ID, session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.CreatedAt, session.UpdatedAt,
+		`INSERT INTO session (id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		session.ID, session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.TaskSummary, session.CreatedAt, session.UpdatedAt,
 	)
 	return err
 }
 
 func (s *Store) Get(id SessionID) (*Session, error) {
 	row := s.db.QueryRow(
-		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, memory_tokens_saved, time_created, time_updated
+		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, memory_tokens_saved, time_created, time_updated
 		 FROM session WHERE id = ?`, id,
 	)
 	var sess Session
-	err := row.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt)
+	err := row.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.TaskSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -49,7 +49,7 @@ func (s *Store) Get(id SessionID) (*Session, error) {
 func (s *Store) List(directory string) ([]*Session, error) {
 	// Coding sidebar: exclude internal/agent session types and plan-linked sessions.
 	rows, err := s.db.Query(
-		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, memory_tokens_saved, time_created, time_updated
+		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, memory_tokens_saved, time_created, time_updated
 		 FROM session
 		 WHERE directory = ?
 		   AND session_type NOT IN ('note', 'index', 'search', 'plan', 'breakdown', 'callgraph')
@@ -68,7 +68,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 	var sessions []*Session
 	for rows.Next() {
 		var sess Session
-		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.TaskSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, &sess)
@@ -80,7 +80,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 // used by cache monitoring to include plan/coding sessions in usage stats.
 func (s *Store) ListAll(directory string) ([]*Session, error) {
 	rows, err := s.db.Query(
-		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, memory_tokens_saved, time_created, time_updated
+		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, memory_tokens_saved, time_created, time_updated
 		 FROM session
 		 WHERE directory = ?
 		 ORDER BY time_updated DESC`, directory,
@@ -93,7 +93,7 @@ func (s *Store) ListAll(directory string) ([]*Session, error) {
 	var sessions []*Session
 	for rows.Next() {
 		var sess Session
-		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.TaskSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, &sess)
@@ -103,8 +103,8 @@ func (s *Store) ListAll(directory string) ([]*Session, error) {
 
 func (s *Store) Update(session *Session) error {
 	_, err := s.db.Exec(
-		`UPDATE session SET project_id = ?, directory = ?, title = ?, model = ?, session_type = ?, permission = ?, compaction_summary = ?, time_updated = ? WHERE id = ?`,
-		session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.UpdatedAt, session.ID,
+		`UPDATE session SET project_id = ?, directory = ?, title = ?, model = ?, session_type = ?, permission = ?, compaction_summary = ?, task_summary = ?, time_updated = ? WHERE id = ?`,
+		session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.TaskSummary, session.UpdatedAt, session.ID,
 	)
 	return err
 }
@@ -135,6 +135,45 @@ func (s *Store) UpdateCompactionSummary(id SessionID, summary string) error {
 		summary, Now(), id,
 	)
 	return err
+}
+
+// UpdateTaskSummary updates only the task_summary column for a session.
+func (s *Store) UpdateTaskSummary(id SessionID, summary string) error {
+	_, err := s.db.Exec(
+		`UPDATE session SET task_summary = ?, time_updated = ? WHERE id = ?`,
+		summary, Now(), id,
+	)
+	return err
+}
+
+// GetRecentTaskSummaries returns the most recent n sessions that have a non-empty
+// task_summary, ordered by time_updated DESC. Excludes the current session.
+func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n int) ([]*Session, error) {
+	rows, err := s.db.Query(
+		`SELECT id, title, task_summary, time_updated
+		 FROM session
+		 WHERE directory = ?
+		   AND task_summary != ''
+		   AND id != ?
+		   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
+		 ORDER BY time_updated DESC
+		 LIMIT ?`,
+		directory, excludeID, n,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get recent task summaries: %w", err)
+	}
+	defer rows.Close()
+
+	var sessions []*Session
+	for rows.Next() {
+		var sess Session
+		if err := rows.Scan(&sess.ID, &sess.Title, &sess.TaskSummary, &sess.UpdatedAt); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, &sess)
+	}
+	return sessions, nil
 }
 
 func (s *Store) Delete(id SessionID) error {

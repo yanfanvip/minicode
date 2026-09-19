@@ -319,6 +319,23 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// Inject recent task summaries from previous sessions into L1 context.
+	// This gives the model awareness of what was accomplished in recent sessions
+	// without requiring the full conversation history.
+	var recentTaskSummariesText string
+	{
+		st := lr.storeOf(ctx)
+		if st != nil {
+			if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, 3); err == nil && len(recents) > 0 {
+				var sb strings.Builder
+				for _, r := range recents {
+					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
+				}
+				recentTaskSummariesText = strings.TrimSpace(sb.String())
+			}
+		}
+	}
+
 	// thinkingRetries tracks consecutive retries when the model produces only
 	// thinking content that hits the token limit. The loop breaks after
 	// MaxThinkingRetries to prevent an infinite retry cycle.
@@ -611,6 +628,15 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		l1Summary := compactionSummary
 		if memoryEnabled {
 			l1Summary = composeL1Summary(memoryText, compactionSummary)
+		}
+		// Prepend recent task summaries to L1 so the model knows what was done before.
+		if recentTaskSummariesText != "" {
+			recentBlock := "## 历史任务摘要\n\n" + recentTaskSummariesText
+			if l1Summary == "" {
+				l1Summary = recentBlock
+			} else {
+				l1Summary = recentBlock + "\n\n---\n\n" + l1Summary
+			}
 		}
 
 		planResult := lr.PlanContext(PlanContextParams{
