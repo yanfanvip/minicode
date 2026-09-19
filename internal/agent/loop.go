@@ -165,6 +165,39 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}()
 	}
 
+	// For non-note/non-callgraph sessions: if the loop exits abnormally (not "stop")
+	// and the agent never called the task_summary tool, write a brief failure summary
+	// so future sessions can see what went wrong in their L1 context.
+	{
+		capturedSessionID := sessionID
+		capturedSt := lr.storeOf(ctx)
+		capturedSessType := sess.SessionType
+		capturedTitle := sess.Title
+		defer func() {
+			if capturedSt == nil {
+				return
+			}
+			// Skip non-task session types (same filter as GetRecentTaskSummaries).
+			if capturedSessType == "note" || capturedSessType == "index" ||
+				capturedSessType == "search" || capturedSessType == "callgraph" {
+				return
+			}
+			if exitReason == "stop" {
+				return // normal exit — agent had a chance to write summary
+			}
+			s, err := capturedSt.Get(capturedSessionID)
+			if err != nil || s == nil || s.TaskSummary != "" {
+				return // already has a summary (agent wrote it) or fetch error
+			}
+			fallback := fmt.Sprintf("任务未完成（%s）。会话标题：%s", exitReason, capturedTitle)
+			if wErr := capturedSt.UpdateTaskSummary(capturedSessionID, fallback); wErr != nil {
+				slog.Warn("task_summary fallback: write failed", "session", string(capturedSessionID), "err", wErr)
+			} else {
+				slog.Info("task_summary fallback written", "session", string(capturedSessionID), "reason", exitReason)
+			}
+		}()
+	}
+
 	// For note sessions: save the final assistant message as note content when the loop exits.
 	// This defer runs before the loop.done publish (LIFO) so the note is persisted before
 	// the frontend is notified.
