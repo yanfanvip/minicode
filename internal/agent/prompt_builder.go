@@ -192,5 +192,22 @@ func noPackageManagerDirsPrompt() string {
 	return `- 勿探索 node_modules/vendor/.venv/__pycache__/dist，除非明确要求。`
 }
 
+// sessionSummaryPrompt returns the instruction for agents to write a session
+// summary via the notebook tool before the conversation ends. The summary is
+// stored as a note with source=session_summary so future sessions can load it
+// as L1 context — no extra LLM call needed.
+func sessionSummaryPrompt() string {
+	return `## 任务总结（会话结束前必须执行）
+
+**每次会话的最后**，你必须调用 notebook 工具写入本次会话的总结：
+` + "```" + `json
+{"action":"create","source":"session_summary","category":"flow","topic":"<会话标题>","content":"<总结内容>"}
+` + "```" + `
+- topic 填会话标题或一句话概括
+- content ≤500 字：做了什么、改了哪些文件/模块、关键决策、最终结果
+- 不复述对话，只提炼关键信息
+- 简单闲聊（单条短消息、问候）不需要写总结`
+}
+
 // planStructureHint is a one-line plan template for Plan agent.
 const planStructureHint = `submit_plan 结构：目标、上下文、方法、受影响文件、关键决策、约束。`

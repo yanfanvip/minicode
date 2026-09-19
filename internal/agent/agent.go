@@ -25,6 +25,8 @@ var ChatAgent = Agent{
 
 ` + projectIndexPrompt("chat") + `
 
+` + sessionSummaryPrompt() + `
+
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
 }
@@ -41,6 +43,8 @@ var BuildAgent = Agent{
 多方案需用户拍板时调用 ask_user（最多 5 选项、单选）；勿用聊天空问代替。
 
 ` + projectIndexPrompt("build") + `
+
+` + sessionSummaryPrompt() + `
 
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
@@ -66,6 +70,8 @@ var PlanAgent = Agent{
 已有方案后的每轮追问必须先调用 read_plan：若用户要求调整，基于完整原方案调用 edit_plan（小改）或 submit_plan（大改），不得用本轮回答覆盖方案；若用户仅询问或讨论，则只在聊天中回答，不修改方案。
 缺关键信息时必须调用 ask_user（带选项），禁止只在思考或聊天中空问。聊天只写摘要。
 
+` + sessionSummaryPrompt() + `
+
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),
 }
@@ -84,6 +90,8 @@ var BreakdownAgent = Agent{
 ` + projectIndexPrompt("breakdown") + `
 
 规则：3-10 任务；线性依赖（每任务最多 1 前驱）；并行任务不共享文件；描述须含路径/符号/模式。
+
+` + sessionSummaryPrompt() + `
 
 ` + parallelToolCallsPrompt() + `
 ` + noPackageManagerDirsPrompt(),

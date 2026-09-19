@@ -115,6 +115,33 @@ func (s *Store) ListBySource(directory, source string) ([]*Note, error) {
 	return notes, nil
 }
 
+// ListRecentBySource returns at most n notes of the given source, ordered by
+// time_updated DESC. Used to load recent session summaries for L1 context injection.
+func (s *Store) ListRecentBySource(directory, source string, n int) ([]*Note, error) {
+	if n <= 0 {
+		n = 3
+	}
+	rows, err := s.db.Query(
+		`SELECT `+noteSelectCols+`
+		 FROM note WHERE directory = ? AND source = ? ORDER BY time_updated DESC LIMIT ?`,
+		directory, source, n,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list recent by source: %w", err)
+	}
+	defer rows.Close()
+
+	var notes []*Note
+	for rows.Next() {
+		nt, err := scanNoteRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, nt)
+	}
+	return notes, nil
+}
+
 func (s *Store) ListPage(directory, query string, page, pageSize int) (*Page, error) {
 	if page < 1 {
 		page = 1
