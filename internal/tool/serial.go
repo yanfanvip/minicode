@@ -15,6 +15,7 @@ var serialTools = map[string]bool{
 	"write":                 true,
 	"edit":                  true,
 	"notebook":              true,
+	"task_summary":          true,
 	"submit_plan":           true,
 	"edit_plan":             true,
 	"submit_doc_index":      true,

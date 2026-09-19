@@ -10,9 +10,8 @@ const (
 	SourceAI            = "ai"
 	SourceManual        = "manual"
 	SourceIndex         = "index"
-	SourceInsight       = "insight"
-	SourceTodoList      = "todolist"
-	SourceSessionSummary = "session_summary"
+	SourceInsight  = "insight"
+	SourceTodoList = "todolist"
 )
 
 type Note struct {

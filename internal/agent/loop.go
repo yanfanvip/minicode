@@ -320,32 +320,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 
 	// Inject recent task summaries from previous sessions into L1 context.
-	// Reads session_summary notes (written by agents via the notebook tool)
+	// Reads session.task_summary written by agents via the task_summary tool
 	// so the model knows what was accomplished in recent sessions.
 	var recentTaskSummariesText string
 	{
-		ns := lr.noteStoreOf(ctx)
-		if ns != nil {
-			if recents, err := ns.ListRecentBySource(dataDir, note.SourceSessionSummary, 3); err == nil && len(recents) > 0 {
+		st := lr.storeOf(ctx)
+		if st != nil {
+			if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, 3); err == nil && len(recents) > 0 {
 				var sb strings.Builder
 				for _, r := range recents {
-					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.Content))
+					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
 				}
 				recentTaskSummariesText = strings.TrimSpace(sb.String())
-			}
-		}
-		// Fallback: also read from session.task_summary for backward compatibility
-		// with sessions that used the old LLM-based summary generation.
-		if recentTaskSummariesText == "" {
-			st := lr.storeOf(ctx)
-			if st != nil {
-				if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, 3); err == nil && len(recents) > 0 {
-					var sb strings.Builder
-					for _, r := range recents {
-						sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
-					}
-					recentTaskSummariesText = strings.TrimSpace(sb.String())
-				}
 			}
 		}
 	}
