@@ -109,18 +109,49 @@ func openAndMigrate(path string, migrations fs.FS) (*DB, error) {
 // by the old 58-file migration set. This allows the new consolidated single-file
 // migration to run cleanly. All SQL uses CREATE IF NOT EXISTS, so re-applying
 // schema from version 0 is safe and idempotent.
+//
+// We DROP the table rather than DELETE rows because goose v3's SQLite3 dialect
+// lacks a TableExists implementation. On startup, goose falls back to querying
+// version_id=0 to detect the table; if version 0 is missing, goose thinks the
+// table doesn't exist and attempts CREATE TABLE (without IF NOT EXISTS), which
+// fails if the table structure already exists. Dropping the table lets goose
+// recreate it cleanly.
+//
+// This must handle all cases where the table exists without a valid version-0
+// sentinel row — including the empty-table case (maxVersion == 0) which can
+// occur if the table was partially created or left behind by a prior failed
+// migration attempt.
 func resetLegacyGooseVersion(db *sql.DB) {
-	var maxVersion int64
-	err := db.QueryRow("SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version").Scan(&maxVersion)
-	if err != nil {
-		// Table doesn't exist yet — fresh database, nothing to reset.
+	// Check if the table exists at all.
+	var tableExists bool
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='goose_db_version'",
+	).Scan(&tableExists); err != nil || !tableExists {
+		// Table doesn't exist — fresh database, nothing to reset.
 		return
 	}
-	if maxVersion > 1 {
-		slog.Info("resetting legacy goose migration versions", "max_version", maxVersion)
-		if _, err := db.Exec("DELETE FROM goose_db_version"); err != nil {
-			slog.Warn("failed to reset goose_db_version", "err", err)
-		}
+
+	// Check whether the required version-0 sentinel row is present. Goose v3
+	// relies on this row to detect that the version table is already initialised;
+	// without it, goose will try to CREATE TABLE and fail.
+	var hasVersion0 bool
+	if err := db.QueryRow(
+		"SELECT EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=0 LIMIT 1)",
+	).Scan(&hasVersion0); err != nil {
+		hasVersion0 = false
+	}
+
+	if hasVersion0 {
+		// Table is healthy — let goose handle it normally.
+		return
+	}
+
+	// Either the table is empty (stale after a failed migration) or it
+	// carries legacy version rows without the required version-0 sentinel.
+	// Drop the entire table so goose can recreate it from scratch.
+	slog.Info("dropping goose_db_version table (missing version-0 sentinel)")
+	if _, err := db.Exec("DROP TABLE IF EXISTS goose_db_version"); err != nil {
+		slog.Warn("failed to drop goose_db_version", "err", err)
 	}
 }
 

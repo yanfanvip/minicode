@@ -3,7 +3,6 @@ package callgraph
 import (
 	"bytes"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -155,19 +154,18 @@ const binarySniffBytes = 8 << 10
 // readSourceFile reads path for parsing. It reports skip=true (with no error)
 // when the file is too large or looks binary, so callers treat it as "not a
 // source file" rather than as a failure.
+//
+// W-3 optimization: reads the file first and checks size from len(data),
+// avoiding a separate stat() syscall per file.
 func readSourceFile(path string) (src []byte, skip bool, err error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, false, err
-	}
-	if info.Size() > MaxSourceFileBytes {
-		slog.Debug("callgraph: skipping oversized file",
-			"file", path, "bytes", info.Size(), "limit", MaxSourceFileBytes)
-		return nil, true, nil
-	}
 	data, err := readFileBytes(path)
 	if err != nil {
 		return nil, false, err
+	}
+	if len(data) > MaxSourceFileBytes {
+		slog.Debug("callgraph: skipping oversized file",
+			"file", path, "bytes", len(data), "limit", MaxSourceFileBytes)
+		return nil, true, nil
 	}
 	if isBinary(data) {
 		slog.Debug("callgraph: skipping binary file", "file", path)

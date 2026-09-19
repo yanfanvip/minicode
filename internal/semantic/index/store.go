@@ -51,6 +51,29 @@ func (s *Store) DeleteByDirectory(directory string) error {
 	return tx.Commit()
 }
 
+// PurgeDirectory removes all semantic index data for a workspace in a single
+// transaction. Replaces the separate DeleteByDirectory + DeleteRelationsByDirectory
+// + DeleteFileIndexByDirectory calls to reduce WAL writes and lock overhead.
+func (s *Store) PurgeDirectory(directory string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM call_index WHERE directory = ?`,
+		`DELETE FROM import_index WHERE directory = ?`,
+		`DELETE FROM symbol_relation WHERE directory = ?`,
+		`DELETE FROM file_index WHERE directory = ?`,
+		`DELETE FROM symbol_index WHERE directory = ?`,
+	} {
+		if _, err := tx.Exec(q, directory); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) DeleteSymbolsByFile(directory, filePath string) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM symbol_index WHERE directory = ? AND file_path = ?`, directory, filePath)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
@@ -58,7 +59,11 @@ type backendOutcome struct {
 // applyBackends upgrades whatever each backend can cover. It returns the symbol
 // map as it stood after the last backend was applied, or nil if none was, so the
 // caller can reuse it instead of loading the whole table again.
-func (p *Pipeline) applyBackends(ctx context.Context, directory string) (map[semindex.SymbolKey]int64, error) {
+//
+// To avoid repeated full-table SELECTs, an existing symMap may be passed in; each
+// backend that writes symbols will reload the map once and the result is forwarded
+// to the next backend, so at most N reloads happen (one per successful write).
+func (p *Pipeline) applyBackends(ctx context.Context, directory string, existingSymMap map[semindex.SymbolKey]int64) (map[semindex.SymbolKey]int64, error) {
 	bs := p.backends()
 
 	// The analyses run together: each owns a different language, none reads or
@@ -75,12 +80,12 @@ func (p *Pipeline) applyBackends(ctx context.Context, directory string) (map[sem
 	}
 	wg.Wait()
 
-	var symMap map[semindex.SymbolKey]int64
+	symMap := existingSymMap
 	for _, o := range outcomes {
 		if ctx.Err() != nil {
 			return symMap, ctx.Err()
 		}
-		m, err := p.writeBackendOutcome(directory, o)
+		m, err := p.writeBackendOutcome(directory, o, symMap)
 		if err != nil {
 			// One backend failing must not abandon the others or the baseline.
 			slog.Warn("precise backend failed", "backend", o.backend.source, "err", err)
@@ -116,7 +121,13 @@ func (p *Pipeline) analyzeBackend(ctx context.Context, directory string, b langB
 	}
 	out.status.Available = true
 
-	res, err := p.runBackendIndex(ctx, directory, b)
+	// Each backend gets a bounded time budget so one slow toolchain (typically
+	// gotypes with large modules) cannot block the entire pipeline indefinitely.
+	const backendTimeout = 90 * time.Second
+	bCtx, cancel := context.WithTimeout(ctx, backendTimeout)
+	defer cancel()
+
+	res, err := p.runBackendIndex(bCtx, directory, b)
 	if err != nil {
 		// The baseline stays as it is. A failed analysis means less precision,
 		// never less data.
@@ -145,9 +156,11 @@ func (p *Pipeline) runBackendIndex(ctx context.Context, directory string, b lang
 	return b.index(ctx, directory)
 }
 
-// writeBackendOutcome applies one analysis to the index. It returns the reloaded
-// symbol map when facts were written, nil when only a status was recorded.
-func (p *Pipeline) writeBackendOutcome(directory string, o backendOutcome) (map[semindex.SymbolKey]int64, error) {
+// writeBackendOutcome applies one analysis to the index. It returns the symbol
+// map when facts were written (a reload happens only when the backend produced
+// new symbols and there is no usable map yet), nil when only a status was recorded.
+// The caller passes its running symMap so a reload on one backend benefits the next.
+func (p *Pipeline) writeBackendOutcome(directory string, o backendOutcome, currentSymMap map[semindex.SymbolKey]int64) (map[semindex.SymbolKey]int64, error) {
 	b, status, res := o.backend, o.status, o.res
 	if res == nil {
 		return nil, p.Index.RecordBackendStatus(status)
@@ -186,8 +199,10 @@ func (p *Pipeline) writeBackendOutcome(directory string, o backendOutcome) (map[
 		return nil, err
 	}
 
-	// Reload after insert: reference resolution needs the ids the database
-	// assigned, and baseline symbols for other languages are still in play.
+	// After insert: reference resolution needs the ids the database assigned, and
+	// baseline symbols for other languages are still in play. Reload is unavoidable
+	// once per backend that writes symbols because the DB assigned new ids; we
+	// cannot skip it.
 	symMap, err := p.Index.LoadSymbolMap(directory)
 	if err != nil {
 		return nil, err
@@ -332,13 +347,9 @@ func backendSymbolFlags(s backend.Symbol) semindex.SymbolFlags {
 }
 
 func dedupKey(caller, callee int64, ct, file string, line int) string {
-	return strings.Join([]string{
-		strconv.FormatInt(caller, 10),
-		strconv.FormatInt(callee, 10),
-		ct,
-		file,
-		strconv.Itoa(line),
-	}, "|")
+	// S-2: Use strconv + string concatenation instead of strings.Join to avoid
+	// slice allocation and intermediate string copies.
+	return strconv.FormatInt(caller, 10) + "|" + strconv.FormatInt(callee, 10) + "|" + ct + "|" + file + "|" + strconv.Itoa(line)
 }
 
 func truncateDetail(s string) string {

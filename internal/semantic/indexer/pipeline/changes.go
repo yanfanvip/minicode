@@ -56,8 +56,24 @@ func DetectChanges(index *semindex.Store, directory string) (*FileChanges, error
 		return nil, err
 	}
 
+	// F-3: Pre-compute the oldest mtime per directory from indexed files.
+	// This allows skipping entire unchanged directory subtrees during the walk.
+	indexedOldestMtime := map[string]int64{} // dirRel → oldest mtime
+	for rel, mtime := range indexed {
+		dir := filepath.Dir(rel)
+		if dir == "." {
+			continue
+		}
+		dir = filepath.ToSlash(dir)
+		if cur, ok := indexedOldestMtime[dir]; !ok || mtime < cur {
+			indexedOldestMtime[dir] = mtime
+		}
+	}
+
 	// Single-pass walk: collect source files AND their mtimes in one traversal
 	// instead of CollectSourceFiles + separate os.Stat per file.
+	// F-3: Skip directories whose mtime matches the oldest indexed mtime in them,
+	// avoiding deep walks into unchanged subtrees.
 	type onDiskFile struct {
 		rel   string
 		mtime int64
@@ -71,6 +87,18 @@ func DetectChanges(index *semindex.Store, directory string) (*FileChanges, error
 			if path != directory {
 				if _, skip := callgraph.SkipDirs()[d.Name()]; skip {
 					return filepath.SkipDir
+				}
+				// F-3: If the directory mtime is older than the oldest indexed
+				// file mtime in it, skip the entire subtree. This is a heuristic:
+				// if no file in the directory was modified after the last index,
+				// there's nothing new to detect.
+				if info, serr := d.Info(); serr == nil {
+					dirMtime := info.ModTime().UnixMilli()
+					dirRel, _ := filepath.Rel(directory, path)
+					dirRel = filepath.ToSlash(dirRel)
+					if oldestIndexed, ok := indexedOldestMtime[dirRel]; ok && dirMtime < oldestIndexed {
+						return filepath.SkipDir
+					}
 				}
 			}
 			return nil

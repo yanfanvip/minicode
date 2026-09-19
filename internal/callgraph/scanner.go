@@ -12,7 +12,7 @@ var skipDirs = map[string]struct{}{
 	"node_modules": {}, "vendor": {}, ".git": {}, "dist": {}, "build": {},
 	"out": {}, "target": {}, "__pycache__": {}, ".venv": {}, "venv": {},
 	"env": {}, "coverage": {}, ".next": {}, ".nuxt": {}, ".cache": {}, ".minicode": {},
-	"tmp": {}, "temp": {}, "logs": {},
+	"tmp": {}, "temp": {}, "logs": {}, "public": {},
 }
 
 // Bundled or generated output: large, effectively single-line, and of no value

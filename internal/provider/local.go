@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/knights-analytics/hugot"
-	"github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
@@ -77,9 +76,9 @@ func EnsureGlobalEmbedderModel(ctx context.Context) error {
 // hf-mirror.com on first use rather than embedded, so the distributable binary
 // stays small — the large ONNX weight file is downloaded on first use instead.
 //
-// It first tries the XLA+CUDA backend (GPU) and falls back to the pure-Go
-// simplego backend (CPU). The default model is BAAI/bge-small-zh-v1.5,
-// producing 512-dim embeddings optimized for Chinese text.
+// It uses the pure-Go simplego backend (CPU-only, CGO-free). The default
+// model is BAAI/bge-small-zh-v1.5, producing 512-dim embeddings optimized
+// for Chinese text.
 type LocalEmbedder struct {
 	id      string
 	model   string
@@ -260,68 +259,10 @@ func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error
 	return nil
 }
 
-// buildPipeline creates the Hugot session and inference pipeline.
-//
-// Backend selection order:
-//  1. If MINICODE_EMBED_BACKEND=xla  → try XLA+CUDA (GPU), fail hard
-//  2. If MINICODE_EMBED_BACKEND=cpu  → force simplego (CPU only)
-//  3. Otherwise (default)            → try XLA+CUDA first, fallback to simplego
-//
-// The GoMLX simplego backend is pure-Go and CGO-free; XLA requires CGO and
-// the PJRT CUDA plugin (auto-downloaded by GoMLX on first use).
+// buildPipeline creates the Hugot session and inference pipeline using the
+// pure-Go simplego backend (CPU-only, CGO-free).
 func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
-	backend := os.Getenv("MINICODE_EMBED_BACKEND")
-
-	switch backend {
-	case "cpu":
-		return e.buildSimpleGoPipeline(ctx)
-	case "xla":
-		return e.buildXLAPipeline(ctx)
-	default:
-		// Auto-detect: try GPU first, fallback to CPU.
-		if err := e.buildXLAPipeline(ctx); err != nil {
-			slog.Warn("local embedder: XLA+CUDA unavailable, falling back to CPU",
-				"err", err)
-			return e.buildSimpleGoPipeline(ctx)
-		}
-		return nil
-	}
-}
-
-// buildXLAPipeline creates a Hugot session using the XLA backend with CUDA
-// acceleration (NVIDIA GPU). Requires CGO and the PJRT CUDA plugin.
-func (e *LocalEmbedder) buildXLAPipeline(ctx context.Context) error {
-	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
-	slog.Info("local embedder: trying XLA+CUDA backend", "GOMAXPROCS", maxEmbedGoProcs)
-
-	session, err := hugot.NewXLASession(ctx, options.WithCuda(nil))
-	if err != nil {
-		runtime.GOMAXPROCS(origProcs)
-		return fmt.Errorf("xla+cuda session: %w", err)
-	}
-
-	pipeline, err := hugot.NewPipeline(session, hugot.FeatureExtractionConfig{
-		ModelPath: e.baseDir,
-		Name:      "minicode-embeddings",
-	})
-	if err != nil {
-		runtime.GOMAXPROCS(origProcs)
-		_ = session.Destroy()
-		return fmt.Errorf("xla pipeline: %w", err)
-	}
-
-	e.session = session
-	e.pipeline = pipeline
-
-	// Warm up: run a single dummy inference so the JIT compiler finishes
-	// its one-time graph compilation under the capped parallelism.
-	if _, werr := e.pipeline.RunPipeline(ctx, []string{"hello"}); werr != nil {
-		slog.Warn("local embedder: XLA warmup inference failed (non-fatal)", "err", werr)
-	}
-	runtime.GOMAXPROCS(origProcs)
-
-	slog.Info("local embedder ready (GPU/XLA)", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
-	return nil
+	return e.buildSimpleGoPipeline(ctx)
 }
 
 // buildSimpleGoPipeline creates a Hugot session using the pure-Go simplego

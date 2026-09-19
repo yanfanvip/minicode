@@ -361,7 +361,13 @@ func normalizeRelPaths(directory string, paths []string) []string {
 			}
 			rel = r
 		}
-		rel = filepath.ToSlash(filepath.Clean(rel))
+		// S-3: Use ToSlash directly; skip Clean for already-normalized paths
+		// (most paths from CollectSourceFiles are clean). Only Clean when
+		// the path contains "..", "//", or starts with "./" to avoid unnecessary allocation.
+		rel = filepath.ToSlash(rel)
+		if strings.Contains(rel, "..") || strings.Contains(rel, "//") || strings.HasPrefix(rel, "./") {
+			rel = filepath.ToSlash(filepath.Clean(rel))
+		}
 		if rel == "" || rel == "." || rel == ".." {
 			continue
 		}

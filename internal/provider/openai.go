@@ -817,6 +817,43 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 	// Track active tool calls by index so we can match deltas
 	activeToolCalls := make(map[int]string) // index -> callID
+	// pendingNameCalls tracks tool calls whose start event was deferred because
+	// the function name was not present in the first delta chunk (some providers
+	// split the name across multiple chunks or omit it initially).
+	type pendingName struct {
+		callID   string
+		name     string
+		input    []byte
+		started  bool // true once EventToolCallStart has been emitted
+	}
+	pendingNameCalls := make(map[int]*pendingName)
+	flushPendingName := func(index int) {
+		pn, ok := pendingNameCalls[index]
+		if !ok || pn.started || pn.name == "" {
+			return
+		}
+		pn.started = true
+		ch <- StreamEvent{
+			Type:       EventToolCallStart,
+			ToolCallID: pn.callID,
+			ToolName:   pn.name,
+			ToolInput:  pn.input,
+		}
+	}
+	flushAllPendingNames := func() {
+		for idx, pn := range pendingNameCalls {
+			if !pn.started {
+				pn.started = true
+				ch <- StreamEvent{
+					Type:       EventToolCallStart,
+					ToolCallID: pn.callID,
+					ToolName:   pn.name,
+					ToolInput:  pn.input,
+				}
+			}
+			_ = idx
+		}
+	}
 	finishSent := false
 	sseEvents := 0 // count of successfully parsed SSE data chunks for diagnostics
 	emitFinish := func(reason string) {
@@ -883,19 +920,43 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 				if tc.ID != "" {
 					// New tool call starting
 					activeToolCalls[tc.Index] = tc.ID
-					ch <- StreamEvent{
-						Type:       EventToolCallStart,
-						ToolCallID: tc.ID,
-						ToolName:   tc.Function.Name,
-						ToolInput:  []byte(tc.Function.Arguments),
+					if tc.Function.Name != "" {
+						// Name available in first chunk — emit immediately
+						ch <- StreamEvent{
+							Type:       EventToolCallStart,
+							ToolCallID: tc.ID,
+							ToolName:   tc.Function.Name,
+							ToolInput:  []byte(tc.Function.Arguments),
+						}
+					} else {
+						// Some providers omit the function name in the first chunk;
+						// defer the start event until the name arrives (or stream ends).
+						pendingNameCalls[tc.Index] = &pendingName{
+							callID: tc.ID,
+							input:  []byte(tc.Function.Arguments),
+						}
 					}
-				} else if tc.Function.Arguments != "" {
-					// Argument delta — use the tracked callID
-					callID := activeToolCalls[tc.Index]
-					ch <- StreamEvent{
-						Type:       EventToolCallDelta,
-						ToolCallID: callID,
-						ToolInput:  []byte(tc.Function.Arguments),
+				} else {
+					// Subsequent delta for an existing tool call
+					// Check if this delta carries the function name for a pending call
+					if tc.Function.Name != "" {
+						if pn, ok := pendingNameCalls[tc.Index]; ok && !pn.started {
+							pn.name = tc.Function.Name
+							flushPendingName(tc.Index)
+						}
+					}
+					if tc.Function.Arguments != "" {
+						callID := activeToolCalls[tc.Index]
+						if pn, ok := pendingNameCalls[tc.Index]; ok && !pn.started {
+							// Still waiting for name — accumulate input but don't emit delta yet
+							pn.input = append(pn.input, []byte(tc.Function.Arguments)...)
+						} else {
+							ch <- StreamEvent{
+								Type:       EventToolCallDelta,
+								ToolCallID: callID,
+								ToolInput:  []byte(tc.Function.Arguments),
+							}
+						}
 					}
 				}
 			}
@@ -915,6 +976,11 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 			emitFinish(*choice.FinishReason)
 		}
 	}
+
+	// Flush any pending tool calls whose name never arrived — emit them
+	// with whatever name we have (may be empty; the loop layer's
+	// convertMessages will skip empty-name tool_calls on the next request).
+	flushAllPendingNames()
 
 	if err := scanner.Err(); err != nil {
 		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error after %d sse events: %v", sseEvents, err)}

@@ -1,9 +1,9 @@
 package treesitter
 
 import (
-	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -599,5 +599,7 @@ func (r *SymbolResolver) resolveSymbol(name, pkg string) int64 {
 }
 
 func keyCall(caller, callee int64, ct callgraph.CallType, file string, line int) string {
-	return fmt.Sprintf("%d:%d:%s:%s:%d", caller, callee, ct, file, line)
+	// S-1: Use strconv + string concatenation instead of fmt.Sprintf to avoid
+	// reflection and interface boxing overhead in this hot path.
+	return strconv.FormatInt(caller, 10) + ":" + strconv.FormatInt(callee, 10) + ":" + string(ct) + ":" + file + ":" + strconv.Itoa(line)
 }

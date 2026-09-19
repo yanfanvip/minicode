@@ -214,46 +214,30 @@ func (s *Store) DeleteNode(id int64) error {
 // within a directory. This is used to purge stale call graph data after a file is
 // mutated, so the agent can re-populate it with accurate information.
 func (s *Store) DeleteNodesByFile(directory, filePath string) (int64, error) {
-	// First, collect the IDs of nodes in this file so we can delete their edges.
-	rows, err := s.db.Query(`
-		SELECT id FROM call_node
-		WHERE directory = ? AND file_path = ?
-	`, directory, filePath)
+	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
-		return 0, fmt.Errorf("query nodes by file: %w", err)
+		return 0, fmt.Errorf("begin tx: %w", err)
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan node id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
+	defer tx.Rollback()
 
-	if len(ids) == 0 {
-		return 0, nil
-	}
-
-	// Delete edges referencing these nodes.
-	for _, id := range ids {
-		_, err := s.db.Exec(`DELETE FROM call_edge WHERE caller_id = ? OR callee_id = ?`, id, id)
-		if err != nil {
-			return 0, fmt.Errorf("delete edges for node %d: %w", id, err)
-		}
+	// Delete edges referencing nodes in this file via subquery (single SQL statement).
+	if _, err := tx.Exec(`
+		DELETE FROM call_edge WHERE directory = ?
+		  AND (caller_id IN (SELECT id FROM call_node WHERE directory = ? AND file_path = ?)
+		       OR callee_id IN (SELECT id FROM call_node WHERE directory = ? AND file_path = ?))
+	`, directory, directory, filePath, directory, filePath); err != nil {
+		return 0, fmt.Errorf("delete edges for file: %w", err)
 	}
 
 	// Delete the nodes themselves.
-	res, err := s.db.Exec(`DELETE FROM call_node WHERE directory = ? AND file_path = ?`, directory, filePath)
+	res, err := tx.Exec(`DELETE FROM call_node WHERE directory = ? AND file_path = ?`, directory, filePath)
 	if err != nil {
 		return 0, fmt.Errorf("delete nodes by file: %w", err)
 	}
 	deleted, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete nodes by file: %w", err)
+	}
 	return deleted, nil
 }
 
@@ -277,12 +261,18 @@ func (s *Store) ListNodeIDsByFile(directory, filePath string) (map[int64]struct{
 
 // DeleteNodesByDirectory removes all call nodes and edges for a directory.
 func (s *Store) DeleteNodesByDirectory(directory string) error {
-	_, err := s.db.Exec(`DELETE FROM call_edge WHERE directory = ?`, directory)
+	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM call_edge WHERE directory = ?`, directory); err != nil {
 		return fmt.Errorf("delete edges for directory: %w", err)
 	}
-	_, err = s.db.Exec(`DELETE FROM call_node WHERE directory = ?`, directory)
-	return err
+	if _, err := tx.Exec(`DELETE FROM call_node WHERE directory = ?`, directory); err != nil {
+		return fmt.Errorf("delete nodes for directory: %w", err)
+	}
+	return tx.Commit()
 }
 
 // ──── Edge CRUD ────
@@ -411,29 +401,73 @@ func (s *Store) ReachableFrom(nodeID int64, maxDepth int) ([]CallNode, error) {
 		maxDepth = 20 // sensible default cap
 	}
 
-	// Iterative BFS using a visited set
+	// Iterative BFS using a visited set and batch edge queries per level.
 	visited := map[int64]bool{nodeID: true}
 	queue := []int64{nodeID}
 	var result []CallNode
 
 	for depth := 0; depth < maxDepth && len(queue) > 0; depth++ {
+		// Batch query: fetch all callees for every node in the current level
+		// using a single IN clause instead of N individual CalleesOf calls.
+		callees, err := s.calleesOfBatch(queue)
+		if err != nil {
+			return nil, err
+		}
 		var nextQueue []int64
-		for _, id := range queue {
-			callees, err := s.CalleesOf(id)
-			if err != nil {
-				return nil, err
-			}
-			for _, c := range callees {
-				if !visited[c.Edge.CalleeID] {
-					visited[c.Edge.CalleeID] = true
-					nextQueue = append(nextQueue, c.Edge.CalleeID)
-					result = append(result, c.Callee)
-				}
-			}
+		for _, c := range callees {
+			if !visited[c.Edge.CalleeID] {
+				visited[c.Edge.CalleeID] = true
+				nextQueue = append(nextQueue, c.Edge.CalleeID)
+				result = append(result, c.Callee)
+		}
 		}
 		queue = nextQueue
 	}
 	return result, nil
+}
+
+// calleesOfBatch fetches callees for multiple nodes in a single SQL query.
+func (s *Store) calleesOfBatch(nodeIDs []int64) ([]CalleeOfResult, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	// Build placeholder list for IN clause.
+	placeholders := make([]string, len(nodeIDs))
+	args := make([]any, len(nodeIDs))
+	for i, id := range nodeIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf(`
+		SELECT e.id, e.directory, e.caller_id, e.callee_id, e.call_type, e.created_at,
+		       n.id, n.directory, n.package, n.symbol, n.file_path, n.line, n.kind, n.signature, n.doc, n.created_at, n.updated_at
+		FROM call_edge e
+		JOIN call_node n ON n.id = e.callee_id
+		WHERE e.caller_id IN (%s)
+		ORDER BY n.package, n.symbol
+	`, strings.Join(placeholders, ","))
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query callees batch: %w", err)
+	}
+	defer rows.Close()
+
+	var results []CalleeOfResult
+	for rows.Next() {
+		var e CallEdge
+		var n CallNode
+		var callType string
+		var kind string
+		if err := rows.Scan(&e.ID, &e.Directory, &e.CallerID, &e.CalleeID, &callType, &e.CreatedAt,
+			&n.ID, &n.Directory, &n.Package, &n.Symbol, &n.FilePath, &n.Line, &kind, &n.Signature, &n.Doc, &n.CreatedAt, &n.UpdatedAt); err != nil {
+			return nil, err
+		}
+		e.CallType = CallType(callType)
+		n.Kind = NodeKind(kind)
+		results = append(results, CalleeOfResult{Edge: e, Callee: n})
+	}
+	return results, rows.Err()
 }
 
 // SearchNodes searches call nodes by full-text search using FTS5 when available,
@@ -477,7 +511,8 @@ func (s *Store) SearchNodes(directory, query string, limit int) ([]CallNode, err
 			"query", query, "err", err)
 	}
 
-	// Fallback: LIKE-based substring search.
+	// Fallback: LIKE-based substring search using lower_symbol generated column
+	// to avoid repeated LOWER() calls per row (up to 4x in ORDER BY).
 	pattern := "%" + strings.ToLower(query) + "%"
 	rows, err = s.db.Query(`
 		SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at

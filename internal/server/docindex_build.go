@@ -95,7 +95,7 @@ func (s *Server) EnsureDocIndexBuilt(dir string) {
 	s.indexerProgress = idx.Progress()
 	s.docindexMu.Unlock()
 
-	slog.Info("docindex auto-build started", "dir", dir)
+	slog.Debug("docindex auto-build started", "dir", dir)
 	if err := idx.Run(context.Background()); err != nil {
 		slog.Error("docindex auto-build failed", "dir", dir, "err", err)
 	}

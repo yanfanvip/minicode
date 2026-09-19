@@ -122,7 +122,7 @@ func (idx *Indexer) pruneDeletedDocs(present []string) {
 		pruned++
 	}
 	if pruned > 0 {
-		slog.Info("pruned deleted documents from index", "dir", idx.dir, "count", pruned)
+		slog.Debug("pruned deleted documents from index", "dir", idx.dir, "count", pruned)
 	}
 }
 
@@ -162,11 +162,11 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	idx.pruneDeletedDocs(allFiles)
 
 	if len(allFiles) == 0 {
-		slog.Info("no indexable document files found", "dir", idx.dir)
+		slog.Debug("no indexable document files found", "dir", idx.dir)
 		return nil
 	}
 
-	slog.Info("found indexable document files", "count", len(allFiles))
+	slog.Debug("found indexable document files", "count", len(allFiles))
 
 	// Filter out documents whose bytes are unchanged since they were indexed.
 	var toIndex []stalDoc
@@ -193,7 +193,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 			if indexedHash == "" {
 				reason = "no recorded hash (indexed before hashing existed)"
 			}
-			slog.Info("re-indexing document", "path", filePath, "reason", reason)
+			slog.Debug("re-indexing document", "path", filePath, "reason", reason)
 			if err := idx.docStore.DeleteByDoc(filePath); err != nil {
 				slog.Warn("delete stale doc index failed", "path", filePath, "err", err)
 				continue
@@ -203,7 +203,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	}
 
 	if len(toIndex) == 0 {
-		slog.Info("all documents already indexed and unchanged", "dir", idx.dir)
+		slog.Debug("all documents already indexed and unchanged", "dir", idx.dir)
 		return nil
 	}
 
@@ -226,7 +226,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 	}
 
 	idx.publishProgress(ctx, "done")
-	slog.Info("indexing complete", "dir", idx.dir, "total", len(toIndex))
+	slog.Debug("indexing complete", "dir", idx.dir, "total", len(toIndex))
 	return nil
 }
 
@@ -237,7 +237,7 @@ func (idx *Indexer) processDocument(ctx context.Context, doc stalDoc) error {
 		return fmt.Errorf("extract text: %w", err)
 	}
 	if len(pages) == 0 {
-		slog.Info("no pages found, skipping", "path", doc.path)
+		slog.Debug("no pages found, skipping", "path", doc.path)
 		return nil
 	}
 
@@ -278,7 +278,7 @@ func (idx *Indexer) processDocument(ctx context.Context, doc stalDoc) error {
 		}
 	}
 
-	slog.Info("auto-indexed document", "path", doc.path, "sections", len(pages))
+	slog.Debug("auto-indexed document", "path", doc.path, "sections", len(pages))
 
 	// Finalize embeddings for this document.
 	finalizeOpts := idx.finalizeOpts
