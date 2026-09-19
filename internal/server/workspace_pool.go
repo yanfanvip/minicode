@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -128,9 +127,6 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open workspace database: %w", err)
 	}
-
-	// One-time migration: copy data from legacy memory.db into minicode.db.
-	migrateLegacyMemoryDB(dir, database.DB)
 
 	h := &WorkspaceHandle{
 		Dir:            dir,
@@ -513,151 +509,3 @@ func (p *WorkspacePool) refreshAllMemories(ctx context.Context) error {
 	return firstErr
 }
 
-
-// migrateLegacyMemoryDB copies data from a legacy memory.db into the shared
-// minicode.db. It runs once per workspace: after copying, the old file is
-// renamed to memory.db.migrated so it won't be touched again.
-func migrateLegacyMemoryDB(workspace string, targetDB *sql.DB) {
-	legacyPath := filepath.Join(paths.StateRoot(workspace), "memory.db")
-	info, err := os.Stat(legacyPath)
-	if err != nil || info == nil {
-		return // no legacy file, nothing to do
-	}
-
-	slog.Info("migrating legacy memory.db into minicode.db", "workspace", workspace)
-
-	srcDB, err := sql.Open("sqlite", legacyPath+"?_mode=ro&_journal_mode=WAL")
-	if err != nil {
-		slog.Warn("memory migration: cannot open legacy db", "err", err)
-		return
-	}
-	defer srcDB.Close()
-
-	// Check if the legacy DB has the old "sessions" table (not memory_session).
-	var tableCount int
-	_ = srcDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions'`).Scan(&tableCount)
-	if tableCount == 0 {
-		// Already migrated or new DB — nothing to do.
-		renameLegacyDB(legacyPath)
-		return
-	}
-
-	tx, err := targetDB.Begin()
-	if err != nil {
-		slog.Warn("memory migration: begin tx failed", "err", err)
-		return
-	}
-	defer tx.Rollback()
-
-	// Migrate sessions.
-	if rows, err := srcDB.Query(`SELECT id, name, created_at, last_accessed_at FROM sessions`); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id, name string
-			var createdAt, lastAccessAt int64
-			if err := rows.Scan(&id, &name, &createdAt, &lastAccessAt); err != nil {
-				continue
-			}
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO memory_session (id, name, created_at, last_accessed_at) VALUES (?, ?, ?, ?)`,
-				id, name, createdAt, lastAccessAt)
-		}
-	}
-
-	// Migrate nodes.
-	if rows, err := srcDB.Query(`SELECT id, session_id, type, key, content, question, response, topic_name, embedding, summary, labels, "order", created_at, accessed_at FROM nodes`); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				id                                                      int64
-				sessionID, typ, key                                     string
-				content, question, response, topicName, summary, labels string
-				embedding                                               sql.NullString
-				ord                                                     int
-				createdAt, accessedAt                                   int64
-			)
-			if err := rows.Scan(&id, &sessionID, &typ, &key, &content, &question, &response, &topicName, &embedding, &summary, &labels, &ord, &createdAt, &accessedAt); err != nil {
-				continue
-			}
-			var emb any
-			if embedding.Valid {
-				emb = embedding.String
-			}
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO memory_node (session_id, type, key, content, question, response, topic_name, embedding, summary, labels, "order", created_at, accessed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				sessionID, typ, key, content, question, response, topicName, emb, summary, labels, ord, createdAt, accessedAt)
-		}
-	}
-
-	// Migrate edges.
-	if rows, err := srcDB.Query(`SELECT id, session_id, from_key, to_key, rel_type, weight, created_at FROM edges`); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				id                                 int64
-				sessionID, fromKey, toKey, relType string
-				weight                             float64
-				createdAt                          int64
-			)
-			if err := rows.Scan(&id, &sessionID, &fromKey, &toKey, &relType, &weight, &createdAt); err != nil {
-				continue
-			}
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO memory_edge (session_id, from_key, to_key, rel_type, weight, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				sessionID, fromKey, toKey, relType, weight, createdAt)
-		}
-	}
-
-	// Migrate memory_collection.
-	if rows, err := srcDB.Query(`SELECT id, name, created_at FROM memory_collection`); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id int64
-			var name string
-			var createdAt int64
-			if err := rows.Scan(&id, &name, &createdAt); err != nil {
-				continue
-			}
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO memory_collection (name, created_at) VALUES (?, ?)`, name, createdAt)
-		}
-	}
-
-	// Migrate memory_document.
-	if rows, err := srcDB.Query(`SELECT id, collection, content, embedding, created_at FROM memory_document`); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				id                  int64
-				collection, content string
-				embedding           sql.NullString
-				createdAt           int64
-			)
-			if err := rows.Scan(&id, &collection, &content, &embedding, &createdAt); err != nil {
-				continue
-			}
-			var emb any
-			if embedding.Valid {
-				emb = embedding.String
-			}
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO memory_document (collection, content, embedding, created_at) VALUES (?, ?, ?, ?)`,
-				collection, content, emb, createdAt)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		slog.Warn("memory migration: commit failed", "err", err)
-		return
-	}
-
-	slog.Info("memory migration completed", "workspace", workspace)
-	renameLegacyDB(legacyPath)
-}
-
-func renameLegacyDB(path string) {
-	migrated := path + ".migrated"
-	if err := os.Rename(path, migrated); err != nil {
-		slog.Warn("could not rename legacy memory.db", "path", path, "err", err)
-		return
-	}
-	// Also remove WAL/SHM files if present.
-	os.Remove(path + "-wal")
-	os.Remove(path + "-shm")
-	slog.Info("legacy memory.db renamed", "path", migrated)
-}
