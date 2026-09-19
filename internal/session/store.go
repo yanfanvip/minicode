@@ -254,6 +254,7 @@ func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([
 	defer rows.Close()
 
 	var result []*MessageWithParts
+	var messageIDs []MessageID
 	for rows.Next() {
 		var id, sessionID, data string
 		var timeCreated int64
@@ -264,11 +265,20 @@ func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([
 		if err := json.Unmarshal([]byte(data), &msg); err != nil {
 			return nil, fmt.Errorf("unmarshal message: %w", err)
 		}
-		parts, err := s.GetParts(MessageID(id))
-		if err != nil {
-			return nil, err
+		result = append(result, &MessageWithParts{Info: msg})
+		messageIDs = append(messageIDs, MessageID(id))
+	}
+
+	// Batch-fetch all parts in a single query instead of N+1 individual queries.
+	partsMap, err := s.getPartsByMessageIDs(messageIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range result {
+		msg.Parts = partsMap[msg.Info.ID]
+		if msg.Parts == nil {
+			msg.Parts = []Part{} // ensure non-nil
 		}
-		result = append(result, &MessageWithParts{Info: msg, Parts: parts})
 	}
 	return result, nil
 }
@@ -287,6 +297,7 @@ func (s *Store) GetMessagesAfter(sessionID SessionID, after MessageID, limit int
 	defer rows.Close()
 
 	var result []*MessageWithParts
+	var messageIDs []MessageID
 	for rows.Next() {
 		var id, sessionID, data string
 		var timeCreated int64
@@ -297,11 +308,20 @@ func (s *Store) GetMessagesAfter(sessionID SessionID, after MessageID, limit int
 		if err := json.Unmarshal([]byte(data), &msg); err != nil {
 			return nil, fmt.Errorf("unmarshal message: %w", err)
 		}
-		parts, err := s.GetParts(MessageID(id))
-		if err != nil {
-			return nil, err
+		result = append(result, &MessageWithParts{Info: msg})
+		messageIDs = append(messageIDs, MessageID(id))
+	}
+
+	// Batch-fetch all parts in a single query instead of N+1 individual queries.
+	partsMap, err := s.getPartsByMessageIDs(messageIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range result {
+		msg.Parts = partsMap[msg.Info.ID]
+		if msg.Parts == nil {
+			msg.Parts = []Part{} // ensure non-nil
 		}
-		result = append(result, &MessageWithParts{Info: msg, Parts: parts})
 	}
 	return result, nil
 }
@@ -499,6 +519,44 @@ func (s *Store) GetParts(messageID MessageID) ([]Part, error) {
 		parts = append(parts, p)
 	}
 	return parts, nil
+}
+
+// getPartsByMessageIDs fetches parts for multiple message IDs in a single query,
+// eliminating the N+1 pattern when loading messages with their parts.
+func (s *Store) getPartsByMessageIDs(ids []MessageID) (map[MessageID][]Part, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Build a placeholder clause: (?, ?, ..., ?)
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = string(id)
+	}
+	query := fmt.Sprintf(
+		`SELECT message_id, data FROM part WHERE message_id IN (%s) ORDER BY id ASC`,
+		strings.Join(placeholders, ","),
+	)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[MessageID][]Part, len(ids))
+	for rows.Next() {
+		var messageID, data string
+		if err := rows.Scan(&messageID, &data); err != nil {
+			return nil, err
+		}
+		var p Part
+		if err := json.Unmarshal([]byte(data), &p); err != nil {
+			return nil, fmt.Errorf("unmarshal part: %w", err)
+		}
+		result[MessageID(messageID)] = append(result[MessageID(messageID)], p)
+	}
+	return result, nil
 }
 
 func (s *Store) GetPart(partID PartID) (*Part, error) {
