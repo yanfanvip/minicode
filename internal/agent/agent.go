@@ -259,6 +259,10 @@ func GetAgent(name string) Agent {
 		return IndexAgent
 	case "search":
 		return SearchAgent
+	case "merge-fix":
+		return MergeFixAgent
+	case "review":
+		return ReviewAgent
 	default:
 		return BuildAgent
 	}

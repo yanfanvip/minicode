@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -968,7 +969,11 @@ func (lr *LoopRunner) llmSummarizeMessages(
 		Abort: ctx,
 	}
 
-	ch, err := summaryProvider.StreamChat(ctx, summaryReq)
+	sumCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	summaryReq.Abort = sumCtx
+
+	ch, err := summaryProvider.StreamChat(sumCtx, summaryReq)
 	if err != nil {
 		return "", err
 	}

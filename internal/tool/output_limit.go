@@ -46,7 +46,7 @@ func LimitToolOutputForTool(toolName, s string) string {
 	case "read", "grep", "glob":
 		return TruncateToolOutput(s, ReadToolOutputBytes)
 	case "bash":
-		return TruncateToolOutput(s, BashToolOutputBytes)
+		return truncateHeadTail(s, BashToolOutputBytes)
 	case "doc_retrieve":
 		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)
 	case "callgraph":
@@ -54,4 +54,19 @@ func LimitToolOutputForTool(toolName, s string) string {
 	default:
 		return LimitToolOutput(s)
 	}
+}
+
+// truncateHeadTail preserves head and tail portions of large output, discarding the middle.
+// This is critical for tools like bash where errors/summaries appear at the tail.
+func truncateHeadTail(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	head := maxBytes * 2 / 3
+	tail := maxBytes - head
+	headText := strings.TrimRight(s[:head], " \t\n\r")
+	tailText := strings.TrimLeft(s[len(s)-tail:], " \t\n\r")
+	return headText +
+		fmt.Sprintf("\n\n[中间省略 %d 字节]\n\n", len(s)-maxBytes) +
+		tailText
 }

@@ -154,6 +154,7 @@ func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n 
 		 FROM session
 		 WHERE directory = ?
 		   AND task_summary != ''
+		   AND task_summary NOT LIKE '[auto]%'
 		   AND id != ?
 		   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
 		 ORDER BY time_updated DESC

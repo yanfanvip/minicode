@@ -15,9 +15,9 @@
 ## 索引与工具
 
 - 文档索引、调用图在工作区打开或 Agent 启动时自动构建；未就绪时看 L0「项目定向」
-- `codebase_map` = 已索引**文档**树，不含 Go 源码；源码用 `callgraph search`
+- `project_context(action=doc_tree)` = 已索引**文档**树，不含 Go 源码；源码用 `callgraph search`
 - `doc_retrieve` 内联笔记摘录；`notebook` 沉淀任务中的架构/流程要点
-- L0「项目定向」在 RunLoop 启动时注入；更完整信息用 `project_overview`
+- L0「项目定向」在 RunLoop 启动时注入；更完整信息用 `project_context(action=overview)`
 
 ## 开发命令
 

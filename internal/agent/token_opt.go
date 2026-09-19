@@ -163,7 +163,7 @@ func recomposeL1Summary(memoryPart, compactionPart string) string {
 		return capCompactionSummaryText(compactionPart)
 	}
 	if compactionPart == "" {
-		return memoryPart
+		return capCompactionSummaryText(memoryPart)
 	}
 	return capCompactionSummaryText(memoryPart + "\n\n---\n\n" + compactionPart)
 }
@@ -678,7 +678,7 @@ var agentExcludedTools = map[string][]string{
 }
 
 var compactToolDescriptions = map[string]string{
-	"bash":         "运行 shell 命令",
+	"bash":         "运行 shell 周令",
 	"read":         "读取文件（offset/limit）",
 	"write":        "创建或覆盖文件",
 	"edit":         "编辑文件片段",
@@ -691,6 +691,7 @@ var compactToolDescriptions = map[string]string{
 	"project_context": "项目上下文（overview/doc_tree）",
 	"web_search":   "网络搜索",
 	"memory_recall": "检索历史记忆",
+	"ask_user":     "向用户提问并给出选项（最多 5 个、单选）",
 	"read_plan":    "读取计划草稿",
 	"edit_plan":    "编辑计划草稿",
 	"submit_plan":  "提交计划正文",

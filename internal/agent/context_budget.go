@@ -341,6 +341,13 @@ func ResolveContextProfileWithOverride(registry *provider.Registry, modelID stri
 	profile.ensureTierDefaults()
 
 	profile.SummarizerModelID = selectSummarizerModel(profile.ProviderID, modelID)
+	// Fall back to the chat model if the selected summarizer cannot be resolved
+	// (prevents silent downgrade to hard truncation for non-OpenAI openai_compat providers).
+	if profile.SummarizerModelID != modelID {
+		if registry == nil || registry.ResolveProvider(profile.SummarizerModelID) == nil {
+			profile.SummarizerModelID = modelID
+		}
+	}
 	if profile.ContextWindowTokens <= 16000 {
 		profile.UseLLMSummary = false
 		profile.RecentBudgetTokens = inputBudget / 3

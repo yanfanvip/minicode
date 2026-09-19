@@ -581,6 +581,13 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 	})
 
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("session loop panicked", "session", sessionID, "panic", r)
+				s.writeLoopErrorMessage(ws, sessionID, agentName, fmt.Errorf("会话异常中断: %v", r))
+			}
+		}()
+
 		s.pool.RetainDir(ws.Dir)
 		defer s.pool.ReleaseDir(ws.Dir)
 

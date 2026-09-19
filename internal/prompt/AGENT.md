@@ -17,10 +17,10 @@
 ### 推荐工作流（按顺序）
 
 1. **阅读 L0「项目定向」** — 零工具，了解索引/调用图/笔记/记忆状态
-2. **project_overview** — L0 不足时一次完整快照
+2. **project_context(action=overview)** — L0 不足时一次完整快照
 3. **doc_retrieve** + **callgraph search** — 可并行；doc_retrieve 检索文档+笔记内容（含路径和标签），适合架构/流程问题；callgraph search 定位具体符号
 4. **read 源码** — 验证实现；涉及行为或实现细节时必须 read（大文件用 offset/limit）
-5. **codebase_map(subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
+5. **project_context(action=doc_tree, subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
 6. 索引未覆盖或需精确字符串时，回退 **glob/grep**
 7. 历史决策 → **memory_recall** → **`.minicode/MEMORY.md`**（L0 已注入）
 8. 外部信息 → **web_search**

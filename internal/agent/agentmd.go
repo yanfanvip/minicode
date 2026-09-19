@@ -110,7 +110,7 @@ func filterAgentMDForRole(agentMD string, role string) string {
 
 func agentMDSectionTitle(role string) (string, bool) {
 	switch role {
-	case "build":
+	case "build", "task":
 		return "Build 模式", true
 	case "plan":
 		return "Plan 模式", true

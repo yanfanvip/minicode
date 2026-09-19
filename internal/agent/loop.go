@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/minicode/internal/askuser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
@@ -189,7 +191,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if err != nil || s == nil || s.TaskSummary != "" {
 				return // already has a summary (agent wrote it) or fetch error
 			}
-			fallback := fmt.Sprintf("任务未完成（%s）。会话标题：%s", exitReason, capturedTitle)
+			fallback := fmt.Sprintf("[auto] 任务未完成（%s）。会话标题：%s", exitReason, capturedTitle)
 			if wErr := capturedSt.UpdateTaskSummary(capturedSessionID, fallback); wErr != nil {
 				slog.Warn("task_summary fallback: write failed", "session", string(capturedSessionID), "err", wErr)
 			} else {
@@ -288,7 +290,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// Append the last non-tool assistant response so the LLM has continuity
 		// without needing to recall it. Targeted recall for specific facts is done
 		// on-demand via the memory_recall tool.
+		const maxLastResponseChars = 2000 // L1 is sent every step; cap to avoid runaway L1 growth.
 		if lastText := extractLastAssistantText(messages); lastText != "" {
+			lastText = truncateText(lastText, maxLastResponseChars)
 			if memoryText != "" {
 				memoryText += "\n\n### Last Response\n" + lastText
 			} else {
@@ -364,7 +368,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				for _, r := range recents {
 					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
 				}
-				recentTaskSummariesText = strings.TrimSpace(sb.String())
+				recentTaskSummariesText = truncateText(strings.TrimSpace(sb.String()), 1500)
 			}
 		}
 	}
@@ -1326,27 +1330,41 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				return lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
 			}
 
-			for _, tc := range serialCalls {
-				markToolRunning(tc)
-				idx := callIndex[tc.CallID]
-				execInfos[idx].result, execInfos[idx].err = runOne(tc)
-			}
-
-			if len(parallelCalls) > 0 {
-				for _, tc := range parallelCalls {
+						for _, tc := range serialCalls {
 					markToolRunning(tc)
-				}
-				var wg sync.WaitGroup
-				for _, tc := range parallelCalls {
-					wg.Add(1)
-					go func(tc pendingToolCall) {
-						defer wg.Done()
-						idx := callIndex[tc.CallID]
+					idx := callIndex[tc.CallID]
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								slog.Error("tool panicked (serial)", "tool", tc.Name, "session", sessionID, "panic", r)
+								execInfos[idx].err = fmt.Errorf("工具 %s 内部错误: %v", tc.Name, r)
+							}
+						}()
 						execInfos[idx].result, execInfos[idx].err = runOne(tc)
-					}(tc)
+					}()
 				}
-				wg.Wait()
-			}
+
+							if len(parallelCalls) > 0 {
+					for _, tc := range parallelCalls {
+						markToolRunning(tc)
+					}
+					var wg sync.WaitGroup
+					for _, tc := range parallelCalls {
+						wg.Add(1)
+						go func(tc pendingToolCall) {
+							defer wg.Done()
+							idx := callIndex[tc.CallID]
+							defer func() {
+								if r := recover(); r != nil {
+									slog.Error("tool panicked", "tool", tc.Name, "session", sessionID, "panic", r)
+									execInfos[idx].err = fmt.Errorf("工具 %s 内部错误: %v", tc.Name, r)
+								}
+							}()
+							execInfos[idx].result, execInfos[idx].err = runOne(tc)
+						}(tc)
+					}
+					wg.Wait()
+				}
 
 			for _, info := range execInfos {
 				tc := info.tc
@@ -1809,7 +1827,10 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	}
 
 	slog.Warn("unknown tool requested", "tool", tc.Name)
-	return tool.Result{}, fmt.Errorf("unknown tool: %s", tc.Name)
+	avail := make([]string, 0, len(a.Tools))
+	avail = append(avail, a.Tools...)
+	sort.Strings(avail)
+	return tool.Result{}, fmt.Errorf("unknown tool: %s；可用工具：%s", tc.Name, strings.Join(avail, ", "))
 }
 
 func (lr *LoopRunner) notifyPlanDraftSaved(workDir string, sessionID session.SessionID) {
@@ -2452,6 +2473,10 @@ func mustMarshal(v any) json.RawMessage {
 	return data
 }
 
+// httpStatusRe matches independent HTTP 5xx status codes (e.g. "500", "502") without
+// false-positiving on arbitrary numbers containing "500" (e.g. token counts like "130500").
+var httpStatusRe = regexp.MustCompile(`\b(5\d{2})\b`)
+
 // isTransientError returns true for errors that are worth retrying
 // (rate limits, timeouts, connection resets, server errors).
 func isTransientError(err error) bool {
@@ -2460,12 +2485,24 @@ func isTransientError(err error) bool {
 	}
 	msg := err.Error()
 	lower := strings.ToLower(msg)
+
+	// Non-retryable errors: check first to avoid false positives from numeric substring matches.
+	for _, s := range []string{
+		"context length", "context_length_exceeded", "maximum context",
+		"too many tokens", "invalid_api_key", "invalid api key",
+		"permission", "model_not_found", "does not exist",
+	} {
+		if strings.Contains(lower, s) {
+			return false
+		}
+	}
+
 	// Rate limiting
 	if strings.Contains(lower, "rate limit") || strings.Contains(lower, "429") {
 		return true
 	}
-	// Server errors
-	if strings.Contains(lower, "500") || strings.Contains(lower, "502") || strings.Contains(lower, "503") || strings.Contains(lower, "504") {
+	// Server errors — match independent HTTP status codes, not arbitrary substrings.
+	if regexp.MustCompile(`\b(5\d{2})\b`).MatchString(lower) {
 		return true
 	}
 	// Connection-level issues
@@ -2606,6 +2643,10 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 func truncateText(s string, max int) string {
 	if len(s) <= max {
 		return s
+	}
+	// Clamp to a valid UTF-8 rune boundary to avoid cutting multi-byte characters.
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
 	}
 	return s[:max] + "…"
 }

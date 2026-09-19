@@ -17,10 +17,10 @@
 ### 推荐工作流
 
 1. 阅读 L0「项目定向」
-2. `project_overview` — L0 不足时
+2. `project_context(action=overview)` — L0 不足时
 3. `callgraph search` + `doc_retrieve`（可并行）
 4. `read` 源码验证
-5. `codebase_map` / `grep` / `glob` 按需回退
+5. `project_context(action=doc_tree)` / `grep` / `glob` 按需回退
 6. `memory_recall` / `.minicode/MEMORY.md`
 7. `web_search` — 外部信息
 
