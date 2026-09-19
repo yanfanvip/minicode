@@ -142,7 +142,7 @@ func Execute() error {
 		debug.SetGCPercent(50)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(1 << 30) // 1 GiB
+		debug.SetMemoryLimit(2 << 30) // 2 GiB – room for ONNX model + GoMLX buffers
 	}
 
 	setupLogging()

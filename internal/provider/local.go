@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -18,6 +19,21 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
 )
+
+// maxEmbedGoProcs caps GOMAXPROCS while the GoMLX simplego backend is active.
+// The backend spawns 2*GOMAXPROCS parallel workers for tensor math; on large
+// machines this can consume all cores and grow heap by >1 GB/min.  Limiting
+// the CPU budget keeps inference responsive without starving the rest of the
+// application.  Set via environment variable MINICODE_EMBED_MAXPROCS.
+var maxEmbedGoProcs = func() int {
+	if v := os.Getenv("MINICODE_EMBED_MAXPROCS"); v != "" {
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 2 // sensible default: 2 OS threads → ≤4 GoMLX workers
+}()
 
 // httpClient is the shared HTTP client used for the one-time model download.
 // It has a generous timeout because the ONNX weights are ~90 MB.
@@ -218,8 +234,16 @@ func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error
 }
 
 func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
+	// Cap GOMAXPROCS while the GoMLX simplego backend builds the graph and
+	// warms up its worker pool.  Without this, the backend spawns
+	// 2*GOMAXPROCS goroutines that saturate every core and allocate tensor
+	// buffers faster than the GC can reclaim them.
+	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
+	slog.Info("local embedder: building pipeline", "GOMAXPROCS", maxEmbedGoProcs)
+
 	session, err := hugot.NewGoSession(ctx)
 	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
 		return fmt.Errorf("local embedder: create session: %w", err)
 	}
 	e.session = session
@@ -229,12 +253,23 @@ func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
 		Name:      "minicode-embeddings",
 	})
 	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
 		_ = session.Destroy()
 		e.session = nil
 		return fmt.Errorf("local embedder: build pipeline: %w", err)
 	}
 	e.pipeline = pipeline
-	slog.Debug("local embedder ready", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
+
+	// Warm up: run a single dummy inference so the GoMLX JIT compiler
+	// finishes its one-time graph compilation under the capped parallelism.
+	// Without this, the first real Embed() call would still trigger the
+	// expensive compilation at full GOMAXPROCS after we restore it.
+	if _, werr := e.pipeline.RunPipeline(ctx, []string{"hello"}); werr != nil {
+		slog.Warn("local embedder: warmup inference failed (non-fatal)", "err", werr)
+	}
+	runtime.GOMAXPROCS(origProcs)
+
+	slog.Info("local embedder ready", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir, "GOMAXPROCS_restored", origProcs)
 	return nil
 }
 
@@ -250,6 +285,11 @@ func (e *LocalEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
+	// Temporarily cap GOMAXPROCS to limit GoMLX worker parallelism during
+	// inference.  See buildPipeline for rationale.
+	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
+	defer runtime.GOMAXPROCS(origProcs)
 
 	truncated := make([]string, len(inputs))
 	for i, input := range inputs {

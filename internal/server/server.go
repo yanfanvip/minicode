@@ -398,6 +398,18 @@ func (s *Server) Start() error {
 		})
 	}
 
+	// Release the cached embedder (ONNX/GoMLX session) before closing DBs.
+	if s.cachedEmbedder != nil {
+		type closer interface{ Close() error }
+		if c, ok := s.cachedEmbedder.(closer); ok {
+			s.shutdownStep("正在关闭嵌入模型…", func() {
+				if err := c.Close(); err != nil {
+					slog.Warn("close cached embedder", "err", err)
+				}
+			})
+		}
+	}
+
 	logLifecycle("MiniCode 已停止")
 	return nil
 }
