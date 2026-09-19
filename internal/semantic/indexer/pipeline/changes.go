@@ -1,7 +1,7 @@
 package pipeline
 
 import (
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 
@@ -42,6 +42,10 @@ func (c FileChanges) Stale() []string {
 //
 // Inequality rather than "newer": restoring an older revision of a file moves its
 // mtime backwards, and the index is just as wrong then.
+//
+// The walk reads file info (DirEntry.Info()) during traversal so that stat and
+// language detection happen in a single pass over the filesystem, avoiding the
+// former two-pass approach (WalkDir + separate os.Stat for every file).
 func DetectChanges(index *semindex.Store, directory string) (*FileChanges, error) {
 	if index == nil {
 		return &FileChanges{}, nil
@@ -52,33 +56,55 @@ func DetectChanges(index *semindex.Store, directory string) (*FileChanges, error
 		return nil, err
 	}
 
-	files, err := callgraph.CollectSourceFiles(directory)
+	// Single-pass walk: collect source files AND their mtimes in one traversal
+	// instead of CollectSourceFiles + separate os.Stat per file.
+	type onDiskFile struct {
+		rel   string
+		mtime int64
+	}
+	var diskFiles []onDiskFile
+	err = filepath.WalkDir(directory, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != directory {
+				if _, skip := callgraph.SkipDirs()[d.Name()]; skip {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !callgraph.IsSourceFile(path) {
+			return nil
+		}
+		rel, rerr := filepath.Rel(directory, path)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+
+		var mtime int64
+		if info, serr := d.Info(); serr == nil {
+			mtime = info.ModTime().UnixMilli()
+		}
+		diskFiles = append(diskFiles, onDiskFile{rel: rel, mtime: mtime})
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	changes := &FileChanges{}
-	onDisk := make(map[string]struct{}, len(files))
-	for _, abs := range files {
-		rel, err := filepath.Rel(directory, abs)
-		if err != nil {
-			continue
-		}
-		rel = filepath.ToSlash(rel)
-		onDisk[rel] = struct{}{}
+	onDisk := make(map[string]struct{}, len(diskFiles))
+	for _, df := range diskFiles {
+		onDisk[df.rel] = struct{}{}
 
-		indexedMtime, known := indexed[rel]
+		indexedMtime, known := indexed[df.rel]
 		if !known {
-			changes.Added = append(changes.Added, rel)
-			continue
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			// Vanished between the walk and here; the next run will see it as removed.
-			continue
-		}
-		if info.ModTime().UnixMilli() != indexedMtime {
-			changes.Modified = append(changes.Modified, rel)
+			changes.Added = append(changes.Added, df.rel)
+		} else if df.mtime != indexedMtime {
+			changes.Modified = append(changes.Modified, df.rel)
 		}
 	}
 

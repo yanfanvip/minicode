@@ -28,6 +28,11 @@ var excludedExtractLangs = map[string]struct{}{
 	"dockerfile": {}, "make": {}, "cmake": {}, "protobuf": {}, "graphql": {},
 }
 
+// SkipDirs returns the set of directory basenames skipped by source file
+// collection. Exported so pipeline.DetectChanges can reuse the same list
+// without duplicating it.
+func SkipDirs() map[string]struct{} { return skipDirs }
+
 // CollectSourceFiles walks root and returns parseable source file paths (absolute).
 func CollectSourceFiles(root string) ([]string, error) {
 	var files []string

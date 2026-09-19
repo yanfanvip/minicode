@@ -70,10 +70,15 @@ func (s *Service) Build(ctx context.Context, directory string, rebuild bool) (*B
 }
 
 // SyncFile re-indexes one file into semantic indexes and legacy callgraph.
+// It holds buildMu to serialize against concurrent SyncFile / SyncFiles / Build
+// calls — each spawn NumCPU/2 tree-sitter workers, so running more than one at a
+// time wastes CPU and causes contention on the SQLite database.
 func (s *Service) SyncFile(ctx context.Context, directory, relPath string) error {
 	if s.pipeline == nil {
 		return callgraph.SyncFileIfSource(s.legacy, directory, relPath)
 	}
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
 	return s.pipeline.SyncFile(ctx, directory, relPath)
 }
 
