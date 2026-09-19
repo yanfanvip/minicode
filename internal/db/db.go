@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -59,6 +60,45 @@ func Open(path string) (*DB, error) {
 }
 
 func openAndMigrate(path string, migrations fs.FS) (*DB, error) {
+	db, err := openSQLite(path)
+	if err != nil {
+		return nil, err
+	}
+
+	// If the database was created by the old migration set (version < 100),
+	// delete it and start fresh. This is simpler and more reliable than
+	// trying to patch up legacy schemas column by column.
+	if ver := currentGooseVersion(db); ver > 0 && ver < 100 {
+		slog.Info("legacy database detected, recreating from scratch", "path", path, "version", ver)
+		db.Close()
+		if err := deleteDBFiles(path); err != nil {
+			return nil, fmt.Errorf("delete legacy db: %w", err)
+		}
+		db, err = openSQLite(path)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	goose.SetLogger(goose.NopLogger())
+	goose.SetDialect("sqlite3")
+
+	gooseProvider, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
+	if err != nil {
+		return nil, fmt.Errorf("create goose provider: %w", err)
+	}
+
+	_, err = gooseProvider.Up(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("run migrations: %w", err)
+	}
+
+	slog.Info("database opened", "path", path)
+	return &DB{DB: db}, nil
+}
+
+// openSQLite opens a SQLite database with the standard pragmas.
+func openSQLite(path string) (*sql.DB, error) {
 	// synchronous(NORMAL) is the configuration WAL is designed for: commits stop
 	// fsyncing the log and only the periodic checkpoint does. A power loss can cost
 	// the last few transactions, never the database itself — the trade the index
@@ -81,142 +121,36 @@ func openAndMigrate(path string, migrations fs.FS) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-
-	// Backfill columns that were added after the old consolidated
-	// migration had already been applied on this database.
-	// SQLite has no "ALTER TABLE ... ADD COLUMN IF NOT EXISTS", and
-	// a second goose file cannot express "add this column only if
-	// missing", so we check at open time before running goose.
-	ensureColumns(db)
-
-	// Migrate from the old 58-file goose migration set to the new consolidated
-	// single-file migration. If goose_db_version has entries from the legacy
-	// migrations, reset it so the new migration can run. All SQL is idempotent
-	// (CREATE IF NOT EXISTS), so re-running from scratch is safe.
-	resetLegacyGooseVersion(db)
-
-	goose.SetLogger(goose.NopLogger())
-	goose.SetDialect("sqlite3")
-
-	gooseProvider, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
-	if err != nil {
-		return nil, fmt.Errorf("create goose provider: %w", err)
-	}
-
-	_, err = gooseProvider.Up(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("run migrations: %w", err)
-	}
-
-	slog.Info("database opened", "path", path)
-	return &DB{DB: db}, nil
+	return db, nil
 }
 
-// resetLegacyGooseVersion clears the goose version table if it was populated
-// by the old 58-file migration set. This allows the new consolidated migration
-// to run cleanly. All SQL uses CREATE IF NOT EXISTS, so re-applying
-// schema from version 0 is safe and idempotent.
-//
-// We DROP the table rather than DELETE rows because goose v3's SQLite3 dialect
-// lacks a TableExists implementation. On startup, goose falls back to querying
-// version_id=0 to detect the table; if version 0 is missing, goose thinks the
-// table doesn't exist and attempts CREATE TABLE (without IF NOT EXISTS), which
-// fails if the table structure already exists. Dropping the table lets goose
-// recreate it cleanly.
-//
-// This must handle all cases where the table exists without a valid version-0
-// sentinel row — including the empty-table case (maxVersion == 0) which can
-// occur if the table was partially created or left behind by a prior failed
-// migration attempt.
-func resetLegacyGooseVersion(db *sql.DB) {
-	// Check if the table exists at all.
-	var tableExists bool
+// currentGooseVersion returns the current goose migration version from the
+// goose_db_version table. Returns 0 if the table does not exist or is empty.
+func currentGooseVersion(db *sql.DB) int {
+	var exists bool
 	if err := db.QueryRow(
 		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='goose_db_version'",
-	).Scan(&tableExists); err != nil || !tableExists {
-		// Table doesn't exist — fresh database, nothing to reset.
-		return
+	).Scan(&exists); err != nil || !exists {
+		return 0
 	}
 
-	// Check whether the required version-0 sentinel row is present. Goose v3
-	// relies on this row to detect that the version table is already initialised;
-	// without it, goose will try to CREATE TABLE and fail.
-	var hasVersion0 bool
+	var ver int
 	if err := db.QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=0 LIMIT 1)",
-	).Scan(&hasVersion0); err != nil {
-		hasVersion0 = false
+		"SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version",
+	).Scan(&ver); err != nil {
+		return 0
 	}
-
-	if hasVersion0 {
-		// Table is healthy — let goose handle it normally.
-		return
-	}
-
-	// Either the table is empty (stale after a failed migration) or it
-	// carries legacy version rows without the required version-0 sentinel.
-	// Drop the entire table so goose can recreate it from scratch.
-	slog.Info("dropping goose_db_version table (missing version-0 sentinel)")
-	if _, err := db.Exec("DROP TABLE IF EXISTS goose_db_version"); err != nil {
-		slog.Warn("failed to drop goose_db_version", "err", err)
-	}
+	return ver
 }
 
-// ensureColumns adds any columns that are missing from existing tables but are
-// present in the current consolidated migration schema. This handles the case
-// where an older consolidated migration has already been applied (goose version
-// recorded), so goose skips re-running it and the new columns are never created.
-//
-// We run this before goose so that by the time goose checks its version table,
-// any missing columns are already in place.
-func ensureColumns(db *sql.DB) {
-	type colDef struct {
-		table  string
-		column string
-		ddl    string // full ALTER statement
-	}
-	// Only columns added after the first consolidated migration are listed
-	// here. New columns added to the consolidated migration in the future
-	// should also be listed here (in addition to the DDL) so that old
-	// databases pick them up.
-	additions := []colDef{
-		{table: "session", column: "task_summary", ddl: "ALTER TABLE session ADD COLUMN task_summary TEXT NOT NULL DEFAULT ''"},
-	}
-
-	for _, a := range additions {
-		// Skip if the table does not exist at all (will be created by goose).
-		var tableExists int
-		if err := db.QueryRow(
-			"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", a.table,
-		).Scan(&tableExists); err != nil || tableExists == 0 {
-			continue // fresh database, goose will create the table
-		}
-
-		// Check whether the column already exists. PRAGMA table_info takes the
-		// table name inline (no parameterised form); table names in the
-		// additions slice are trusted internal constants, so inlining is safe.
-		var colExists int
-		rows, err := db.Query(
-			fmt.Sprintf("SELECT count(*) FROM pragma_table_info('%s') WHERE name = ?", a.table),
-			a.column,
-		)
-		if err != nil {
-			slog.Warn("column existence check failed", "table", a.table, "column", a.column, "err", err)
-			continue
-		}
-		if rows.Next() {
-			_ = rows.Scan(&colExists)
-		}
-		rows.Close()
-		if colExists > 0 {
-			continue // already present
-		}
-
-		slog.Info("adding missing column", "table", a.table, "column", a.column)
-		if _, err := db.Exec(a.ddl); err != nil {
-			slog.Warn("failed to add missing column", "table", a.table, "column", a.column, "err", err)
+// deleteDBFiles removes a SQLite database file and its WAL/SHM sidecar files.
+func deleteDBFiles(path string) error {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s%s: %w", path, suffix, err)
 		}
 	}
+	return nil
 }
 
 // Vacuum reclaims unused space in the database.
