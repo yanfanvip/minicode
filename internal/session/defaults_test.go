@@ -78,19 +78,6 @@ func TestStoredChoiceBeatsDefault(t *testing.T) {
 	}
 }
 
-func TestMCPHasNoDefaultServer(t *testing.T) {
-	cfg, err := GetMCPConfig(freshDB(t), "/tmp/ws")
-	if err != nil {
-		t.Fatalf("get mcp config: %v", err)
-	}
-	if cfg.Enabled {
-		t.Error("MCP should not be enabled by default")
-	}
-	if cfg.Command != "" || cfg.Args != "" {
-		t.Errorf("default MCP config names a server: command=%q args=%q", cfg.Command, cfg.Args)
-	}
-	// The conversion must not reintroduce a command either.
-	if sc := cfg.ToServerConfig(); sc.Command != "" || len(sc.Args) != 0 {
-		t.Errorf("ToServerConfig invented a server: command=%q args=%v", sc.Command, sc.Args)
-	}
-}
+// DEPRECATED: mcp_config table has been dropped (058_deprecated_tables.sql).
+// MCP config is now stored in JSON files (mcp.json).
+// This test has been removed as GetMCPConfig is no longer available.
