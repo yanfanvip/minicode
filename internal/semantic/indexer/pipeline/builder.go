@@ -276,7 +276,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, err
 	}
 
-	// Explicit GC hint after releasing large temporary data structures.
+	// Shrink parser/tagger pools that grew to peak during extraction, then
+	// hint the GC to reclaim the freed arenas.
+	callgraph.ClearPools()
 	runtime.GC()
 
 	// Record every file the scan visited.

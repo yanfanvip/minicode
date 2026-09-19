@@ -3,6 +3,7 @@ package callgraph
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	gts "github.com/odvcencio/gotreesitter"
 )
@@ -18,6 +19,34 @@ import (
 // Everything here is opt-in per language. A language with no ScopeRules keeps
 // exactly the previous behaviour, because every field these rules populate has a
 // zero value meaning "as before".
+
+// queryMatchPool reuses []gts.QueryMatch slices across query executions to
+// avoid allocating a fresh slice for every query run. Each scope function gets
+// its own buffer via getQueryBuf and the buffer is returned after the callback
+// finishes processing all matches.
+var queryMatchPool = sync.Pool{
+	New: func() any {
+		buf := make([]gts.QueryMatch, 0, 64)
+		return &buf
+	},
+}
+
+func getQueryBuf() *[]gts.QueryMatch {
+	return queryMatchPool.Get().(*[]gts.QueryMatch)
+}
+
+func putQueryBuf(buf *[]gts.QueryMatch) {
+	*buf = (*buf)[:0]
+	queryMatchPool.Put(buf)
+}
+
+// executeQuery runs q.ExecuteInto(tree, *buf), returning the results in the
+// pool-owned buffer.  The caller MUST call putQueryBuf when done.  Matches are
+// valid only until the buffer is returned, so every callback must copy the data
+// it needs (strings, byte offsets, etc.) before the next iteration.
+func executeQuery(q *gts.Query, tree *gts.Tree, buf *[]gts.QueryMatch) []gts.QueryMatch {
+	return q.ExecuteInto(tree, *buf)
+}
 
 // ScopeRules declares the queries a language needs for name resolution. Every
 // field is optional; an empty query skips that stage.
@@ -192,7 +221,9 @@ func buildScopeTree(tree *gts.Tree, langName string, lang *gts.Language, rules S
 		kind       scopeKind
 	}
 	var found []pending
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		for _, c := range m.Captures {
 			var k scopeKind
 			switch c.Name {
@@ -241,7 +272,9 @@ func collectLocals(tree *gts.Tree, src []byte, langName string, lang *gts.Langua
 	if err != nil {
 		return
 	}
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var name, typeName string
 		var nameStart uint32
 		var target *scopeNode
@@ -288,7 +321,9 @@ func collectSelfBindings(tree *gts.Tree, src []byte, langName string, lang *gts.
 	if err != nil {
 		return
 	}
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var typeName string
 		var target *scopeNode
 		for _, c := range m.Captures {
@@ -346,7 +381,9 @@ func collectImportAliases(tree *gts.Tree, src []byte, langName string, lang *gts
 		return nil
 	}
 	out := make(map[string]string)
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var path, alias string
 		for _, c := range m.Captures {
 			switch c.Name {
@@ -390,7 +427,9 @@ func collectQualifiers(tree *gts.Tree, src []byte, langName string, lang *gts.La
 		return nil
 	}
 	out := make(map[uint32]qualifiedRef)
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var qr qualifiedRef
 		var at uint32
 		have := false
@@ -500,7 +539,9 @@ func appendPlainRefs(tree *gts.Tree, src []byte, langName string, lang *gts.Lang
 		pkg = fs.Refs[0].Package
 	}
 
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		for _, c := range m.Captures {
 			kind := "reference.use"
 			switch c.Name {
@@ -549,7 +590,9 @@ func markWrites(tree *gts.Tree, src []byte, langName string, lang *gts.Language,
 		return
 	}
 	writeAt := make(map[uint32]struct{})
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		for _, c := range m.Captures {
 			if c.Name == "write.name" {
 				writeAt[c.Node.StartByte()] = struct{}{}
@@ -644,7 +687,9 @@ func qualifyMembers(tree *gts.Tree, src []byte, langName string, lang *gts.Langu
 		typeName string
 	}
 	ownerAt := make(map[uint32]memberInfo)
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var info memberInfo
 		var at uint32
 		haveName := false
@@ -701,7 +746,9 @@ func annotateChains(tree *gts.Tree, src []byte, langName string, lang *gts.Langu
 		return
 	}
 	chainAt := make(map[uint32]string)
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var rootName, mid string
 		var at uint32
 		have := false

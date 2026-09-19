@@ -71,7 +71,7 @@ func Index(ctx context.Context, dir string) (*backend.Result, error) {
 		Context: ctx,
 		Dir:     dir,
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
-			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedDeps |
+			packages.NeedTypes | packages.NeedTypesInfo |
 			packages.NeedImports,
 		// Tests are loaded so that references from tests count as real uses, the
 		// same reason the baseline indexes _test.go files.

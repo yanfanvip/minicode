@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -148,12 +150,37 @@ func ExtractFile(absPath, root string) (*FileSymbols, error) {
 // bundled output whose parse would cost more than its symbols are worth.
 const MaxSourceFileBytes = 2 << 20 // 2 MiB
 
+// memPressureThreshold is the fraction of the memory limit at which parsing
+// becomes too risky. When heap in use exceeds this fraction of GOMEMLIMIT
+// (or 4 GiB if unset), new parses are skipped to prevent OOM.
+const memPressureThreshold = 0.80
+
+// underMemoryPressure reports whether the Go heap is consuming too much of the
+// memory budget for tree-sitter parsing to be safe. The check is deliberately
+// cheap (no allocation) so it can run per-file.
+func underMemoryPressure() bool {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	limit := runtime/debug.MemoryLimit()
+	if limit <= 0 {
+		limit = 4 << 30 // 4 GiB default
+	}
+	return float64(m.HeapInuse) > float64(limit)*memPressureThreshold
+}
+
+// heapInUse returns the current heap in use in MiB (for logging).
+func heapInUse() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapInuse >> 20
+}
+
 // binarySniffBytes is how much of a file is examined for NUL bytes.
 const binarySniffBytes = 8 << 10
 
 // readSourceFile reads path for parsing. It reports skip=true (with no error)
-// when the file is too large or looks binary, so callers treat it as "not a
-// source file" rather than as a failure.
+// when the file is too large, memory pressure is too high, or looks binary, so
+// callers treat it as "not a source file" rather than as a failure.
 //
 // W-3 optimization: reads the file first and checks size from len(data),
 // avoiding a separate stat() syscall per file.
@@ -169,6 +196,14 @@ func readSourceFile(path string) (src []byte, skip bool, err error) {
 	}
 	if isBinary(data) {
 		slog.Debug("callgraph: skipping binary file", "file", path)
+		return nil, true, nil
+	}
+	// Memory pressure guard: when the GC has not kept up with allocations,
+	// tree-sitter parsing of even modest files can push the process into OOM.
+	// Skip files when heap usage exceeds 80% of GOMEMLIMIT (or 4 GiB default).
+	if underMemoryPressure() {
+		slog.Debug("callgraph: skipping file under memory pressure",
+			"file", path, "heap", heapInUse())
 		return nil, true, nil
 	}
 	return data, false, nil
@@ -207,19 +242,6 @@ func packageName(langName, relPath string, src []byte) string {
 	return strings.ReplaceAll(dir, string(filepath.Separator), "/")
 }
 
-// byteToLine converts a byte offset in src to a 1-based line number.
-func byteToLine(src []byte, offset uint32) int {
-	if offset == 0 {
-		return 1
-	}
-	n := uint32(1)
-	for i := uint32(0); i < offset && i < uint32(len(src)); i++ {
-		if src[i] == '\n' {
-			n++
-		}
-	}
-	return int(n)
-}
 
 func extractGenericFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	return extractWithTagsQuery(relPath, pkg, src, entry, grammars.ResolveTagsQuery(*entry))

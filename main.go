@@ -11,12 +11,18 @@ import (
 var version = "dev"
 
 func main() {
-	// RT-1: Set GOGC to 100 (default) but ensure it's applied. A lower value
-	// like 50 would trigger GC more frequently at the cost of CPU.
-	// RT-2: Set GOMEMLIMIT to 4 GiB to prevent OOM kills. This tells the Go
-	// runtime to be more aggressive about GC when approaching the limit.
-	debug.SetGCPercent(100)
-	debug.SetMemoryLimit(4 << 30) // 4 GiB
+	// Tune GC for lower memory peak. Respect user-set GOGC / GOMEMLIMIT
+	// environment variables so that operators can override when needed.
+	//
+	// Default GOGC=50 triggers GC more frequently at the cost of CPU, but
+	// keeps the RSS footprint low during heavy indexing. Default
+	// GOMEMLIMIT=4 GiB prevents OOM kills on machines with tight memory.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(4 << 30) // 4 GiB
+	}
 
 	cli.SetVersion(version)
 	if err := cli.Execute(); err != nil {

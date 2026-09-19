@@ -35,6 +35,8 @@ func NewBuilder(store *Store, directory string) *Builder {
 }
 
 // Run performs a full scan of Directory and writes nodes and edges to the store.
+// Files are processed in batches of 50 to avoid holding the entire extracted set
+// in memory, consistent with the pipeline's ingestLegacyBatched strategy.
 func (b *Builder) Run(ctx context.Context) (*BuildResult, error) {
 	if b.Store == nil {
 		return nil, fmt.Errorf("call graph store is nil")
@@ -46,33 +48,42 @@ func (b *Builder) Run(ctx context.Context) (*BuildResult, error) {
 	}
 
 	result := &BuildResult{}
-	var extracted []*FileSymbols
+	const batchSize = 50
 
-	for _, absPath := range files {
+	for i := 0; i < len(files); i += batchSize {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		fs, err := ExtractFile(absPath, b.Directory)
+		end := i + batchSize
+		if end > len(files) {
+			end = len(files)
+		}
+		batch := files[i:end]
+		var extracted []*FileSymbols
+		for _, absPath := range batch {
+			fs, err := ExtractFile(absPath, b.Directory)
+			if err != nil {
+				rel, _ := filepath.Rel(b.Directory, absPath)
+				msg := fmt.Sprintf("%s: %v", rel, err)
+				result.Errors = append(result.Errors, msg)
+				slog.Warn("callgraph extract failed", "file", rel, "err", err)
+				continue
+			}
+			if fs == nil {
+				continue
+			}
+			extracted = append(extracted, fs)
+		}
+		ingestResult, err := b.ingestFiles(extracted)
 		if err != nil {
-			rel, _ := filepath.Rel(b.Directory, absPath)
-			msg := fmt.Sprintf("%s: %v", rel, err)
-			result.Errors = append(result.Errors, msg)
-			slog.Warn("callgraph extract failed", "file", rel, "err", err)
-			continue
+			return result, err
 		}
-		if fs == nil {
-			continue
-		}
-		extracted = append(extracted, fs)
+		result.FilesProcessed += len(extracted)
+		result.NodesUpserted += ingestResult.NodesUpserted
+		result.EdgesAdded += ingestResult.EdgesAdded
+		// Release batch memory.
+		extracted = nil
 	}
-
-	ingestResult, err := b.ingestFiles(extracted)
-	if err != nil {
-		return result, err
-	}
-	result.FilesProcessed = len(extracted)
-	result.NodesUpserted = ingestResult.NodesUpserted
-	result.EdgesAdded = ingestResult.EdgesAdded
 	return result, nil
 }
 

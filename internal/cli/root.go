@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"runtime/debug"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -137,13 +136,8 @@ func serveWithMode(cmd *cobra.Command, args []string, mode server.ServerMode) er
 func Execute() error {
 	_ = godotenv.Load()
 
-	// Tune GC for lower memory peak. Allow env vars to override.
-	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(50)
-	}
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(2 << 30) // 2 GiB – room for ONNX model + GoMLX buffers
-	}
+	// GC tuning is now handled exclusively in main.go, respecting the
+	// GOGC and GOMEMLIMIT environment variables.
 
 	setupLogging()
 	return rootCmd.Execute()

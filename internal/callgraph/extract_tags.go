@@ -61,7 +61,7 @@ func appendTag(out *FileSymbols, pkg string, src []byte, tag gts.Tag) {
 			Symbol:    tag.Name,
 			Kind:      nodeKindFromDefinition(tag.Kind),
 			Line:      line,
-			EndLine:   byteToLine(src, tag.Range.EndByte),
+			EndLine:   int(tag.Range.EndPoint.Row) + 1,
 			StartByte: tag.Range.StartByte,
 			EndByte:   tag.Range.EndByte,
 			NameStart: tag.NameRange.StartByte,

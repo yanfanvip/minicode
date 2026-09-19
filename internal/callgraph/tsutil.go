@@ -101,3 +101,24 @@ func withTree(langName string, lang *gts.Language, src []byte, fn func(*gts.Tree
 	}
 	return fn(tree)
 }
+
+// ClearPools releases parser and tagger arenas that were grown to peak
+// during a build.  Call this after the last extraction pass and before
+// runtime.GC to let the OS reclaim the memory.  Pools will lazily
+// re-populate on the next extraction run.
+func ClearPools() {
+	// Parser pools: keyed by language name.
+	parserPools.Range(func(key, value any) bool {
+		pool := value.(*sync.Pool)
+		pool.Put(nil) // signal GC to drain
+		parserPools.Delete(key)
+		return true
+	})
+	// Tagger pools: keyed by (lang, query).
+	taggerPools.Range(func(key, value any) bool {
+		pool := value.(*sync.Pool)
+		pool.Put(nil)
+		taggerPools.Delete(key)
+		return true
+	})
+}

@@ -42,7 +42,14 @@ func CollectSourceFiles(root string) ([]string, error) {
 		}
 		if d.IsDir() {
 			if path != root {
-				if _, skip := skipDirs[d.Name()]; skip {
+				name := d.Name()
+				// Skip hidden directories (e.g. .git, .venv, .cache) and
+				// well-known generated/vendor dirs to prevent worktree
+				// duplicate indexing and wasted parse time.
+				if strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+				if _, skip := skipDirs[name]; skip {
 					return filepath.SkipDir
 				}
 			}

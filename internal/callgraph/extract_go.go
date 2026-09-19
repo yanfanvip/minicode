@@ -69,7 +69,7 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recvByNameByte map[uint32]string) {
 	for _, tag := range tags {
 		line := int(tag.Range.StartPoint.Row) + 1
-		endLine := byteToLine(src, tag.Range.EndByte)
+		endLine := int(tag.Range.EndPoint.Row) + 1
 		switch tag.Kind {
 		case "definition.function":
 			out.Defs = append(out.Defs, SymbolDef{

@@ -74,7 +74,9 @@ func collectInterfaces(tree *gts.Tree, src []byte, langName string, lang *gts.La
 		return nil
 	}
 	byName := map[string]*InterfaceDef{}
-	for _, m := range q.Execute(tree) {
+	buf := getQueryBuf()
+	defer putQueryBuf(buf)
+	for _, m := range executeQuery(q, tree, buf) {
 		var name, method string
 		var line int
 		for _, c := range m.Captures {

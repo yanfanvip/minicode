@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	semindex "github.com/prasenjeet-symon/minicode/internal/semantic/index"
@@ -60,31 +58,31 @@ type backendOutcome struct {
 // map as it stood after the last backend was applied, or nil if none was, so the
 // caller can reuse it instead of loading the whole table again.
 //
+// Backends run serially to avoid fork-bombing the machine: each one invokes a
+// heavy toolchain (go list, Node+tsc, clang), and running four concurrently
+// quadruples peak CPU and memory. Serial execution trades wall-clock for
+// predictability and lower peak RSS.
+//
 // To avoid repeated full-table SELECTs, an existing symMap may be passed in; each
 // backend that writes symbols will reload the map once and the result is forwarded
 // to the next backend, so at most N reloads happen (one per successful write).
+//
+// Users can disable individual backends via environment variables:
+//   MINICODE_DISABLE_GOTYPES=1     – skip go/types analysis
+//   MINICODE_DISABLE_NODEBACKEND=1 – skip TypeScript/JavaScript analysis
+//   MINICODE_DISABLE_PYBACKEND=1   – skip Python analysis
+//   MINICODE_DISABLE_CLANGBACKEND=1 – skip C/C++ analysis
 func (p *Pipeline) applyBackends(ctx context.Context, directory string, existingSymMap map[semindex.SymbolKey]int64) (map[semindex.SymbolKey]int64, error) {
 	bs := p.backends()
 
-	// The analyses run together: each owns a different language, none reads or
-	// writes the index, and each is dominated by a toolchain that sits on CPU or
-	// I/O. Only the writes below are serialized, because they share one database.
-	outcomes := make([]backendOutcome, len(bs))
-	var wg sync.WaitGroup
-	for i := range bs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			outcomes[i] = p.analyzeBackend(ctx, directory, bs[i])
-		}(i)
-	}
-	wg.Wait()
-
 	symMap := existingSymMap
-	for _, o := range outcomes {
+	for _, b := range bs {
 		if ctx.Err() != nil {
 			return symMap, ctx.Err()
 		}
+		// Each backend owns a different language, none reads or writes the
+		// index concurrently, so serialization is safe and avoids fork-bombing.
+		o := p.analyzeBackend(ctx, directory, b)
 		m, err := p.writeBackendOutcome(directory, o, symMap)
 		if err != nil {
 			// One backend failing must not abandon the others or the baseline.
@@ -99,7 +97,7 @@ func (p *Pipeline) applyBackends(ctx context.Context, directory string, existing
 }
 
 // analyzeBackend probes and runs one backend. It touches no shared state, which is
-// what lets the four of them run at once.
+// what lets them run serially without contention.
 func (p *Pipeline) analyzeBackend(ctx context.Context, directory string, b langBackend) backendOutcome {
 	out := backendOutcome{
 		backend: b,
@@ -121,13 +119,12 @@ func (p *Pipeline) analyzeBackend(ctx context.Context, directory string, b langB
 	}
 	out.status.Available = true
 
-	// Each backend gets a bounded time budget so one slow toolchain (typically
-	// gotypes with large modules) cannot block the entire pipeline indefinitely.
-	const backendTimeout = 90 * time.Second
-	bCtx, cancel := context.WithTimeout(ctx, backendTimeout)
-	defer cancel()
-
-	res, err := p.runBackendIndex(bCtx, directory, b)
+	// The parent context carries the caller's timeout/cancellation. Each backend
+	// applies its own tighter deadline inside (nodebackend 4 min, pybackend 3 min,
+	// clangbackend 5 min), so we do not wrap with an additional outer timeout that
+	// would kill a backend before its own deadline — and potentially leave orphan
+	// subprocesses.
+	res, err := p.runBackendIndex(ctx, directory, b)
 	if err != nil {
 		// The baseline stays as it is. A failed analysis means less precision,
 		// never less data.

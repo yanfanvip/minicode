@@ -12,7 +12,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/knights-analytics/hugot v0.7.5
 	github.com/mark3labs/mcp-go v0.49.0
-	github.com/odvcencio/gotreesitter v0.20.5
+	github.com/odvcencio/gotreesitter v0.52.0
 	github.com/oklog/ulid/v2 v2.1.1
 	github.com/pressly/goose/v3 v3.27.0
 	github.com/spf13/cobra v1.10.2
