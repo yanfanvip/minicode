@@ -134,7 +134,7 @@ func (s *Server) Start() error {
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
 	}
-	globalDatabase, err := db.Open(globalDBPath)
+	globalDatabase, err := db.OpenGlobal(globalDBPath)
 	if err != nil {
 		return fmt.Errorf("open global config database: %w", err)
 	}

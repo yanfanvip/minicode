@@ -124,7 +124,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 		slog.Warn("protect minicode git state", "dir", dir, "err", err)
 	}
 
-	database, err := db.Open(dbPath)
+	database, err := db.OpenWorkspace(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open workspace database: %w", err)
 	}

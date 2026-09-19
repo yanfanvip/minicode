@@ -15,7 +15,7 @@ import (
 
 func freshDB(t *testing.T) *db.DB {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "defaults.db"))
+	database, err := db.OpenGlobal(filepath.Join(t.TempDir(), "defaults.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

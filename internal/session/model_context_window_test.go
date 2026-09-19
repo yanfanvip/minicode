@@ -8,7 +8,7 @@ import (
 )
 
 func TestModelPreferenceContextWindowOverride(t *testing.T) {
-	database, err := db.Open(filepath.Join(t.TempDir(), "pref.db"))
+	database, err := db.OpenGlobal(filepath.Join(t.TempDir(), "pref.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
