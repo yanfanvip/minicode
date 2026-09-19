@@ -146,6 +146,36 @@ func TestFilterProviderTools_BuildExcludesPlanTools(t *testing.T) {
 	}
 }
 
+func TestFilterProviderTools_CallgraphSchemaTrimmed(t *testing.T) {
+	// The callgraph tool should always get the compact read-only schema,
+	// stripping write-only params (node, edge, nodes, edges, file_path).
+	tools := []provider.ToolDefinition{
+		{Name: "callgraph", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{},"directory":{},"file_path":{},"node":{},"edge":{},"nodes":{},"edges":{}}}`)},
+	}
+	out := filterProviderTools("build", tools)
+	if len(out) != 1 {
+		t.Fatalf("expected 1 tool, got %d", len(out))
+	}
+	var schema struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(out[0].Parameters, &schema); err != nil {
+		t.Fatalf("unmarshal compact schema: %v", err)
+	}
+	// Write-only params must be stripped.
+	for _, p := range []string{"node", "edge", "nodes", "edges", "file_path"} {
+		if _, ok := schema.Properties[p]; ok {
+			t.Errorf("compact schema should not contain %q", p)
+		}
+	}
+	// Read-only params must be preserved.
+	for _, p := range []string{"action", "directory", "query", "node_id"} {
+		if _, ok := schema.Properties[p]; !ok {
+			t.Errorf("compact schema should contain %q", p)
+		}
+	}
+}
+
 func TestShouldSkipTurnSummary(t *testing.T) {
 	short := []provider.ModelMessage{
 		{Role: "user", Content: mustJSONStr("hi")},
