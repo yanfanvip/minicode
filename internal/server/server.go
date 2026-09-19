@@ -58,11 +58,6 @@ type Server struct {
 	loopRunner  *agent.LoopRunner
 	mcpManager  *mcpManager
 
-	// cachedEmbedder caches the docindex.Embedder to avoid repeated
-	// creation of LocalEmbedder instances (which trigger model downloads).
-	cachedEmbedder   docindex.Embedder
-	cachedEmbedderMu sync.Mutex
-
 	// vacuumCancel stops the periodic VACUUM goroutine on shutdown.
 	vacuumCancel context.CancelFunc
 
@@ -398,17 +393,13 @@ func (s *Server) Start() error {
 		})
 	}
 
-	// Release the cached embedder (ONNX/GoMLX session) before closing DBs.
-	if s.cachedEmbedder != nil {
-		type closer interface{ Close() error }
-		if c, ok := s.cachedEmbedder.(closer); ok {
-			s.shutdownStep("正在关闭嵌入模型…", func() {
-				if err := c.Close(); err != nil {
-					slog.Warn("close cached embedder", "err", err)
-				}
-			})
+	// Release the global embedder (GoMLX session) to free GPU/CPU resources.
+	embedder := provider.GlobalLocalEmbedder()
+	s.shutdownStep("正在关闭嵌入模型…", func() {
+		if err := embedder.Close(); err != nil {
+			slog.Warn("close global embedder", "err", err)
 		}
-	}
+	})
 
 	logLifecycle("MiniCode 已停止")
 	return nil
@@ -450,7 +441,6 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 // preserved, and custom-model routing survives the swap.
 func (s *Server) reloadProviders() {
 	s.registry.ReplaceProviders(s.loadProviderMap())
-	s.invalidateCachedEmbedder()
 	slog.Info("reloaded provider registry", "providers", s.registry.List())
 }
 
@@ -552,37 +542,20 @@ func (s *Server) openWorkspaceMemory(dir string, workspaceDB *db.DB) (*memory.Me
 }
 
 // docEmbedder returns the embedding provider for document semantic search.
-// Falls back to the built-in local model when memory settings are unavailable.
-// docEmbedder returns a cached Embedder instance, creating one only when needed.
-// This avoids repeated creation of LocalEmbedder (which writes model files).
+// Uses the process-level singleton LocalEmbedder when memory settings are
+// unavailable or point to the local provider. For remote providers (openai,
+// ollama, etc.) a new instance is created on each call (they are lightweight
+// HTTP wrappers, no heavy model loading).
 func (s *Server) docEmbedder() (docindex.Embedder, error) {
-	s.cachedEmbedderMu.Lock()
-	defer s.cachedEmbedderMu.Unlock()
-
-	if s.cachedEmbedder != nil {
-		return s.cachedEmbedder, nil
-	}
-
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err == nil && cfg != nil {
 		if p, err := provider.BuildEmbedder(cfg, s.providerConfigMap()); err == nil {
 			if e, ok := p.(provider.Embedder); ok {
-				s.cachedEmbedder = e
 				return e, nil
 			}
 		}
 	}
-	e := provider.NewLocalEmbedder("")
-	s.cachedEmbedder = e
-	return e, nil
-}
-
-// invalidateCachedEmbedder clears the cached embedder so the next docEmbedder()
-// call re-creates it. Should be called when provider or memory config changes.
-func (s *Server) invalidateCachedEmbedder() {
-	s.cachedEmbedderMu.Lock()
-	defer s.cachedEmbedderMu.Unlock()
-	s.cachedEmbedder = nil
+	return provider.GlobalLocalEmbedder(), nil
 }
 
 func (s *Server) storeForDir(dir string) *session.Store {

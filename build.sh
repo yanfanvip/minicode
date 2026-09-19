@@ -4,6 +4,7 @@
 #
 # Note: linux/arm and linux/386 are excluded — hugot/purego do not support 32-bit.
 # CGO_ENABLED=0 keeps cross-compilation simple (no C toolchain).
+# Set CGO_ENABLED=1 to build with XLA/CUDA support for GPU-accelerated embeddings.
 # Unix PTY uses creack/pty; Windows uses go-pty (ConPTY, also CGO-free).
 #
 # GRAMMAR_TAGS selects which tree-sitter grammars are embedded. gotreesitter
@@ -44,12 +45,12 @@ echo "==> Building web UI..."
 # Remove stale release binaries accidentally written into web/dist by older scripts.
 rm -f web/dist/minicode-* web/dist/*.exe
 
-echo "==> Building Go binaries (CGO_ENABLED=0, tags='${GRAMMAR_TAGS}')..."
+echo "==> Building Go binaries (CGO_ENABLED=${CGO_ENABLED:-0}, tags='${GRAMMAR_TAGS}')..."
 mkdir -p dist
 
 build_one() {
   local goos=$1 goarch=$2 out=$3
-  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="${CGO_ENABLED:-0}" \
     go build -tags "$GRAMMAR_TAGS" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
 }
 

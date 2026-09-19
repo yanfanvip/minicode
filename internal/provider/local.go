@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/knights-analytics/hugot"
+	"github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
@@ -39,6 +40,33 @@ var maxEmbedGoProcs = func() int {
 // It has a generous timeout because the ONNX weights are ~90 MB.
 var httpClient = &http.Client{Timeout: 10 * time.Minute}
 
+// ---------------------------------------------------------------------------
+// Process-level singleton for LocalEmbedder
+// ---------------------------------------------------------------------------
+
+var (
+	globalEmbedder     *LocalEmbedder
+	globalEmbedderOnce sync.Once
+)
+
+// GlobalLocalEmbedder returns the process-wide unique LocalEmbedder instance.
+// The instance is created lazily on first call. All Embed() calls on the
+// returned instance are serialized via an internal mutex, so concurrent
+// goroutines queue in order.
+func GlobalLocalEmbedder() *LocalEmbedder {
+	globalEmbedderOnce.Do(func() {
+		globalEmbedder = newLocalEmbedder(paths.EmbedModelDir())
+	})
+	return globalEmbedder
+}
+
+// EnsureGlobalEmbedderModel guarantees the global embedder's model weights
+// are on disk (downloading on first use). Safe to call multiple times;
+// only the first invocation performs work.
+func EnsureGlobalEmbedderModel(ctx context.Context) error {
+	return GlobalLocalEmbedder().EnsureModelDownloaded(ctx)
+}
+
 // LocalEmbedder is a provider.Embedder implementation that runs a
 // sentence-embedding model entirely in-process — no API key, no network
 // call (after the one-time model download), no separate model server.
@@ -49,8 +77,8 @@ var httpClient = &http.Client{Timeout: 10 * time.Minute}
 // hf-mirror.com on first use rather than embedded, so the distributable binary
 // stays small — the large ONNX weight file is downloaded on first use instead.
 //
-// It uses Hugot's pure-Go backend (GoMLX simplego), so the binary stays
-// CGO-free and self-contained. The default model is BAAI/bge-small-zh-v1.5,
+// It first tries the XLA+CUDA backend (GPU) and falls back to the pure-Go
+// simplego backend (CPU). The default model is BAAI/bge-small-zh-v1.5,
 // producing 512-dim embeddings optimized for Chinese text.
 type LocalEmbedder struct {
 	id      string
@@ -69,17 +97,26 @@ const EmbedModelID = "bge-small-zh-v1.5"
 
 const localProviderID = "local"
 
-// NewLocalEmbedder creates a LocalEmbedder. cacheDir overrides the default
-// materialization location (~/.minicode/embed-model) when non-empty.
-func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
-	if cacheDir == "" {
-		cacheDir = paths.EmbedModelDir()
-	}
+// newLocalEmbedder is the internal constructor used by GlobalLocalEmbedder().
+func newLocalEmbedder(cacheDir string) *LocalEmbedder {
 	return &LocalEmbedder{
 		id:      localProviderID,
 		model:   embedmodel.ModelName,
 		baseDir: cacheDir,
 	}
+}
+
+// NewLocalEmbedder creates a LocalEmbedder. cacheDir overrides the default
+// materialization location (~/.minicode/embed-model) when non-empty.
+//
+// Deprecated: Use GlobalLocalEmbedder() to obtain the process-wide singleton.
+// This function remains only for backward compatibility with BuildEmbedder
+// which may specify a custom cacheDir (currently never does).
+func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
+	if cacheDir == "" {
+		return GlobalLocalEmbedder()
+	}
+	return newLocalEmbedder(cacheDir)
 }
 
 // init materializes the embedded tokenizer assets to baseDir, ensures the ONNX
@@ -96,9 +133,7 @@ func (e *LocalEmbedder) init(ctx context.Context) error {
 // present on disk (downloading them on first use and verifying the SHA-256)
 // but does NOT build the inference pipeline. It is meant for a startup
 // preflight: call it once at server boot so the one-time ~90 MB download
-// completes before the server accepts requests. A LocalEmbedder later used for
-// inference (e.g. by agentic memory) shares the same cache directory, finds the
-// cached model, and only pays the pipeline-build cost — never re-downloading.
+// completes before the server accepts requests.
 //
 // It is idempotent: a sidecar marker records the verified hash so subsequent
 // calls skip both the download and the full-file hash check, returning
@@ -114,20 +149,12 @@ func (e *LocalEmbedder) EnsureModelDownloaded(ctx context.Context) error {
 	return nil
 }
 
-// EnsureLocalEmbedderModel performs a blocking preflight that guarantees the
-// inbuilt local embedder's model weights are present on disk in the default
-// cache directory. It downloads the ~90 MB ONNX file on first use; subsequent
-// calls hit the cache and return immediately.
+// EnsureLocalEmbedderModel is a convenience wrapper that delegates to the
+// process-level singleton.
 //
-// Call this once at server startup (before serving requests) so the one-time
-// download completes up front, regardless of whether agentic memory is enabled
-// at boot — the local embedder is the default and may be enabled at runtime via
-// the settings UI without a restart. A non-nil error means the download could
-// not complete (e.g. no network); the caller may continue, as the next Embed
-// call will retry.
+// Deprecated: Use EnsureGlobalEmbedderModel instead.
 func EnsureLocalEmbedderModel(ctx context.Context) error {
-	e := NewLocalEmbedder("")
-	return e.EnsureModelDownloaded(ctx)
+	return EnsureGlobalEmbedderModel(ctx)
 }
 
 func (e *LocalEmbedder) initLocked(ctx context.Context) error {
@@ -233,13 +260,75 @@ func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error
 	return nil
 }
 
+// buildPipeline creates the Hugot session and inference pipeline.
+//
+// Backend selection order:
+//  1. If MINICODE_EMBED_BACKEND=xla  → try XLA+CUDA (GPU), fail hard
+//  2. If MINICODE_EMBED_BACKEND=cpu  → force simplego (CPU only)
+//  3. Otherwise (default)            → try XLA+CUDA first, fallback to simplego
+//
+// The GoMLX simplego backend is pure-Go and CGO-free; XLA requires CGO and
+// the PJRT CUDA plugin (auto-downloaded by GoMLX on first use).
 func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
-	// Cap GOMAXPROCS while the GoMLX simplego backend builds the graph and
-	// warms up its worker pool.  Without this, the backend spawns
-	// 2*GOMAXPROCS goroutines that saturate every core and allocate tensor
-	// buffers faster than the GC can reclaim them.
+	backend := os.Getenv("MINICODE_EMBED_BACKEND")
+
+	switch backend {
+	case "cpu":
+		return e.buildSimpleGoPipeline(ctx)
+	case "xla":
+		return e.buildXLAPipeline(ctx)
+	default:
+		// Auto-detect: try GPU first, fallback to CPU.
+		if err := e.buildXLAPipeline(ctx); err != nil {
+			slog.Warn("local embedder: XLA+CUDA unavailable, falling back to CPU",
+				"err", err)
+			return e.buildSimpleGoPipeline(ctx)
+		}
+		return nil
+	}
+}
+
+// buildXLAPipeline creates a Hugot session using the XLA backend with CUDA
+// acceleration (NVIDIA GPU). Requires CGO and the PJRT CUDA plugin.
+func (e *LocalEmbedder) buildXLAPipeline(ctx context.Context) error {
 	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
-	slog.Info("local embedder: building pipeline", "GOMAXPROCS", maxEmbedGoProcs)
+	slog.Info("local embedder: trying XLA+CUDA backend", "GOMAXPROCS", maxEmbedGoProcs)
+
+	session, err := hugot.NewXLASession(ctx, options.WithCuda(nil))
+	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
+		return fmt.Errorf("xla+cuda session: %w", err)
+	}
+
+	pipeline, err := hugot.NewPipeline(session, hugot.FeatureExtractionConfig{
+		ModelPath: e.baseDir,
+		Name:      "minicode-embeddings",
+	})
+	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
+		_ = session.Destroy()
+		return fmt.Errorf("xla pipeline: %w", err)
+	}
+
+	e.session = session
+	e.pipeline = pipeline
+
+	// Warm up: run a single dummy inference so the JIT compiler finishes
+	// its one-time graph compilation under the capped parallelism.
+	if _, werr := e.pipeline.RunPipeline(ctx, []string{"hello"}); werr != nil {
+		slog.Warn("local embedder: XLA warmup inference failed (non-fatal)", "err", werr)
+	}
+	runtime.GOMAXPROCS(origProcs)
+
+	slog.Info("local embedder ready (GPU/XLA)", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
+	return nil
+}
+
+// buildSimpleGoPipeline creates a Hugot session using the pure-Go simplego
+// backend (CPU-only, CGO-free).
+func (e *LocalEmbedder) buildSimpleGoPipeline(ctx context.Context) error {
+	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
+	slog.Info("local embedder: using simplego CPU backend", "GOMAXPROCS", maxEmbedGoProcs)
 
 	session, err := hugot.NewGoSession(ctx)
 	if err != nil {
@@ -269,7 +358,7 @@ func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
 	}
 	runtime.GOMAXPROCS(origProcs)
 
-	slog.Info("local embedder ready", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir, "GOMAXPROCS_restored", origProcs)
+	slog.Info("local embedder ready (CPU/simplego)", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
 	return nil
 }
 

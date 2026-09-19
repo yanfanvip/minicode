@@ -37,7 +37,7 @@ func BuildEmbedder(cfg *session.MemoryConfig, providerCfgs map[string]*session.P
 	}
 
 	if providerID == LocalEmbedderProvider {
-		return NewLocalEmbedder(""), nil
+		return GlobalLocalEmbedder(), nil
 	}
 
 	apiKey, baseURL := resolveEmbedCredentials(providerID, cfg, providerCfgs)

@@ -300,10 +300,10 @@ func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, erro
 // agentic memory embeddings are always produced locally.
 const LocalEmbedderProvider = "local"
 
-// NewEmbedder returns the inbuilt local embedder. Prefer BuildEmbedder with
-// memory config when embedding settings are available.
+// NewEmbedder returns the inbuilt local embedder singleton. Prefer
+// BuildEmbedder with memory config when embedding settings are available.
 func NewEmbedder() Provider {
-	return NewLocalEmbedder("")
+	return GlobalLocalEmbedder()
 }
 
 // RefreshModels clears cached model lists for all providers that support it,
