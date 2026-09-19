@@ -39,13 +39,17 @@ type Pipeline struct {
 
 // NewPipeline creates a build pipeline with sensible defaults.
 //
-// Worker count is capped at half the CPU cores to avoid saturating the machine
-// during tree-sitter parsing (CGO, non-preemptible). Override via the
-// Pipeline.Workers field after construction.
+// Worker count is capped at min(NumCPU/2, 4) to avoid saturating the machine
+// during tree-sitter GLR parsing (CPU-intensive, non-preemptible). The old
+// NumCPU/2 cap caused 8+ concurrent parses on 16-core machines, maxing out
+// the CPU. Override via the Pipeline.Workers field after construction.
 func NewPipeline(index *semindex.Store, legacy *callgraph.Store) *Pipeline {
 	w := runtime.NumCPU() / 2
 	if w < 1 {
 		w = 1
+	}
+	if w > 4 {
+		w = 4
 	}
 	return &Pipeline{
 		Index:     index,
@@ -66,13 +70,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return nil, fmt.Errorf("semantic index store is nil")
 	}
 	if rebuild {
-		if err := p.Index.DeleteByDirectory(directory); err != nil {
-			return nil, err
-		}
-		if err := p.Index.DeleteRelationsByDirectory(directory); err != nil {
-			return nil, err
-		}
-		if err := p.Index.DeleteFileIndexByDirectory(directory); err != nil {
+		if err := p.Index.PurgeDirectory(directory); err != nil {
 			return nil, err
 		}
 		if p.Legacy != nil {
@@ -259,8 +257,11 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// A type-checked backend replaces the baseline for the files it covers. This runs
 	// before reachability annotation so flags and relations are computed on the final
 	// data rather than on facts that are about to be replaced.
+	//
+	// The edge-resolution symMap is forwarded so the first successful backend can
+	// skip a redundant reload.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
-	backendSymMap, err := p.applyBackends(ctx, directory)
+	backendSymMap, err := p.applyBackends(ctx, directory, symMap)
 	if err != nil {
 		return result, err
 	}
