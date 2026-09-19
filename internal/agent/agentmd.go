@@ -86,26 +86,39 @@ func loadAgentMDFile(workspace, filePath string) string {
 // filterAgentMDForRole keeps the shared exploration preface plus only the
 // matching mode section. Injecting the full AGENT.md into Plan/Breakdown caused
 // models to follow Build-mode "implement and commit" instructions in planning chat.
+//
+// For roles without a dedicated section (search/index/callgraph/…), only the
+// shared preface is returned instead of the full document, saving ~1300 tokens.
 func filterAgentMDForRole(agentMD string, role string) string {
 	sectionTitle, ok := agentMDSectionTitle(role)
-	if !ok {
-		return agentMD
-	}
 
-	inner, prefix, suffix, ok := unwrapAgentMD(agentMD)
-	if !ok {
+	inner, prefix, suffix, ok2 := unwrapAgentMD(agentMD)
+	if !ok2 {
 		inner = strings.TrimSpace(agentMD)
 		prefix, suffix = "", ""
 	}
 
-	filtered := extractAgentMDSections(inner, sectionTitle)
-	if filtered == "" {
+	if ok {
+		filtered := extractAgentMDSections(inner, sectionTitle)
+		if filtered == "" {
+			return agentMD
+		}
+		if prefix == "" && suffix == "" {
+			return "\n\n" + filtered
+		}
+		return prefix + filtered + suffix
+	}
+
+	// Unknown role: return only the shared preface (everything before the first
+	// mode section), not the full document.
+	preface := extractSharedPreface(inner)
+	if preface == "" {
 		return agentMD
 	}
 	if prefix == "" && suffix == "" {
-		return "\n\n" + filtered
+		return "\n\n" + preface
 	}
-	return prefix + filtered + suffix
+	return prefix + preface + suffix
 }
 
 func agentMDSectionTitle(role string) (string, bool) {
@@ -189,6 +202,21 @@ func extractAgentMDSections(inner, sectionTitle string) string {
 		return out
 	}
 	return out + "\n\n---\n\n" + sec
+}
+
+// extractSharedPreface returns the lines before the first ## mode section.
+// This is the shared exploration/convention content relevant to all roles.
+func extractSharedPreface(inner string) string {
+	lines := strings.Split(inner, "\n")
+	var shared []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") && isAgentModeSection(strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))) {
+			break
+		}
+		shared = append(shared, line)
+	}
+	return strings.TrimSpace(strings.Join(shared, "\n"))
 }
 
 func isAgentModeSection(title string) bool {
