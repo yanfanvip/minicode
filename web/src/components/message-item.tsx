@@ -248,7 +248,16 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
   const askMeta = () => parseAskUserMeta(props.data.state?.metadata);
   const isAskUser = () => props.data.tool === 'ask_user' || !!askMeta()?.ask_user;
   const status = () => props.data.state?.status ?? 'pending';
-  const waitingChoice = () => isAskUser() && status() === 'running' && !!askMeta();
+  // waitingChoice is true when an ask_user tool is running and its metadata
+  // (question, options, deadline, etc.) has arrived.  As a fallback, if the tool
+  // is ask_user + running but metadata hasn't been attached yet (e.g. a polling
+  // fetch landed between markToolRunning and the tctx.Metadata callback), we
+  // still consider the panel "waiting" so it doesn't vanish — the metadata will
+  // arrive via a subsequent SSE/poll update.
+  const waitingChoice = () => {
+    if (!isAskUser() || status() !== 'running') return false;
+    return !!askMeta() || props.data.tool === 'ask_user';
+  };
   // Plan page has no coding session selected; use overrideSessionId (plan.sessionId).
   const replySessionId = () =>
     (props.overrideSessionId || '').trim() || (session.activeSession()?.id || '').trim();

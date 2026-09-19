@@ -1263,10 +1263,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 				var toolData session.ToolPartData
 				json.Unmarshal(part.Data, &toolData)
+				// Preserve existing metadata so ask_user markers (question, options,
+				// deadline, etc.) survive the transition from pending → running.
+				// Without this, a polling fetch between markToolRunning and
+				// tctx.Metadata would see status=running but no ask_user metadata,
+				// causing the frontend choice panel to disappear.
 				toolData.State = session.ToolState{
-					Status: session.ToolRunning,
-					Input:  toolData.State.Input,
-					Title:  &tc.Name,
+					Status:   session.ToolRunning,
+					Input:    toolData.State.Input,
+					Title:    &tc.Name,
+					Metadata: toolData.State.Metadata,
 					Time: session.ToolTime{
 						Start: session.Now(),
 					},
@@ -2183,6 +2189,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 
 			var calls []oaiToolCall
 			for _, tc := range toolCallParts {
+				// Skip tool calls with empty name — some providers emit a
+				// start event before the function name arrives, leaving a
+				// nameless entry in the DB. Sending it causes 400 errors.
+				if strings.TrimSpace(tc.Tool) == "" {
+					continue
+				}
 				call := oaiToolCall{
 					ID:   tc.CallID,
 					Type: "function",
@@ -2195,6 +2207,18 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					call.Function.Arguments = "{}"
 				}
 				calls = append(calls, call)
+			}
+			if len(calls) == 0 {
+				// All tool calls had empty names — treat as a plain assistant message.
+				content := strings.Join(textParts, "")
+				msg := provider.ModelMessage{Role: "assistant"}
+				if content != "" {
+					msg.Content, _ = json.Marshal(content)
+				} else {
+					msg.Content = nil
+				}
+				result = append(result, msg)
+				continue
 			}
 			toolCallsJSON, _ := json.Marshal(calls)
 
