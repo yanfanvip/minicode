@@ -1590,7 +1590,13 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 	if modelID == "" || p == nil {
 		return false
 	}
-	database := lr.storeOf(ctx).DB()
+
+	// Use GlobalDB for model capability: these are user-level cached probe
+	// results shared across all projects, consistent with config_routes.go.
+	database := lr.GlobalDB
+	if database == nil {
+		return lr.Registry.ModelSupportsImages(modelID)
+	}
 
 	if cap, ok, err := session.GetModelCapability(database, modelID); err == nil && ok {
 		return cap.SupportsImages
