@@ -268,10 +268,11 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		return result, err
 	}
 
-	// Phase 5: Reachability annotation — re-extract only interfaces and methods
-	// needed, not all files (PIPE-4).
+	// Phase 5: Reachability annotation — re-extract files in small batches to
+	// collect only InterfaceDefs (tiny per-file), avoiding holding allExtracted
+	// in memory while still using the original annotation logic.
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
-	if err := p.annotateReachabilityFromIndex(directory, backendSymMap); err != nil {
+	if err := p.annotateReachabilityBatched(ctx, directory, relPaths, backendSymMap); err != nil {
 		return result, err
 	}
 
@@ -358,10 +359,12 @@ func (p *Pipeline) report(done, total, symbols, calls int, phase string) {
 	}
 }
 
-// annotateReachabilityFromIndex performs reachability annotation directly from the
-// index without needing the full extracted FileSymbols data. This avoids holding
-// all extracted files in memory during the final annotation pass.
-func (p *Pipeline) annotateReachabilityFromIndex(directory string, symMap map[semindex.SymbolKey]int64) error {
+// annotateReachabilityBatched re-extracts files in small batches to collect
+// InterfaceDefs, then delegates to the original annotateReachability logic.
+// This avoids holding all extracted files in memory at once while preserving
+// the correctness of the original annotation (which reads InterfaceDefs from
+// FileSymbols, not from the symbol_index).
+func (p *Pipeline) annotateReachabilityBatched(ctx context.Context, directory string, relPaths []string, symMap map[semindex.SymbolKey]int64) error {
 	if symMap == nil {
 		loaded, err := p.Index.LoadSymbolMap(directory)
 		if err != nil {
@@ -391,38 +394,51 @@ func (p *Pipeline) annotateReachabilityFromIndex(directory string, symMap map[se
 		methodsByType[key.Package][recv][callgraph.MethodName(key.Name)] = struct{}{}
 	}
 
-	// Query interfaces directly from the index instead of from extracted files.
-	ifaces, err := p.Index.ListInterfacesByDirectory(directory)
-	if err != nil {
-		// Fallback: if the index doesn't support this, skip gracefully.
-		slog.Warn("annotateReachability: cannot list interfaces from index", "err", err)
-		return nil
-	}
-
+	// Re-extract files in batches, collecting only InterfaceDefs.
+	// The InterfaceDef struct is tiny (package + name + method names),
+	// so even hundreds of files add negligible memory.
 	var relations []semindex.SymbolRelation
 	var interfaceMethodIDs []int64
 
-	for _, iface := range ifaces {
-		if len(iface.Methods) == 0 {
-			continue
+	const reachBatchSize = 50
+	for i := 0; i < len(relPaths); i += reachBatchSize {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		ifaceID := idFor(iface.Package, iface.Name)
-		for typeName, have := range methodsByType[iface.Package] {
-			if typeName == iface.Name {
+		end := i + reachBatchSize
+		if end > len(relPaths) {
+			end = len(relPaths)
+		}
+		batch := relPaths[i:end]
+		for _, rel := range batch {
+			abs := filepath.Join(directory, rel)
+			fs, _, err := treesitter.Extract(abs, directory)
+			if err != nil || fs == nil {
 				continue
 			}
-			if !hasAllMethods(have, iface.Methods) {
-				continue
-			}
-			if typeID := idFor(iface.Package, typeName); typeID != 0 && ifaceID != 0 {
-				relations = append(relations, semindex.SymbolRelation{
-					Directory: directory, FromID: typeID, ToID: ifaceID,
-					Kind: semindex.RelationImplementation,
-				})
-			}
-			for _, m := range iface.Methods {
-				if id := idFor(iface.Package, typeName+"."+m); id != 0 {
-					interfaceMethodIDs = append(interfaceMethodIDs, id)
+			for _, iface := range fs.Interfaces {
+				if len(iface.Methods) == 0 {
+					continue
+				}
+				ifaceID := idFor(iface.Package, iface.Name)
+				for typeName, have := range methodsByType[iface.Package] {
+					if typeName == iface.Name {
+						continue
+					}
+					if !hasAllMethods(have, iface.Methods) {
+						continue
+					}
+					if typeID := idFor(iface.Package, typeName); typeID != 0 && ifaceID != 0 {
+						relations = append(relations, semindex.SymbolRelation{
+							Directory: directory, FromID: typeID, ToID: ifaceID,
+							Kind: semindex.RelationImplementation,
+						})
+					}
+					for _, m := range iface.Methods {
+						if id := idFor(iface.Package, typeName+"."+m); id != 0 {
+							interfaceMethodIDs = append(interfaceMethodIDs, id)
+						}
+					}
 				}
 			}
 		}

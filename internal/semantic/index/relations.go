@@ -1,7 +1,6 @@
 package semindex
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -780,79 +779,4 @@ func (s *Store) AccessesOf(symbolID int64, writesOnly bool, limit int) ([]Access
 		out = append(out, occ)
 	}
 	return out, rows.Err()
-}
-
-// InterfaceInfo describes an interface symbol and its declared methods.
-type InterfaceInfo struct {
-	Package string
-	Name    string
-	Methods []string
-}
-
-// ListInterfacesByDirectory returns all interface symbols in a directory with
-// their method names. This is used by reachability annotation to avoid holding
-// the full extracted FileSymbols in memory.
-func (s *Store) ListInterfacesByDirectory(directory string) ([]InterfaceInfo, error) {
-	// Step 1: Find all interface symbols.
-	ifaceRows, err := s.db.Query(`
-		SELECT package, name FROM symbol_index
-		WHERE directory = ? AND kind = 'interface'`, directory)
-	if err != nil {
-		return nil, fmt.Errorf("query interfaces: %w", err)
-	}
-	defer ifaceRows.Close()
-
-	type ifaceInfo struct {
-		pkg  string
-		name string
-	}
-	var ifaces []ifaceInfo
-	for ifaceRows.Next() {
-		var pkg, name string
-		if err := ifaceRows.Scan(&pkg, &name); err != nil {
-			return nil, err
-		}
-		ifaces = append(ifaces, ifaceInfo{pkg: pkg, name: name})
-	}
-	if err := ifaceRows.Err(); err != nil {
-		return nil, err
-	}
-
-	if len(ifaces) == 0 {
-		return nil, nil
-	}
-
-	// Step 2: For each interface, find methods named "TypeName.MethodName".
-	var out []InterfaceInfo
-	for _, iface := range ifaces {
-		prefix := iface.name + "."
-		methodRows, err := s.db.Query(`
-			SELECT name FROM symbol_index
-			WHERE directory = ? AND package = ? AND kind = 'method' AND name LIKE ?`, directory, iface.pkg, prefix+"%")
-		if err != nil {
-			return nil, fmt.Errorf("query interface methods: %w", err)
-		}
-		var methods []string
-		for methodRows.Next() {
-			var name string
-			if err := methodRows.Scan(&name); err != nil {
-				methodRows.Close()
-				return nil, err
-			}
-			// Strip the "TypeName." prefix to get just the method name.
-			if len(name) > len(prefix) {
-				methods = append(methods, name[len(prefix):])
-			}
-		}
-		methodRows.Close()
-		if err := methodRows.Err(); err != nil {
-			return nil, err
-		}
-		out = append(out, InterfaceInfo{
-			Package: iface.pkg,
-			Name:    iface.name,
-			Methods: methods,
-		})
-	}
-	return out, nil
 }
