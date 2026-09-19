@@ -38,9 +38,12 @@ type Pipeline struct {
 }
 
 // NewPipeline creates a build pipeline with sensible defaults.
+//
+// Worker count is capped at half the CPU cores to avoid saturating the machine
+// during tree-sitter parsing (CGO, non-preemptible). Override via the
+// Pipeline.Workers field after construction.
 func NewPipeline(index *semindex.Store, legacy *callgraph.Store) *Pipeline {
-	// Extraction is CPU-bound, so scale with the machine rather than capping.
-	w := runtime.NumCPU()
+	w := runtime.NumCPU() / 2
 	if w < 1 {
 		w = 1
 	}
@@ -269,6 +272,9 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	if err := p.annotateReachability(directory, allExtracted, backendSymMap); err != nil {
 		return result, err
 	}
+	// Release the full extraction results: every symbol is now written to disk
+	// and the only remaining use would be GC visiting dead pointers.
+	allExtracted = nil
 
 	// Record every file the scan visited, not only the ones that yielded symbols. A
 	// file skipped as oversized or rejected by the parser was still decided about;
