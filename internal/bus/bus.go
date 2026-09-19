@@ -39,6 +39,10 @@ func (b *Bus) Publish(eventType string, properties any) {
 	}
 	evt := Event{Type: eventType, Properties: data}
 	b.mu.RLock()
+	if b.closed {
+		b.mu.RUnlock()
+		return
+	}
 	for _, ch := range b.subs {
 		select {
 		case ch <- evt:
@@ -68,4 +72,25 @@ func (b *Bus) Unsubscribe(ch <-chan Event) {
 			return
 		}
 	}
+}
+
+// Subscribers returns the number of active subscribers (for diagnostics).
+func (b *Bus) Subscribers() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.subs)
+}
+
+// Close drains all subscribers and prevents further Publish. Safe to call multiple times.
+func (b *Bus) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	b.closed = true
+	for _, ch := range b.subs {
+		close(ch)
+	}
+	b.subs = nil
 }

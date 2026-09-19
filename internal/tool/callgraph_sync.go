@@ -55,6 +55,16 @@ func (q *syncQueue) enqueue(rel string, syncFn func(string) error) {
 }
 
 func (q *syncQueue) drain() {
+	// Protect the drain goroutine from panics in sync callbacks.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("syncQueue drain panicked", "recover", r)
+			q.mu.Lock()
+			q.draining = false
+			q.mu.Unlock()
+		}
+	}()
+
 	// Debounce: wait briefly for more edits to accumulate.
 	time.Sleep(100 * time.Millisecond)
 

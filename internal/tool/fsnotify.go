@@ -117,6 +117,11 @@ func (fw *FsNotifyWatcher) Close() {
 	fw.watcher.Close()
 }
 
+// maxPendingFiles caps the number of files queued in the debounce buffer.
+// When a git checkout touches thousands of files, we stop accumulating
+// individual paths and instead trigger an immediate full flush.
+const maxPendingFiles = 500
+
 // handleEvent processes a single file system event.
 func (fw *FsNotifyWatcher) handleEvent(event fsnotify.Event) {
 	// Only care about Create, Write, and Remove events.
@@ -132,11 +137,18 @@ func (fw *FsNotifyWatcher) handleEvent(event fsnotify.Event) {
 
 	fw.mu.Lock()
 	fw.pending[absPath] = struct{}{}
+	overflow := len(fw.pending) >= maxPendingFiles
 	fw.mu.Unlock()
 
 	// Reset the debounce timer: coalesce events within the window.
 	fw.debounce.Stop()
 	fw.debounce.Reset(500 * time.Millisecond)
+
+	// If the buffer is overflowing (e.g. large git checkout), flush immediately
+	// rather than accumulating more paths in memory.
+	if overflow {
+		fw.flush()
+	}
 }
 
 // flush synchronises all pending files. Paths that were recently synced by the
@@ -178,11 +190,19 @@ func (fw *FsNotifyWatcher) flush() {
 		return
 	}
 
-	if err := fw.syncBatch(filtered); err != nil {
-		slog.Warn("fsnotify: batch sync failed", "count", len(filtered), "err", err)
-	} else if len(filtered) > 0 {
-		slog.Debug("fsnotify: synced files", "count", len(filtered))
-	}
+	// Protect against panics in the sync callback to avoid killing the watcher goroutine.
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("fsnotify: syncBatch panicked", "count", len(filtered), "recover", r)
+			}
+		}()
+		if err := fw.syncBatch(filtered); err != nil {
+			slog.Warn("fsnotify: batch sync failed", "count", len(filtered), "err", err)
+		} else if len(filtered) > 0 {
+			slog.Debug("fsnotify: synced files", "count", len(filtered))
+		}
+	}()
 }
 
 // addDirs recursively adds all source directories under root to the watch list.

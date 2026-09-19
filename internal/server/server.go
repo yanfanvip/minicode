@@ -372,6 +372,11 @@ func (s *Server) Start() error {
 		s.shutdownStep("正在关闭终端会话…", s.terminalMgr.CloseAll)
 	}
 
+	// Close the event bus to prevent leaked subscriber channels.
+	if s.bus != nil {
+		s.shutdownStep("正在关闭事件总线…", s.bus.Close)
+	}
+
 	if s.pool != nil {
 		s.shutdownStep("正在关闭工作区数据库…", s.pool.CloseAll)
 	}
@@ -393,7 +398,7 @@ func (s *Server) Start() error {
 		})
 	}
 
-	// Release the global embedder (GoMLX session) to free GPU/CPU resources.
+	// Release the global embedder (GoMLX session) to free CPU resources.
 	embedder := provider.GlobalLocalEmbedder()
 	s.shutdownStep("正在关闭嵌入模型…", func() {
 		if err := embedder.Close(); err != nil {

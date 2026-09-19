@@ -66,6 +66,10 @@ func (s *Server) handleBuildDocIndex(w http.ResponseWriter, r *http.Request) {
 	s.docindexMu.Unlock()
 
 	if input.Rebuild {
+		s.docindexMu.Lock()
+		delete(s.docEnsureScheduled, dir)
+		s.docindexMu.Unlock()
+
 		if err := ws.DocindexStore.DeleteAllByPrefix(dir); err != nil {
 			s.docindexMu.Lock()
 			s.docindexRunning = false

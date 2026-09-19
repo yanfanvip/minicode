@@ -27,6 +27,7 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 	}
 	if rebuild {
 		delete(s.cgAutoQueued, dir)
+		delete(s.cgEnsureScheduled, dir)
 	}
 	s.cgBuildRunning = true
 	s.cgBuildDir = dir
