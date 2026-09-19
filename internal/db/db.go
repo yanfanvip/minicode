@@ -83,7 +83,7 @@ func openAndMigrate(path string, migrations fs.FS) (*DB, error) {
 	}
 
 	// Backfill columns that were added after the old consolidated
-	// 001_init.sql had already been applied on this database.
+	// migration had already been applied on this database.
 	// SQLite has no "ALTER TABLE ... ADD COLUMN IF NOT EXISTS", and
 	// a second goose file cannot express "add this column only if
 	// missing", so we check at open time before running goose.
@@ -113,8 +113,8 @@ func openAndMigrate(path string, migrations fs.FS) (*DB, error) {
 }
 
 // resetLegacyGooseVersion clears the goose version table if it was populated
-// by the old 58-file migration set. This allows the new consolidated single-file
-// migration to run cleanly. All SQL uses CREATE IF NOT EXISTS, so re-applying
+// by the old 58-file migration set. This allows the new consolidated migration
+// to run cleanly. All SQL uses CREATE IF NOT EXISTS, so re-applying
 // schema from version 0 is safe and idempotent.
 //
 // We DROP the table rather than DELETE rows because goose v3's SQLite3 dialect
@@ -163,9 +163,9 @@ func resetLegacyGooseVersion(db *sql.DB) {
 }
 
 // ensureColumns adds any columns that are missing from existing tables but are
-// present in the current 001_init.sql schema. This handles the case where an
-// older consolidated migration has already been applied (goose version recorded),
-// so goose skips re-running 001_init.sql and the new columns are never created.
+// present in the current consolidated migration schema. This handles the case
+// where an older consolidated migration has already been applied (goose version
+// recorded), so goose skips re-running it and the new columns are never created.
 //
 // We run this before goose so that by the time goose checks its version table,
 // any missing columns are already in place.
@@ -175,9 +175,10 @@ func ensureColumns(db *sql.DB) {
 		column string
 		ddl    string // full ALTER statement
 	}
-	// Only columns added after the first 001_init.sql consolidation are listed
-	// here. New columns added to 001_init.sql in the future should also be
-	// listed here (in addition to the DDL) so that old databases pick them up.
+	// Only columns added after the first consolidated migration are listed
+	// here. New columns added to the consolidated migration in the future
+	// should also be listed here (in addition to the DDL) so that old
+	// databases pick them up.
 	additions := []colDef{
 		{table: "session", column: "task_summary", ddl: "ALTER TABLE session ADD COLUMN task_summary TEXT NOT NULL DEFAULT ''"},
 	}
