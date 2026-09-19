@@ -197,7 +197,7 @@ func ensureColumns(db *sql.DB) {
 		// additions slice are trusted internal constants, so inlining is safe.
 		var colExists int
 		rows, err := db.Query(
-			fmt.Sprintf("SELECT count(*) FROM pragma_table_info(%s) WHERE name = ?", a.table),
+			fmt.Sprintf("SELECT count(*) FROM pragma_table_info('%s') WHERE name = ?", a.table),
 			a.column,
 		)
 		if err != nil {
