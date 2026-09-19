@@ -655,8 +655,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		} else {
 			opts := convertOptsForTurn(messages, turnStartIdx)
 			// Current user turn messages; earlier turns live in L1 (injected into user, not system).
+			// When L1 is empty (no compaction summary and no memory), fall back to including
+			// a few previous user turns so the model retains conversation context.
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
-				modelMessages = toProviderMessages(messages[turnStartIdx:], false, messages, turnStartIdx, opts)
+				currentTurn := messages[turnStartIdx:]
+				if compactionSummary == "" && recentTaskSummariesText == "" {
+					currentTurn = prependFallbackHistory(messages, turnStartIdx, "")
+				}
+				modelMessages = toProviderMessages(currentTurn, false, messages, turnStartIdx, opts)
 			} else {
 				modelMessages = toProviderMessages(messages, false, messages, 0, opts)
 			}
