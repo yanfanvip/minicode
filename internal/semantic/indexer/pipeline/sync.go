@@ -201,6 +201,10 @@ func (p *Pipeline) extractFiles(ctx context.Context, directory string, rels []st
 	if workers < 1 {
 		workers = 1
 	}
+	// Cap workers to batch size: no point spawning 8 goroutines for 1 file.
+	if workers > len(rels) {
+		workers = len(rels)
+	}
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {

@@ -35,6 +35,7 @@ type FsNotifyWatcher struct {
 	done      chan struct{}
 	mu        sync.Mutex
 	pending   map[string]struct{}
+	projectDir string // root directory for converting abs→rel paths
 }
 
 // NewFsNotifyWatcher creates a file system watcher for the given project directory.
@@ -49,11 +50,12 @@ func NewFsNotifyWatcher(projectDir string, syncBatch func([]string) error) (*FsN
 	}
 
 	fw := &FsNotifyWatcher{
-		watcher:   w,
-		syncBatch: syncBatch,
-		debounce:  time.NewTimer(500 * time.Millisecond),
-		done:      make(chan struct{}),
-		pending:   make(map[string]struct{}),
+		watcher:    w,
+		syncBatch:  syncBatch,
+		debounce:   time.NewTimer(500 * time.Millisecond),
+		done:       make(chan struct{}),
+		pending:    make(map[string]struct{}),
+		projectDir: projectDir,
 	}
 
 	// Walk the project directory and add all source directories to the watch list.
@@ -62,7 +64,7 @@ func NewFsNotifyWatcher(projectDir string, syncBatch func([]string) error) (*FsN
 		return nil, err
 	}
 
-	slog.Info("fsnotify watcher started", "dir", projectDir)
+	slog.Debug("fsnotify watcher started", "dir", projectDir)
 	return fw, nil
 }
 
@@ -137,7 +139,8 @@ func (fw *FsNotifyWatcher) handleEvent(event fsnotify.Event) {
 	fw.debounce.Reset(500 * time.Millisecond)
 }
 
-// flush synchronises all pending files.
+// flush synchronises all pending files. Paths that were recently synced by the
+// inline tool path (SyncCallGraphAfterWrite) are skipped to prevent double-sync.
 func (fw *FsNotifyWatcher) flush() {
 	fw.mu.Lock()
 	if len(fw.pending) == 0 {
@@ -155,10 +158,30 @@ func (fw *FsNotifyWatcher) flush() {
 		return
 	}
 
-	if err := fw.syncBatch(pending); err != nil {
-		slog.Warn("fsnotify: batch sync failed", "count", len(pending), "err", err)
-	} else if len(pending) > 0 {
-		slog.Debug("fsnotify: synced files", "count", len(pending))
+	// Filter out paths that the inline tool path already synced.
+	filtered := pending[:0]
+	for _, absPath := range pending {
+		rel := absPath
+		if fw.projectDir != "" {
+			if r, err := filepath.Rel(fw.projectDir, absPath); err == nil {
+				rel = filepath.ToSlash(r)
+			}
+		}
+		if globalSyncQueue.isRecentlySynced(rel) {
+			slog.Debug("fsnotify: skipping recently-synced file", "file", rel)
+			continue
+		}
+		filtered = append(filtered, absPath)
+	}
+
+	if len(filtered) == 0 {
+		return
+	}
+
+	if err := fw.syncBatch(filtered); err != nil {
+		slog.Warn("fsnotify: batch sync failed", "count", len(filtered), "err", err)
+	} else if len(filtered) > 0 {
+		slog.Debug("fsnotify: synced files", "count", len(filtered))
 	}
 }
 
