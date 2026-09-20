@@ -56,9 +56,15 @@ const javaQualifiedQuery = `
   field: (identifier) @qual.name) @qual.at
 `
 
-// Plain identifier uses.
+// Plain identifier uses — targeted patterns instead of bare (identifier) to
+// avoid matching every keyword and builtin name in the file.
 const javaRefsQuery = `
-(identifier) @ref.name
+(binary_expression left: (identifier) @ref.name)
+(binary_expression right: (identifier) @ref.name)
+(argument_list (identifier) @ref.name)
+(return_statement (identifier) @ref.name)
+(method_invocation object: (identifier) @ref.name)
+(object_creation_expression type: (type_identifier) @ref.name)
 `
 
 // Imports are handled by the tags query.
@@ -76,14 +82,8 @@ const javaMembersQuery = `
   declarator: (variable_declarator name: (identifier) @member.name))
 `
 
-// Two-level member access: a.b.c
-const javaChainsQuery = `
-(field_access
-  object: (field_access
-    object: (identifier) @chain.root
-    field: (identifier) @chain.mid)
-  field: (identifier) @chain.name)
-`
+// Chains: two-level selector chains are removed for Java — narrow coverage,
+// one extra AST pass per file for marginal resolution benefit.
 
 var javaScopeRules = ScopeRules{
 	Scopes:    javaScopeQuery,
@@ -92,5 +92,4 @@ var javaScopeRules = ScopeRules{
 	Qualified: javaQualifiedQuery,
 	Imports:   javaImportsQuery,
 	Members:   javaMembersQuery,
-	Chains:    javaChainsQuery,
 }

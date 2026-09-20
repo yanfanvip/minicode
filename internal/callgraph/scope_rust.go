@@ -56,9 +56,14 @@ const rustQualifiedQuery = `
   field: (field_identifier) @qual.name) @qual.at
 `
 
-// Plain identifier uses.
+// Plain identifier uses — targeted patterns instead of bare (identifier) to
+// avoid matching every keyword and builtin name in the file.
 const rustRefsQuery = `
-(identifier) @ref.name
+(binary_expression left: (identifier) @ref.name)
+(binary_expression right: (identifier) @ref.name)
+(arguments (identifier) @ref.name)
+(return_expression (identifier) @ref.name)
+(call_expression function: (identifier) @ref.name)
 `
 
 // Imports.
@@ -77,14 +82,8 @@ const rustMembersQuery = `
   name: (identifier) @member.name)
 `
 
-// Two-level member access: a.b.c
-const rustChainsQuery = `
-(field_expression
-  value: (field_expression
-    value: (identifier) @chain.root
-    field: (field_identifier) @chain.mid)
-  field: (field_identifier) @chain.name)
-`
+// Chains: two-level selector chains are removed for Rust — narrow coverage,
+// one extra AST pass per file for marginal resolution benefit.
 
 var rustScopeRules = ScopeRules{
 	Scopes:    rustScopeQuery,
@@ -93,5 +92,4 @@ var rustScopeRules = ScopeRules{
 	Qualified: rustQualifiedQuery,
 	Imports:   rustImportsQuery,
 	Members:   rustMembersQuery,
-	Chains:    rustChainsQuery,
 }
