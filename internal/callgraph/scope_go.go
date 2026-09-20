@@ -122,15 +122,6 @@ const goImportsQuery = `
 (import_spec name: (package_identifier) @import.alias path: (interpreted_string_literal) @import.path)
 `
 
-// Assignment targets. A short_var_declaration is a definition rather than a
-// write to an existing symbol, so only real assignments count here.
-const goWritesQuery = `
-(assignment_statement left: (expression_list (identifier) @write.name))
-(assignment_statement left: (expression_list (selector_expression field: (field_identifier) @write.name)))
-(inc_statement (identifier) @write.name)
-(dec_statement (identifier) @write.name)
-`
-
 // Struct fields, owned by the struct they are declared in. Methods already carry
 // their receiver, so only fields need this.
 const goMembersQuery = `
@@ -168,7 +159,6 @@ var goScopeRules = ScopeRules{
 	Refs:      goRefsQuery,
 	Qualified: goQualifiedQuery,
 	Imports:   goImportsQuery,
-	Writes:    goWritesQuery,
 	Members:   goMembersQuery,
 	Chains:    goChainsQuery,
 }

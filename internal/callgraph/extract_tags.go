@@ -23,9 +23,8 @@ func extractWithTagsQuery(relPath, pkg string, src []byte, entry *grammars.LangE
 		}); err != nil {
 			return err
 		}
-		// Name binding and interface collection share the tree, so they add no parse.
+		// Name binding shares the tree, so it adds no parse.
 		resolveScopes(tree, src, entry.Name, lang, out)
-		out.Interfaces = collectInterfaces(tree, src, entry.Name, lang, pkg)
 		return nil
 	})
 	if err != nil {

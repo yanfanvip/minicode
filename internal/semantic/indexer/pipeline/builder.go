@@ -71,7 +71,7 @@ type extractedItem struct {
 //
 //   Pass 1 (extract + symbols + legacy + interfaces):
 //     Parse once, then in the same batch: write symbols/imports, feed legacy
-//     callgraph ingest, and collect InterfaceDefs.  No file is parsed twice
+//     callgraph ingest.  No file is parsed twice
 //     for these three consumers.
 //
 //   Pass 2 (extract + reference resolution):
@@ -108,7 +108,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// this build actually extracted.
 	stamps := statFiles(directory, normalizeRelPaths(directory, files))
 
-	// ── Pass 1: Extract + symbols/imports + legacy ingest + InterfaceDefs ──
+	// ── Pass 1: Extract + symbols/imports + legacy ingest ──
 
 	results := make(chan extractedItem, min(p.Workers*4, total))
 	p.report(0, total, 0, 0, "extract")
@@ -159,12 +159,11 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		close(results)
 	}()
 
-	// Stream batches: flush symbols + imports, legacy ingest, collect
-	// InterfaceDefs — all from the same parse.
+	// Stream batches: flush symbols + imports, legacy ingest —
+	// all from the same parse.
 	var batch []*callgraph.FileSymbols
 	var batchLang []string
 	var relPaths []string
-	var allInterfaces []callgraph.InterfaceDef // tiny, kept for Pass 2
 
 	legacyBuilder := callgraph.NewBuilder(p.Legacy, directory)
 
@@ -199,11 +198,6 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 			if _, err := legacyBuilder.IngestFiles(batch); err != nil {
 				slog.Warn("legacy ingest failed", "err", err)
 			}
-		}
-
-		// 1c. Collect InterfaceDefs (tiny structs, negligible memory).
-		for _, fs := range batch {
-			allInterfaces = append(allInterfaces, fs.Interfaces...)
 		}
 
 		batch = batch[:0]
@@ -271,15 +265,18 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	// ── Backends (pass existing symMap to avoid redundant reloads) ──
 
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "types")
-	backendSymMap, err := p.applyBackends(ctx, directory, symMap)
-	if err != nil {
+	if _, err := p.applyBackends(ctx, directory, symMap); err != nil {
 		return result, err
 	}
 
-	// ── Reachability annotation using interfaces collected in Pass 1 ──
+	// ── AddressTaken annotation ──
 
 	p.report(total, total, result.SymbolsWritten, result.CallsWritten, "relations")
-	if err := p.annotateReachabilityFromInterfaces(ctx, directory, allInterfaces, backendSymMap); err != nil {
+	addressTaken, err := p.Index.AddressTakenSymbolIDs(directory)
+	if err != nil {
+		return result, err
+	}
+	if err := p.Index.AddSymbolFlags(addressTaken, semindex.FlagAddressTaken); err != nil {
 		return result, err
 	}
 
@@ -331,84 +328,6 @@ func (p *Pipeline) report(done, total, symbols, calls int, phase string) {
 	if p.OnProgress != nil {
 		p.OnProgress(done, total, symbols, calls, phase)
 	}
-}
-
-// annotateReachabilityFromInterfaces matches interface requirements against type
-// method sets to discover implementation relationships.  The InterfaceDefs were
-// collected during Pass 1, so no file re-extraction is needed here.
-func (p *Pipeline) annotateReachabilityFromInterfaces(ctx context.Context, directory string, interfaces []callgraph.InterfaceDef, symMap map[semindex.SymbolKey]int64) error {
-	if symMap == nil {
-		loaded, err := p.Index.LoadSymbolMap(directory)
-		if err != nil {
-			return err
-		}
-		symMap = loaded
-	}
-	if len(symMap) == 0 {
-		return nil
-	}
-
-	// methodsByType[pkg][Type] = set of method names declared on that type.
-	methodsByType := map[string]map[string]map[string]struct{}{}
-	idFor := func(pkg, name string) int64 { return symMap[semindex.SymbolKey{Package: pkg, Name: name}] }
-
-	for key := range symMap {
-		recv := callgraph.ReceiverName(key.Name)
-		if recv == "" {
-			continue
-		}
-		if methodsByType[key.Package] == nil {
-			methodsByType[key.Package] = map[string]map[string]struct{}{}
-		}
-		if methodsByType[key.Package][recv] == nil {
-			methodsByType[key.Package][recv] = map[string]struct{}{}
-		}
-		methodsByType[key.Package][recv][callgraph.MethodName(key.Name)] = struct{}{}
-	}
-
-	// Match interfaces against types using the InterfaceDefs collected in Pass 1.
-	// No file re-extraction needed — the data was gathered during the first parse.
-	var relations []semindex.SymbolRelation
-	var interfaceMethodIDs []int64
-
-	for _, iface := range interfaces {
-		if len(iface.Methods) == 0 {
-			continue
-		}
-		ifaceID := idFor(iface.Package, iface.Name)
-		for typeName, have := range methodsByType[iface.Package] {
-			if typeName == iface.Name {
-				continue
-			}
-			if !hasAllMethods(have, iface.Methods) {
-				continue
-			}
-			if typeID := idFor(iface.Package, typeName); typeID != 0 && ifaceID != 0 {
-				relations = append(relations, semindex.SymbolRelation{
-					Directory: directory, FromID: typeID, ToID: ifaceID,
-					Kind: semindex.RelationImplementation,
-				})
-			}
-			for _, m := range iface.Methods {
-				if id := idFor(iface.Package, typeName+"."+m); id != 0 {
-					interfaceMethodIDs = append(interfaceMethodIDs, id)
-				}
-			}
-		}
-	}
-
-	if err := p.Index.UpsertRelationsBatch(relations); err != nil {
-		return err
-	}
-	if err := p.Index.AddSymbolFlags(interfaceMethodIDs, semindex.FlagInterfaceMethod); err != nil {
-		return err
-	}
-
-	addressTaken, err := p.Index.AddressTakenSymbolIDs(directory)
-	if err != nil {
-		return err
-	}
-	return p.Index.AddSymbolFlags(addressTaken, semindex.FlagAddressTaken)
 }
 
 // SyncFile re-indexes one source file into symbol/import/call indexes and legacy

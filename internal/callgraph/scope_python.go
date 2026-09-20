@@ -76,12 +76,6 @@ const pythonSelfQuery = `
       definition: (function_definition body: (block) @self.scope))))
 `
 
-const pythonWritesQuery = `
-(assignment left: (identifier) @write.name)
-(assignment left: (attribute attribute: (identifier) @write.name))
-(augmented_assignment left: (identifier) @write.name)
-`
-
 const pythonMembersQuery = `
 (class_definition
   name: (identifier) @member.owner
@@ -106,7 +100,6 @@ var pythonScopeRules = ScopeRules{
 	Refs:         pythonRefsQuery,
 	Qualified:    pythonQualifiedQuery,
 	Imports:      pythonImportsQuery,
-	Writes:       pythonWritesQuery,
 	Members:      pythonMembersQuery,
 	Chains:       pythonChainsQuery,
 	SelfBindings: pythonSelfQuery,

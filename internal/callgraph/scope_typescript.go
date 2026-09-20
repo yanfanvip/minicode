@@ -84,13 +84,6 @@ const tsImportsQuery = `
   source: (string) @import.path)
 `
 
-const tsWritesQuery = `
-(assignment_expression left: (identifier) @write.name)
-(assignment_expression left: (member_expression property: (property_identifier) @write.name))
-(augmented_assignment_expression left: (identifier) @write.name)
-(update_expression argument: (identifier) @write.name)
-`
-
 const tsMembersQuery = `
 (class_declaration
   name: (type_identifier) @member.owner
@@ -128,7 +121,6 @@ var tsScopeRules = ScopeRules{
 	Refs:         tsRefsQuery,
 	Qualified:    tsQualifiedQuery,
 	Imports:      tsImportsQuery,
-	Writes:       tsWritesQuery,
 	Members:      tsMembersQuery,
 	Chains:       tsChainsQuery,
 	SelfBindings: tsSelfQuery,
@@ -159,7 +151,6 @@ var jsScopeRules = ScopeRules{
 	Refs:         tsRefsQuery,
 	Qualified:    tsQualifiedQuery,
 	Imports:      tsImportsQuery,
-	Writes:       tsWritesQuery,
 	Members:      jsMembersQuery,
 	Chains:       tsChainsQuery,
 	SelfBindings: jsSelfQuery,

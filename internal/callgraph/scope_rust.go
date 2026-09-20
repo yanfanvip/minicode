@@ -67,11 +67,6 @@ const rustImportsQuery = `
 (use_declaration argument: (scoped_identifier) @import.path)
 `
 
-// Assignment targets.
-const rustWritesQuery = `
-(assignment_expression left: (identifier) @write.name)
-`
-
 // Members: struct field declarations.
 const rustMembersQuery = `
 (field_declaration
@@ -97,7 +92,6 @@ var rustScopeRules = ScopeRules{
 	Refs:      rustRefsQuery,
 	Qualified: rustQualifiedQuery,
 	Imports:   rustImportsQuery,
-	Writes:    rustWritesQuery,
 	Members:   rustMembersQuery,
 	Chains:    rustChainsQuery,
 }

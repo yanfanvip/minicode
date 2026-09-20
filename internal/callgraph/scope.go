@@ -20,6 +20,24 @@ import (
 // exactly the previous behaviour, because every field these rules populate has a
 // zero value meaning "as before".
 
+// MethodName returns the member part of a possibly qualified symbol, so
+// "Store.Save" yields "Save".
+func MethodName(symbol string) string {
+	if i := strings.LastIndex(symbol, "."); i >= 0 {
+		return symbol[i+1:]
+	}
+	return symbol
+}
+
+// ReceiverName returns the type part of a qualified symbol, so "Store.Save"
+// yields "Store" and a bare name yields "".
+func ReceiverName(symbol string) string {
+	if i := strings.LastIndex(symbol, "."); i >= 0 {
+		return symbol[:i]
+	}
+	return ""
+}
+
 // queryMatchPool reuses []gts.QueryMatch slices across query executions to
 // avoid allocating a fresh slice for every query run. Each scope function gets
 // its own buffer via getQueryBuf and the buffer is returned after the callback
@@ -77,12 +95,6 @@ type ScopeRules struct {
 
 	// Imports captures @import.path and optionally @import.alias.
 	Imports string
-
-	// Writes captures identifiers being assigned to, as @write.name. Without it
-	// every reference looks like a read, which is why SCIP's WriteAccess bit was
-	// defined but never set. Distinguishing the two is the minimum a def-use
-	// analysis would need later.
-	Writes string
 
 	// Members captures a declaration and the type that owns it: @member.owner plus
 	// @member.name, and optionally @member.type for the member's declared type.
@@ -200,8 +212,6 @@ func resolveScopes(tree *gts.Tree, src []byte, langName string, lang *gts.Langua
 	appendPlainRefs(tree, src, langName, lang, rules, fs, root)
 	annotateRefs(fs, src, root, imports, qualifiers)
 	annotateChains(tree, src, langName, lang, rules, fs, root)
-	markWrites(tree, src, langName, lang, rules, fs)
-	buildDefUseChain(fs)
 }
 
 // buildScopeTree collects scope ranges and nests them by containment.
@@ -576,95 +586,6 @@ func appendPlainRefs(tree *gts.Tree, src []byte, langName string, lang *gts.Lang
 				StartByte: start,
 				EndByte:   c.Node.EndByte(),
 			})
-		}
-	}
-}
-
-// markWrites flags references whose position is an assignment target.
-func markWrites(tree *gts.Tree, src []byte, langName string, lang *gts.Language, rules ScopeRules, fs *FileSymbols) {
-	if strings.TrimSpace(rules.Writes) == "" {
-		return
-	}
-	q, err := cachedQuery(langName, rules.Writes, lang)
-	if err != nil {
-		return
-	}
-	writeAt := make(map[uint32]struct{})
-	buf := getQueryBuf()
-	defer putQueryBuf(buf)
-	for _, m := range executeQuery(q, tree, buf) {
-		for _, c := range m.Captures {
-			if c.Name == "write.name" {
-				writeAt[c.Node.StartByte()] = struct{}{}
-			}
-		}
-	}
-	if len(writeAt) == 0 {
-		return
-	}
-	for i := range fs.Refs {
-		if _, ok := writeAt[fs.Refs[i].StartByte]; ok {
-			fs.Refs[i].Write = true
-		}
-	}
-}
-
-// buildDefUseChain links each local-variable reference to the definition that
-// introduced it within the same file. This is the smallest useful def-use
-// chain: intra-function, intra-file, and limited to declarations that are
-// actually in the Defs slice (locals marked with Local=true).
-//
-// Later passes could extend this to cross-file resolution, but the narrow
-// scope already lets a caller answer "where was this variable assigned?"
-// without scanning the whole file.
-func buildDefUseChain(fs *FileSymbols) {
-	// Index local defs by name, keeping the last one seen (so later defs shadow
-	// earlier ones, which is how Go/Python/TS scoping works).
-	lastDefByName := make(map[string]int)
-	for i, d := range fs.Defs {
-		if !d.Local {
-			continue
-		}
-		lastDefByName[d.Symbol] = i
-	}
-	// If there are no locals at all, nothing to do.
-	if len(lastDefByName) == 0 {
-		return
-	}
-	// Walk defs in order, updating the "current def" for each name as we pass
-	// definitions, then resolve references to the currently active def.
-	active := make(map[string]int)
-	for i, d := range fs.Defs {
-		if d.Local {
-			active[d.Symbol] = i
-		}
-		// Check if any refs at this position reference a local.
-		// We iterate refs backwards to find the last ref before this position,
-		// but a simpler approach: just scan refs and match by name.
-		_ = i
-		_ = d
-		_ = active
-	}
-	// Simpler: just scan refs once, match by name to the nearest preceding def.
-	for i := range fs.Refs {
-		ref := &fs.Refs[i]
-		if !ref.Local {
-			continue
-		}
-		// Find the nearest preceding local def with the same name.
-		var bestIdx int
-		bestFound := false
-		for j, d := range fs.Defs {
-			if !d.Local {
-				continue
-			}
-			if d.Symbol == ref.Name && d.StartByte < ref.StartByte {
-				bestIdx = j
-				bestFound = true
-			}
-		}
-		if bestFound {
-			ref.DefID = bestIdx + 1 // 1-based so zero means unresolved
 		}
 	}
 }

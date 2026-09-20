@@ -66,11 +66,6 @@ const javaImportsQuery = `
 (import_declaration (scoped_identifier) @import.path)
 `
 
-// Assignment targets.
-const javaWritesQuery = `
-(assignment_expression left: (identifier) @write.name)
-`
-
 // Members: class/interface field declarations.
 const javaMembersQuery = `
 (field_declaration
@@ -96,7 +91,6 @@ var javaScopeRules = ScopeRules{
 	Refs:      javaRefsQuery,
 	Qualified: javaQualifiedQuery,
 	Imports:   javaImportsQuery,
-	Writes:    javaWritesQuery,
 	Members:   javaMembersQuery,
 	Chains:    javaChainsQuery,
 }

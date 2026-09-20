@@ -38,7 +38,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、scan_rules、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
+						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
 					},
 					"directory": {
 						"type": "string",
@@ -209,8 +209,6 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.accesses(ctx, dir, params.NodeID, params.Limit)
 	case "architecture":
 		return t.architecture(ctx, dir)
-	case "scan_rules":
-		return t.scanRules(ctx, dir, params.Limit)
 	case "api_misuse":
 		return t.apiMisuse(ctx, dir, params.Limit)
 	case "unused_deps":
@@ -1278,36 +1276,6 @@ func (t CallGraphTool) architecture(ctx context.Context, dir string) (Result, er
 		fmt.Fprintf(&sb, "  - %s\n", l)
 	}
 	return Result{Title: "CallGraph Architecture", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
-// scanRules reports syntax-decidable findings.
-func (t CallGraphTool) scanRules(ctx context.Context, dir string, limit int) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.ScanRules(ctx, dir, limit)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	bySev := map[string]int{}
-	for _, f := range res.Findings {
-		bySev[f.Severity]++
-	}
-	fmt.Fprintf(&sb, "扫描 %d 个文件，发现 %d 条线索（high=%d medium=%d low=%d）：\n",
-		res.FilesJoined, len(res.Findings), bySev["high"], bySev["medium"], bySev["low"])
-	for _, f := range res.Findings {
-		fmt.Fprintf(&sb, "\n[%s] %s\n  %s:%d  %s\n  %s\n",
-			f.Severity, f.Title, f.FilePath, f.Line, f.Excerpt, f.Why)
-	}
-	if res.Truncated {
-		sb.WriteString("\n结果已截断。\n")
-	}
-	sb.WriteString("\n覆盖范围与局限：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	return Result{Title: "CallGraph Rule Scan", Output: limitCallgraphOutput(sb.String())}, nil
 }
 
 // apiMisuse reports API misuse patterns detected from the semantic index.

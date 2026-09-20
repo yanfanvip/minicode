@@ -67,8 +67,7 @@ type SymbolRef struct {
 	// Write means this occurrence assigns to the symbol rather than reading it.
 	Write bool
 	// DefID is the index (into the file's Defs slice) of the definition that
-	// reaches this use. Zero means unresolved. Populated by buildDefUseChain
-	// for same-function variable definitions.
+	// reaches this use. Zero means unresolved (reserved for future use).
 	DefID int
 	// NameStart is the start byte of the referenced name itself. For a call it
 	// differs from StartByte (which spans the whole call), and it is what lets a
@@ -81,23 +80,11 @@ type SymbolRef struct {
 	ReceiverChain string
 }
 
-// InterfaceDef is an interface (or protocol) and the method names it requires.
-// It is what lets dynamic dispatch be approximated: a type declaring all of these
-// names is a candidate implementation.
-type InterfaceDef struct {
-	Package string
-	Name    string
-	Methods []string
-	Line    int
-}
-
 // FileSymbols holds extracted symbols from one file.
 type FileSymbols struct {
 	RelPath string
 	Defs    []SymbolDef
 	Refs    []SymbolRef
-	// Interfaces carries method-set information for implementation matching.
-	Interfaces []InterfaceDef
 }
 
 var goPackageRE = regexp.MustCompile(`(?m)^package\s+(\w+)`)
