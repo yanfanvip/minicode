@@ -40,11 +40,23 @@ func TestParseStringValues_NoDescription(t *testing.T) {
 }
 
 func TestParseStringValues_NoColon(t *testing.T) {
-	// No colon → treated as label only, id will be empty → error
+	// No colon → auto-generate id from label (graceful fallback)
 	strs := []string{"Redis", "Memcached"}
-	_, err := parseStringValues(strs)
-	if err == nil {
-		t.Fatal("expected error for string without colon")
+	opts, err := parseStringValues(strs)
+	if err != nil {
+		t.Fatalf("unexpected error for string without colon: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("expected 2 options, got %d", len(opts))
+	}
+	if opts[0].ID != "redis" {
+		t.Errorf("expected id 'redis', got %q", opts[0].ID)
+	}
+	if opts[0].Label != "Redis" {
+		t.Errorf("expected label 'Redis', got %q", opts[0].Label)
+	}
+	if opts[1].ID != "memcached" {
+		t.Errorf("expected id 'memcached', got %q", opts[1].ID)
 	}
 }
 

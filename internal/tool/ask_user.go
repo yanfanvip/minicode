@@ -31,14 +31,19 @@ func (AskUserTool) Description() string {
 
 参数说明：
 - question（string，必填）：一句话说清楚的决策问题
-- options（string 数组，必填，2–5 项）：每项格式为 "id: 标题" 或 "id: 标题 - 说明"
+- options（string 数组，必填，2–5 项）：每项必须严格遵循 "id: 标题" 或 "id: 标题 - 说明" 格式
     id 为简短英文标识（如 "redis" / "a"），不能重复，不能用 "__custom__"
+    ⚠️ 每项必须以 "id: " 开头，冒号和空格不能省略。禁止使用 "标题 — 说明" 等不含 id 的格式
 - recommended（integer，必填）：推荐项的数组索引（从 0 开始），超时后自动采用
 - allow_custom（boolean，可选，默认 true）
 - timeout_seconds（integer，可选，默认 600）
 
-示例：
-{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": 0}`
+格式示例（正确）：
+{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": 0}
+
+格式错误示例（禁止）：
+❌ ["Redis — 成熟稳定", "Memcached — 轻量"]  （缺少 id: 前缀）
+❌ ["全部提交 — 将修改按功能拆分"]           （缺少 id: 前缀）`
 }
 
 func (AskUserTool) Parameters() json.RawMessage {
@@ -54,7 +59,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 				"items": { "type": "string" },
 				"minItems": 2,
 				"maxItems": 5,
-				"description": "2到5个互斥方案（必填）。每项格式 'id: 标题 - 说明' 或 'id: 标题'"
+				"description": "2到5个互斥方案（必填）。每项必须为 'id: 标题 - 说明' 或 'id: 标题' 格式，id 为简短英文标识。禁止不带 id: 前缀的格式"
 			},
 			"recommended": {
 				"type": "integer",
@@ -267,11 +272,17 @@ func parseStringValues(strs []string) ([]askuser.Option, error) {
 }
 
 // parseOptionString parses "id: label" or "id: label - description" into (id, label, desc).
+// parseOptionString parses "id: label" or "id: label - description" into (id, label, desc).
+// If no colon is found, the entire string is treated as label and an auto-generated id is returned.
 func parseOptionString(s string) (id, label, desc string) {
 	// Split on first ":"
 	colonIdx := strings.Index(s, ":")
 	if colonIdx < 0 {
-		return "", s, "" // no colon: treat whole string as label, id will be empty → error
+		// No colon: auto-generate id from label to avoid breaking the flow.
+		// The Description prompt warns against this, but we handle it gracefully.
+		label = s
+		id = autoIDFromLabel(s)
+		return id, label, ""
 	}
 	id = strings.TrimSpace(s[:colonIdx])
 	rest := strings.TrimSpace(s[colonIdx+1:])
@@ -290,7 +301,34 @@ func parseOptionString(s string) (id, label, desc string) {
 	return id, label, desc
 }
 
-// dedupOptions validates and deduplicates options. Auto-fixes duplicate IDs by appending suffix,
+// autoIDFromLabel generates a short id from a label by taking the first word,
+// lowercasing it, and stripping non-alphanumeric characters.
+// autoIDFromLabel generates a short id from a label by taking the first word,
+// lowercasing it, and stripping non-alphanumeric characters.
+func autoIDFromLabel(label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return ""
+	}
+	// Take first word or first 12 chars, whichever is shorter
+	maxEnd := len(label)
+	if maxEnd > 12 {
+		maxEnd = 12
+	}
+	end := strings.IndexAny(label, " \t—–-,")
+	if end < 0 || end > maxEnd {
+		end = maxEnd
+	}
+	id := strings.ToLower(label[:end])
+	// Strip non-alphanumeric
+	var b strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}// dedupOptions validates and deduplicates options. Auto-fixes duplicate IDs by appending suffix,
 // auto-fixes empty labels by using ID, and skips reserved IDs.
 func dedupOptions(opts []askuser.Option) ([]askuser.Option, error) {
 	if len(opts) == 0 {
