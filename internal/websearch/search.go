@@ -1,7 +1,6 @@
 package websearch
 
 import (
-	"fmt"
 	"sync"
 )
 
@@ -25,6 +24,3 @@ func EngineNames() []string {
 	copy(names, enginePriority)
 	return names
 }
-
-// ErrSearchAlreadyUsed indicates web_search was already used for this user message.
-var ErrSearchAlreadyUsed = fmt.Errorf("web search already used for this request (limit: 1 search per user message)")

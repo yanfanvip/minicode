@@ -77,10 +77,6 @@ type Server struct {
 
 	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
 
-	// searchUsed tracks the latest user message that consumed web_search per session.
-	searchUsedMu sync.Mutex
-	searchUsed   map[session.SessionID]session.MessageID
-
 	// gitMu serializes all repo-level git operations (worktree add/remove/prune,
 	// branch creation) to prevent concurrent writes from corrupting .git metadata.
 	gitMu sync.Mutex
