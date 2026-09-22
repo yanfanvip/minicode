@@ -1791,7 +1791,7 @@ const MaxThinkingRetries = 10
 // MaxConsecutiveToolCalls (P0) limits the total number of consecutive tool call
 // rounds without a plain assistant text response. When exceeded, the loop injects
 // a system hint telling the model to summarize and stop, preventing infinite tool loops.
-const MaxConsecutiveToolCalls = 50
+const MaxConsecutiveToolCalls = 300
 
 // MaxDuplicateToolCalls (P1) is the threshold at which repeated identical tool calls
 // (same tool name + same input) are intercepted. After this many consecutive
