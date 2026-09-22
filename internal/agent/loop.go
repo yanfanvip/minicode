@@ -900,6 +900,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		var currentText strings.Builder
 		var currentReasoning strings.Builder
 		var pendingToolCalls []pendingToolCall
+		// P3: per-response tool call admission control (fresh for each model response).
+		toolCallGate := newToolCallAdmission(MaxToolCallsPerResponse)
 		var finishReason string
 		var streamUsage *provider.TokenUsage
 
@@ -1015,6 +1017,24 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if callID == "" {
 					// Some OpenAI-compatible providers omit tool_call id on the first chunk.
 					callID = "call_" + string(id.NewPartID())
+				}
+				startName := tool.CanonicalName(evt.ToolName)
+				// P3: per-response admission control — drop flood/duplicate empty
+				// calls at receive time, before any part is created or executed.
+				// Dropped calls are absent from pendingToolCalls, so they never
+				// enter the next request's tool_calls and cannot cause a
+				// tool_call/tool_result mismatch.
+				if ok, reason := toolCallGate.allow(startName, evt.ToolInput); !ok {
+					slog.Warn("P3: dropping tool call from single response",
+						"session", sessionID, "tool", startName, "callId", callID, "reason", reason)
+					lr.Bus.Publish("loop.tool-guard", map[string]any{
+						"sessionId": string(sessionID),
+						"guard":     "P3_response_flood",
+						"tool":      startName,
+						"callId":    callID,
+						"reason":    reason,
+					})
+					break
 				}
 				tc := pendingToolCall{
 					CallID: callID,
@@ -1782,6 +1802,45 @@ const MaxDuplicateToolCalls = 3
 // After this many failures in a row for the same tool, the loop injects a hint
 // telling the model the tool is unavailable and to proceed without it.
 const MaxToolConsecutiveFailures = 3
+
+// MaxToolCallsPerResponse (P3) limits how many tool calls a single model
+// response may start. Degraded models (e.g. mimo-2.6-flash) can flood one
+// response with hundreds of empty-argument duplicate calls (observed: 263 calls
+// in one response); excess calls are dropped at the stream-receive stage before
+// any tool part is created or executed.
+const MaxToolCallsPerResponse = 20
+
+// toolCallAdmission (P3) enforces per-response admission control on incoming
+// tool calls: a hard cap on total starts per response, plus dedup of repeated
+// empty-argument calls of the same tool (only the first one is admitted).
+type toolCallAdmission struct {
+	maxPerResponse int
+	seen           int
+	emptySeen      map[string]bool
+}
+
+func newToolCallAdmission(max int) *toolCallAdmission {
+	return &toolCallAdmission{maxPerResponse: max, emptySeen: make(map[string]bool)}
+}
+
+// allow reports whether the tool call should be admitted. When rejected,
+// reason is a short non-empty explanation. Dedup rejections do not consume
+// the per-response quota; the cap limits admitted calls only.
+func (a *toolCallAdmission) allow(name string, input json.RawMessage) (bool, string) {
+	trimmed := strings.TrimSpace(string(input))
+	isEmpty := trimmed == "" || trimmed == "{}"
+	if isEmpty && a.emptySeen[name] {
+		return false, "相同工具的空参数重复调用"
+	}
+	if a.maxPerResponse > 0 && a.seen >= a.maxPerResponse {
+		return false, fmt.Sprintf("单次响应 tool_call 数量超过上限 %d", a.maxPerResponse)
+	}
+	a.seen++
+	if isEmpty {
+		a.emptySeen[name] = true
+	}
+	return true, ""
+}
 
 // thinkingRetryBackoff returns the sleep duration before a thinking-overflow retry.
 // Exponential backoff: 5s → 10s → 15s → 20s → 25s → 30s (capped at 30s).

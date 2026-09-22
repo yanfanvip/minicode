@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -224,9 +225,55 @@ func TestToolGuardConstants(t *testing.T) {
 	if MaxToolConsecutiveFailures <= 0 {
 		t.Errorf("MaxToolConsecutiveFailures = %d, want > 0", MaxToolConsecutiveFailures)
 	}
+	if MaxToolCallsPerResponse <= 0 {
+		t.Errorf("MaxToolCallsPerResponse = %d, want > 0", MaxToolCallsPerResponse)
+	}
 	// Duplicate threshold should be strictly less than consecutive limit.
 	if MaxDuplicateToolCalls >= MaxConsecutiveToolCalls {
 		t.Errorf("MaxDuplicateToolCalls(%d) should be < MaxConsecutiveToolCalls(%d)",
 			MaxDuplicateToolCalls, MaxConsecutiveToolCalls)
+	}
+}
+
+func TestToolCallAdmission_EmptyArgDedup(t *testing.T) {
+	gate := newToolCallAdmission(MaxToolCallsPerResponse)
+
+	// First empty-arg call of a tool is admitted.
+	if ok, _ := gate.allow("glob", json.RawMessage("{}")); !ok {
+		t.Fatal("first empty-arg glob should be admitted")
+	}
+	// Repeated empty-arg calls of the same tool are dropped (the mimo-2.6 flood case).
+	for i := 0; i < 100; i++ {
+		if ok, reason := gate.allow("glob", json.RawMessage("")); ok {
+			t.Fatalf("duplicate empty-arg glob #%d should be dropped", i)
+		} else if reason == "" {
+			t.Fatal("rejected call must carry a reason")
+		}
+	}
+	// Empty-arg calls of a different tool are still admitted.
+	if ok, _ := gate.allow("web_search", json.RawMessage("{}")); !ok {
+		t.Fatal("first empty-arg web_search should be admitted")
+	}
+	// Non-empty args are not deduped even for the same tool.
+	in := json.RawMessage(`{"pattern":"**/*.go"}`)
+	if ok, _ := gate.allow("glob", in); !ok {
+		t.Fatal("glob with args should be admitted")
+	}
+	if ok, _ := gate.allow("glob", in); !ok {
+		t.Fatal("second glob with args should not be deduped")
+	}
+}
+
+func TestToolCallAdmission_PerResponseCap(t *testing.T) {
+	gate := newToolCallAdmission(3)
+	for i := 0; i < 3; i++ {
+		name := fmt.Sprintf("tool%d", i)
+		if ok, _ := gate.allow(name, json.RawMessage(`{"i":1}`)); !ok {
+			t.Fatalf("call %d should be admitted", i)
+		}
+	}
+	// 4th distinct call exceeds the per-response cap.
+	if ok, _ := gate.allow("tool3", json.RawMessage(`{"i":1}`)); ok {
+		t.Fatal("4th call should be dropped by per-response cap")
 	}
 }
