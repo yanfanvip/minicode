@@ -17,6 +17,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
+	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/id"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
@@ -62,6 +63,11 @@ type LoopRunner struct {
 	// the idle reaper from closing the handle while the loop is running.
 	// Called once per loop iteration; nil means no-op.
 	RefreshWorkspace func(directory string)
+	// DebugLogger is set per-session when /debug mode is active.
+	// When non-nil, the loop logs LLM requests, responses, tool calls and timing.
+	// Protected by DebugMu to avoid data races with concurrent startSessionLoopWithDebug calls.
+	DebugLogger *debuglog.Logger
+	DebugMu     *sync.Mutex `json:"-"`
 }
 
 // RunLoop executes the core agent loop: prompt -> stream -> tools -> loop back.
@@ -276,6 +282,30 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 
 	slog.Debug("agent loop starting", "session", sessionID, "agent", agent.ID, "model", modelID)
+
+	// Debug logger: copy from LoopRunner field into local+context and clear the field
+	// so concurrent sessions don't race. Close at end of this loop.
+	if lr.DebugMu != nil {
+		lr.DebugMu.Lock()
+	}
+	dl := lr.DebugLogger
+	lr.DebugLogger = nil
+	if lr.DebugMu != nil {
+		lr.DebugMu.Unlock()
+	}
+	if dl != nil {
+		defer dl.Close()
+		ctx = withDebugLogger(ctx, dl)
+	}
+
+	// Log the last user message as debug input
+	if dl != nil && dl.Enabled() {
+		if initMsgs, loadErr := lr.storeOf(ctx).GetMessages(sessionID, "", 1000); loadErr == nil {
+			if lastUser := extractLastUserText(initMsgs); lastUser != "" {
+				dl.LogUserInput(lastUser)
+			}
+		}
+	}
 
 	// Agentic memory: read graph context before the loop
 	var memoryText string
@@ -818,11 +848,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			)
 		}
 
-		slog.Debug("calling LLM", "session", sessionID, "step", step, "model", modelID,
-			"messages", len(streamReq.Messages), "tokensEst", planResult.TokensAfter,
-			"contextWindow", profile.ContextWindowTokens, "softLimit", profile.SoftLimitTokens)
+					slog.Debug("calling LLM", "session", sessionID, "step", step, "model", modelID,
+				"messages", len(streamReq.Messages), "tokensEst", planResult.TokensAfter,
+				"contextWindow", profile.ContextWindowTokens, "softLimit", profile.SoftLimitTokens)
 
-		// 🔍 调试: 输出实际发送的消息详情
+			// Debug logger: log LLM request
+			var dbgReqID int
+			if dl != nil && dl.Enabled() {
+				dbgReqID = dl.LLMRequest(step, modelID, len(streamReq.Messages), len(providerTools))
+				dl.LLMRequestDetail(dbgReqID, streamReq)
+			}
+
+			// 🔍 调试: 输出实际发送的消息详情
 		if planResult.DidCompact {
 			slog.Info("📤 即将发送压缩后的请求",
 				"session", sessionID,
@@ -835,12 +872,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// midStreamRetries bounds re-issued streams after a transient mid-stream error.
 		// It is declared before the label so it accumulates across goto backjumps.
 		midStreamRetries := 0
-	streamRetry:
-		var streamCh <-chan provider.StreamEvent
-		var streamErr error
-		const maxRetries = 10
-		const maxMidStreamRetries = 3
-		for attempt := 1; attempt <= maxRetries; attempt++ {
+			streamRetry:
+			var streamCh <-chan provider.StreamEvent
+			var streamErr error
+			const maxRetries = 10
+			const maxMidStreamRetries = 3
+			llmStartTime := time.Now()
+			for attempt := 1; attempt <= maxRetries; attempt++ {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -870,14 +908,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			lr.storeOf(ctx).UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
 			// 重试全部耗尽或遇到不可重试错误，打印一次 Error 级别日志
-			slog.Error("stream chat failed",
-				"session", sessionID,
-				"attempts", attempt,
-				"max_retries", maxRetries,
-				"err", streamErr,
-				"provider", p.ID(),
-			)
-			return fmt.Errorf("stream chat: %w", streamErr)
+						slog.Error("stream chat failed",
+					"session", sessionID,
+					"attempts", attempt,
+					"max_retries", maxRetries,
+					"err", streamErr,
+					"provider", p.ID(),
+				)
+				// Debug logger: log stream error
+				if dl != nil && dl.Enabled() {
+					dl.LLMError(dbgReqID, streamErr, time.Since(llmStartTime))
+				}
+				return fmt.Errorf("stream chat: %w", streamErr)
 		}
 		// Guard: loop exhausted all attempts via continue without returning (edge case)
 		if streamErr != nil {
@@ -1272,9 +1314,23 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		if err := lr.storeOf(ctx).UpdateMessage(assistantMsg); err != nil {
 			slog.Error("update message finish", "err", err)
 		}
-		lr.Bus.Publish("message.updated", assistantMsg)
+				lr.Bus.Publish("message.updated", assistantMsg)
 
-		// Reset thinking overflow counter when the model produces actual output
+			// Debug logger: log LLM response
+			if dl != nil && dl.Enabled() {
+				llmDuration := time.Since(llmStartTime)
+				dl.LLMResponse(dbgReqID, currentText.Len(), len(pendingToolCalls), finishReason, llmDuration)
+				if streamUsage != nil {
+					dl.LLMResponseUsage(dbgReqID,
+						streamUsage.InputTokens, streamUsage.OutputTokens, streamUsage.ReasoningTokens,
+						streamUsage.CacheReadTokens, streamUsage.CacheWriteTokens)
+				}
+				if assistantMsg.Error != nil {
+					dl.LLMError(dbgReqID, fmt.Errorf("%s", *assistantMsg.Error), llmDuration)
+				}
+			}
+
+			// Reset thinking overflow counter when the model produces actual output
 		// (text or tool calls), so retries only count consecutive thinking-only failures.
 		if currentText.Len() > 0 || len(pendingToolCalls) > 0 {
 			thinkingRetries = 0
@@ -1543,9 +1599,26 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					}
 				}
 
-				completedByCallID[tc.CallID] = toolData
+								completedByCallID[tc.CallID] = toolData
 
-				updatedData, _ := json.Marshal(toolData)
+					// Debug logger: log tool call result
+					if dl != nil && dl.Enabled() {
+						var toolDur time.Duration
+						if toolData.State.Time.Start > 0 && toolData.State.Time.End > 0 {
+							toolDur = time.Duration(toolData.State.Time.End-toolData.State.Time.Start) * time.Millisecond
+						}
+						output := ""
+						if toolData.State.Output != nil {
+							output = *toolData.State.Output
+						}
+						errStr := ""
+						if toolData.State.Error != nil {
+							errStr = *toolData.State.Error
+						}
+						dl.ToolCall(tc.CallID, tc.Name, tc.Input, output, errStr, toolDur)
+					}
+
+					updatedData, _ := json.Marshal(toolData)
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
 				// Persist synchronously so UI and subsequent reads see completed output.
@@ -2896,6 +2969,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	// session, so 8 steps gives ample room.
 	childRunner := *lr
 	childRunner.MaxSteps = 8
+	childRunner.DebugMu = &sync.Mutex{}
 	if err := childRunner.RunLoop(ctx, sess.ID, "search", 0, 0, ""); err != nil {
 		return "", fmt.Errorf("search loop: %w", err)
 	}

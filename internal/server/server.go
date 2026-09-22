@@ -229,6 +229,7 @@ func (s *Server) Start() error {
 		Memory:           mem,
 		GlobalDB:         globalDatabase,
 		AskUser:          s.askUser,
+		DebugMu:          &sync.Mutex{},
 		StoreFor:         s.storeForDir,
 		NoteStoreFor:     s.noteStoreForDir,
 		MemoryFor:        s.memoryForDir,

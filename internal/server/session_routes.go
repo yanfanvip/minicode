@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -548,6 +549,10 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.SessionID, agentName string, viewportWidth, viewportHeight int, reasoningMode string, onSuccess func()) {
+	s.startSessionLoopWithDebug(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, onSuccess, nil)
+}
+
+func (s *Server) startSessionLoopWithDebug(ws *WorkspaceHandle, sessionID session.SessionID, agentName string, viewportWidth, viewportHeight int, reasoningMode string, onSuccess func(), dbgLogger *debuglog.Logger) {
 	// Mark any unfinished assistant messages as aborted.
 	if orphans, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
 		abortedReason := "aborted"
@@ -590,6 +595,10 @@ func (s *Server) startSessionLoop(ws *WorkspaceHandle, sessionID session.Session
 		s.pool.RetainDir(ws.Dir)
 		defer s.pool.ReleaseDir(ws.Dir)
 
+		// Set per-session debug logger (RunLoop clears it on entry)
+		s.loopRunner.DebugMu.Lock()
+		s.loopRunner.DebugLogger = dbgLogger
+		s.loopRunner.DebugMu.Unlock()
 		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode)
 		if loopErr != nil {
 			slog.Error("agent loop error", "session", sessionID, "err", loopErr)

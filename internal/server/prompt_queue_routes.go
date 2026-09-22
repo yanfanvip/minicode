@@ -6,10 +6,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
+	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
@@ -299,6 +303,30 @@ func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 // the model can recall it on demand via memory_recall or through the L1 session
 // summary — without modifying the user's message content.
 func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string) error {
+	// Detect /debug prefix: enable debug logging for this turn only.
+	var dbgLogger *debuglog.Logger
+	trimmed := strings.TrimSpace(content)
+	if strings.HasPrefix(trimmed, "/debug") {
+		// Strip "/debug" prefix (and any whitespace after it)
+		content = strings.TrimSpace(trimmed[len("/debug"):])
+		// Create debug log directory: <workspace>/.minicode/debug/<timestamp>/
+		ts := time.Now().Format("20060102-150405")
+		debugDir := filepath.Join(paths.StateRoot(ws.Dir), "debug", ts)
+		var err error
+		dbgLogger, err = debuglog.New(debugDir)
+		if err != nil {
+			slog.Warn("failed to create debug logger", "dir", debugDir, "err", err)
+			dbgLogger = nil
+		} else {
+			slog.Info("debug mode enabled", "session", sessionID, "dir", debugDir)
+			// Notify frontend
+			s.bus.Publish("debug.enabled", map[string]string{
+				"sessionId": string(sessionID),
+				"dir":       debugDir,
+			})
+		}
+	}
+
 	sess, err := ws.Store.Get(sessionID)
 	if err != nil {
 		return err
@@ -358,7 +386,7 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		return err
 	}
 	s.bus.Publish("message.updated", userMsg)
-	s.startSessionLoop(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, nil)
+	s.startSessionLoopWithDebug(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, nil, dbgLogger)
 	return nil
 }
 

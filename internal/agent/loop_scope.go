@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
+	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
@@ -21,6 +22,7 @@ type loopScope struct {
 	memory     *memory.Memory
 	tools      *tool.Registry
 	syncWiring *syncWiring
+	debugLogger *debuglog.Logger
 }
 
 type loopScopeKey struct{}
@@ -35,6 +37,20 @@ func withSyncWiring(ctx context.Context, w *syncWiring) context.Context {
 	scope := ctx.Value(loopScopeKey{}).(loopScope)
 	scope.syncWiring = w
 	return context.WithValue(ctx, loopScopeKey{}, scope)
+}
+
+// withDebugLogger returns a context whose loop scope carries the given debug logger.
+func withDebugLogger(ctx context.Context, dl *debuglog.Logger) context.Context {
+	scope := ctx.Value(loopScopeKey{}).(loopScope)
+	scope.debugLogger = dl
+	return context.WithValue(ctx, loopScopeKey{}, scope)
+}
+
+func (lr *LoopRunner) debugLoggerOf(ctx context.Context) *debuglog.Logger {
+	if s, ok := ctx.Value(loopScopeKey{}).(loopScope); ok {
+		return s.debugLogger
+	}
+	return nil
 }
 
 // syncWiring holds the call graph sync functions for one loop run, built once
