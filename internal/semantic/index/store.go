@@ -467,9 +467,12 @@ const sqlChunk = 400
 
 // LoadSymbolMapForRefs loads only the symbols a single file can resolve against:
 // every symbol in the given packages, plus every symbol anywhere in the
-// workspace whose name is one of names. That is exactly the set the call
-// resolver consults, so results match LoadSymbolMap without scanning the whole
-// workspace on every file save.
+// workspace whose name is one of names — and, for qualified names, whose
+// trailing segment is one of names. The trailing-segment match mirrors the
+// resolver's methodsByPkg fallback: symbol names are stored qualified
+// ("Pipeline.Run") while a reference arrives bare ("Run"), so an exact name
+// match alone drops precisely the cross-package method calls that
+// resolveInType is asked to find, leaving their callers unreachable.
 func (s *Store) LoadSymbolMapForRefs(directory string, packages, names []string) (map[SymbolKey]int64, error) {
 	m := make(map[SymbolKey]int64)
 	collect := func(query string, args []any) error {
@@ -489,27 +492,52 @@ func (s *Store) LoadSymbolMapForRefs(directory string, packages, names []string)
 		return rows.Err()
 	}
 
-	for _, column := range []struct {
-		name   string
-		values []string
-	}{{"package", packages}, {"name", names}} {
-		for start := 0; start < len(column.values); start += sqlChunk {
-			end := start + sqlChunk
-			if end > len(column.values) {
-				end = len(column.values)
-			}
-			chunk := column.values[start:end]
-			args := make([]any, 0, len(chunk)+1)
-			args = append(args, directory)
-			for _, v := range chunk {
-				args = append(args, v)
-			}
-			query := fmt.Sprintf(
-				`SELECT id, package, name FROM symbol_index WHERE directory = ? AND %s IN (%s)`,
-				column.name, strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ","))
-			if err := collect(query, args); err != nil {
-				return nil, err
-			}
+	placeholders := func(n int) string {
+		return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+	}
+
+	for start := 0; start < len(packages); start += sqlChunk {
+		end := start + sqlChunk
+		if end > len(packages) {
+			end = len(packages)
+		}
+		chunk := packages[start:end]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, directory)
+		for _, v := range chunk {
+			args = append(args, v)
+		}
+		query := fmt.Sprintf(
+			`SELECT id, package, name FROM symbol_index WHERE directory = ? AND package IN (%s)`,
+			placeholders(len(chunk)))
+		if err := collect(query, args); err != nil {
+			return nil, err
+		}
+	}
+
+	// The name predicate is evaluated twice per row set — exact and trailing
+	// segment — so each chunk binds its values twice.
+	const trailingSegment = `replace(name, rtrim(name, replace(name, '.', '')), '')`
+	for start := 0; start < len(names); start += sqlChunk {
+		end := start + sqlChunk
+		if end > len(names) {
+			end = len(names)
+		}
+		chunk := names[start:end]
+		args := make([]any, 0, 2*len(chunk)+1)
+		args = append(args, directory)
+		for _, v := range chunk {
+			args = append(args, v)
+		}
+		for _, v := range chunk {
+			args = append(args, v)
+		}
+		query := fmt.Sprintf(
+			`SELECT id, package, name FROM symbol_index WHERE directory = ? AND (
+				name IN (%s) OR (instr(name, '.') > 0 AND %s IN (%s)))`,
+			placeholders(len(chunk)), trailingSegment, placeholders(len(chunk)))
+		if err := collect(query, args); err != nil {
+			return nil, err
 		}
 	}
 	return m, nil

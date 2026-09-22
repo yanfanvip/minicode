@@ -38,7 +38,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
+						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、api_misuse、unused_deps、go_diagnostics、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
 					},
 					"directory": {
 						"type": "string",
@@ -48,10 +48,10 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 						"type": "string",
 						"description": "用于 delete_nodes_by_file 的文件路径（相对于 directory）——删除属于此文件的所有节点和边"
 					},
-					"node_id": {
-						"type": "integer",
-						"description": "用于 callees/callers/reachable 查询的节点 ID"
-					},
+											"node_id": {
+							"type": "integer",
+							"description": "节点 ID（先用 search/lookup 获取）。需要它的 action：callees、callers、reachable、refs、accesses、implementations、edges"
+						},
 					"package": {
 						"type": "string",
 						"description": "用于 nodes 查询的包过滤器"
@@ -459,6 +459,23 @@ func (t CallGraphTool) edgesSemantic(ctx context.Context, dir string, nodeID int
 	return Result{Title: "CallGraph 边", Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
 }
 
+// resyncStale catches the index up once when a query returns nothing while the
+// index is behind the source tree — a file added since the last build otherwise
+// reads as "no such symbol" forever. Callers retry their query a single time.
+func (t CallGraphTool) resyncStale(ctx context.Context, dir string) bool {
+	if t.Semantic == nil {
+		return false
+	}
+	report, err := t.Semantic.DetectChanged(ctx, dir)
+	if err != nil || report == nil || !report.Changed() {
+		return false
+	}
+	if _, err := t.Semantic.SyncChanged(ctx, dir); err != nil {
+		return false
+	}
+	return true
+}
+
 func (t CallGraphTool) semCallEdges(ctx context.Context, ref semantic.SymbolRef, callers bool) ([]semantic.CallEdgeHit, error) {
 	if t.Semantic != nil {
 		if callers {
@@ -505,6 +522,12 @@ func (t CallGraphTool) callees(ctx context.Context, dir string, nodeID int64) (R
 	if err != nil {
 		return Result{}, err
 	}
+	if len(results) == 0 && t.resyncStale(ctx, dir) {
+		results, err = t.semCallEdges(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, false)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	if len(results) == 0 {
 		return Result{Title: "CallGraph 被调用者", Output: "未找到被调用者。"}, nil
 	}
@@ -523,6 +546,12 @@ func (t CallGraphTool) callers(ctx context.Context, dir string, nodeID int64) (R
 	results, err := t.semCallEdges(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, true)
 	if err != nil {
 		return Result{}, err
+	}
+	if len(results) == 0 && t.resyncStale(ctx, dir) {
+		results, err = t.semCallEdges(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, true)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if len(results) == 0 {
 		return Result{Title: "CallGraph 调用者", Output: "未找到调用者。"}, nil
@@ -633,6 +662,16 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	if err != nil {
 		return Result{}, err
 	}
+	if len(hits) == 0 && t.Semantic != nil && t.resyncStale(ctx, dir) {
+		if compact {
+			hits, err = t.Semantic.Lookup(ctx, q)
+		} else {
+			hits, err = t.Semantic.Search(ctx, q)
+		}
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	if len(hits) == 0 {
 		return Result{Title: "CallGraph 搜索", Output: fmt.Sprintf("未找到 %q 的结果。", query)}, nil
 	}
@@ -711,6 +750,14 @@ func (t CallGraphTool) explore(ctx context.Context, dir, query string, limit, de
 	}, depth, depth)
 	if err != nil {
 		return Result{}, err
+	}
+	if len(results) == 0 && t.resyncStale(ctx, dir) {
+		results, err = t.Semantic.Explore(ctx, semantic.Query{
+			Directory: dir, Text: query, Limit: limit,
+		}, depth, depth)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if len(results) == 0 {
 		return Result{Title: "CallGraph Explore", Output: fmt.Sprintf("未找到 %q 的结果。", query)}, nil
@@ -1120,6 +1167,12 @@ func (t CallGraphTool) refs(ctx context.Context, dir string, nodeID int64, limit
 	occs, err := t.Semantic.ReferencesDetailed(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, limit)
 	if err != nil {
 		return Result{}, err
+	}
+	if len(occs) == 0 && t.resyncStale(ctx, dir) {
+		occs, err = t.Semantic.ReferencesDetailed(ctx, semantic.SymbolRef{ID: nodeID, Directory: dir}, limit)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if len(occs) == 0 {
 		return Result{Title: "CallGraph Refs", Output: "未找到引用（注意：反射/动态分派/外部调用方不可见）。"}, nil
