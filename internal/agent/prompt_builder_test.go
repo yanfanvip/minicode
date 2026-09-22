@@ -39,6 +39,26 @@ func TestUnifiedExplorationPrompt_ChatBuildPlanEqual(t *testing.T) {
 	}
 }
 
+func TestToolCallAndSessionSummaryPromptBehavior(t *testing.T) {
+	if !strings.Contains(parallelToolCallsPrompt(), "已有上下文") {
+		t.Fatal("parallel prompt should prefer existing context before tool calls")
+	}
+	if !strings.Contains(parallelToolCallsPrompt(), "停止探索并回复") {
+		t.Fatal("parallel prompt should stop exploration once information is sufficient")
+	}
+
+	summary := sessionSummaryPrompt()
+	if !strings.Contains(summary, "仅复杂任务") || !strings.Contains(summary, "关键节点") {
+		t.Fatal("progress prompt should limit updates to complex-task milestones")
+	}
+	if !strings.Contains(summary, "会话结束且产生可复用任务结果") {
+		t.Fatal("final summary should be conditional and end-of-session only")
+	}
+	if strings.Contains(summary, "任务总结（会话结束前必须执行）") {
+		t.Fatal("summary prompt should not imply a mandatory per-turn tool obligation")
+	}
+}
+
 func TestStripRedundantExplorationPrompts(t *testing.T) {
 	// When AGENT.md present, projectNotesPrompt should be stripped
 	system := "head\n\n" + projectIndexRefWhenAgentMD + "\n\n" + projectNotesPrompt(false)

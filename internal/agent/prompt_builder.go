@@ -175,7 +175,7 @@ func viewportPrompt(width, height int) string {
 }
 
 func parallelToolCallsPrompt() string {
-	return `独立工具调用请并行执行。`
+	return `独立、互不依赖的工具调用请并行执行。先依据已有上下文作答；仅在缺少完成当前目标所必需的信息时调用工具。每次调用都要有明确目的，禁止为“确认一下”重复查询；信息已足够时立即停止探索并回复。`
 }
 
 func projectNotesPrompt(canWriteFiles bool) string {
@@ -197,14 +197,14 @@ func noPackageManagerDirsPrompt() string {
 // stored as a note with source=session_summary so future sessions can load it
 // as L1 context — no extra LLM call needed.
 func sessionSummaryPrompt() string {
-	return `## 任务总结（会话结束前必须执行）
+	return `## 任务进度与会话总结
 
-**任务进行中**，调用 task_summary 更新进度（可多次，覆盖上一次）：
+**仅复杂任务**在关键节点调用 task_summary(progress) 更新进度：完成阶段、遇到阻塞、方向变化。简单问答、单一小改动和探索过程中不要更新；每轮更新不是要求，无关键变化时直接继续任务：
 ` + "```" + `json
 {"action":"progress", "topic":"<任务标题>", "content":"<当前进度>"}
 ` + "```" + `
 
-**每次会话的最后**，调用 task_summary 写入最终总结：
+		**会话结束且产生可复用任务结果时**，调用 task_summary 写入最终总结。简单问答、无实质结果时不需要：
 ` + "```" + `json
 {"action":"create", "content":"<总结内容>"}
 ` + "```" + `
