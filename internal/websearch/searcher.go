@@ -128,6 +128,7 @@ func (s *cnSearcher) selectEngine(preferred []string) searchEngine {
 }
 
 func (s *cnSearcher) fallbackSearch(ctx context.Context, query string, maxResults int, failed string) ([]searchResult, error) {
+	// Try each engine in priority order, skipping the one that already failed.
 	var errs []error
 	for _, name := range enginePriority {
 		if name == failed {
@@ -143,6 +144,19 @@ func (s *cnSearcher) fallbackSearch(ctx context.Context, query string, maxResult
 		}
 		errs = append(errs, err)
 	}
+
+	// All other engines also failed — give the first failed engine one more
+	// chance: the initial failure may have been transient (e.g. challenge page
+	// triggered by concurrent requests, network hiccup).
+	retryEngine, ok := s.engines[failed]
+	if ok {
+		results, err := retryEngine.Search(ctx, query, maxResults)
+		if err == nil {
+			return results, nil
+		}
+		errs = append(errs, err)
+	}
+
 	if len(errs) == 0 {
 		return nil, fmt.Errorf("all fallback engines failed")
 	}

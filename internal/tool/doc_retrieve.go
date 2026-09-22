@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/note"
@@ -113,7 +114,23 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	// --- Embed the query once ---
-	qVec, err := embedder.Embed(ctx, []string{params.Query})
+	// Use a detached timeout for embedding so that upstream context cancellation
+	// (LLM timeout, user abort, etc.) does not immediately kill the CPU-intensive
+	// embedding inference. We still respect the parent's deadline if tighter.
+	var embedCtx context.Context
+	var embedCancel context.CancelFunc
+	embedTimeout := 120 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining > 0 && remaining < embedTimeout {
+			embedTimeout = remaining
+		}
+	}
+	// context.Background() avoids inheriting parent cancellation; we still
+	// enforce our own deadline.
+	embedCtx, embedCancel = context.WithTimeout(context.Background(), embedTimeout)
+	defer embedCancel()
+	qVec, err := embedder.Embed(embedCtx, []string{params.Query})
 	if err != nil || len(qVec) == 0 {
 		return Result{Title: "文档检索", Output: fmt.Sprintf("嵌入查询失败：%v", err)}, nil
 	}
