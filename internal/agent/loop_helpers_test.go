@@ -131,3 +131,102 @@ func jsonReasoningPart(text string) []byte {
 	b, _ := json.Marshal(session.ReasoningPartData{Text: text})
 	return b
 }
+
+// --- P0/P1/P2 guardrail helper tests ---
+
+func TestBuildToolCallsFingerprint_SingleTool(t *testing.T) {
+	calls := []pendingToolCall{
+		{Name: "read", Input: json.RawMessage(`{"path":"/foo"}`)},
+	}
+	fp := buildToolCallsFingerprint(calls)
+	if fp == "" {
+		t.Fatal("expected non-empty fingerprint")
+	}
+	// Same input should produce same fingerprint.
+	fp2 := buildToolCallsFingerprint(calls)
+	if fp != fp2 {
+		t.Fatalf("fingerprint not stable: %q vs %q", fp, fp2)
+	}
+}
+
+func TestBuildToolCallsFingerprint_DifferentInputs(t *testing.T) {
+	calls1 := []pendingToolCall{
+		{Name: "read", Input: json.RawMessage(`{"path":"/foo"}`)},
+	}
+	calls2 := []pendingToolCall{
+		{Name: "read", Input: json.RawMessage(`{"path":"/bar"}`)},
+	}
+	fp1 := buildToolCallsFingerprint(calls1)
+	fp2 := buildToolCallsFingerprint(calls2)
+	if fp1 == fp2 {
+		t.Fatalf("different inputs should produce different fingerprints: %q", fp1)
+	}
+}
+
+func TestBuildToolCallsFingerprint_MultipleTools(t *testing.T) {
+	calls := []pendingToolCall{
+		{Name: "read", Input: json.RawMessage(`{"path":"/a"}`)},
+		{Name: "grep", Input: json.RawMessage(`{"pattern":"foo"}`)},
+	}
+	fp := buildToolCallsFingerprint(calls)
+	if fp == "" {
+		t.Fatal("expected non-empty fingerprint for multi-tool calls")
+	}
+}
+
+func TestDedupStrings(t *testing.T) {
+	in := []string{"bash", "read", "bash", "grep", "read"}
+	got := dedupStrings(in)
+	want := []string{"bash", "read", "grep"}
+	if len(got) != len(want) {
+		t.Fatalf("dedupStrings: got %v, want %v", got, want)
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("dedupStrings[%d]: got %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestDedupStrings_Empty(t *testing.T) {
+	got := dedupStrings(nil)
+	if len(got) != 0 {
+		t.Fatalf("dedupStrings(nil) = %v, want []", got)
+	}
+}
+
+func TestMustMarshalJSON(t *testing.T) {
+	data := mustMarshalJSON(session.TextPartData{Text: "hello"})
+	var out session.TextPartData
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("mustMarshalJSON produced invalid JSON: %v", err)
+	}
+	if out.Text != "hello" {
+		t.Fatalf("mustMarshalJSON roundtrip: got %q, want %q", out.Text, "hello")
+	}
+}
+
+func TestToolDataStateTime_NilPart(t *testing.T) {
+	got := toolDataStateTime(nil)
+	if got.Start != 0 || got.End != 0 {
+		t.Fatalf("nil part should return zero time, got %+v", got)
+	}
+}
+
+func TestToolGuardConstants(t *testing.T) {
+	// Verify guard constants are sane positive values.
+	if MaxConsecutiveToolCalls <= 0 {
+		t.Errorf("MaxConsecutiveToolCalls = %d, want > 0", MaxConsecutiveToolCalls)
+	}
+	if MaxDuplicateToolCalls <= 0 {
+		t.Errorf("MaxDuplicateToolCalls = %d, want > 0", MaxDuplicateToolCalls)
+	}
+	if MaxToolConsecutiveFailures <= 0 {
+		t.Errorf("MaxToolConsecutiveFailures = %d, want > 0", MaxToolConsecutiveFailures)
+	}
+	// Duplicate threshold should be strictly less than consecutive limit.
+	if MaxDuplicateToolCalls >= MaxConsecutiveToolCalls {
+		t.Errorf("MaxDuplicateToolCalls(%d) should be < MaxConsecutiveToolCalls(%d)",
+			MaxDuplicateToolCalls, MaxConsecutiveToolCalls)
+	}
+}

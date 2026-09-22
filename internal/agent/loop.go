@@ -380,6 +380,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	effectiveReasoningMode := reasoningMode
 	initialViewportW, initialViewportH := viewportWidth, viewportHeight
 	memoryTurnsSinceWrite := 0
+
+	// P0: Track consecutive tool call rounds (steps where tools were executed).
+	consecutiveToolCalls := 0
+	// P1: Track the last tool call fingerprint (name+input) for duplicate detection.
+	lastToolFingerprint := ""
+	lastToolCallCount := 0
+	// P2: Per-tool consecutive failure counters (tool name → count).
+	toolConsecutiveFailures := make(map[string]int)
 	compactionEpoch := 0
 	lastStablePrefixHash := ""
 
@@ -1265,6 +1273,102 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// tool-result message is built from execution results, not a raced DB read.
 		completedByCallID := make(map[string]session.ToolPartData, len(readyCalls))
 
+		// P0: Reset consecutive tool call counter when model produces plain text.
+		if !toolCallsExecuted {
+			consecutiveToolCalls = 0
+			// P1: Also reset duplicate tracking on natural break.
+			lastToolFingerprint = ""
+			lastToolCallCount = 0
+		}
+
+		// P0: Guard — if consecutive tool calls exceed limit, inject a force-stop hint
+		// by marking toolCallsExecuted=false so the loop breaks this round.
+		if toolCallsExecuted && consecutiveToolCalls >= MaxConsecutiveToolCalls {
+			slog.Warn("P0: consecutive tool call limit reached, forcing loop break",
+				"session", sessionID, "consecutive", consecutiveToolCalls, "limit", MaxConsecutiveToolCalls)
+			lr.Bus.Publish("loop.tool-guard", map[string]any{
+				"sessionId":    string(sessionID),
+				"guard":        "P0_consecutive_limit",
+				"consecutive":  consecutiveToolCalls,
+				"limit":        MaxConsecutiveToolCalls,
+			})
+			// Inject hint text into the assistant message so the model sees it.
+			assistantMsg.Error = nil
+			if err := lr.storeOf(ctx).UpdateMessage(assistantMsg); err == nil {
+				lr.Bus.Publish("message.updated", assistantMsg)
+			}
+			// Store the hint as a text part on the tool result message.
+			hintPart := &session.Part{
+				ID:        session.PartID(id.NewPartID()),
+				MessageID: assistantID,
+				SessionID: sessionID,
+				Type:      session.PartText,
+				Data:      mustMarshalJSON(session.TextPartData{Text: "⚠️ 工具连续调用已达上限（" + fmt.Sprintf("%d", MaxConsecutiveToolCalls) + " 轮）。请立即基于已有信息进行总结回复，不要再调用任何工具。"}),
+				CreatedAt: session.Now(),
+				UpdatedAt: session.Now(),
+			}
+			if err := lr.storeOf(ctx).CreatePart(hintPart); err != nil {
+				slog.Error("create P0 hint part", "err", err)
+			}
+			toolCallsExecuted = false
+			finishReason = "stop"
+		}
+
+		if toolCallsExecuted {
+			// P1: Detect repeated identical tool calls (same tool + same input).
+			// Build a composite fingerprint from all ready calls.
+			fp := buildToolCallsFingerprint(readyCalls)
+			if fp == lastToolFingerprint && fp != "" {
+				lastToolCallCount++
+			} else {
+				lastToolFingerprint = fp
+				lastToolCallCount = 1
+			}
+			if lastToolCallCount >= MaxDuplicateToolCalls {
+				slog.Warn("P1: duplicate tool call pattern detected, blocking execution",
+					"session", sessionID, "fingerprint", fp, "count", lastToolCallCount, "limit", MaxDuplicateToolCalls)
+				lr.Bus.Publish("loop.tool-guard", map[string]any{
+					"sessionId": string(sessionID),
+					"guard":     "P1_duplicate_calls",
+					"count":     lastToolCallCount,
+					"limit":     MaxDuplicateToolCalls,
+					"fingerprint": fp,
+				})
+				// Mark all ready calls as completed with a dedup error — do NOT execute.
+				for _, tc := range readyCalls {
+					part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
+					if perr != nil || part == nil {
+						continue
+					}
+					dupMsg := fmt.Sprintf("⚠️ 相同工具调用已连续执行 %d 次，结果相同。请基于已有结果继续，不要重复调用。", lastToolCallCount)
+					toolData := session.ToolPartData{
+						Tool:   tc.Name,
+						CallID: tc.CallID,
+						State: session.ToolState{
+							Status: session.ToolError,
+							Input:  tc.Input,
+							Error:  &dupMsg,
+							Title:  &tc.Name,
+							Time:   toolDataStateTime(part),
+						},
+					}
+					completedByCallID[tc.CallID] = toolData
+					updatedData, _ := json.Marshal(toolData)
+					part.Data = updatedData
+					part.UpdatedAt = session.Now()
+					lr.storeOf(ctx).UpdatePart(part)
+					lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+						MessageID: string(assistantID),
+						SessionID: string(sessionID),
+						PartID:    string(part.ID),
+						FullPart:  part,
+					})
+				}
+				// Continue the loop so the model sees the dedup warning — do NOT execute tools.
+				toolCallsExecuted = false
+			}
+		}
+
 		if toolCallsExecuted {
 			var serialCalls, parallelCalls []pendingToolCall
 			for _, tc := range readyCalls {
@@ -1447,6 +1551,55 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 
+		// P0+P2: Track tool call stats after execution.
+		if toolCallsExecuted {
+			consecutiveToolCalls++
+
+			// P2: Track per-tool consecutive failures.
+			var failedTools []string
+			for _, tc := range readyCalls {
+				info, ok := completedByCallID[tc.CallID]
+				if !ok {
+					continue
+				}
+				if info.State.Status == session.ToolError {
+					toolConsecutiveFailures[tc.Name]++
+					if toolConsecutiveFailures[tc.Name] >= MaxToolConsecutiveFailures {
+						failedTools = append(failedTools, tc.Name)
+					}
+				} else {
+					// Success resets the failure counter for this tool.
+					toolConsecutiveFailures[tc.Name] = 0
+				}
+			}
+			// P2: Inject hint for tools that have hit the failure threshold.
+			if len(failedTools) > 0 {
+				uniqueTools := dedupStrings(failedTools)
+				hint := fmt.Sprintf("⚠️ 以下工具连续失败 %d 次，可能不可用，请跳过这些工具直接继续：[%s]",
+					MaxToolConsecutiveFailures, strings.Join(uniqueTools, ", "))
+				slog.Warn("P2: consecutive tool failure threshold reached",
+					"session", sessionID, "tools", uniqueTools, "limit", MaxToolConsecutiveFailures)
+				lr.Bus.Publish("loop.tool-guard", map[string]any{
+					"sessionId": string(sessionID),
+					"guard":     "P2_consecutive_failure",
+					"tools":     uniqueTools,
+					"limit":     MaxToolConsecutiveFailures,
+				})
+				hintPart := &session.Part{
+					ID:        session.PartID(id.NewPartID()),
+					MessageID: assistantID,
+					SessionID: sessionID,
+					Type:      session.PartText,
+					Data:      mustMarshalJSON(session.TextPartData{Text: hint}),
+					CreatedAt: session.Now(),
+					UpdatedAt: session.Now(),
+				}
+				if err := lr.storeOf(ctx).CreatePart(hintPart); err != nil {
+					slog.Error("create P2 hint part", "err", err)
+				}
+			}
+		}
+
 		// If tool calls were executed, always continue the loop regardless of
 		// finish_reason — some providers send "stop" even alongside tool calls.
 		// Only break when there are no tool calls to feed back.
@@ -1614,6 +1767,21 @@ const probeImageTimeout = 15 * time.Second
 // when the model produces only thinking content that hits the token limit.
 // After this many retries, the loop breaks to avoid an infinite retry cycle.
 const MaxThinkingRetries = 10
+
+// MaxConsecutiveToolCalls (P0) limits the total number of consecutive tool call
+// rounds without a plain assistant text response. When exceeded, the loop injects
+// a system hint telling the model to summarize and stop, preventing infinite tool loops.
+const MaxConsecutiveToolCalls = 50
+
+// MaxDuplicateToolCalls (P1) is the threshold at which repeated identical tool calls
+// (same tool name + same input) are intercepted. After this many consecutive
+// duplicates, the loop returns a cached result and a warning instead of executing.
+const MaxDuplicateToolCalls = 3
+
+// MaxToolConsecutiveFailures (P2) is the per-tool consecutive failure threshold.
+// After this many failures in a row for the same tool, the loop injects a hint
+// telling the model the tool is unavailable and to proceed without it.
+const MaxToolConsecutiveFailures = 3
 
 // thinkingRetryBackoff returns the sleep duration before a thinking-overflow retry.
 // Exponential backoff: 5s → 10s → 15s → 20s → 25s → 30s (capped at 30s).
@@ -1875,6 +2043,54 @@ func toolNames(calls []pendingToolCall) []string {
 		names[i] = tc.Name
 	}
 	return names
+}
+
+// buildToolCallsFingerprint creates a composite fingerprint for a set of tool calls
+// (name + canonical input) to detect repeated identical calls (P1).
+func buildToolCallsFingerprint(calls []pendingToolCall) string {
+	var b strings.Builder
+	for _, tc := range calls {
+		b.WriteString(tc.Name)
+		b.WriteByte(':')
+		// Normalize input: trim whitespace from JSON to avoid cosmetic differences.
+		b.WriteString(strings.TrimSpace(string(tc.Input)))
+		b.WriteByte('|')
+	}
+	return b.String()
+}
+
+// toolDataStateTime extracts the time fields from a tool part for reuse in synthetic states.
+func toolDataStateTime(part *session.Part) session.ToolTime {
+	if part == nil {
+		return session.ToolTime{}
+	}
+	var td session.ToolPartData
+	if json.Unmarshal(part.Data, &td) == nil {
+		return td.State.Time
+	}
+	return session.ToolTime{}
+}
+
+// dedupStrings removes duplicate strings from a slice, preserving order.
+func dedupStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// mustMarshalJSON marshals v to JSON, panicking on error (for constants/hints only).
+func mustMarshalJSON(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("mustMarshalJSON: %v", err))
+	}
+	return data
 }
 
 // extractLastAssistantText returns visible assistant text for L1 continuity (text parts only).
