@@ -77,7 +77,7 @@ func (l *Logger) LogUserInput(input string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.printf("user: %s\n", truncateStr(input, 2000))
+	l.printf("user: %s\n", formatLogValue(input))
 }
 
 // LLMRequest logs an LLM request start. Returns a request ID for matching the response.
@@ -106,10 +106,22 @@ func (l *Logger) LLMRequestDetail(id int, body any) {
 		return
 	}
 	s := string(pretty)
-	if len(s) > 10000 {
-		s = s[:10000] + "\n... (truncated)"
-	}
 	l.printf("|  request body:\n|    %s\n", strings.ReplaceAll(s, "\n", "\n|    "))
+}
+
+// LLMResponseDetail logs the complete response body without truncation.
+func (l *Logger) LLMResponseDetail(id int, body any) {
+	if !l.Enabled() {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pretty, err := json.MarshalIndent(body, "  ", "  ")
+	if err != nil {
+		l.printf("|  response body: (marshal error: %v)\n", err)
+		return
+	}
+	l.printf("|  response body #%d:\n|    %s\n", id, strings.ReplaceAll(string(pretty), "\n", "\n|    "))
 }
 
 // LLMResponse logs an LLM response.
@@ -153,21 +165,12 @@ func (l *Logger) ToolCall(callID, toolName string, input json.RawMessage, output
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	inputStr := string(input)
-	if len(inputStr) > 2000 {
-		inputStr = inputStr[:2000] + "... (truncated)"
-	}
-	outputStr := output
-	if len(outputStr) > 2000 {
-		outputStr = outputStr[:2000] + "... (truncated)"
-	}
-
 	if toolErr != "" {
 		l.printf("|-- tool %s (%s)  request=%s  error=%s  time=%s\n",
-			toolName, callID, truncateStr(inputStr, 500), truncateStr(toolErr, 500), duration.Round(time.Millisecond))
+			toolName, callID, formatLogValue(string(input)), formatLogValue(toolErr), duration.Round(time.Millisecond))
 	} else {
 		l.printf("|-- tool %s (%s)  request=%s  response=%s  time=%s\n",
-			toolName, callID, truncateStr(inputStr, 500), truncateStr(outputStr, 500), duration.Round(time.Millisecond))
+			toolName, callID, formatLogValue(string(input)), formatLogValue(output), duration.Round(time.Millisecond))
 	}
 }
 
@@ -179,6 +182,12 @@ func (l *Logger) LogMessage(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.printf("| "+format+"\n", args...)
+}
+
+func formatLogValue(value string) string {
+	// Preserve every byte of the value while keeping it on one tree-log line.
+	value = strings.ReplaceAll(value, "\r", "")
+	return strings.ReplaceAll(value, "\n", "\\n")
 }
 
 func truncateStr(s string, maxLen int) string {

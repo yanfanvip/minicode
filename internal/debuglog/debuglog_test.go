@@ -34,6 +34,42 @@ func TestNilLogger_Disabled(t *testing.T) {
 	l.Close()
 }
 
+func TestFullBodiesAreNotTruncated(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	requestTail := strings.Repeat("r", 12_000)
+	responseTail := strings.Repeat("s", 14_000)
+	toolOutput := strings.Repeat("o", 7_000)
+
+	l.LLMRequestDetail(1, map[string]any{"request": requestTail})
+	l.LLMResponseDetail(1, map[string]any{"response": responseTail})
+	l.ToolCall("call_full", "bash", json.RawMessage(`{}`), toolOutput, "", time.Second)
+	l.Close()
+
+	data, err := os.ReadFile(filepath.Join(dir, "debug.log"))
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	content := string(data)
+
+	for name, want := range map[string]string{
+		"request":  requestTail,
+		"response": responseTail,
+		"tool":     toolOutput,
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("%s body was not logged in full", name)
+		}
+	}
+	if strings.Contains(content, "(truncated)") {
+		t.Error("full body log unexpectedly contains truncation marker")
+	}
+}
+
 func TestTreeStructure(t *testing.T) {
 	dir := t.TempDir()
 	l, err := New(dir)
