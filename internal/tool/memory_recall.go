@@ -27,9 +27,9 @@ func (t MemoryRecallTool) Description() string { return "检索历史记忆" }
 func (t MemoryRecallTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
-		"required": ["question"],
+		"required": ["query"],
 		"properties": {
-			"question": {
+			"query": {
 				"type": "string",
 				"description": "在记忆图谱中查找的清晰、具体的问题。"
 			}
@@ -43,16 +43,21 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 	}
 
 	var params struct {
-		Question string `json:"question"`
+		Query    string `json:"query"`
+		Question string `json:"question"` // 兼容旧参数名
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return Result{}, err
 	}
-	if params.Question == "" {
+	question := params.Query
+	if question == "" {
+		question = params.Question
+	}
+	if question == "" {
 		return Result{Title: "记忆回溯", Output: "未提供问题。"}, nil
 	}
 
-	slog.Info("memory_recall tool invoked", "question", params.Question, "session", tctx.SessionID)
+	slog.Info("memory_recall tool invoked", "query", question, "session", tctx.SessionID)
 
 	// Build a synthesis client from the session's selected model so recall
 	// uses the same LLM the user is chatting with. Falls back to nil (raw
@@ -64,7 +69,7 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 		}
 	}
 
-	recall := t.Memory.RecallMemory(ctx, string(tctx.SessionID), params.Question, chat)
+	recall := t.Memory.RecallMemory(ctx, string(tctx.SessionID), question, chat)
 	if recall == "" {
 		return Result{Title: "记忆回溯", Output: "在记忆中未找到相关的历史上下文。"}, nil
 	}

@@ -281,7 +281,7 @@ func BenchmarkTool_MemoryRecall(b *testing.B) {
 	env := newBenchEnv(b)
 	// Memory(nil) 会直接返回"未启用"，测的是快速退出路径
 	t := NewMemoryRecallTool(nil, nil)
-	args := mustJSON(map[string]any{"question": "测试问题"})
+	args := mustJSON(map[string]any{"query": "测试问题"})
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -400,7 +400,7 @@ func BenchmarkAllTools(b *testing.B) {
 			"category": "architecture", "topic": "bench", "content": "- note",
 		})},
 		{"memory_recall", NewMemoryRecallTool(nil, nil), mustJSON(map[string]any{
-			"question": "test",
+			"query": "test",
 		})},
 		{"doc_retrieve", NewDocRetrieveTool(env.docindex, nil, env.note), mustJSON(map[string]any{
 			"query": "test",
