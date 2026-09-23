@@ -115,7 +115,7 @@ func CanonicalName(name string) string {
 }
 
 // ForAgentFromRegistries returns tool defs for agentToolIDs, checking primary
-// then fallback (e.g. workspace registry then global web_search).
+// then fallback (e.g. workspace registry then global browser_search).
 func ForAgentFromRegistries(toolIDs []string, primary, fallback *Registry) []ToolDef {
 	var result []ToolDef
 	// Dedup by the RESOLVED tool's own ID(), not the raw requested string:

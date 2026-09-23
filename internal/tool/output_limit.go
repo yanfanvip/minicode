@@ -51,6 +51,8 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)
 	case "callgraph":
 		return TruncateToolOutput(s, CallGraphToolOutputBytes)
+	case "fetch_page", "browser_extract":
+		return TruncateToolOutput(s, ReadToolOutputBytes)
 	default:
 		return LimitToolOutput(s)
 	}

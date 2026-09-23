@@ -593,7 +593,7 @@ func isWriteTool(name string) bool {
 // isReadTool returns true for tools kept in the sliding window when uncompressed.
 func isReadTool(name string) bool {
 	switch name {
-	case "read", "grep", "glob", "bash", "web_search",
+	case "read", "grep", "glob", "bash", "browser_search", "fetch_page", "browser_screenshot", "browser_extract",
 		"callgraph", "doc_retrieve",
 		"project_context", "memory_recall", "read_plan":
 		return true
@@ -672,9 +672,9 @@ var agentExcludedTools = map[string][]string{
 	"build":     {"read_plan", "edit_plan", "submit_plan"},
 	"task":      {"read_plan", "edit_plan", "submit_plan", "ask_user"},
 	"chat":      {"bash", "write", "edit"},
-	"breakdown": {"web_search"},
+	"breakdown": {"browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
 	"note":      {"write", "edit"},
-	"index":     {"write", "edit", "web_search"},
+	"index":     {"write", "edit", "browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
 }
 
 var compactToolDescriptions = map[string]string{
@@ -689,7 +689,10 @@ var compactToolDescriptions = map[string]string{
 	"notebook":        "沉淀精简任务笔记",
 	"task_summary":    "会话进度/总结",
 	"project_context": "项目上下文（overview/doc_tree）",
-	"web_search":   "网络搜索",
+	"browser_search":     "网络搜索",
+	"fetch_page":         "抓取单个网页正文",
+	"browser_screenshot": "网页截图",
+	"browser_extract":    "按 CSS 选择器提取网页结构化数据",
 	"memory_recall": "检索历史记忆",
 	"ask_user":     "向用户提问并给出选项（最多 5 个、单选）",
 	"read_plan":    "读取计划草稿",

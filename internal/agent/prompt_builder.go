@@ -37,7 +37,7 @@ func projectIndexPrompt(role string) string {
 	}
 	tail := `
 初始探索可并行: callgraph search + doc_retrieve。
-需要外部信息时使用 web_search。`
+需要外部信息时使用 browser_search；查看具体网页用 fetch_page；需要截图或提取网页结构化数据时用 browser_screenshot / browser_extract。`
 	if role == "breakdown" {
 		tail = `
 初始探索可并行: callgraph search + doc_retrieve。`

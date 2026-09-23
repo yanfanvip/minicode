@@ -17,6 +17,7 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/askuser"
+	"github.com/prasenjeet-symon/minicode/internal/browser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -156,10 +157,13 @@ func (s *Server) Start() error {
 	}
 	logLifecycle("已加载 LLM 提供商", "count", len(providerMap), "providers", registry.List())
 
-	// Initialize global tools (web search, ask_user) — workspace tools are per-project in the pool.
+	// Initialize global tools (browser family, ask_user) — workspace tools are per-project in the pool.
 	s.askUser = askuser.NewManager()
 	toolRegistry := tool.NewRegistry()
-	toolRegistry.Register(tool.WebSearchTool{Run: s.runWebSearch})
+	toolRegistry.Register(tool.BrowserSearchTool{Run: s.runWebSearch})
+	toolRegistry.Register(tool.FetchPageTool{})
+	toolRegistry.Register(tool.BrowserScreenshotTool{})
+	toolRegistry.Register(tool.BrowserExtractTool{})
 	toolRegistry.Register(tool.NewAskUserTool(s.askUser))
 
 	s.mcpManager = newMCPManager()
@@ -364,6 +368,8 @@ func (s *Server) Start() error {
 	if s.mcpManager != nil {
 		s.shutdownStep("正在关闭 MCP 连接…", s.mcpManager.CloseAll)
 	}
+
+	s.shutdownStep("正在关闭浏览器进程…", browser.Shutdown)
 
 	if s.terminalMgr != nil {
 		s.shutdownStep("正在关闭终端会话…", s.terminalMgr.CloseAll)

@@ -306,9 +306,9 @@ func BenchmarkTool_AskUser_ParseArgs(b *testing.B) {
 	}
 }
 
-// web_search 依赖外部网络，仅测参数解析
-func BenchmarkTool_WebSearch_ParseArgs(b *testing.B) {
-	// web_search 依赖外部网络，仅测序列化成本
+// browser_search 依赖外部网络，仅测参数解析
+func BenchmarkTool_BrowserSearch_ParseArgs(b *testing.B) {
+	// browser_search 依赖外部网络，仅测序列化成本
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = mustJSON(map[string]any{"query": "golang best practices"})

@@ -23,7 +23,7 @@
 5. **project_context(action=doc_tree, subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
 6. 索引未覆盖或需精确字符串时，回退 **glob/grep**
 7. 历史决策 → **memory_recall** → **`.minicode/MEMORY.md`**（L0 已注入）
-8. 外部信息 → **web_search**
+8. 外部信息 → **browser_search**（查看具体网页用 **fetch_page**；截图/结构化提取用 **browser_screenshot** / **browser_extract**）
 
 ### 文档与代码不一致
 
@@ -77,7 +77,7 @@
 只读规划。探索流程见上文「统一探索」（含 doc_retrieve + read 源码验证）。
 
 1. **统一探索** — L0 + doc_retrieve + callgraph + read 源码确认受影响区域。
-2. **歧义** — 一次问一个聚焦问题；外部 API 用 web_search 验证。
+2. **歧义** — 一次问一个聚焦问题；外部 API 用 browser_search 验证。
 3. **首次输出** — `submit_plan`（目标、上下文、方法、受影响文件、关键决策、约束）；聊天只写摘要。
 4. **后续追问** — 已有方案时必须先 `read_plan`。用户要求调整时，在完整原方案上用 `edit_plan`（小改）或 `submit_plan`（大改），不得把本轮聊天回答保存成方案；用户仅询问或讨论时只回复，不修改方案。缺关键信息时必须调用 `ask_user`（带选项），禁止只在思考/聊天中空问。
 

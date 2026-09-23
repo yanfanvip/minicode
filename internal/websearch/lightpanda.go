@@ -47,6 +47,17 @@ func lightpandaWaitMS() int {
 	return ms
 }
 
+// ResolveLightpandaBinary resolves (downloading if needed) the lightpanda
+// binary, for callers outside this package that need to invoke lightpanda
+// themselves (e.g. internal/browser driving `lightpanda serve` for CDP
+// automation) rather than going through fetchWithLightpanda's one-shot
+// "fetch --dump markdown" mode. Returns ok=false when lightpanda is
+// unavailable on this platform/environment (see ensureLightpanda).
+func ResolveLightpandaBinary(ctx context.Context) (bin string, ok bool) {
+	b, useHTTP := ensureLightpanda(ctx)
+	return b, !useHTTP
+}
+
 // ensureLightpanda resolves or downloads the lightpanda binary once per process.
 // When unavailable, useHTTP is true and callers should use fetchWithHTTP.
 func ensureLightpanda(ctx context.Context) (bin string, useHTTP bool) {

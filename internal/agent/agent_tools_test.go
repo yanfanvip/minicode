@@ -20,7 +20,10 @@ var allRegisteredToolIDs = map[string]string{
 	"doc_retrieve":          "DocRetrieveTool",
 	"notebook":              "NotebookTool",
 	"project_context":       "ProjectContextTool",
-	"web_search":            "WebSearchTool",
+	"browser_search":        "BrowserSearchTool",
+	"fetch_page":            "FetchPageTool",
+	"browser_screenshot":    "BrowserScreenshotTool",
+	"browser_extract":       "BrowserExtractTool",
 	"memory_recall":         "MemoryRecallTool",
 	"read_plan":             "ReadPlanTool",
 	"edit_plan":             "EditPlanTool",
@@ -126,7 +129,7 @@ func TestPromptToolsAvailable(t *testing.T) {
 		"callgraph":             "callgraph",
 		"doc_retrieve":          "doc_retrieve",
 		"project_context":       "project_context",
-		"web_search":            "web_search",
+		"browser_search":        "browser_search",
 		"memory_recall":         "memory_recall",
 		"read_plan":             "read_plan",
 		"edit_plan":             "edit_plan",
@@ -143,7 +146,7 @@ func TestPromptToolsAvailable(t *testing.T) {
 				strings.Contains(sys, keyword+" search") ||
 				strings.Contains(sys, keyword+" callers") ||
 				strings.Contains(sys, keyword+" callees") ||
-				(keyword == "web_search" && strings.Contains(sys, "web_search")) ||
+				(keyword == "browser_search" && strings.Contains(sys, "browser_search")) ||
 				(keyword == "memory_recall" && strings.Contains(sys, "memory_recall")) ||
 				(keyword == "submit_plan" && strings.Contains(sys, "submit_plan")) ||
 				(keyword == "read_plan" && strings.Contains(sys, "read_plan")) ||
@@ -165,9 +168,9 @@ func TestAgentExcludedToolsConsistent(t *testing.T) {
 	excluded := map[string][]string{
 		"build":     {"read_plan", "edit_plan", "submit_plan"},
 		"chat":      {"bash", "write", "edit"},
-		"breakdown": {"web_search"},
+		"breakdown": {"browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
 		"note":      {"write", "edit"},
-		"index":     {"write", "edit", "web_search"},
+		"index":     {"write", "edit", "browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
 	}
 
 	for _, a := range allAgents() {

@@ -2125,7 +2125,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		return tool.Result{Output: err.Error()}, nil
 	}
 
-	// Try built-in tools first (workspace registry, then global extras like web_search)
+	// Try built-in tools first (workspace registry, then global extras like browser_search)
 	// — but only when the name didn't already resolve to an MCP tool above.
 	// Otherwise a user-configured MCP tool whose name collides with a
 	// built-in (after CanonicalName normalization) would always be silently
@@ -2458,9 +2458,9 @@ type sourceEntry struct {
 }
 
 // extractSearchSources scans all messages in a search session and collects
-// unique source URLs from web_search and fetch_page tool calls.
+// unique source URLs from browser_search and fetch_page tool calls.
 // - fetch_page: extracts URL from the tool input ({"url": "..."})
-// - web_search: extracts URLs from the tool output (which lists result URLs)
+// - browser_search: extracts URLs from the tool output (which lists result URLs)
 func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
 	seen := make(map[string]bool)
 	var sources []sourceEntry
@@ -2492,7 +2492,7 @@ func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
 					}
 				}
 
-			case "web_search":
+			case "browser_search":
 				// Extract URLs from the output text (which contains "URL: https://..." lines)
 				if data.State.Output != nil {
 					for _, u := range extractURLsFromText(*data.State.Output) {
@@ -2510,7 +2510,7 @@ func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
 }
 
 // extractURLsFromText finds all URLs in text that appear after "URL: " markers
-// in the web_search tool output format.
+// in the browser_search tool output format.
 func extractURLsFromText(text string) []string {
 	var urls []string
 	for _, line := range strings.Split(text, "\n") {
@@ -3136,8 +3136,8 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 	}
 
 	// Run a capped child loop — search sessions need at most a few turns
-	// (web_search → synthesise). Without a cap, a misbehaving LLM could spin
-	// for 1000 steps. The search agent prompt uses one web_search call per
+	// (browser_search → synthesise). Without a cap, a misbehaving LLM could spin
+	// for 1000 steps. The search agent prompt uses one browser_search call per
 	// session, so 8 steps gives ample room.
 	childRunner := *lr
 	childRunner.MaxSteps = 8
@@ -3156,7 +3156,7 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		return "The search agent did not produce a final answer (it may have run out of steps or every page fetch failed). Try a narrower query.", nil
 	}
 
-	// Collect source URLs from all web_search and fetch_page tool calls in the
+	// Collect source URLs from all browser_search and fetch_page tool calls in the
 	// session. This guarantees a Sources section even if the LLM forgets to
 	// include one in its final text.
 	sources := extractSearchSources(msgs)
