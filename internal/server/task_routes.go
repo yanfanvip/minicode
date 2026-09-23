@@ -290,7 +290,7 @@ func (s *Server) handleStartTask(w http.ResponseWriter, r *http.Request) {
 func (s *Server) executeTask(t *task.Task, p *plan.Plan, reasoningMode string) error {
 	reasoningMode = strings.TrimSpace(reasoningMode)
 	if reasoningMode == "" {
-		reasoningMode = "none"
+		reasoningMode = "medium"
 	}
 	ws, err := s.workspace(p.Directory)
 	if err != nil {
