@@ -2,14 +2,19 @@ package tool
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
+
+// grepBinaryProbeSize 是读取文件头用于二进制检测的字节数（与 grep 的 BUFSIZ 相当）。
+const grepBinaryProbeSize = 8192
 
 type GrepTool struct{}
 
@@ -87,6 +92,17 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 			return nil
 		}
 		defer f.Close()
+
+		// 二进制文件检测：读取文件头，若含 NUL 字节则视为二进制并跳过
+		// （等价于 grep -I / --binary-files=without-match）。
+		head := make([]byte, grepBinaryProbeSize)
+		n, _ := f.Read(head)
+		if bytes.IndexByte(head[:n], 0) >= 0 {
+			return nil
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil
+		}
 
 		rel, _ := filepath.Rel(searchDir, path)
 		scanner := bufio.NewScanner(f)
