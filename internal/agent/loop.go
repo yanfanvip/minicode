@@ -416,6 +416,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// P1: Track the last tool call fingerprint (name+input) for duplicate detection.
 	lastToolFingerprint := ""
 	lastToolCallCount := 0
+	// P1-enhanced: Per-tool (name+normalisedArgs) → cached result for dedup reuse.
+	// When the model calls the same tool with the same arguments again, the loop
+	// returns the cached result instead of re-executing, preventing wasted work and
+	// context bloat from repeated identical calls.
+	toolResultCache := make(map[string]string) // key: "toolName:hash(args)" → output
 	// P2: Per-tool consecutive failure counters (tool name → count).
 	toolConsecutiveFailures := make(map[string]int)
 	compactionEpoch := 0
@@ -1397,8 +1402,27 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		if toolCallsExecuted {
-			// P1: Detect repeated identical tool calls (same tool + same input).
-			// Build a composite fingerprint from all ready calls.
+			// P1: Per-tool argument-level dedup with result cache.
+			// Instead of comparing whole-call-set fingerprints (which reset on any text
+			// or parameter change), we check each tool call individually: if the same
+			// tool with the same normalised arguments was already executed successfully,
+			// return the cached result instead of re-executing.
+			var dedupedCalls []pendingToolCall
+			var cachedCalls []pendingToolCall
+			for _, tc := range readyCalls {
+				dedupKey := toolDedupKey(tc.Name, tc.Input)
+				if cachedOutput, ok := toolResultCache[dedupKey]; ok {
+					// Cached result exists — mark for cached return, don't re-execute.
+					tc._cachedOutput = cachedOutput
+					cachedCalls = append(cachedCalls, tc)
+					slog.Debug("P1: returning cached result for duplicate tool call",
+						"session", sessionID, "tool", tc.Name, "dedupKey", dedupKey)
+				} else {
+					dedupedCalls = append(dedupedCalls, tc)
+				}
+			}
+
+			// Also keep the whole-call-set fingerprint for the consecutive-same-set guard.
 			fp := buildToolCallsFingerprint(readyCalls)
 			if fp == lastToolFingerprint && fp != "" {
 				lastToolCallCount++
@@ -1406,48 +1430,46 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lastToolFingerprint = fp
 				lastToolCallCount = 1
 			}
-			if lastToolCallCount >= MaxDuplicateToolCalls {
-				slog.Warn("P1: duplicate tool call pattern detected, blocking execution",
-					"session", sessionID, "fingerprint", fp, "count", lastToolCallCount, "limit", MaxDuplicateToolCalls)
-				lr.Bus.Publish("loop.tool-guard", map[string]any{
-					"sessionId":   string(sessionID),
-					"guard":       "P1_duplicate_calls",
-					"count":       lastToolCallCount,
-					"limit":       MaxDuplicateToolCalls,
-					"fingerprint": fp,
-				})
-				// Mark all ready calls as completed with a dedup error — do NOT execute.
-				for _, tc := range readyCalls {
-					part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
-					if perr != nil || part == nil {
-						continue
-					}
-					dupMsg := fmt.Sprintf("⚠️ 相同工具调用已连续执行 %d 次，结果相同。请基于已有结果继续，不要重复调用。", lastToolCallCount)
-					toolData := session.ToolPartData{
-						Tool:   tc.Name,
-						CallID: tc.CallID,
-						State: session.ToolState{
-							Status: session.ToolError,
-							Input:  tc.Input,
-							Error:  &dupMsg,
-							Title:  &tc.Name,
-							Time:   toolDataStateTime(part),
-						},
-					}
-					completedByCallID[tc.CallID] = toolData
-					updatedData, _ := json.Marshal(toolData)
-					part.Data = updatedData
-					part.UpdatedAt = session.Now()
-					lr.storeOf(ctx).UpdatePart(part)
-					lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-						MessageID: string(assistantID),
-						SessionID: string(sessionID),
-						PartID:    string(part.ID),
-						FullPart:  part,
-					})
+
+			// Return cached results for duplicate calls (as completed, not error).
+			for _, tc := range cachedCalls {
+				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
+				if perr != nil || part == nil {
+					continue
 				}
-				// Continue the loop so the model sees the dedup warning — do NOT execute tools.
+				title := tc.Name + " (cached)"
+				toolData := session.ToolPartData{
+					Tool:   tc.Name,
+					CallID: tc.CallID,
+					State: session.ToolState{
+						Status: session.ToolCompleted,
+						Input:  tc.Input,
+						Output: &tc._cachedOutput,
+						Title:  &title,
+						Time:   toolDataStateTime(part),
+					},
+				}
+				completedByCallID[tc.CallID] = toolData
+				updatedData, _ := json.Marshal(toolData)
+				part.Data = updatedData
+				part.UpdatedAt = session.Now()
+				lr.storeOf(ctx).UpdatePart(part)
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(part.ID),
+					FullPart:  part,
+				})
+			}
+
+			// If ALL calls were cached duplicates, don't re-execute anything.
+			if len(dedupedCalls) == 0 {
+				slog.Warn("P1: all tool calls are cached duplicates, skipping execution",
+					"session", sessionID, "cachedCount", len(cachedCalls))
 				toolCallsExecuted = false
+			} else {
+				// Replace readyCalls with only the non-cached calls for execution.
+				readyCalls = dedupedCalls
 			}
 		}
 
@@ -1606,6 +1628,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 
 				completedByCallID[tc.CallID] = toolData
+
+				// P1: Populate result cache for successful tool calls so subsequent
+				// identical calls (same tool + same normalised args) return cached results.
+				if info.err == nil && toolData.State.Output != nil {
+					dedupKey := toolDedupKey(tc.Name, tc.Input)
+					toolResultCache[dedupKey] = *toolData.State.Output
+				}
 
 				// Debug logger: log tool call result
 				if dl != nil && dl.Enabled() {
@@ -1870,7 +1899,10 @@ const MaxThinkingRetries = 10
 // MaxConsecutiveToolCalls (P0) limits the total number of consecutive tool call
 // rounds without a plain assistant text response. When exceeded, the loop injects
 // a system hint telling the model to summarize and stop, preventing infinite tool loops.
-const MaxConsecutiveToolCalls = 1000
+// Lowered from 1000 to 150 to catch runaway loops earlier, especially for models
+// with thinking disabled (e.g. mimo-v2.6-flash) where long tool chains cause context
+// loss and repeated identical calls.
+const MaxConsecutiveToolCalls = 150
 
 // MaxDuplicateToolCalls (P1) is the threshold at which repeated identical tool calls
 // (same tool name + same input) are intercepted. After this many consecutive
@@ -2167,11 +2199,12 @@ func (lr *LoopRunner) notifyPlanDraftSaved(workDir string, sessionID session.Ses
 }
 
 type pendingToolCall struct {
-	CallID string
-	Name   string
-	Input  json.RawMessage
-	Ready  bool
-	PartID session.PartID
+	CallID        string
+	Name          string
+	Input         json.RawMessage
+	Ready         bool
+	PartID        session.PartID
+	_cachedOutput string // populated by P1 dedup when a cached result is available
 }
 
 // toolNames returns the names of all tool calls for logging.
@@ -2229,6 +2262,26 @@ func mustMarshalJSON(v any) json.RawMessage {
 		panic(fmt.Sprintf("mustMarshalJSON: %v", err))
 	}
 	return data
+}
+
+// toolDedupKey returns a cache key for per-tool argument-level dedup.
+// It normalises the JSON arguments (sorted keys, trimmed whitespace) so that
+// cosmetic differences (reordering, extra spaces) don't defeat the cache.
+func toolDedupKey(name string, input json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(input))
+	if trimmed == "" || trimmed == "{}" {
+		return name + ":{}"
+	}
+	// Try to normalise by unmarshalling into interface{} and re-marshalling.
+	// This canonicalises key order and whitespace.
+	var parsed any
+	if json.Unmarshal(input, &parsed) == nil {
+		if canonical, err := json.Marshal(parsed); err == nil {
+			return name + ":" + string(canonical)
+		}
+	}
+	// Fallback: use trimmed raw string.
+	return name + ":" + trimmed
 }
 
 // extractLastAssistantText returns visible assistant text for L1 continuity (text parts only).

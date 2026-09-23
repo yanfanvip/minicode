@@ -305,17 +305,17 @@ func modelMessageHasText(m provider.ModelMessage) bool {
 func toolKeepWindowForContext(window int) int {
 	switch {
 	case window > 1_000_000:
-		return 12
+		return 16
 	case window >= 1_000_000:
-		return 8
+		return 12
 	case window >= 512_000:
-		return 6
+		return 10
 	case window >= 256_000:
-		return 5
+		return 8
 	case window >= 128_000:
-		return 4
+		return 6
 	default:
-		return 3
+		return 4
 	}
 }
 
@@ -573,7 +573,6 @@ func compactToolArgsJSON(toolName, argsJSON string) string {
 	}
 	return string(b)
 }
-
 
 func trimOversizedSummary(sessionSummary string, softLimit int) string {
 	if softLimit <= 0 || len(sessionSummary) <= MaxSessionSummaryChars/2 {
