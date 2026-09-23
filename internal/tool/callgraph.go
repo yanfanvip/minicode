@@ -960,12 +960,12 @@ func (t CallGraphTool) clear(dir string) (Result, error) {
 		}
 	}
 	if t.Store == nil {
-		return Result{Title: "CallGraph 已清空", Output: fmt.Sprintf("已清空 %s 的调用图数据", dir)}, nil
+		return Result{Title: "CallGraph 已清空", Output: fmt.Sprintf("已清空 %s 的调用图数据。索引同时已清空，如需恢复请调用 sync_changed 重建", dir)}, nil
 	}
 	if err := t.Store.DeleteNodesByDirectory(dir); err != nil {
 		return Result{}, fmt.Errorf("clear call graph: %w", err)
 	}
-	return Result{Title: "CallGraph 已清空", Output: fmt.Sprintf("已清空 %s 的所有调用图数据", dir)}, nil
+	return Result{Title: "CallGraph 已清空", Output: fmt.Sprintf("已清空 %s 的所有调用图数据。索引同时已清空，如需恢复请调用 sync_changed 重建", dir)}, nil
 }
 
 func (t CallGraphTool) syncFile(ctx context.Context, dir, filePath string, tctx Context) (Result, error) {

@@ -24,10 +24,33 @@ type UnusedDepFinding struct {
 
 // UnusedDepResult is the full report.
 type UnusedDepResult struct {
-	Findings     []UnusedDepFinding `json:"findings"`
-	TotalDeclared int               `json:"totalDeclared"`
-	TotalUsed     int               `json:"totalUsed"`
-	Limitations  []string           `json:"limitations"`
+	Findings      []UnusedDepFinding `json:"findings"`
+	TotalDeclared int                `json:"totalDeclared"`
+	TotalUsed     int                `json:"totalUsed"`
+	Limitations   []string           `json:"limitations"`
+}
+
+// findGoModDir returns the directory containing the nearest go.mod, searching
+// from the requested directory through its ancestors. It returns an empty
+// string when no go.mod is found.
+func findGoModDir(directory string) string {
+	if directory == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(directory)
+	if err != nil {
+		return ""
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 var unusedDepLimitations = []string{
@@ -72,9 +95,15 @@ func (e *Engine) UnusedDeps(ctx context.Context, directory string) (*UnusedDepRe
 		}
 	}
 
-	// Try to read go.mod for Go projects
-	goModDeps := parseGoModDeps(directory)
+	// Try to read go.mod for Go projects, searching parent directories when
+	// the workspace root itself does not contain go.mod.
+	goModDir := findGoModDir(directory)
+	goModDeps := parseGoModDeps(goModDir)
 	if len(goModDeps) > 0 {
+		absDirectory, absErr := filepath.Abs(directory)
+		if absErr == nil && goModDir != absDirectory {
+			res.Limitations = append(res.Limitations, fmt.Sprintf("未在请求目录找到 go.mod，已分析上级模块目录中的依赖：%s", goModDir))
+		}
 		res.TotalDeclared = len(goModDeps)
 		for _, dep := range goModDeps {
 			if ctx.Err() != nil {
@@ -126,6 +155,9 @@ func isModuleUsed(mod string, used map[string]bool) bool {
 
 // parseGoModDeps reads go.mod and extracts direct dependencies.
 func parseGoModDeps(directory string) []string {
+	if directory == "" {
+		return nil
+	}
 	path := filepath.Join(directory, "go.mod")
 	data, err := os.ReadFile(path)
 	if err != nil {

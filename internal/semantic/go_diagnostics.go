@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -43,11 +42,11 @@ type GoDiagnosticFinding struct {
 
 // GoDiagnosticResult is the full report.
 type GoDiagnosticResult struct {
-	Findings     []GoDiagnosticFinding `json:"findings"`
-	FilesAnalyzed int                  `json:"filesAnalyzed"`
-	Errors       []string             `json:"errors,omitempty"`
-	Limitations  []string             `json:"limitations"`
-	Truncated    bool                 `json:"truncated,omitempty"`
+	Findings      []GoDiagnosticFinding `json:"findings"`
+	FilesAnalyzed int                   `json:"filesAnalyzed"`
+	Errors        []string              `json:"errors,omitempty"`
+	Limitations   []string              `json:"limitations"`
+	Truncated     bool                  `json:"truncated,omitempty"`
 }
 
 var goDiagnosticLimitations = []string{
@@ -83,15 +82,17 @@ func (e *Engine) GoDiagnostics(ctx context.Context, directory string, limit int)
 
 	res := &GoDiagnosticResult{Limitations: goDiagnosticLimitations}
 
-	// Verify this is a Go project
-	goModPath := filepath.Join(directory, "go.mod")
-	if _, err := os.Stat(goModPath); os.IsNotExist(err) {
+	// Verify this is a Go project, searching parent directories when the
+	// requested directory is a workspace root without its own go.mod.
+	goModDir := findGoModDir(directory)
+	if goModDir == "" {
 		res.Errors = append(res.Errors, "未找到 go.mod，Go 深度诊断仅适用于 Go 项目")
 		return res, nil
 	}
 
-	// Collect Go source files
-	files, err := callgraph.CollectSourceFiles(directory)
+	// Collect Go source files from the module root so package loading sees
+	// the complete module, even when the requested directory is a child.
+	files, err := callgraph.CollectSourceFiles(goModDir)
 	if err != nil {
 		return nil, err
 	}
@@ -109,8 +110,8 @@ func (e *Engine) GoDiagnostics(ctx context.Context, directory string, limit int)
 
 	// Load packages using go/packages
 	cfg := &packages.Config{
-		Mode:  packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
-		Dir:   directory,
+		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
+		Dir:        goModDir,
 		BuildFlags: []string{"-tags=analysis"},
 	}
 
@@ -132,6 +133,10 @@ func (e *Engine) GoDiagnostics(ctx context.Context, directory string, limit int)
 	}
 
 	res.FilesAnalyzed = len(goFiles)
+	absDirectory, absErr := filepath.Abs(directory)
+	if absErr == nil && goModDir != absDirectory {
+		res.Limitations = append(res.Limitations, fmt.Sprintf("未在请求目录找到 go.mod，已从上级模块目录分析：%s", goModDir))
+	}
 
 	// Run each analyzer
 	analyzers := GoAnalyzers()
@@ -169,11 +174,11 @@ func runAnalyzerOnPkg(fset *token.FileSet, pkg *packages.Package, analyzer *anal
 	var findings []GoDiagnosticFinding
 
 	pass := &analysis.Pass{
-		Analyzer:  analyzer,
-		Fset:      fset,
-		Pkg:       pkg.Types,
-		TypesInfo: pkg.TypesInfo,
-		Files:     pkg.Syntax,
+		Analyzer:   analyzer,
+		Fset:       fset,
+		Pkg:        pkg.Types,
+		TypesInfo:  pkg.TypesInfo,
+		Files:      pkg.Syntax,
 		OtherFiles: pkg.OtherFiles,
 	}
 
