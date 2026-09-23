@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -33,6 +35,9 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
+	if strings.TrimSpace(input.Command) == "" {
+		return Result{}, fmt.Errorf("command 是必需的")
+	}
 
 	timeout := time.Duration(input.Timeout) * time.Second
 	if timeout == 0 {
@@ -59,8 +64,19 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		output += "\n" + stderr.String()
 	}
 
-	if err != nil && cmdCtx.Err() == context.DeadlineExceeded {
-		output += "\n[命令执行超时]"
+	if err != nil {
+		if cmdCtx.Err() == context.DeadlineExceeded {
+			output += "\n[命令执行超时]"
+		} else if _, isExitErr := err.(*exec.ExitError); !isExitErr {
+			// A non-zero exit status is normal, informative tool output (the
+			// invoked command's own stderr/exit code, already captured above)
+			// and must stay a ToolCompleted result. Anything else is the shell
+			// process itself failing to run at all — e.g. chdir into a missing
+			// SessionDir, or the shell binary missing/unexecutable — which
+			// produces no stdout/stderr at all. Silently returning an empty
+			// "successful" result here would hide that the command never ran.
+			return Result{}, fmt.Errorf("执行命令失败: %w", err)
+		}
 	}
 
 	return Result{

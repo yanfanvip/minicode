@@ -1006,10 +1006,18 @@ func (lr *LoopRunner) compactMessages(
 	forceSplit bool,
 ) (mergedSummary string, compacted []provider.ModelMessage, ok bool, method string) {
 	oldMessages, recent := splitMessagesByTokenBudget(messages, strategy.RecentBudgetTokens)
-	recent = ensureStartsWithUser(recent)
+	// Fold whatever gets trimmed off recent's leading edge back into
+	// oldMessages instead of using ensureStartsWithUser directly here: this
+	// path summarizes oldMessages, so a message dropped from recent without
+	// being added to oldMessages would vanish from both the summary and the
+	// sent request with no trace (see splitLeadingNonUser's doc comment).
+	var stripped []provider.ModelMessage
+	stripped, recent = splitLeadingNonUser(recent)
+	oldMessages = append(oldMessages, stripped...)
 	if len(oldMessages) == 0 && forceSplit && len(messages) > 2 {
 		oldMessages, recent = forceSplitOldRecent(messages, strategy.RecentBudgetTokens)
-		recent = ensureStartsWithUser(recent)
+		stripped, recent = splitLeadingNonUser(recent)
+		oldMessages = append(oldMessages, stripped...)
 	}
 	if len(recent) == 0 {
 		trunc := compactMessagesTruncate(messages, strategy, true)

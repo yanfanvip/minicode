@@ -8,7 +8,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
@@ -28,12 +27,20 @@ type Client struct {
 	client *mcpclient.Client
 	tools  map[string]ToolDef
 	cfg    ServerConfig
-	mu     sync.Mutex
+	// callSem serializes CallTool invocations against this Client (a single
+	// stdio/JSON-RPC connection isn't safe for concurrent calls). It's a
+	// 1-buffered channel rather than a sync.Mutex so acquiring it can respect
+	// context cancellation — see CallTool.
+	callSem chan struct{}
+}
+
+func newCallSem() chan struct{} {
+	return make(chan struct{}, 1)
 }
 
 // NewClient connects to an MCP server (stdio or remote HTTP/SSE).
 func NewClient(ctx context.Context, cfg ServerConfig) (*Client, error) {
-	c := &Client{cfg: cfg}
+	c := &Client{cfg: cfg, callSem: newCallSem()}
 	if cfg.IsRemote() {
 		return c.connectRemote(ctx)
 	}
@@ -126,7 +133,7 @@ func (c *Client) dialRemote(ctx context.Context, mode string) (*Client, error) {
 		return nil, fmt.Errorf("start %s transport: %w", mode, err)
 	}
 
-	out := &Client{client: client, cfg: c.cfg}
+	out := &Client{client: client, cfg: c.cfg, callSem: newCallSem()}
 	if err := out.initialize(ctx); err != nil {
 		_ = client.Close()
 		return nil, wrapInitializeError(c.cfg, err)
@@ -211,8 +218,16 @@ func (c *Client) Tools() map[string]ToolDef {
 
 // CallTool invokes a tool on the MCP server.
 func (c *Client) CallTool(ctx context.Context, name string, arguments map[string]any) (string, time.Duration, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// Acquire callSem in a way that respects ctx: a plain sync.Mutex.Lock()
+	// can't be interrupted, so a call queued behind another call hung against
+	// this same server would ignore its own cancellation and wait out the
+	// other call's full 30s timeout regardless of what its caller wanted.
+	select {
+	case c.callSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", 0, ctx.Err()
+	}
+	defer func() { <-c.callSem }()
 
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -231,8 +246,24 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 		return "", duration, fmt.Errorf("call tool %q: %w", name, err)
 	}
 
-	slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds())
-	return extractText(result), duration, nil
+	text, callErr := classifyToolResult(name, result)
+	slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(), "isError", callErr != nil)
+	return text, duration, callErr
+}
+
+// classifyToolResult converts a successful JSON-RPC CallToolResult into
+// (text, error). The RPC itself succeeding does not mean the tool call
+// succeeded: per the MCP spec, a tool reports an application-level failure
+// via CallToolResult.IsError while the RPC still returns normally. Without
+// checking it, such a failure would be persisted as session.ToolCompleted —
+// the P2 consecutive-failure guard could never trip for a genuinely failing
+// MCP tool, and the model/user may believe a failed operation succeeded.
+func classifyToolResult(name string, result *mcp.CallToolResult) (string, error) {
+	text := extractText(result)
+	if result != nil && result.IsError {
+		return text, fmt.Errorf("tool %q reported an error: %s", name, text)
+	}
+	return text, nil
 }
 
 func extractText(result *mcp.CallToolResult) string {

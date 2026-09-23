@@ -71,6 +71,9 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	lines := strings.Split(string(data), "\n")
 	start := input.Offset
+	if start < 0 {
+		start = 0
+	}
 	if start > len(lines) {
 		start = len(lines)
 	}

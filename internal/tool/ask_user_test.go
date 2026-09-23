@@ -3,6 +3,8 @@ package tool
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/askuser"
 )
 
 func TestParseStringValues_Basic(t *testing.T) {
@@ -78,6 +80,39 @@ func TestParseStringValues_DedupID(t *testing.T) {
 	}
 	if opts[1].ID != "opt_2" {
 		t.Errorf("expected second id 'opt_2', got %q", opts[1].ID)
+	}
+}
+
+// TestDedupOptions_RenamedIDDoesNotCollideWithLaterLiteral guards against a
+// regression where a synthesized fallback id (e.g. "a_2", from a colliding
+// "a") was only recorded under its own key going forward — it was never
+// cross-checked against a literal id equal to that synthesized value
+// appearing *earlier* in the list, letting two options end up sharing the
+// same final ID.
+func TestDedupOptions_RenamedIDDoesNotCollideWithLaterLiteral(t *testing.T) {
+	opts, err := dedupOptions([]askuser.Option{
+		{ID: "a_2", Label: "First"},
+		{ID: "a", Label: "Second"},
+		{ID: "a", Label: "Third"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	seen := make(map[string]bool, len(opts))
+	for _, o := range opts {
+		if seen[o.ID] {
+			t.Fatalf("duplicate option ID %q in result: %+v", o.ID, opts)
+		}
+		seen[o.ID] = true
+	}
+	if opts[0].ID != "a_2" || opts[0].Label != "First" {
+		t.Errorf("expected first option to keep literal id 'a_2', got %+v", opts[0])
+	}
+	if opts[1].ID != "a" || opts[1].Label != "Second" {
+		t.Errorf("expected second option to get id 'a', got %+v", opts[1])
+	}
+	if opts[2].Label != "Third" {
+		t.Errorf("expected third option label 'Third', got %+v", opts[2])
 	}
 }
 

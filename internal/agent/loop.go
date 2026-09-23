@@ -420,7 +420,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// When the model calls the same tool with the same arguments again, the loop
 	// returns the cached result instead of re-executing, preventing wasted work and
 	// context bloat from repeated identical calls.
-	toolResultCache := make(map[string]string) // key: "toolName:hash(args)" → output
+	toolResultCache := make(map[string]toolCacheEntry) // key: "toolName:hash(args)" → cached result
 	// P2: Per-tool consecutive failure counters (tool name → count).
 	toolConsecutiveFailures := make(map[string]int)
 	compactionEpoch := 0
@@ -1071,12 +1071,15 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					callID = "call_" + string(id.NewPartID())
 				}
 				startName := tool.CanonicalName(evt.ToolName)
-				// P3: per-response admission control — drop flood/duplicate empty
-				// calls at receive time, before any part is created or executed.
-				// Dropped calls are absent from pendingToolCalls, so they never
-				// enter the next request's tool_calls and cannot cause a
-				// tool_call/tool_result mismatch.
-				if ok, reason := toolCallGate.allow(startName, evt.ToolInput); !ok {
+				// P3: per-response admission control — drop only once the
+				// per-response flood cap is exceeded, at receive time, before
+				// any part is created or executed. Dropped calls are absent
+				// from pendingToolCalls, so they never enter the next
+				// request's tool_calls and cannot cause a tool_call/tool_result
+				// mismatch. Content-based duplicate detection is NOT done here
+				// (see toolCallAdmission doc comment) — it happens later (P1)
+				// once arguments have fully streamed in.
+				if ok, reason := toolCallGate.allow(); !ok {
 					slog.Warn("P3: dropping tool call from single response",
 						"session", sessionID, "tool", startName, "callId", callID, "reason", reason)
 					lr.Bus.Publish("loop.tool-guard", map[string]any{
@@ -1356,6 +1359,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 		toolCallsExecuted := len(readyCalls) > 0
+		// hasReadyCalls is a snapshot of toolCallsExecuted's original meaning —
+		// "this round has ready tool_call Parts that already exist in the DB and
+		// therefore MUST be paired with a tool-result message before the turn
+		// ends" — kept separate because toolCallsExecuted itself is later
+		// overwritten to mean "should we (re-)execute anything this round" by
+		// the P0 and P1 guards below. Conflating the two used to make the loop
+		// return early (see the `if !toolCallsExecuted` check further down)
+		// without ever creating the paired tool-result message, orphaning
+		// already-created/-completed tool_call Parts and causing strict
+		// OpenAI-compatible providers to reject the very next request with a 400.
+		hasReadyCalls := toolCallsExecuted
+		// forceStopAfterResults is set by a guard (P0) that wants this turn to
+		// end immediately after the paired tool-result message is created,
+		// instead of looping back into another LLM call this same turn.
+		forceStopAfterResults := false
 		// completedByCallID holds final tool states in memory so the LLM-facing
 		// tool-result message is built from execution results, not a raced DB read.
 		completedByCallID := make(map[string]session.ToolPartData, len(readyCalls))
@@ -1397,7 +1415,41 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if err := lr.storeOf(ctx).CreatePart(hintPart); err != nil {
 				slog.Error("create P0 hint part", "err", err)
 			}
+			// Resolve this round's ready calls as skipped (not executed) rather
+			// than leaving their Parts stuck at Status=Pending forever: they
+			// still need a paired tool-result message (see hasReadyCalls above),
+			// and the frontend must not show them as perpetually "running".
+			skippedMsg := "工具调用已跳过：单轮工具调用次数达到上限"
+			for _, tc := range readyCalls {
+				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
+				if perr != nil || part == nil {
+					continue
+				}
+				toolData := session.ToolPartData{
+					Tool:   tc.Name,
+					CallID: tc.CallID,
+					State: session.ToolState{
+						Status: session.ToolError,
+						Input:  tc.Input,
+						Error:  &skippedMsg,
+						Title:  &tc.Name,
+						Time:   toolDataStateTime(part),
+					},
+				}
+				completedByCallID[tc.CallID] = toolData
+				updatedData, _ := json.Marshal(toolData)
+				part.Data = updatedData
+				part.UpdatedAt = session.Now()
+				lr.storeOf(ctx).UpdatePart(part)
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(part.ID),
+					FullPart:  part,
+				})
+			}
 			toolCallsExecuted = false
+			forceStopAfterResults = true
 			finishReason = "stop"
 		}
 
@@ -1411,9 +1463,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			var cachedCalls []pendingToolCall
 			for _, tc := range readyCalls {
 				dedupKey := toolDedupKey(tc.Name, tc.Input)
-				if cachedOutput, ok := toolResultCache[dedupKey]; ok {
+				if cached, ok := toolResultCache[dedupKey]; ok {
 					// Cached result exists — mark for cached return, don't re-execute.
-					tc._cachedOutput = cachedOutput
+					tc._cached = cached
 					cachedCalls = append(cachedCalls, tc)
 					slog.Debug("P1: returning cached result for duplicate tool call",
 						"session", sessionID, "tool", tc.Name, "dedupKey", dedupKey)
@@ -1438,15 +1490,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					continue
 				}
 				title := tc.Name + " (cached)"
+				cachedOutput := tc._cached.Output
 				toolData := session.ToolPartData{
 					Tool:   tc.Name,
 					CallID: tc.CallID,
 					State: session.ToolState{
-						Status: session.ToolCompleted,
-						Input:  tc.Input,
-						Output: &tc._cachedOutput,
-						Title:  &title,
-						Time:   toolDataStateTime(part),
+						Status:   session.ToolCompleted,
+						Input:    tc.Input,
+						Output:   &cachedOutput,
+						Title:    &title,
+						Image:    tc._cached.Image,
+						Metadata: tc._cached.Metadata,
+						Time:     toolDataStateTime(part),
 					},
 				}
 				completedByCallID[tc.CallID] = toolData
@@ -1633,7 +1688,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// identical calls (same tool + same normalised args) return cached results.
 				if info.err == nil && toolData.State.Output != nil {
 					dedupKey := toolDedupKey(tc.Name, tc.Input)
-					toolResultCache[dedupKey] = *toolData.State.Output
+					toolResultCache[dedupKey] = toolCacheEntry{
+						Output:   *toolData.State.Output,
+						Image:    toolData.State.Image,
+						Metadata: toolData.State.Metadata,
+					}
 				}
 
 				// Debug logger: log tool call result
@@ -1728,10 +1787,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 
-		// If tool calls were executed, always continue the loop regardless of
-		// finish_reason — some providers send "stop" even alongside tool calls.
-		// Only break when there are no tool calls to feed back.
-		if !toolCallsExecuted {
+		// If tool calls were ready this round, always create the paired
+		// tool-result message and continue the loop regardless of finish_reason
+		// — some providers send "stop" even alongside tool calls. Gate on
+		// hasReadyCalls (not the possibly-since-mutated toolCallsExecuted): even
+		// when P0/P1 skip (re-)execution, any ready call's Part already exists
+		// in the DB and must be paired with a tool-result message below, or the
+		// next request's history contains an orphaned tool_call.
+		if !hasReadyCalls {
 			slog.Debug("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
 			exitReason = finishReason
 			flushMemory(true)
@@ -1780,6 +1843,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 			}
 			lr.Bus.Publish("message.updated", toolResultMsg)
+		}
+
+		// A guard (P0) already forced finishReason="stop" and wants this turn
+		// to end now that the paired tool-result message exists, rather than
+		// looping back into another LLM call this same turn.
+		if forceStopAfterResults {
+			slog.Debug("agent loop stopping after guard force-stop", "session", sessionID, "steps", step, "reason", finishReason)
+			exitReason = finishReason
+			flushMemory(true)
+			return nil
 		}
 	}
 
@@ -1921,35 +1994,36 @@ const MaxToolConsecutiveFailures = 3
 // any tool part is created or executed.
 const MaxToolCallsPerResponse = 20
 
-// toolCallAdmission (P3) enforces per-response admission control on incoming
-// tool calls: a hard cap on total starts per response, plus dedup of repeated
-// empty-argument calls of the same tool (only the first one is admitted).
+// toolCallAdmission (P3) enforces a hard cap on the number of tool calls a
+// single model response may start, defending against a degenerate model
+// flooding one response with hundreds of calls.
+//
+// It intentionally does NOT dedup by argument content: EventToolCallStart
+// fires before EventToolCallDelta has streamed the arguments in, so a call's
+// input at admission time is almost always empty regardless of what it will
+// end up being. Rejecting a second same-named call because both looked
+// "empty" at Start time drops legitimate calls (e.g. two distinct bash
+// commands in one turn) — the model never sees a result, retries, and the
+// per-tool failure counter (P2) eventually disables the tool. Real
+// duplicate-argument detection already happens correctly downstream (P1,
+// see toolResultCache/toolDedupKey) once each call's input has fully
+// accumulated.
 type toolCallAdmission struct {
 	maxPerResponse int
 	seen           int
-	emptySeen      map[string]bool
 }
 
 func newToolCallAdmission(max int) *toolCallAdmission {
-	return &toolCallAdmission{maxPerResponse: max, emptySeen: make(map[string]bool)}
+	return &toolCallAdmission{maxPerResponse: max}
 }
 
 // allow reports whether the tool call should be admitted. When rejected,
-// reason is a short non-empty explanation. Dedup rejections do not consume
-// the per-response quota; the cap limits admitted calls only.
-func (a *toolCallAdmission) allow(name string, input json.RawMessage) (bool, string) {
-	trimmed := strings.TrimSpace(string(input))
-	isEmpty := trimmed == "" || trimmed == "{}"
-	if isEmpty && a.emptySeen[name] {
-		return false, "相同工具的空参数重复调用"
-	}
+// reason is a short non-empty explanation.
+func (a *toolCallAdmission) allow() (bool, string) {
 	if a.maxPerResponse > 0 && a.seen >= a.maxPerResponse {
 		return false, fmt.Sprintf("单次响应 tool_call 数量超过上限 %d", a.maxPerResponse)
 	}
 	a.seen++
-	if isEmpty {
-		a.emptySeen[name] = true
-	}
 	return true, ""
 }
 
@@ -2052,11 +2126,19 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 	}
 
 	// Try built-in tools first (workspace registry, then global extras like web_search)
+	// — but only when the name didn't already resolve to an MCP tool above.
+	// Otherwise a user-configured MCP tool whose name collides with a
+	// built-in (after CanonicalName normalization) would always be silently
+	// shadowed by the built-in, with the MCP tool never reachable under that
+	// name.
 	toolsReg := lr.toolsOf(ctx)
 	if toolsReg == nil {
 		toolsReg = lr.Tools
 	}
-	t := tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
+	var t tool.ToolDef
+	if !isMCPTool {
+		t = tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
+	}
 	if t != nil {
 		slog.Debug("executing built-in tool", "tool", t.ID(), "requested", tc.Name)
 		tctx := tool.Context{
@@ -2199,12 +2281,22 @@ func (lr *LoopRunner) notifyPlanDraftSaved(workDir string, sessionID session.Ses
 }
 
 type pendingToolCall struct {
-	CallID        string
-	Name          string
-	Input         json.RawMessage
-	Ready         bool
-	PartID        session.PartID
-	_cachedOutput string // populated by P1 dedup when a cached result is available
+	CallID  string
+	Name    string
+	Input   json.RawMessage
+	Ready   bool
+	PartID  session.PartID
+	_cached toolCacheEntry // populated by P1 dedup when a cached result is available
+}
+
+// toolCacheEntry is a full cached tool result (P1 dedup), not just its text
+// Output — a cache hit must be able to replay everything the original
+// execution produced, including any image/metadata, or that data is
+// silently lost on every replay after the first.
+type toolCacheEntry struct {
+	Output   string
+	Image    *session.ToolImage
+	Metadata json.RawMessage
 }
 
 // toolNames returns the names of all tool calls for logging.
@@ -2948,10 +3040,24 @@ func isTransientError(err error) bool {
 // ensureStartsWithUser trims leading messages until the slice starts with a "user"
 // role message, which is required for valid LLM conversation structure.
 func ensureStartsWithUser(messages []provider.ModelMessage) []provider.ModelMessage {
-	for len(messages) > 0 && messages[0].Role != "user" {
-		messages = messages[1:]
+	_, remaining := splitLeadingNonUser(messages)
+	return remaining
+}
+
+// splitLeadingNonUser strips leading non-user messages off the front of
+// messages and returns (stripped, remaining) — the same trim ensureStartsWithUser
+// performs, but also handing back what was removed. A caller that is about to
+// discard this prefix outright (a "truncate" strategy) can ignore it exactly
+// like ensureStartsWithUser; a caller that already committed to keeping the
+// removed content by summarizing an "old" slice (compactMessages' LLM-summary
+// path) must fold `stripped` back into that slice instead, or the content
+// vanishes from both the summary and the sent request with no trace.
+func splitLeadingNonUser(messages []provider.ModelMessage) (stripped, remaining []provider.ModelMessage) {
+	i := 0
+	for i < len(messages) && messages[i].Role != "user" {
+		i++
 	}
-	return messages
+	return messages[:i], messages[i:]
 }
 
 // isContextLengthError returns true when the provider rejects the request because

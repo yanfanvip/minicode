@@ -45,9 +45,16 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	searchDir := tctx.SessionDir
 	if input.Path != "" {
 		if filepath.IsAbs(input.Path) {
+			// Absolute paths are an intentional escape hatch (matches read.go).
 			searchDir = input.Path
 		} else {
 			searchDir = filepath.Join(tctx.SessionDir, input.Path)
+			// A relative path is expected to stay within the sandbox; reject
+			// one that escapes via ".." (e.g. "../../etc") instead of
+			// silently searching (and matching) outside SessionDir.
+			if !underDir(filepath.Clean(searchDir), filepath.Clean(tctx.SessionDir)) {
+				return Result{}, fmt.Errorf("path 超出会话目录范围: %s", input.Path)
+			}
 		}
 	}
 

@@ -812,6 +812,9 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 	likePattern := "%" + query + "%"
 	var rows *sql.Rows
 	var err error
+	// Part rows store the FULL Part struct in the data column (see
+	// CreatePart/UpdatePart), so a text part's actual text lives nested at
+	// $.data.text, not top-level $.text — the top level only has id/type/etc.
 	if sessionID != "" {
 		rows, err = s.db.Query(
 					`SELECT m.id, m.session_id, s.title, m.time_created, p.data
@@ -821,7 +824,7 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 				 WHERE m.session_id = ?
 				   AND json_extract(m.data, '$.role') = 'user'
 				   AND json_extract(p.data, '$.type') = 'text'
-				   AND json_extract(p.data, '$.text') LIKE ?
+				   AND json_extract(p.data, '$.data.text') LIKE ?
 				 ORDER BY m.time_created DESC
 				 LIMIT ?`, sessionID, likePattern, limit,
 		)
@@ -834,7 +837,7 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 				 WHERE s.directory = ?
 				   AND json_extract(m.data, '$.role') = 'user'
 				   AND json_extract(p.data, '$.type') = 'text'
-				   AND json_extract(p.data, '$.text') LIKE ?
+				   AND json_extract(p.data, '$.data.text') LIKE ?
 				 ORDER BY m.time_created DESC
 				 LIMIT ?`, directory, likePattern, limit,
 		)
@@ -851,9 +854,12 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 		if err := rows.Scan(&r.MessageID, &r.SessionID, &r.SessionTitle, &r.CreatedAt, &partData); err != nil {
 			return nil, err
 		}
-		var td TextPartData
-		if err := json.Unmarshal([]byte(partData), &td); err == nil {
-			r.Text = td.Text
+		var part Part
+		if err := json.Unmarshal([]byte(partData), &part); err == nil {
+			var td TextPartData
+			if err := json.Unmarshal(part.Data, &td); err == nil {
+				r.Text = td.Text
+			}
 		}
 		result = append(result, &r)
 	}

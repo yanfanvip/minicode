@@ -118,16 +118,19 @@ func CanonicalName(name string) string {
 // then fallback (e.g. workspace registry then global web_search).
 func ForAgentFromRegistries(toolIDs []string, primary, fallback *Registry) []ToolDef {
 	var result []ToolDef
+	// Dedup by the RESOLVED tool's own ID(), not the raw requested string:
+	// ResolveFromRegistries normalizes via CanonicalName before looking up,
+	// so e.g. "read" and "Read" resolve to the identical ToolDef but would
+	// not be caught as duplicates if `seen` were keyed by the raw id — the
+	// same tool would be sent to the LLM provider twice.
 	seen := make(map[string]bool)
 	for _, id := range toolIDs {
-		if seen[id] {
+		t := ResolveFromRegistries(id, primary, fallback)
+		if t == nil || seen[t.ID()] {
 			continue
 		}
-		t := ResolveFromRegistries(id, primary, fallback)
-		if t != nil {
-			result = append(result, t)
-			seen[id] = true
-		}
+		result = append(result, t)
+		seen[t.ID()] = true
 	}
 	return result
 }

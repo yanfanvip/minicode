@@ -353,9 +353,14 @@ func dedupOptions(opts []askuser.Option) ([]askuser.Option, error) {
 			return nil, fmt.Errorf("option id %q 是保留值，请换一个 id", askuser.CustomOptionID)
 		}
 
-		// Auto-dedup: append suffix for duplicate IDs instead of failing
-		if count, dup := seen[id]; dup {
-			id = fmt.Sprintf("%s_%d", id, count+1)
+		// Auto-dedup: append suffix for duplicate IDs instead of failing.
+		// Re-check each candidate against `seen` (not just the original id)
+		// so a renamed id (e.g. "a_2") can't collide with a later *literal*
+		// option id that happens to equal it — that previously produced two
+		// options sharing the same final ID, silently.
+		base := id
+		for attempt := 1; seen[id] > 0; attempt++ {
+			id = fmt.Sprintf("%s_%d", base, attempt+1)
 		}
 		seen[id]++
 

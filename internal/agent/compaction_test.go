@@ -129,6 +129,48 @@ func TestEnsureStartsWithUser_Empty(t *testing.T) {
 	}
 }
 
+// TestSplitLeadingNonUser_HandsBackStrippedPrefix guards against the bug where
+// ensureStartsWithUser's stripped prefix vanished silently: compactMessages
+// must be able to recover exactly what was trimmed off recent's leading edge
+// and fold it into oldMessages before summarizing, or that content is lost
+// from both the summary and the sent request.
+func TestSplitLeadingNonUser_HandsBackStrippedPrefix(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "tool", Content: mustJSON("file contents")},
+		{Role: "assistant", Content: mustJSON("here is what I found")},
+		{Role: "user", Content: mustJSON("now refactor it")},
+		{Role: "assistant", Content: mustJSON("done")},
+	}
+	stripped, remaining := splitLeadingNonUser(msgs)
+	if len(stripped) != 2 {
+		t.Fatalf("expected 2 stripped messages, got %d", len(stripped))
+	}
+	if stripped[0].Role != "tool" || stripped[1].Role != "assistant" {
+		t.Fatalf("unexpected stripped roles: %v", []string{stripped[0].Role, stripped[1].Role})
+	}
+	if len(remaining) != 2 || remaining[0].Role != "user" {
+		t.Fatalf("expected remaining to start at the user message, got %+v", remaining)
+	}
+	// Reassembling stripped+remaining must reproduce the original set —
+	// nothing may be dropped by splitLeadingNonUser itself.
+	if len(stripped)+len(remaining) != len(msgs) {
+		t.Fatalf("stripped+remaining lost messages: %d+%d != %d", len(stripped), len(remaining), len(msgs))
+	}
+}
+
+func TestSplitLeadingNonUser_NoStrip(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSON("hi")},
+	}
+	stripped, remaining := splitLeadingNonUser(msgs)
+	if len(stripped) != 0 {
+		t.Fatalf("expected nothing stripped, got %d", len(stripped))
+	}
+	if len(remaining) != 1 {
+		t.Fatalf("expected 1 remaining message, got %d", len(remaining))
+	}
+}
+
 // ============================================================================
 // Test: compactMessagesTruncate
 // ============================================================================

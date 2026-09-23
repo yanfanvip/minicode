@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"fmt"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -235,45 +234,34 @@ func TestToolGuardConstants(t *testing.T) {
 	}
 }
 
-func TestToolCallAdmission_EmptyArgDedup(t *testing.T) {
+// TestToolCallAdmission_NoContentDedup guards against regressing the P3 gate
+// back into content-based rejection. EventToolCallStart fires before
+// EventToolCallDelta has streamed a call's arguments in, so at admission time
+// every call's input looks empty regardless of what it will end up being.
+// Rejecting a second same-named call for "looking like a duplicate" at that
+// point drops legitimate calls (e.g. two distinct bash commands in one
+// turn): the model never receives a result, retries, and the per-tool
+// failure counter (P2) eventually disables the tool. Real duplicate-argument
+// detection must stay downstream (P1), once the input has fully accumulated.
+func TestToolCallAdmission_NoContentDedup(t *testing.T) {
 	gate := newToolCallAdmission(MaxToolCallsPerResponse)
 
-	// First empty-arg call of a tool is admitted.
-	if ok, _ := gate.allow("glob", json.RawMessage("{}")); !ok {
-		t.Fatal("first empty-arg glob should be admitted")
-	}
-	// Repeated empty-arg calls of the same tool are dropped (the mimo-2.6 flood case).
-	for i := 0; i < 100; i++ {
-		if ok, reason := gate.allow("glob", json.RawMessage("")); ok {
-			t.Fatalf("duplicate empty-arg glob #%d should be dropped", i)
-		} else if reason == "" {
-			t.Fatal("rejected call must carry a reason")
+	for i := 0; i < 5; i++ {
+		if ok, reason := gate.allow(); !ok {
+			t.Fatalf("call %d should be admitted regardless of (unseen) argument content, got reason %q", i, reason)
 		}
-	}
-	// Empty-arg calls of a different tool are still admitted.
-	if ok, _ := gate.allow("web_search", json.RawMessage("{}")); !ok {
-		t.Fatal("first empty-arg web_search should be admitted")
-	}
-	// Non-empty args are not deduped even for the same tool.
-	in := json.RawMessage(`{"pattern":"**/*.go"}`)
-	if ok, _ := gate.allow("glob", in); !ok {
-		t.Fatal("glob with args should be admitted")
-	}
-	if ok, _ := gate.allow("glob", in); !ok {
-		t.Fatal("second glob with args should not be deduped")
 	}
 }
 
 func TestToolCallAdmission_PerResponseCap(t *testing.T) {
 	gate := newToolCallAdmission(3)
 	for i := 0; i < 3; i++ {
-		name := fmt.Sprintf("tool%d", i)
-		if ok, _ := gate.allow(name, json.RawMessage(`{"i":1}`)); !ok {
+		if ok, _ := gate.allow(); !ok {
 			t.Fatalf("call %d should be admitted", i)
 		}
 	}
-	// 4th distinct call exceeds the per-response cap.
-	if ok, _ := gate.allow("tool3", json.RawMessage(`{"i":1}`)); ok {
+	// 4th call exceeds the per-response cap.
+	if ok, _ := gate.allow(); ok {
 		t.Fatal("4th call should be dropped by per-response cap")
 	}
 }

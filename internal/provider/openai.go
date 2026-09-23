@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/prasenjeet-symon/minicode/internal/id"
 )
 
 // OpenAIProvider implements Provider for the OpenAI Chat Completions API.
@@ -937,12 +939,43 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 				// MiMo may resend id/name/arguments in a later chunk; this must stay
 				// one logical call rather than producing a duplicate execution.
 				index := tc.Index
+				// rawID is whether THIS chunk itself carried a non-empty id, before
+				// tc.ID is resolved/synthesized below. It must be used (not the
+				// resolved tc.ID) to detect a true resend further down: every
+				// id-less continuation chunk also resolves tc.ID to the active
+				// call's id via activeToolCalls, so checking the resolved value
+				// would make every normal incremental argument chunk look like a
+				// resend of the same id and silently drop it.
+				rawID := tc.ID
+				// justRegistered is true when this exact chunk is what created
+				// pendingNameCalls[index] below (this call's first-ever chunk).
+				// In that case pn.input is seeded from this same chunk's
+				// arguments, so if this chunk also carries the name, flushing
+				// it a few lines down already emits those arguments as part of
+				// the Start event — reprocessing them again afterwards would
+				// double them up.
+				justRegistered := false
+				if tc.ID == "" {
+					if _, seen := activeToolCalls[index]; !seen {
+						// Some OpenAI-compatible providers never send a tool_call
+						// id at all, not even on this call's first chunk. Without
+						// one, this index is never registered below, tc.ID stays
+						// empty for every chunk of this call, and the
+						// `tc.ID == ""` bailout further down silently discards
+						// the whole call — no Start event, no name, no
+						// arguments, nothing ever reaches the agent loop.
+						// Synthesize a stable id so later chunks for this index
+						// still correlate back to the same call.
+						tc.ID = "call_" + string(id.NewPartID())
+					}
+				}
 				if tc.ID != "" {
 					if firstIndex, ok := seenToolCallIDs[tc.ID]; ok {
 						index = firstIndex
 					} else {
 						seenToolCallIDs[tc.ID] = tc.Index
 						activeToolCalls[tc.Index] = tc.ID
+						justRegistered = true
 						if tc.Function.Name == "" {
 							pendingNameCalls[tc.Index] = &pendingName{
 								callID: tc.ID,
@@ -966,6 +999,14 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 					if pn, ok := pendingNameCalls[index]; ok && !pn.started {
 						pn.name = tc.Function.Name
 						flushPendingName(index)
+						if justRegistered {
+							// This chunk's own arguments were already folded into
+							// pn.input at registration above and just went out as
+							// part of the Start event — don't fall through to the
+							// argument-handling code below, or they'd be emitted
+							// a second time as a duplicate delta.
+							continue
+						}
 					}
 				}
 				if tc.Function.Arguments == "" {
@@ -979,9 +1020,23 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 						// The id/name was already emitted by the first complete chunk;
 						// providers may resend the same arguments with that id. Keep
 						// one logical call and ignore the duplicated argument chunk.
-						if tc.ID != "" && pn.callID == tc.ID {
+						// Use rawID (not the resolved tc.ID) so a normal id-less
+						// continuation chunk isn't mistaken for a resend.
+						if rawID != "" && pn.callID == rawID {
 							continue
 						}
+						// Normal incremental continuation for an already-started
+						// call. Emit directly as a delta here — falling through to
+						// the seenStarts check below would re-emit this as a
+						// second, name-less EventToolCallStart (seenStarts is never
+						// set by flushPendingName), duplicating the tool call and
+						// truncating its accumulated arguments.
+						ch <- StreamEvent{
+							Type:       EventToolCallDelta,
+							ToolCallID: pn.callID,
+							ToolInput:  []byte(tc.Function.Arguments),
+						}
+						continue
 					} else {
 						if pn.name == "" {
 							pn.name = tc.Function.Name
