@@ -149,9 +149,23 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 	if embedder == nil {
 		return nil, fmt.Errorf("embedder unavailable")
 	}
-	if topK <= 0 {
-		topK = 8
+	qvec, err := embedQuery(ctx, embedder, query)
+	if err != nil {
+		return nil, err
 	}
+	return s.semanticSearchWithVector(ctx, dirPrefix, qvec, topK)
+}
+
+// SemanticSearchWithVector finds indexed pages using an already computed query
+// vector, avoiding a duplicate embedding call.
+func (s *Store) SemanticSearchWithVector(ctx context.Context, dirPrefix string, qvec []float32, topK int) ([]SearchResult, error) {
+	if len(qvec) == 0 {
+		return nil, fmt.Errorf("empty query embedding")
+	}
+	return s.semanticSearchWithVector(ctx, dirPrefix, qvec, topK)
+}
+
+func embedQuery(ctx context.Context, embedder Embedder, query string) ([]float32, error) {
 	vecs, err := embedder.Embed(ctx, []string{query})
 	if err != nil {
 		return nil, fmt.Errorf("embed query: %w", err)
@@ -159,7 +173,13 @@ func (s *Store) SemanticSearch(ctx context.Context, embedder Embedder, dirPrefix
 	if len(vecs) == 0 || len(vecs[0]) == 0 {
 		return nil, fmt.Errorf("empty query embedding")
 	}
-	qvec := vecs[0]
+	return vecs[0], nil
+}
+
+func (s *Store) semanticSearchWithVector(ctx context.Context, dirPrefix string, qvec []float32, topK int) ([]SearchResult, error) {
+	if topK <= 0 {
+		topK = 8
+	}
 
 	rows, err := s.db.Query(
 		`SELECT id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, indexed_at, embedding
@@ -400,7 +420,7 @@ func RRFMerge(ftsHits, vecHits []SearchResult, topK int) []SearchResult {
 	const rrfK = 60.0 // standard RRF constant
 
 	type scored struct {
-		hit  SearchResult
+		hit   SearchResult
 		score float64
 	}
 	merged := make(map[string]*scored)

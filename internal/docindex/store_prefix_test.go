@@ -1,6 +1,7 @@
 package docindex
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -56,6 +57,20 @@ func TestPrefixQueriesMatchWindowsPaths(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].DocPath != `E:\work\docs\a.md` {
 		t.Fatalf("windows prefix match wrong: %+v", entries)
+	}
+}
+
+func TestSemanticSearchWithVectorUsesPrecomputedQuery(t *testing.T) {
+	s := newTestStore(t)
+	seed(t, s, "/repo/a.md")
+
+	// Upsert 没有写入 embedding，因此结果只证明向量入口可正常运行，且不触发嵌入。
+	hits, err := s.SemanticSearchWithVector(context.Background(), "/repo", []float32{1, 0}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("expected no hits without indexed embeddings, got %d", len(hits))
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -21,7 +22,7 @@ func NewMemoryRecallTool(mem *memory.Memory, registry *provider.Registry) Memory
 	return MemoryRecallTool{Memory: mem, Registry: registry}
 }
 
-func (t MemoryRecallTool) ID() string        { return "memory_recall" }
+func (t MemoryRecallTool) ID() string          { return "memory_recall" }
 func (t MemoryRecallTool) Description() string { return "检索历史记忆" }
 
 func (t MemoryRecallTool) Parameters() json.RawMessage {
@@ -36,6 +37,8 @@ func (t MemoryRecallTool) Parameters() json.RawMessage {
 		}
 	}`)
 }
+
+const memoryRecallTimeout = 8 * time.Second
 
 func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.Memory == nil || !t.Memory.Enabled() {
@@ -69,7 +72,9 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 		}
 	}
 
-	recall := t.Memory.RecallMemory(ctx, string(tctx.SessionID), question, chat)
+	recallCtx, cancelRecall := context.WithTimeout(ctx, memoryRecallTimeout)
+	defer cancelRecall()
+	recall := t.Memory.RecallMemory(recallCtx, string(tctx.SessionID), question, chat)
 	if recall == "" {
 		return Result{Title: "记忆回溯", Output: "在记忆中未找到相关的历史上下文。"}, nil
 	}

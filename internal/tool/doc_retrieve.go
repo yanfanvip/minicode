@@ -136,7 +136,7 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	// --- Doc search: vector + FTS, then RRF merge ---
-	docVecHits := docVectorSearch(ctx, t.Store, embedder, prefix, params.Query, topK*2)
+	docVecHits := docVectorSearchWithVector(ctx, t.Store, prefix, qVec[0], topK*2)
 	docFTSHits := docFTSSearch(t.Store, prefix, params.Query, topK*2)
 	docHits := rrfMergeDocHits(docVecHits, docFTSHits, topK)
 
@@ -202,8 +202,8 @@ type rankedNoteHit struct {
 
 // --- doc search helpers ---
 
-func docVectorSearch(ctx context.Context, store *docindex.Store, emb docindex.Embedder, prefix, query string, limit int) []rankedDocHit {
-	hits, err := store.SemanticSearch(ctx, emb, prefix, query, limit)
+func docVectorSearchWithVector(ctx context.Context, store *docindex.Store, prefix string, qvec []float32, limit int) []rankedDocHit {
+	hits, err := store.SemanticSearchWithVector(ctx, prefix, qvec, limit)
 	if err != nil || len(hits) == 0 {
 		return nil
 	}
