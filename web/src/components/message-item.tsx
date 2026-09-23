@@ -9,12 +9,20 @@ function formatTime(ts: number): string {
   const d = new Date(ts);
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
+  const diffSec = Math.floor(diffMs / 1000);
+  if (diffSec < 60) return `${diffSec} 秒前`;
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return '刚刚';
   if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr} 小时前`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  // 超过24小时显示具体日期时间
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const month = pad(d.getMonth() + 1);
+  const day = pad(d.getDate());
+  const hours = pad(d.getHours());
+  const minutes = pad(d.getMinutes());
+  const seconds = pad(d.getSeconds());
+  return `${d.getFullYear()}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 }
 
 function summarizeInput(tool: string, input: any): string | null {
@@ -691,6 +699,7 @@ function UserMessage(props: {
           </button>
         </Show>
         <div class="flex items-center justify-end gap-1.5 mt-1 mr-1">
+          <span class="text-[10px] text-zinc-600">{timestamp()}</span>
           <Show when={userText() && props.onRetry}>
             <button
               type="button"
@@ -723,7 +732,6 @@ function UserMessage(props: {
               </Show>
             </button>
           </Show>
-          <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">{timestamp()}</span>
         </div>
       </div>
     </div>
@@ -766,7 +774,7 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
             </svg>
           </Show>
-          <span class="text-[10px] text-zinc-600 opacity-0 group-hover:opacity-100 transition">
+          <span class="text-[10px] text-zinc-600">
             {timestamp()}
           </span>
         </div>
