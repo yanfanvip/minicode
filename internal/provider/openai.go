@@ -336,7 +336,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 // openRouterActiveDefaults is the curated subset that starts enabled.
 // All other live-fetched OpenRouter models are fetched but disabled until the user enables them.
 var openRouterActiveDefaults = map[string]bool{
-			"openai/gpt-4o":                     true,
+		"openai/gpt-4o":                     true,
 	"openai/o4-mini":                    true,
 	"google/gemini-2.5-pro":             true,
 	"deepseek/deepseek-r1":              true,
@@ -817,14 +817,19 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 	// Track active tool calls by index so we can match deltas
 	activeToolCalls := make(map[int]string) // index -> callID
+	// Some OpenAI-compatible providers resend the tool call id/name in later
+	// chunks. Treat such chunks as deltas instead of starting the call again.
+	seenToolCallIDs := make(map[string]int) // callID -> active index
+	seenStarts := make(map[int]struct{})    // active index -> start already emitted
+
 	// pendingNameCalls tracks tool calls whose start event was deferred because
 	// the function name was not present in the first delta chunk (some providers
 	// split the name across multiple chunks or omit it initially).
 	type pendingName struct {
-		callID   string
-		name     string
-		input    []byte
-		started  bool // true once EventToolCallStart has been emitted
+		callID  string
+		name    string
+		input   []byte
+		started bool // true once EventToolCallStart has been emitted
 	}
 	pendingNameCalls := make(map[int]*pendingName)
 	flushPendingName := func(index int) {
@@ -917,47 +922,84 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 		if len(delta.ToolCalls) > 0 {
 			for _, tc := range delta.ToolCalls {
+				// Normalize a repeated id to its first-seen index. Providers such as
+				// MiMo may resend id/name/arguments in a later chunk; this must stay
+				// one logical call rather than producing a duplicate execution.
+				index := tc.Index
 				if tc.ID != "" {
-					// New tool call starting
-					activeToolCalls[tc.Index] = tc.ID
-					if tc.Function.Name != "" {
-						// Name available in first chunk — emit immediately
-						ch <- StreamEvent{
-							Type:       EventToolCallStart,
-							ToolCallID: tc.ID,
-							ToolName:   tc.Function.Name,
-							ToolInput:  []byte(tc.Function.Arguments),
-						}
+					if firstIndex, ok := seenToolCallIDs[tc.ID]; ok {
+						index = firstIndex
 					} else {
-						// Some providers omit the function name in the first chunk;
-						// defer the start event until the name arrives (or stream ends).
-						pendingNameCalls[tc.Index] = &pendingName{
-							callID: tc.ID,
-							input:  []byte(tc.Function.Arguments),
-						}
-					}
-				} else {
-					// Subsequent delta for an existing tool call
-					// Check if this delta carries the function name for a pending call
-					if tc.Function.Name != "" {
-						if pn, ok := pendingNameCalls[tc.Index]; ok && !pn.started {
-							pn.name = tc.Function.Name
-							flushPendingName(tc.Index)
-						}
-					}
-					if tc.Function.Arguments != "" {
-						callID := activeToolCalls[tc.Index]
-						if pn, ok := pendingNameCalls[tc.Index]; ok && !pn.started {
-							// Still waiting for name — accumulate input but don't emit delta yet
-							pn.input = append(pn.input, []byte(tc.Function.Arguments)...)
+						seenToolCallIDs[tc.ID] = tc.Index
+						activeToolCalls[tc.Index] = tc.ID
+						if tc.Function.Name == "" {
+							pendingNameCalls[tc.Index] = &pendingName{
+								callID: tc.ID,
+								input:  []byte(tc.Function.Arguments),
+							}
 						} else {
-							ch <- StreamEvent{
-								Type:       EventToolCallDelta,
-								ToolCallID: callID,
-								ToolInput:  []byte(tc.Function.Arguments),
+							pendingNameCalls[tc.Index] = &pendingName{
+								callID:  tc.ID,
+								name:    tc.Function.Name,
+								input:   []byte(tc.Function.Arguments),
+								started: false,
 							}
 						}
 					}
+				} else {
+					tc.ID = activeToolCalls[index]
+				}
+
+				// Check if this delta carries the function name for a pending call.
+				if tc.Function.Name != "" {
+					if pn, ok := pendingNameCalls[index]; ok && !pn.started {
+						pn.name = tc.Function.Name
+						flushPendingName(index)
+					}
+				}
+				if tc.Function.Arguments == "" {
+					continue
+				}
+
+				// A first complete chunk may include name + arguments together; emit
+				// start only once, then append arguments through the normal delta path.
+				if pn, ok := pendingNameCalls[index]; ok {
+					if pn.started {
+						// The id/name was already emitted by the first complete chunk;
+						// providers may resend the same arguments with that id. Keep
+						// one logical call and ignore the duplicated argument chunk.
+						if tc.ID != "" && pn.callID == tc.ID {
+							continue
+						}
+					} else {
+						if pn.name == "" {
+							pn.name = tc.Function.Name
+						}
+						pn.input = append(pn.input, []byte(tc.Function.Arguments)...)
+						if pn.name != "" {
+							flushPendingName(index)
+							seenStarts[index] = struct{}{}
+						}
+						continue
+					}
+				}
+				if tc.ID == "" {
+					continue
+				}
+				if _, started := seenStarts[index]; !started {
+					ch <- StreamEvent{
+						Type:       EventToolCallStart,
+						ToolCallID: tc.ID,
+						ToolName:   tc.Function.Name,
+						ToolInput:  []byte(tc.Function.Arguments),
+					}
+					seenStarts[index] = struct{}{}
+					continue
+				}
+				ch <- StreamEvent{
+					Type:       EventToolCallDelta,
+					ToolCallID: tc.ID,
+					ToolInput:  []byte(tc.Function.Arguments),
 				}
 			}
 		}
