@@ -571,6 +571,17 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		if m.ToolCallID == "" {
 			flushImages()
 		}
+
+		// Safety: skip malformed tool messages that lack a tool_call_id.
+		// Some compaction paths may orphan a tool result when its companion
+		// assistant tool_calls are removed; sending role=tool without the id
+		// causes a 400 from strict providers (e.g. custom/mimo).
+		if m.Role == "tool" && m.ToolCallID == "" {
+			slog.Warn("skipping tool message with empty tool_call_id",
+				"provider", p.id, "name", m.Name)
+			continue
+		}
+
 		msg := oaiMessage{Role: m.Role}
 
 		if m.ToolCallID != "" {

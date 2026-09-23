@@ -262,6 +262,10 @@ func pruneStaleToolExchanges(messages []provider.ModelMessage, keepRecent int) [
 			assistantText := messages[i]
 			assistantText.ToolCalls = nil
 			out = append(out, assistantText)
+			// Keep assistant text only; the companion tool results are
+			// already skipped by advancing i to ex.end. Their tool_calls
+			// were removed so sending role=tool without matching
+			// tool_calls would cause 400 errors from strict providers.
 		}
 		i = ex.end
 	}

@@ -2706,6 +2706,13 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 		} else if m.Info.Role == session.RoleUser && len(toolResultParts) > 0 {
 			// User message with tool results: emit each as a separate role=tool message
 			for _, tr := range toolResultParts {
+				// Safety: skip tool results with empty CallID — these would be
+				// sent as role=tool without tool_call_id, causing 400 errors.
+				if strings.TrimSpace(tr.CallID) == "" {
+					slog.Warn("skipping tool result with empty CallID",
+						"tool", tr.Tool, "messageID", m.Info.ID)
+					continue
+				}
 				output := ""
 				if tr.State.Output != nil {
 					output = tool.LimitToolOutputForTool(tr.Tool, *tr.State.Output)
