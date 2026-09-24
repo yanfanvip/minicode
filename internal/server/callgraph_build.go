@@ -26,7 +26,6 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 		return false, nil
 	}
 	if rebuild {
-		delete(s.cgAutoQueued, dir)
 		delete(s.cgEnsureScheduled, dir)
 	}
 	s.cgBuildRunning = true
@@ -125,7 +124,9 @@ func (s *Server) scheduleCallGraphEnsureOnce(dir string) {
 }
 
 // EnsureCallGraphBuilt starts a background build when the graph is empty and
-// callgraph is enabled.
+// callgraph is enabled. Its only production caller, scheduleCallGraphEnsureOnce,
+// already guarantees this runs at most once per directory per process via
+// cgEnsureScheduled, so no separate re-entrancy guard is needed here.
 func (s *Server) EnsureCallGraphBuilt(dir string) {
 	if s == nil || s.loopRunner == nil || !s.loopRunner.CallGraphEnabled {
 		return
@@ -136,12 +137,11 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 	}
 
 	s.cgBuildMu.Lock()
-	_, alreadyQueued := s.cgAutoQueued[dir]
-	if alreadyQueued || s.cgBuildRunning {
-		s.cgBuildMu.Unlock()
+	running := s.cgBuildRunning
+	s.cgBuildMu.Unlock()
+	if running {
 		return
 	}
-	s.cgBuildMu.Unlock()
 
 	ws, err := s.openWorkspace(dir)
 	if err != nil {
@@ -151,27 +151,11 @@ func (s *Server) EnsureCallGraphBuilt(dir string) {
 	// Match the UI: skip when legacy callgraph nodes already exist.
 	nodes, _, err := ws.CallgraphStore.Stats(dir)
 	if err == nil && nodes > 0 {
-		s.cgBuildMu.Lock()
-		if s.cgAutoQueued == nil {
-			s.cgAutoQueued = make(map[string]struct{})
-		}
-		s.cgAutoQueued[dir] = struct{}{}
-		s.cgBuildMu.Unlock()
 		return
 	}
 
-	started, err := s.StartCallGraphBuild(dir, false)
-	if err != nil {
+	if _, err := s.StartCallGraphBuild(dir, false); err != nil {
 		slog.Warn("callgraph auto-build failed to start", "dir", dir, "err", err)
 	}
-	if !started {
-		return
-	}
-	s.cgBuildMu.Lock()
-	if s.cgAutoQueued == nil {
-		s.cgAutoQueued = make(map[string]struct{})
-	}
-	s.cgAutoQueued[dir] = struct{}{}
-	s.cgBuildMu.Unlock()
 	slog.Info("callgraph auto-build started", "dir", dir)
 }

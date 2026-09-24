@@ -62,15 +62,11 @@ func TestEnsureCallGraphBuilt_skipsWhenNodesExist(t *testing.T) {
 	s.EnsureCallGraphBuilt(dir)
 
 	s.cgBuildMu.Lock()
-	_, queued := s.cgAutoQueued[dir]
 	running := s.cgBuildRunning
 	s.cgBuildMu.Unlock()
 
 	if running {
 		t.Fatal("should not start build when nodes already exist")
-	}
-	if !queued {
-		t.Fatal("expected dir marked when graph already populated")
 	}
 }
 

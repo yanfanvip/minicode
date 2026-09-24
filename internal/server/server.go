@@ -72,7 +72,6 @@ type Server struct {
 	cgBuildMu      sync.Mutex
 	cgBuildRunning bool
 	cgBuildDir     string
-	cgAutoQueued   map[string]struct{} // dirs that already received an auto-build kickoff
 	cgEnsureScheduled map[string]struct{} // dirs with a lazy ensure goroutine already spawned
 
 	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
@@ -82,10 +81,9 @@ type Server struct {
 	gitMu sync.Mutex
 
 	// docindexMu protects docindexRunning.
-	docindexMu        sync.Mutex
-	docindexRunning   bool
-	indexerProgress   *indexer.ProgressTracker // nil when not indexing
-	docEnsureScheduled map[string]struct{}     // dirs with a lazy doc-index ensure already spawned
+	docindexMu      sync.Mutex
+	docindexRunning bool
+	indexerProgress *indexer.ProgressTracker // nil when not indexing
 
 	terminalMgr *terminal.Manager
 	askUser     *askuser.Manager
@@ -112,9 +110,7 @@ func New(opts Options) *Server {
 		running:      make(map[session.SessionID]context.CancelFunc),
 		runningToken: make(map[session.SessionID]uint64),
 		runningDir:   make(map[session.SessionID]string),
-		cgAutoQueued: make(map[string]struct{}),
 		cgEnsureScheduled: make(map[string]struct{}),
-		docEnsureScheduled: make(map[string]struct{}),
 	}
 }
 
