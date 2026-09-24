@@ -608,6 +608,51 @@ func TestFuzzyFind_StripReadToolLineNumbers(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Similarity-scan reuse (perf fix) — matchBySimilarity/findAutoLineRange used
+// to each run their own full O(lines × needle²) sliding-window scan even
+// though a failed strategy-13 match and the auto-line-range fallback that
+// follows it always operate on the same haystack/needle. fuzzyFindCore now
+// runs that scan once and hands it to resolveAutoLineRange instead of the
+// caller re-scanning from scratch.
+// ---------------------------------------------------------------------------
+
+func TestFuzzyFindCore_NoScanWhenEarlyStrategyMatches(t *testing.T) {
+	haystack := "abc\nxyz\n"
+	needle := "xyz"
+	_, _, ok, _, scanOK := fuzzyFindCore(haystack, needle)
+	if !ok {
+		t.Fatal("expected exact match to succeed")
+	}
+	if scanOK {
+		t.Fatal("expected no similarity scan to run when an earlier, cheaper strategy already matched")
+	}
+}
+
+func TestFuzzyFindCore_ReusedScanMatchesFreshScan(t *testing.T) {
+	haystack := "keep\nline-AAA\nline-BBB\nline-CCC\nkeep2\n"
+	needle := "line-AAA X\nline-BBB Y\nline-CCC Z"
+
+	_, _, ok, scan, scanOK := fuzzyFindCore(haystack, needle)
+	if ok {
+		t.Fatal("expected strategy 13 to reject this needle (below similarityAcceptScore)")
+	}
+	if !scanOK {
+		t.Fatal("expected fuzzyFindCore to have run the similarity scan (strategy 13 reached)")
+	}
+
+	sl, el, score, arOk := resolveAutoLineRange(haystack, needle, scan, scanOK)
+	if !arOk {
+		t.Fatal("expected auto-line-range to accept using the reused scan")
+	}
+
+	freshSl, freshEl, freshScore, freshOk := findAutoLineRange(haystack, needle)
+	if sl != freshSl || el != freshEl || score != freshScore || arOk != freshOk {
+		t.Fatalf("reused-scan result (%d,%d,%.4f,%v) != independently-recomputed result (%d,%d,%.4f,%v)",
+			sl, el, score, arOk, freshSl, freshEl, freshScore, freshOk)
+	}
+}
+
 func TestEditTool_CombinedFuzzy_TrailingAndLeading(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.txt")

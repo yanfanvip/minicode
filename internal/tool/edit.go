@@ -203,7 +203,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 
 	// --- old_string-based targeting (no symbol) ---
 	if !hasRegion && input.OldString != "" {
-		match, strategiesTried, ok := fuzzyFind(content, input.OldString)
+		match, strategiesTried, ok, simScan, simScanOK := fuzzyFindCore(content, input.OldString)
 		if ok {
 			matchedText := content[match.Start:match.End]
 			count := strings.Count(content, matchedText)
@@ -235,7 +235,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 				}
 			} else if hasLR {
 				// fall through to line range
-			} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+			} else if sl, el, score, ok := resolveAutoLineRange(content, input.OldString, simScan, simScanOK); ok {
 				newContent, err := replaceByLineRange(content, sl, el, input.NewString)
 				if err != nil {
 					return Result{}, err
@@ -251,7 +251,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 			}
 		} else if hasLR {
 			// fall through to line range
-		} else if sl, el, score, ok := findAutoLineRange(content, input.OldString); ok {
+		} else if sl, el, score, ok := resolveAutoLineRange(content, input.OldString, simScan, simScanOK); ok {
 			newContent, err := replaceByLineRange(content, sl, el, input.NewString)
 			if err != nil {
 				return Result{}, err
@@ -570,11 +570,21 @@ func leadingSpaces(s string) int {
 // It returns the match range in the original haystack, the list of strategies
 // tried (for diagnostics), and whether a match was found.
 func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
-	tried := make([]string, 0, 8)
+	m, tried, ok, _, _ := fuzzyFindCore(haystack, needle)
+	return m, tried, ok
+}
+
+// fuzzyFindCore is fuzzyFind plus the raw similarity scan from strategy 13
+// (computed whether or not it ends up matching). A caller that needs the
+// auto-line-range fallback (see autoLineRangeFromScan) after fuzzyFindCore
+// fails, or succeeds ambiguously, reuses that scan instead of re-running the
+// same O(lines × needle²) sliding-window Levenshtein sweep a second time.
+func fuzzyFindCore(haystack, needle string) (match matchResult, tried []string, ok bool, scan similarityScan, scanOK bool) {
+	tried = make([]string, 0, 8)
 
 	// 1. Exact match (fast path — no normalization)
 	if idx := strings.Index(haystack, needle); idx >= 0 {
-		return matchResult{Start: idx, End: idx + len(needle)}, tried, true
+		return matchResult{Start: idx, End: idx + len(needle)}, tried, true, similarityScan{}, false
 	}
 
 	// --- Pre‑compute commonly used normalizations ---
@@ -588,7 +598,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 		tried = append(tried, "strip-line-numbers")
 		if idx := strings.Index(normHaystack, strippedNeedle); idx >= 0 {
 			start, end := mapRange(haystack, normHaystack, idx, idx+len(strippedNeedle))
-			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers"}, tried, true, similarityScan{}, false
 		}
 		// Combine with leading-ws-per-line on the stripped needle.
 		lwHay := trimLeadingSpacePerLine(normHaystack)
@@ -598,12 +608,12 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHay, idx)
 			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHay, idx+len(lwNeedle))
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers+leading-ws-per-line"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "strip-line-numbers+leading-ws-per-line"}, tried, true, similarityScan{}, false
 		}
 		if start, end, ok := matchSpaceRuns(normHaystack, strippedNeedle); ok {
 			tried = append(tried, "strip-line-numbers+space-runs")
 			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
-			return matchResult{Start: oStart, End: oEnd, Strategy: "strip-line-numbers+space-runs"}, tried, true
+			return matchResult{Start: oStart, End: oEnd, Strategy: "strip-line-numbers+space-runs"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -612,7 +622,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 		tried = append(tried, "crlf-normalized")
 		if idx := strings.Index(normHaystack, normNeedle); idx >= 0 {
 			start, end := mapRange(haystack, normHaystack, idx, idx+len(normNeedle))
-			return matchResult{Start: start, End: end, Strategy: "crlf-normalized"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "crlf-normalized"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -626,7 +636,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, idx)
 			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, idx+len(trimNeedle))
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "trailing-ws"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "trailing-ws"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -636,7 +646,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 		tried = append(tried, "leading-ws")
 		if idx := strings.Index(normHaystack, trimmedNeedle); idx >= 0 {
 			start, end := mapRange(haystack, normHaystack, idx, idx+len(trimmedNeedle))
-			return matchResult{Start: start, End: end, Strategy: "leading-ws"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "leading-ws"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -650,7 +660,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx)
 			normEnd := mapLeadingTrimmedToNorm(normHaystack, lwHaystack, idx+len(lwNeedle))
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "leading-ws-per-line"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "leading-ws-per-line"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -663,7 +673,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapTabsToNorm(normHaystack, normTabsHaystack, idx)
 			normEnd := mapTabsToNorm(normHaystack, normTabsHaystack, idx+len(normTabsNeedle))
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "tab-normalized"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "tab-normalized"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -690,7 +700,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, trimIdx)
 			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, trimEnd)
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "trailing+leading-ws-per-line"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "trailing+leading-ws-per-line"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -708,7 +718,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			normIdx := mapTrimmedToNorm(normHaystack, trimHaystack, trimIdx)
 			normEnd := mapTrimmedToNorm(normHaystack, trimHaystack, trimEnd)
 			start, end := mapRange(haystack, normHaystack, normIdx, normEnd)
-			return matchResult{Start: start, End: end, Strategy: "full-normalization"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "full-normalization"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -717,7 +727,7 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 	if start, end, ok := matchSpaceRuns(normHaystack, normNeedle); ok {
 		tried = append(tried, "space-runs")
 		oStart, oEnd := mapRange(haystack, normHaystack, start, end)
-		return matchResult{Start: oStart, End: oEnd, Strategy: "space-runs"}, tried, true
+		return matchResult{Start: oStart, End: oEnd, Strategy: "space-runs"}, tried, true, similarityScan{}, false
 	}
 	tried = append(tried, "space-runs")
 
@@ -729,12 +739,12 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 		if idx := strings.Index(normHaystack, variant); idx >= 0 {
 			tried = append(tried, "trailing-newline")
 			start, end := mapRange(haystack, normHaystack, idx, idx+len(variant))
-			return matchResult{Start: start, End: end, Strategy: "trailing-newline"}, tried, true
+			return matchResult{Start: start, End: end, Strategy: "trailing-newline"}, tried, true, similarityScan{}, false
 		}
 		if start, end, ok := matchSpaceRuns(normHaystack, variant); ok {
 			tried = append(tried, "trailing-newline+space-runs")
 			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
-			return matchResult{Start: oStart, End: oEnd, Strategy: "trailing-newline+space-runs"}, tried, true
+			return matchResult{Start: oStart, End: oEnd, Strategy: "trailing-newline+space-runs"}, tried, true, similarityScan{}, false
 		}
 	}
 
@@ -747,26 +757,29 @@ func fuzzyFind(haystack, needle string) (matchResult, []string, bool) {
 			// Map via quote-normalized → need map that treats curly/straight as aligned.
 			start, end := mapQuoteNormalizedRange(normHaystack, qHaystack, idx, idx+len(qNeedle))
 			oStart, oEnd := mapRange(haystack, normHaystack, start, end)
-			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized"}, tried, true
+			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized"}, tried, true, similarityScan{}, false
 		}
 		if start, end, ok := matchSpaceRuns(qHaystack, qNeedle); ok {
 			tried = append(tried, "quote-normalized+space-runs")
 			// start/end are in qHaystack; map to normHaystack then original.
 			nStart, nEnd := mapQuoteNormalizedRange(normHaystack, qHaystack, start, end)
 			oStart, oEnd := mapRange(haystack, normHaystack, nStart, nEnd)
-			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized+space-runs"}, tried, true
+			return matchResult{Start: oStart, End: oEnd, Strategy: "quote-normalized+space-runs"}, tried, true, similarityScan{}, false
 		}
 	}
 
-	// 13. Character similarity over same line-count windows.
-	if m, score, ok := matchBySimilarity(normHaystack, normNeedle); ok {
+	// 13. Character similarity over same line-count windows. The scan itself is
+	// returned regardless of match/no-match so a caller falling through to the
+	// auto-line-range suggestion (a lower acceptance bar) can reuse it.
+	scan, scanOK = scanSimilarityWindows(normHaystack, normNeedle)
+	if m, score, ok := matchFromSimilarityScan(scan, scanOK, normHaystack); ok {
 		tried = append(tried, fmt.Sprintf("similarity(%.0f%%)", score*100))
 		oStart, oEnd := mapRange(haystack, normHaystack, m.Start, m.End)
-		return matchResult{Start: oStart, End: oEnd, Strategy: fmt.Sprintf("similarity(%.0f%%)", score*100)}, tried, true
+		return matchResult{Start: oStart, End: oEnd, Strategy: fmt.Sprintf("similarity(%.0f%%)", score*100)}, tried, true, scan, scanOK
 	}
 	tried = append(tried, "similarity")
 
-	return matchResult{}, tried, false
+	return matchResult{}, tried, false, scan, scanOK
 }
 
 // ---------------------------------------------------------------------------
@@ -1203,21 +1216,23 @@ const (
 	autoLineAcceptScore   = 0.78
 )
 
-func similarityRatio(a, b string) float64 {
+// similarityRatioPrenormalized is similarityRatio with the needle side already
+// normalized. A sliding-window scan calls this once per window with the same
+// needle every time — normalizing it on every call was pure waste since only
+// the window text (a) actually changes between iterations.
+func similarityRatioPrenormalized(a, normalizedB string, runesB []rune) float64 {
 	na, _ := normalizeSpaceRunsWithMap(normalizeQuotes(a))
-	nb, _ := normalizeSpaceRunsWithMap(normalizeQuotes(b))
-	if na == nb {
+	if na == normalizedB {
 		return 1
 	}
 	ra := []rune(na)
-	rb := []rune(nb)
-	if len(ra) == 0 && len(rb) == 0 {
+	if len(ra) == 0 && len(runesB) == 0 {
 		return 1
 	}
-	dist := levenshteinRunes(ra, rb)
+	dist := levenshteinRunes(ra, runesB)
 	den := len(ra)
-	if len(rb) > den {
-		den = len(rb)
+	if len(runesB) > den {
+		den = len(runesB)
 	}
 	if den == 0 {
 		return 1
@@ -1294,8 +1309,22 @@ func lineRangeBytes(content string, startLine, endLine int) (start, end int, ok 
 	return start, end, true
 }
 
-func matchBySimilarity(haystack, needle string) (matchResult, float64, bool) {
-	haystack = strings.ReplaceAll(haystack, "\r\n", "\n")
+// similarityScan is the outcome of sliding a same-line-count window across a
+// haystack looking for the best Levenshtein-similarity match to a needle.
+type similarityScan struct {
+	bestI       int // 0-based index of the best window's first line
+	nCount      int // window size in lines (== needle's line count)
+	bestScore   float64
+	secondScore float64
+}
+
+// scanSimilarityWindows runs the expensive O(lines × needle²) sliding-window
+// Levenshtein scan exactly once. matchBySimilarity (fuzzyFind's strategy 13,
+// high bar) and findAutoLineRange (the caller's lower-bar fallback once
+// fuzzyFind has already failed) used to each run this same scan from scratch
+// against the same haystack/needle — one scan, two thresholds applied by the
+// two callers below, is the same result for half the CPU.
+func scanSimilarityWindows(haystack, needle string) (similarityScan, bool) {
 	needle = strings.ReplaceAll(needle, "\r\n", "\n")
 	if stripped, ok := stripLineNumberPrefixes(needle); ok {
 		needle = stripped
@@ -1304,18 +1333,21 @@ func matchBySimilarity(haystack, needle string) (matchResult, float64, bool) {
 	nLines := strings.Split(needle, "\n")
 	nCount := len(nLines)
 	if nCount == 0 || strings.TrimSpace(needle) == "" {
-		return matchResult{}, 0, false
+		return similarityScan{}, false
 	}
 	hLines := strings.Split(haystack, "\n")
 	if nCount > len(hLines) {
-		return matchResult{}, 0, false
+		return similarityScan{}, false
 	}
+
+	normNeedle, _ := normalizeSpaceRunsWithMap(normalizeQuotes(needle))
+	needleRunes := []rune(normNeedle)
 
 	bestScore, secondScore := -1.0, -1.0
 	bestI := -1
 	for i := 0; i+nCount <= len(hLines); i++ {
 		window := strings.Join(hLines[i:i+nCount], "\n")
-		sc := similarityRatio(window, needle)
+		sc := similarityRatioPrenormalized(window, normNeedle, needleRunes)
 		if sc > bestScore {
 			secondScore = bestScore
 			bestScore = sc
@@ -1324,58 +1356,64 @@ func matchBySimilarity(haystack, needle string) (matchResult, float64, bool) {
 			secondScore = sc
 		}
 	}
-	if bestI < 0 || bestScore < similarityAcceptScore {
-		return matchResult{}, bestScore, false
+	if bestI < 0 {
+		return similarityScan{}, false
 	}
-	if secondScore >= 0 && bestScore-secondScore < similarityUniqueGap {
-		return matchResult{}, bestScore, false
+	return similarityScan{bestI: bestI, nCount: nCount, bestScore: bestScore, secondScore: secondScore}, true
+}
+
+func matchFromSimilarityScan(scan similarityScan, scanOK bool, normHaystack string) (matchResult, float64, bool) {
+	if !scanOK {
+		return matchResult{}, 0, false
 	}
-	start, end, ok := lineRangeBytes(haystack, bestI+1, bestI+nCount)
+	if scan.bestScore < similarityAcceptScore {
+		return matchResult{}, scan.bestScore, false
+	}
+	if scan.secondScore >= 0 && scan.bestScore-scan.secondScore < similarityUniqueGap {
+		return matchResult{}, scan.bestScore, false
+	}
+	start, end, ok := lineRangeBytes(normHaystack, scan.bestI+1, scan.bestI+scan.nCount)
 	if !ok {
-		return matchResult{}, bestScore, false
+		return matchResult{}, scan.bestScore, false
 	}
-	// Prefer not including a final orphan newline beyond needle if haystack window
-	// joined without trailing file newline nuance — lineRangeBytes includes \n after each line.
-	return matchResult{Start: start, End: end, Strategy: "similarity"}, bestScore, true
+	return matchResult{Start: start, End: end, Strategy: "similarity"}, scan.bestScore, true
 }
 
 // findAutoLineRange suggests a 1-based line range when old_string fails hard matching.
 func findAutoLineRange(content, oldString string) (startLine, endLine int, score float64, ok bool) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
-	oldString = strings.ReplaceAll(oldString, "\r\n", "\n")
-	if stripped, strippedOK := stripLineNumberPrefixes(oldString); strippedOK {
-		oldString = stripped
+	scan, scanOK := scanSimilarityWindows(content, oldString)
+	return autoLineRangeFromScan(scan, scanOK)
+}
+
+// resolveAutoLineRange prefers a similarity scan fuzzyFindCore already computed
+// (the common, expensive case — strategy 13 actually ran, whether it matched or
+// not) over re-scanning. It only falls back to a fresh scan for the cheap edge
+// case where an earlier, far cheaper strategy already matched ambiguously and
+// strategy 13 never ran at all — that path still needs its own scan since
+// fuzzyFindCore never computed one.
+func resolveAutoLineRange(content, oldString string, scan similarityScan, scanOK bool) (startLine, endLine int, score float64, ok bool) {
+	if scanOK {
+		return autoLineRangeFromScan(scan, scanOK)
 	}
-	oldString = strings.TrimRight(oldString, "\n")
-	nLines := strings.Split(oldString, "\n")
-	nCount := len(nLines)
-	if nCount == 0 {
+	return findAutoLineRange(content, oldString)
+}
+
+// autoLineRangeFromScan applies the auto-line-range acceptance threshold to an
+// already-computed scan, letting a caller that already has one (because
+// fuzzyFind just ran strategy 13 against the same content/oldString) skip
+// re-running scanSimilarityWindows entirely.
+func autoLineRangeFromScan(scan similarityScan, scanOK bool) (startLine, endLine int, score float64, ok bool) {
+	if !scanOK {
 		return 0, 0, 0, false
 	}
-	hLines := strings.Split(content, "\n")
-	if nCount > len(hLines) {
-		return 0, 0, 0, false
+	if scan.bestScore < autoLineAcceptScore {
+		return 0, 0, scan.bestScore, false
 	}
-	bestScore, secondScore := -1.0, -1.0
-	bestI := -1
-	for i := 0; i+nCount <= len(hLines); i++ {
-		window := strings.Join(hLines[i:i+nCount], "\n")
-		sc := similarityRatio(window, oldString)
-		if sc > bestScore {
-			secondScore = bestScore
-			bestScore = sc
-			bestI = i
-		} else if sc > secondScore {
-			secondScore = sc
-		}
+	if scan.secondScore >= 0 && scan.bestScore-scan.secondScore < similarityUniqueGap {
+		return 0, 0, scan.bestScore, false
 	}
-	if bestI < 0 || bestScore < autoLineAcceptScore {
-		return 0, 0, bestScore, false
-	}
-	if secondScore >= 0 && bestScore-secondScore < similarityUniqueGap {
-		return 0, 0, bestScore, false
-	}
-	return bestI + 1, bestI + nCount, bestScore, true
+	return scan.bestI + 1, scan.bestI + scan.nCount, scan.bestScore, true
 }
 
 // ---------------------------------------------------------------------------

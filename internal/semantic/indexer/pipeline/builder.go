@@ -67,20 +67,20 @@ type extractedItem struct {
 
 // Run performs a full directory scan into symbol/import/call indexes.
 //
-// Two-pass architecture (down from four):
+// Two-pass architecture (down from four), each file parsed exactly once:
 //
 //   Pass 1 (extract + symbols + legacy + interfaces):
 //     Parse once, then in the same batch: write symbols/imports, feed legacy
-//     callgraph ingest.  No file is parsed twice
-//     for these three consumers.
+//     callgraph ingest, and retain the extracted Defs/Refs (fsByRelPath).
 //
-//   Pass 2 (extract + reference resolution):
-//     Parse again, build call edges using the resolver.  This pass must follow
-//     Pass 1 because the resolver needs every symbol written before it can
-//     resolve cross-file calls.
+//   Pass 2 (reference resolution):
+//     Build call edges using the resolver, reusing Pass 1's retained Defs/Refs
+//     instead of re-parsing. This pass must follow Pass 1 because the resolver
+//     needs every symbol written before it can resolve cross-file calls.
 //
-// CPU cost drops from 4× to 2× file parses, with no increase in peak memory
-// because batches are flushed and released between passes.
+// CPU cost is 1× file parses (was 2×, down from an original 4×). Peak memory
+// grows by fsByRelPath's Defs/Refs slices — small per-file metadata, not the
+// source text or parse tree, which stay local to treesitter.Extract either way.
 func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*BuildResult, error) {
 	if p.Index == nil {
 		return nil, fmt.Errorf("semantic index store is nil")
@@ -165,6 +165,14 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	var batchLang []string
 	var relPaths []string
 
+	// fsByRelPath retains every file's extracted Defs/Refs (not the source text or
+	// parse tree — those stay local to treesitter.Extract and are never retained)
+	// for Pass 2 to reuse directly instead of re-parsing. This is the same
+	// FileSymbols{RelPath, Defs, Refs} already flushed to batch/legacy ingest
+	// above, just kept alive a little longer instead of being dropped at each
+	// batch boundary — bounded by total symbol/reference count, not file size.
+	fsByRelPath := make(map[string]*callgraph.FileSymbols, total)
+
 	legacyBuilder := callgraph.NewBuilder(p.Legacy, directory)
 
 	flushBatch := func() error {
@@ -210,6 +218,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		batch = append(batch, item.fs)
 		batchLang = append(batchLang, item.lang)
 		relPaths = append(relPaths, item.fs.RelPath)
+		fsByRelPath[item.fs.RelPath] = item.fs
 		if len(batch) >= p.BatchSize {
 			if err := flushBatch(); err != nil {
 				return result, err
@@ -255,7 +264,7 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 		resolver.SetMemberTypes(memberTypes)
 	}
 
-	if err := p.resolveReferencesBatched(ctx, directory, relPaths, resolver, &callBatch, flushCalls, total, result); err != nil {
+	if err := p.resolveReferencesBatched(ctx, directory, relPaths, fsByRelPath, resolver, &callBatch, flushCalls); err != nil {
 		return result, err
 	}
 	if err := flushCalls(); err != nil {
@@ -293,9 +302,14 @@ func (p *Pipeline) Run(ctx context.Context, directory string, rebuild bool) (*Bu
 	return result, nil
 }
 
-// resolveReferencesBatched re-extracts files in streaming batches for reference
-// resolution, reusing a single SymbolResolver instance (PIPE-6).
-func (p *Pipeline) resolveReferencesBatched(ctx context.Context, directory string, relPaths []string, resolver *treesitter.SymbolResolver, callBatch *[]semindex.CallRecord, flushCalls func() error, total int, result *BuildResult) error {
+// resolveReferencesBatched resolves cross-file references in streaming batches,
+// reusing a single SymbolResolver instance (PIPE-6) and the Defs/Refs Pass 1
+// already extracted for every file (fsByRelPath) instead of re-parsing — Pass 2
+// used to call treesitter.Extract again here, paying the full GLR-parse-plus-
+// scope-queries cost a second time for every file just to resolve references
+// that only need the Defs/Refs Pass 1 already produced and (previously) threw
+// away at each batch boundary.
+func (p *Pipeline) resolveReferencesBatched(ctx context.Context, directory string, relPaths []string, fsByRelPath map[string]*callgraph.FileSymbols, resolver *treesitter.SymbolResolver, callBatch *[]semindex.CallRecord, flushCalls func() error) error {
 	const resolveBatchSize = 50
 	for i := 0; i < len(relPaths); i += resolveBatchSize {
 		if ctx.Err() != nil {
@@ -307,9 +321,8 @@ func (p *Pipeline) resolveReferencesBatched(ctx context.Context, directory strin
 		}
 		batch := relPaths[i:end]
 		for _, rel := range batch {
-			abs := filepath.Join(directory, rel)
-			fs, _, err := treesitter.Extract(abs, directory)
-			if err != nil || fs == nil {
+			fs := fsByRelPath[rel]
+			if fs == nil {
 				continue
 			}
 			calls := resolver.Resolve(directory, fs)

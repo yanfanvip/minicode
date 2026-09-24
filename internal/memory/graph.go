@@ -364,10 +364,31 @@ func (g *Graph) BuildLightweightTree(ctx context.Context, sessionID string, f No
 		return nil, nil, nil
 	}
 
+	var embeddings map[string][]float32
+	if queryVec != nil && g.Embed != nil && limit > 0 {
+		embeddings, _ = g.Store.Embeddings(sessionID)
+	}
+
+	tree, topFacts := scoreLightweightTree(allNodes, embeddings, queryVec, limit, g.Embed != nil)
+	return tree, topFacts, nil
+}
+
+// scoreLightweightTree is BuildLightweightTree's scoring/tree-build logic, taking
+// already-fetched nodes and embeddings instead of querying the store itself.
+// Recall calls this directly across its multiple rounds (initial full/semantic
+// trees, and each round's follow-up) so the whole call shares one node fetch and
+// one embeddings fetch instead of re-querying the store every round — the node
+// set and embeddings for a session cannot change mid-Recall. hasEmbedder mirrors
+// BuildLightweightTree's own g.Embed != nil gate for picking the scored vs.
+// unscored branch, independent of whether embeddings actually came back non-empty.
+func scoreLightweightTree(allNodes []Node, embeddings map[string][]float32, queryVec []float32, limit int, hasEmbedder bool) (map[string]TopicTree, []Node) {
+	if len(allNodes) == 0 {
+		return nil, nil
+	}
+
 	var topFacts []Node
 
-	if queryVec != nil && g.Embed != nil && limit > 0 {
-		embeddings, _ := g.Store.Embeddings(sessionID)
+	if queryVec != nil && hasEmbedder && limit > 0 {
 		maxOrder := 1
 		for _, n := range allNodes {
 			if n.Order > maxOrder {
@@ -416,21 +437,25 @@ func (g *Graph) BuildLightweightTree(ctx context.Context, sessionID string, f No
 		}
 		sort.Slice(topFacts, func(i, j int) bool { return topFacts[i].Order < topFacts[j].Order })
 	} else {
-		sort.Slice(allNodes, func(i, j int) bool {
-			return allNodes[i].Order > allNodes[j].Order
+		// allNodes may be shared across several scoreLightweightTree calls within
+		// one Recall — sort a copy rather than mutating the caller's slice in place.
+		sorted := make([]Node, len(allNodes))
+		copy(sorted, allNodes)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].Order > sorted[j].Order
 		})
-		if limit > 0 && len(allNodes) > limit {
-			allNodes = allNodes[:limit]
+		if limit > 0 && len(sorted) > limit {
+			sorted = sorted[:limit]
 		}
-		topFacts = allNodes
+		topFacts = sorted
 	}
 
 	if len(topFacts) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	tree := buildTreeFromNodes(topFacts, nil)
-	return tree, topFacts, nil
+	return tree, topFacts
 }
 
 func buildTreeFromNodes(nodes []Node, edges []Edge) map[string]TopicTree {
@@ -540,15 +565,21 @@ func (g *Graph) Recall(ctx context.Context, opts RecallOptions) (*RecallResult, 
 		queryVec = vecs[0]
 	}
 
-	fullTree, allFacts, err := g.BuildLightweightTree(ctx, opts.SessionID, filter, nil, 0)
+	// Fetched once and reused for every scoring pass below (fullTree, semanticTree,
+	// and each refinement round's follow-up) — the node set and embeddings for this
+	// session cannot change mid-Recall, so re-querying the store per pass was pure
+	// waste (see scoreLightweightTree).
+	nodeFilter := filter
+	nodeFilter.Type = TypeFact
+	allNodes, err := g.Store.ListNodesFiltered(opts.SessionID, nodeFilter)
 	if err != nil {
-		return nil, fmt.Errorf("build full tree: %w", err)
+		return nil, fmt.Errorf("list session facts: %w", err)
 	}
+	embeddings, _ := g.Store.Embeddings(opts.SessionID)
 
-	semanticTree, topFacts, err := g.BuildLightweightTree(ctx, opts.SessionID, filter, queryVec, opts.Limit)
-	if err != nil {
-		return nil, fmt.Errorf("build semantic tree: %w", err)
-	}
+	fullTree, allFacts := scoreLightweightTree(allNodes, embeddings, nil, 0, true)
+
+	semanticTree, topFacts := scoreLightweightTree(allNodes, embeddings, queryVec, opts.Limit, true)
 
 	semanticKeys := make(map[string]float32)
 	for _, f := range topFacts {
@@ -622,17 +653,17 @@ func (g *Graph) Recall(ctx context.Context, opts RecallOptions) (*RecallResult, 
 		}
 
 		if parsed.FollowUp != "" {
-			followupVec, err := g.Embed.Embed(ctx, []string{parsed.FollowUp})
+			followupVec, embedErr := g.Embed.Embed(ctx, []string{parsed.FollowUp})
 			var followupTree map[string]TopicTree
 			var followupFacts []Node
-			if err == nil && len(followupVec) > 0 {
-				followupTree, followupFacts, err = g.BuildLightweightTree(ctx, opts.SessionID, filter, followupVec[0], opts.Limit)
+			if embedErr == nil && len(followupVec) > 0 {
+				followupTree, followupFacts = scoreLightweightTree(allNodes, embeddings, followupVec[0], opts.Limit, true)
 			}
-			if err != nil || len(followupFacts) == 0 {
+			if len(followupFacts) == 0 {
 				// Fallback: fetch recent facts without semantic filter
-				followupTree, followupFacts, err = g.BuildLightweightTree(ctx, opts.SessionID, filter, nil, 20)
+				followupTree, followupFacts = scoreLightweightTree(allNodes, embeddings, nil, 20, true)
 			}
-			if err == nil && len(followupFacts) > 0 {
+			if len(followupFacts) > 0 {
 				// Merge followup facts into the main semantic set so they appear in Round N+1
 				mergedTree := enrichTreeWithFollowUp(semanticTree, followupTree)
 				semanticTree = mergedTree
