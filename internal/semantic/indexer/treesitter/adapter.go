@@ -257,6 +257,16 @@ type SymbolResolver struct {
 	// typeOwner maps a type name to the package declaring it, so a chain that
 	// lands on a type defined elsewhere still resolves.
 	typeOwner map[string]string
+	// importPkgCache memoizes packageForImport, which otherwise does an O(len(pkgByDir))
+	// scan per call — the same handful of import paths recur across every cross-package
+	// reference in a file, and the resolver is rebuilt fresh (NewSymbolResolver) each
+	// indexing pass, so caching here can never see a stale pkgByDir/pkgSymbols.
+	importPkgCache map[string]packageForImportResult
+}
+
+type packageForImportResult struct {
+	pkg string
+	ok  bool
 }
 
 // SetMemberTypes supplies declared member types for chain resolution.
@@ -312,6 +322,10 @@ func (r *SymbolResolver) packageForImport(importPath string) (string, bool) {
 	if importPath == "" {
 		return "", false
 	}
+	if cached, ok := r.importPkgCache[importPath]; ok {
+		return cached.pkg, cached.ok
+	}
+
 	path := strings.Trim(strings.ReplaceAll(importPath, "\\", "/"), "/")
 
 	// Prefer a real directory match so a renamed package still resolves.
@@ -328,6 +342,7 @@ func (r *SymbolResolver) packageForImport(importPath string) (string, bool) {
 		}
 	}
 	if best != "" {
+		r.cacheImportPkg(importPath, best, true)
 		return best, true
 	}
 
@@ -338,9 +353,18 @@ func (r *SymbolResolver) packageForImport(importPath string) (string, bool) {
 		seg = seg[i+1:]
 	}
 	if _, ok := r.pkgSymbols[seg]; ok {
+		r.cacheImportPkg(importPath, seg, true)
 		return seg, true
 	}
+	r.cacheImportPkg(importPath, "", false)
 	return "", false
+}
+
+func (r *SymbolResolver) cacheImportPkg(importPath, pkg string, ok bool) {
+	if r.importPkgCache == nil {
+		r.importPkgCache = make(map[string]packageForImportResult)
+	}
+	r.importPkgCache[importPath] = packageForImportResult{pkg: pkg, ok: ok}
 }
 
 // NewSymbolResolver indexes symMap for repeated call resolution.

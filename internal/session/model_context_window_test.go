@@ -17,7 +17,7 @@ func TestModelPreferenceContextWindowOverride(t *testing.T) {
 	pref := &ModelPreference{
 		ID:                  "local/qwen",
 		Enabled:             true,
-		ProviderID:          "ollama",
+		ProviderID:          "openrouter",
 		DisplayName:         "Qwen",
 		ContextWindowTokens: 256_000,
 	}

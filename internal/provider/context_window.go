@@ -44,7 +44,7 @@ func ResolveContextWindow(in ResolveContextWindowInput) ContextWindowResolution 
 	if in.CatalogExact > 0 {
 		return ContextWindowResolution{Tokens: in.CatalogExact, Source: ContextWindowSourceCatalog}
 	}
-	if tokens := HeuristicContextWindow(in.ModelID, in.ProviderID); tokens > 0 {
+	if tokens := HeuristicContextWindow(in.ModelID); tokens > 0 {
 		return ContextWindowResolution{Tokens: tokens, Source: ContextWindowSourceHeuristic}
 	}
 	return ContextWindowResolution{Tokens: DefaultContextWindowTokens, Source: ContextWindowSourceDefault}
@@ -57,18 +57,9 @@ func CatalogExactContextWindow(modelID string) int {
 }
 
 // HeuristicContextWindow returns a conservative family-based estimate.
-// Unlike DefaultContextWindowForModel, Ollama defaults conservatively to 32K
-// unless the model ID embeds an explicit window hint.
-func HeuristicContextWindow(modelID, providerID string) int {
-	id := strings.ToLower(strings.TrimSpace(modelID))
-	if id == "" {
+func HeuristicContextWindow(modelID string) int {
+	if strings.TrimSpace(modelID) == "" {
 		return 0
-	}
-	if providerID == "ollama" || strings.Contains(strings.ToLower(providerID), "ollama") {
-		if n := parseEmbeddedContextHint(id); n > 0 {
-			return n
-		}
-		return 32_000
 	}
 	return DefaultContextWindowForModel(modelID)
 }

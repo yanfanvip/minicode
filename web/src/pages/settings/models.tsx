@@ -30,7 +30,6 @@ const PROVIDER_META: Record<string, ProviderMeta> = {
 
 const CUSTOM_WIRE_OPTIONS = [
   { value: 'openai_compat', label: '兼容 OpenAI' },
-  { value: 'ollama', label: 'Ollama' },
   { value: 'anthropic_compat', label: '兼容 Anthropic' },
 ] as const;
 
@@ -261,7 +260,6 @@ export default function ModelsSettings() {
   };
 
   const baseUrlPlaceholder = (t: CustomWireType) => {
-    if (t === 'ollama') return 'http://localhost:11434/v1';
     if (t === 'anthropic_compat') return 'https://api.anthropic.com';
     return 'https://api.example.com/v1';
   };
@@ -776,11 +774,7 @@ function ProviderCredForm(props: {
         apiKeyPlaceholder={dbKeySet() ? '留空以保留现有 Key' : 'sk-…'}
         baseUrlPlaceholder={
           presetById(providerType())?.baseUrl
-          ?? (providerType() === 'ollama'
-            ? 'http://localhost:11434/v1'
-            : providerType() === 'anthropic_compat'
-              ? 'https://api.anthropic.com'
-              : 'https://api.example.com/v1')
+          ?? baseUrlPlaceholder(providerType() as CustomWireType)
         }
         envKeySet={envKeySet()}
       />

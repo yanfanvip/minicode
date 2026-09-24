@@ -1304,11 +1304,3 @@ func TestStablePrefixHashStableAcrossAppendOnlyTurns(t *testing.T) {
 		t.Fatal("summary epoch change must flip prefix hash")
 	}
 }
-
-func TestSummarizeTurnNoOp(t *testing.T) {
-	lr := &LoopRunner{}
-	got, ok := lr.SummarizeTurn(nil, nil, "m", nil, nil, "keep-me")
-	if ok || got != "keep-me" {
-		t.Fatalf("SummarizeTurn must be no-op, got %q ok=%v", got, ok)
-	}
-}

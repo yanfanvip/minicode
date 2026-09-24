@@ -421,7 +421,6 @@ export const EMBED_MODEL_HINTS: Record<string, string> = {
   local: 'bge-small-zh-v1.5',
   openai: 'text-embedding-3-small',
   openrouter: 'openai/text-embedding-3-small',
-  ollama: 'nomic-embed-text',
   openai_compat: 'text-embedding-3-small',
 };
 
@@ -440,7 +439,7 @@ export function setMemoryConfig(cfg: Omit<MemoryConfig, 'updatedAt'>): Promise<M
 export interface ProviderConfig {
   providerId: string;
   displayName?: string;
-  providerType?: 'ollama' | 'openai_compat' | 'anthropic_compat';
+  providerType?: 'openai_compat' | 'anthropic_compat';
   apiKey: string;
   baseUrl: string;
   updatedAt: number;

@@ -13,6 +13,11 @@ type PageEntry struct {
 	// ContentHash fingerprints the source file this page was extracted from,
 	// so a re-index can tell an unchanged document from an edited one.
 	ContentHash string `json:"contentHash,omitempty"`
+	// SourceMtime/SourceSize record the file's mtime (unix millis) and byte
+	// size when ContentHash was computed, letting a later run skip re-hashing
+	// a file that stat's out unchanged.
+	SourceMtime int64  `json:"-"`
+	SourceSize  int64  `json:"-"`
 	Embedding   []byte `json:"-"`
 	IndexedAt   int64  `json:"indexedAt"`
 }

@@ -23,7 +23,7 @@ function getModelLabel(model: string | undefined): string {
 }
 
 function estimateCost(tokens: number, model: string, dynamicPrices: Record<string, number>, models: { id: string; inputPricePerM: number }[]): string | null {
-  // Dynamic prices (from real-time API) take precedence for OpenRouter/Ollama.
+  // Dynamic prices (from real-time API) take precedence for OpenRouter.
   const base = model.split('/').pop() ?? model;
   const dynPrice = dynamicPrices[model] ?? dynamicPrices[base];
   if (dynPrice) {
@@ -64,7 +64,7 @@ function ChatContent() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [filesOpen, setFilesOpen] = createSignal(false);
 
-  // Real-time pricing for OpenRouter and Ollama providers.
+  // Real-time pricing for OpenRouter.
   const [dynamicPrices, setDynamicPrices] = createSignal<Record<string, number>>({});
 
   createEffect(on(
@@ -74,7 +74,7 @@ function ChatContent() {
       return info?.providerId ?? '';
     },
     (provider) => {
-      if (provider === 'openrouter' || provider === 'ollama') {
+      if (provider === 'openrouter') {
         getProviderPricing(provider)
           .then(setDynamicPrices)
           .catch(() => {});

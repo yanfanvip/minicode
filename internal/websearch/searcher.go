@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// Supported engines: baidu, sogou, bing (in priority order).
-var enginePriority = []string{"baidu", "sogou", "bing"}
+// Supported engines: baidu, sogou, so360, bing-cn (in priority order).
+var enginePriority = []string{"baidu", "sogou", "so360", "bing-cn"}
 
 type searchResult struct {
 	Title   string
@@ -31,9 +31,10 @@ type cnSearcher struct {
 func newCNSearcher() *cnSearcher {
 	return &cnSearcher{
 		engines: map[string]searchEngine{
-			"baidu": newBaiduEngine(),
-			"sogou": newSogouEngine(),
-			"bing":  newBingEngine(),
+			"baidu":   newBaiduEngine(),
+			"sogou":   newSogouEngine(),
+			"so360":   newSo360Engine(),
+			"bing-cn": newBingEngine(),
 		},
 	}
 }
@@ -73,9 +74,13 @@ func (s *cnSearcher) deepSearch(ctx context.Context, query string, maxResults in
 		return nil, fmt.Errorf("no search engines available")
 	}
 
+	// A floor keeps each engine's request from asking for too few results
+	// (poor ranking material), but 10 forced ~2x over-fetch across 4 engines
+	// for a typical maxResults=20 request. 5 still gives dedup/ranking enough
+	// raw candidates per engine without doubling the scrape volume.
 	perEngine := maxResults / len(engines)
-	if perEngine < 10 {
-		perEngine = 10
+	if perEngine < 5 {
+		perEngine = 5
 	}
 
 	var (

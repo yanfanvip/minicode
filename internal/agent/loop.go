@@ -799,19 +799,25 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// L1 goes into the first user message (not a separate system block) for longer stable prefixes.
 		streamMessages := injectSessionContextIntoFirstUser(planResult.Messages, planResult.SessionSummary)
 		if !planResult.DidCompact || !planResult.CacheReset {
-			prefixSnap := ComputeStablePrefixSnapshot(
-				system, planResult.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
-			)
-			if lastStablePrefixHash == "" {
-				lastStablePrefixHash = prefixSnap.Hash
-			} else if prefixSnap.PrefixHashChanged && !planResult.CacheReset {
-				slog.Debug("stable prefix hash changed without summary cache reset",
-					"session", sessionID,
-					"prev", lastStablePrefixHash,
-					"next", prefixSnap.Hash,
-					"epoch", compactionEpoch,
+			// This hash exists only to feed the slog.Debug below (and seed
+			// lastStablePrefixHash for it) — skip the sha256 over the full
+			// system+summary+tools payload on every step when debug logging
+			// is disabled, since nothing else reads the result.
+			if slog.Default().Enabled(ctx, slog.LevelDebug) {
+				prefixSnap := ComputeStablePrefixSnapshot(
+					system, planResult.SessionSummary, providerTools, compactionEpoch, lastStablePrefixHash,
 				)
-				lastStablePrefixHash = prefixSnap.Hash
+				if lastStablePrefixHash == "" {
+					lastStablePrefixHash = prefixSnap.Hash
+				} else if prefixSnap.PrefixHashChanged && !planResult.CacheReset {
+					slog.Debug("stable prefix hash changed without summary cache reset",
+						"session", sessionID,
+						"prev", lastStablePrefixHash,
+						"next", prefixSnap.Hash,
+						"epoch", compactionEpoch,
+					)
+					lastStablePrefixHash = prefixSnap.Hash
+				}
 			}
 		}
 
@@ -1977,11 +1983,6 @@ const MaxThinkingRetries = 10
 // loss and repeated identical calls.
 const MaxConsecutiveToolCalls = 150
 
-// MaxDuplicateToolCalls (P1) is the threshold at which repeated identical tool calls
-// (same tool name + same input) are intercepted. After this many consecutive
-// duplicates, the loop returns a cached result and a warning instead of executing.
-const MaxDuplicateToolCalls = 3
-
 // MaxToolConsecutiveFailures (P2) is the per-tool consecutive failure threshold.
 // After this many failures in a row for the same tool, the loop injects a hint
 // telling the model the tool is unavailable and to proceed without it.
@@ -2053,7 +2054,7 @@ func loopRetryBackoff(attempt int) time.Duration {
 // resolveImageSupport determines whether modelID accepts image input, in order:
 //  1. a persisted capability record (probed once, permanent until manual refresh);
 //  2. the static catalog for OpenAI, which is authoritative (no probe);
-//  3. a one-time live probe for dynamic providers (OpenRouter/Ollama), cached on success;
+//  3. a one-time live probe for dynamic providers (e.g. OpenRouter), cached on success;
 //  4. the name heuristic as a last resort when the probe is inconclusive (not cached).
 func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provider, modelID string) bool {
 	if modelID == "" || p == nil {
@@ -2458,9 +2459,8 @@ type sourceEntry struct {
 }
 
 // extractSearchSources scans all messages in a search session and collects
-// unique source URLs from browser_search and fetch_page tool calls.
-// - fetch_page: extracts URL from the tool input ({"url": "..."})
-// - browser_search: extracts URLs from the tool output (which lists result URLs)
+// unique source URLs from browser_search tool calls (extracted from the
+// tool output, which lists result URLs).
 func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
 	seen := make(map[string]bool)
 	var sources []sourceEntry
@@ -2474,33 +2474,13 @@ func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
 			if json.Unmarshal(p.Data, &data) != nil {
 				continue
 			}
-
-			switch data.Tool {
-			case "fetch_page":
-				// Extract URL from input
-				var input struct {
-					URL string `json:"url"`
-				}
-				if json.Unmarshal(data.State.Input, &input) == nil && input.URL != "" {
-					if !seen[input.URL] {
-						seen[input.URL] = true
-						title := ""
-						if data.State.Title != nil {
-							title = *data.State.Title
-						}
-						sources = append(sources, sourceEntry{URL: input.URL, Title: title})
-					}
-				}
-
-			case "browser_search":
-				// Extract URLs from the output text (which contains "URL: https://..." lines)
-				if data.State.Output != nil {
-					for _, u := range extractURLsFromText(*data.State.Output) {
-						if !seen[u] {
-							seen[u] = true
-							sources = append(sources, sourceEntry{URL: u})
-						}
-					}
+			if data.Tool != "browser_search" || data.State.Output == nil {
+				continue
+			}
+			for _, u := range extractURLsFromText(*data.State.Output) {
+				if !seen[u] {
+					seen[u] = true
+					sources = append(sources, sourceEntry{URL: u})
 				}
 			}
 		}
@@ -2871,7 +2851,6 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	}
 	// Do not ephemerally rewrite tool results here — history must stay byte-stable
 	// for KV cache. Compression is persisted at turn end / compaction instead.
-	_ = opts.compressionConfig
 	return result
 }
 
@@ -3156,9 +3135,9 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model st
 		return "The search agent did not produce a final answer (it may have run out of steps or every page fetch failed). Try a narrower query.", nil
 	}
 
-	// Collect source URLs from all browser_search and fetch_page tool calls in the
-	// session. This guarantees a Sources section even if the LLM forgets to
-	// include one in its final text.
+	// Collect source URLs from all browser_search tool calls in the session.
+	// This guarantees a Sources section even if the LLM forgets to include
+	// one in its final text.
 	sources := extractSearchSources(msgs)
 	if len(sources) > 0 && !hasSourcesSection(answer) {
 		answer += "\n\n## Sources\n\n" + formatSources(sources)

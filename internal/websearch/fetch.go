@@ -22,9 +22,9 @@ type PageContent struct {
 	Truncated bool
 }
 
-// FetchURL retrieves page content. It prefers Lightpanda (system install or
-// cached download under data-dir); when unavailable or fetch fails, it falls
-// back to plain HTTP extraction.
+// FetchURL retrieves a page's readable text via a plain HTTP GET + static
+// HTML extraction (see fetch_http.go). It cannot see content a client-side
+// script renders — there is no headless-browser fallback for that.
 func FetchURL(ctx context.Context, rawURL string) (PageContent, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -36,16 +36,6 @@ func FetchURL(ctx context.Context, rawURL string) (PageContent, error) {
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return PageContent{}, fmt.Errorf("unsupported url scheme: %s", parsed.Scheme)
-	}
-
-	if markdown, err := fetchWithLightpanda(ctx, rawURL); err == nil {
-		return pageContentFromMarkdown(rawURL, markdown), nil
-	} else if _, useHTTP := ensureLightpanda(ctx); !useHTTP {
-		// Lightpanda is available but this page failed — try HTTP for this URL.
-		if page, httpErr := fetchWithHTTP(ctx, rawURL); httpErr == nil {
-			return page, nil
-		}
-		return PageContent{}, err
 	}
 
 	return fetchWithHTTP(ctx, rawURL)
@@ -83,18 +73,6 @@ func ExtractURLFromText(text string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func splitMarkdownTitle(content string) (title, body string) {
-	content = strings.TrimSpace(content)
-	if !strings.HasPrefix(content, "# ") {
-		return "", content
-	}
-	rest := content[2:]
-	if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
-		return strings.TrimSpace(rest[:idx]), strings.TrimSpace(rest[idx+1:])
-	}
-	return strings.TrimSpace(rest), ""
 }
 
 func truncateRunes(s string, max int) (string, bool) {

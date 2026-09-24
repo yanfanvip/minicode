@@ -27,6 +27,11 @@ func (CallGraphTool) ID() string { return "callgraph" }
 const validNodeKindList = "function, method, constructor, init, type, interface, enum, const, variable, module, macro"
 const validCallTypeList = "direct, dynamic, interface, callback, async, implements, extends, overrides, instantiates, contains, aliases, imports, uses, reads, writes, decorates, throws"
 
+// maxCallGraphBatchSize bounds add_nodes_batch the same way search/lookup
+// clamp their limit to 100 — each node is written with its own UpsertNode
+// call, so an unbounded batch means an unbounded number of writes.
+const maxCallGraphBatchSize = 100
+
 func (CallGraphTool) Description() string {
 	return `查询代码符号索引和调用关系图谱（非文档/笔记搜索，那是 doc_retrieve 的职责）。通过符号名/签名搜索代码函数→用 search/lookup/explore；查调用链→用 callers/callees/reachable；查包依赖→用 architecture。详细 action 说明见 Parameters。`
 }
@@ -884,6 +889,9 @@ func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
 }) (Result, error) {
 	if len(nodes) == 0 {
 		return Result{Title: "CallGraph", Output: "未提供节点。"}, nil
+	}
+	if len(nodes) > maxCallGraphBatchSize {
+		return Result{Title: "CallGraph", Output: fmt.Sprintf("add_nodes_batch 一次最多 %d 个节点，收到 %d 个；请分批调用。", maxCallGraphBatchSize, len(nodes))}, nil
 	}
 	store, err := t.requireLegacyStore()
 	if err != nil {

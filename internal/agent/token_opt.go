@@ -100,21 +100,18 @@ func applyToolCompressionEnv(cfg ToolCompressionConfig) ToolCompressionConfig {
 
 // messageConvertOpts controls convertMessages behavior for KV and token savings.
 type messageConvertOpts struct {
-	injectDate        bool
-	compressionConfig ToolCompressionConfig // retained for callers; convert no longer mutates history
+	injectDate bool
 }
 
 func convertOptsForTurn(all []*session.MessageWithParts, turnStartIdx int) messageConvertOpts {
 	return messageConvertOpts{
-		injectDate:        shouldInjectSessionDate(all, turnStartIdx),
-		compressionConfig: DefaultToolCompressionConfig(),
+		injectDate: shouldInjectSessionDate(all, turnStartIdx),
 	}
 }
 
 func convertOptsForMemoryTurn(all []*session.MessageWithParts, turnStartIdx int) messageConvertOpts {
 	return messageConvertOpts{
-		injectDate:        shouldInjectSessionDate(all, turnStartIdx),
-		compressionConfig: MemoryToolCompressionConfig(),
+		injectDate: shouldInjectSessionDate(all, turnStartIdx),
 	}
 }
 
@@ -217,13 +214,6 @@ func sessionDateForMessage(createdAtMs int64) string {
 		return time.UnixMilli(createdAtMs).In(time.Local).Format("2006-01-02")
 	}
 	return time.Now().In(time.Local).Format("2006-01-02")
-}
-
-func compressStaleToolResults(msgs []provider.ModelMessage, keepFull int) []provider.ModelMessage {
-	cfg := DefaultToolCompressionConfig()
-	cfg.ReadKeepWindow = keepFull
-	cfg.ToolWindowKeep = keepFull
-	return compressToolResultsSmart(msgs, cfg)
 }
 
 // compressToolResultsSmart implements smart tiered tool-result compression on in-memory
@@ -593,7 +583,7 @@ func isWriteTool(name string) bool {
 // isReadTool returns true for tools kept in the sliding window when uncompressed.
 func isReadTool(name string) bool {
 	switch name {
-	case "read", "grep", "glob", "bash", "browser_search", "fetch_page", "browser_screenshot", "browser_extract",
+	case "read", "grep", "glob", "bash", "browser_search",
 		"callgraph", "doc_retrieve",
 		"project_context", "memory_recall", "read_plan":
 		return true
@@ -647,16 +637,6 @@ func summarizeStaleToolResult(toolName, content string) string {
 	return fmt.Sprintf("[%s: omitted — re-call to refresh]", name)
 }
 
-func countNonEmptyLines(lines []string) int {
-	n := 0
-	for _, l := range lines {
-		if strings.TrimSpace(l) != "" {
-			n++
-		}
-	}
-	return n
-}
-
 func shouldSkipTurnSummary(turnMessages []provider.ModelMessage) bool {
 	if len(turnMessages) <= 3 {
 		return true
@@ -672,9 +652,9 @@ var agentExcludedTools = map[string][]string{
 	"build":     {"read_plan", "edit_plan", "submit_plan"},
 	"task":      {"read_plan", "edit_plan", "submit_plan", "ask_user"},
 	"chat":      {"bash", "write", "edit"},
-	"breakdown": {"browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
+	"breakdown": {"browser_search"},
 	"note":      {"write", "edit"},
-	"index":     {"write", "edit", "browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
+	"index":     {"write", "edit", "browser_search"},
 }
 
 var compactToolDescriptions = map[string]string{
@@ -690,9 +670,6 @@ var compactToolDescriptions = map[string]string{
 	"task_summary":    "会话进度/总结",
 	"project_context": "项目上下文（overview/doc_tree）",
 	"browser_search":     "网络搜索",
-	"fetch_page":         "抓取单个网页正文",
-	"browser_screenshot": "网页截图",
-	"browser_extract":    "按 CSS 选择器提取网页结构化数据",
 	"memory_recall": "检索历史记忆",
 	"ask_user":     "向用户提问并给出选项（最多 5 个、单选）",
 	"read_plan":    "读取计划草稿",

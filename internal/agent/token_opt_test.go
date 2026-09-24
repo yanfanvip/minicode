@@ -60,7 +60,10 @@ func TestCompressStaleToolResults(t *testing.T) {
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 	}
-	out := compressStaleToolResults(msgs, 2)
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 2
+	cfg.ToolWindowKeep = 2
+	out := compressToolResultsSmart(msgs, cfg)
 	if len(out) != 4 {
 		t.Fatalf("expected 4 messages, got %d", len(out))
 	}

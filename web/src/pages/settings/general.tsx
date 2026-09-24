@@ -94,8 +94,8 @@ export default function GeneralSettings() {
 
         {/* Search card */}
         <Card
-          title="浏览器工具"
-          description="browser_search 每条用户消息限 1 次：20 条排序结果 + 自动抓取最相关 3 页；另含 fetch_page（单页查看）、browser_screenshot（截图）、browser_extract（结构化提取），均优先 Lightpanda，不可用时按各自能力降级。"
+          title="Web 搜索"
+          description="browser_search 每条用户消息限 1 次：并发查询百度/搜狗/360/必应中国站，20 条排序结果 + 自动抓取最相关 3 页。纯 HTTP 抓取，内置无需第三方服务。"
         >
           <SearchConfigForm />
         </Card>
@@ -249,7 +249,6 @@ const DEFAULT_EMBED_MODEL_HINTS: Record<string, string> = {
   local: 'bge-small-zh-v1.5',
   openai: 'text-embedding-3-small',
   openrouter: 'openai/text-embedding-3-small',
-  ollama: 'nomic-embed-text',
   openai_compat: 'text-embedding-3-small',
 };
 
@@ -443,9 +442,9 @@ function SearchConfigForm() {
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
-            <div class="text-[13px] text-zinc-100 font-medium">启用浏览器工具</div>
+            <div class="text-[13px] text-zinc-100 font-medium">启用 Web 搜索</div>
             <div class="text-[11.5px] text-zinc-500 mt-0.5 leading-snug">
-              每条用户消息仅可调用一次 <code class="font-mono bg-zinc-800 px-1 rounded">browser_search</code>：返回 20 条按相关度排序的结果，并自动抓取最相关的 3 个网页正文。同时启用 <code class="font-mono bg-zinc-800 px-1 rounded">fetch_page</code>（单页查看）、<code class="font-mono bg-zinc-800 px-1 rounded">browser_screenshot</code>（截图）、<code class="font-mono bg-zinc-800 px-1 rounded">browser_extract</code>（结构化提取）。优先 Lightpanda，未安装时自动下载到 data-dir，失败则降级 HTTP（截图除外，需要真实渲染引擎）。
+              每条用户消息仅可调用一次 <code class="font-mono bg-zinc-800 px-1 rounded">browser_search</code>：并发查询百度/搜狗/360/必应中国站，返回 20 条按相关度排序的结果，并自动抓取最相关的 3 个网页正文。纯 HTTP 抓取 + 解析，内置实现，无需第三方服务或 API Key。
             </div>
           </div>
           <button
@@ -466,7 +465,7 @@ function SearchConfigForm() {
         <Show when={enabled()}>
           <div class="flex items-center gap-2 text-[11.5px] text-emerald-400 bg-emerald-400/10 rounded-md px-3 py-2">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-            浏览器工具已启用 — 每条用户消息 1 次 browser_search（20 条 + Top3 页面），另含 fetch_page/browser_screenshot/browser_extract。
+            Web 搜索已启用 — 每条用户消息 1 次 browser_search（20 条 + Top3 页面）。
           </div>
         </Show>
       </div>

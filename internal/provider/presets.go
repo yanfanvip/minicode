@@ -7,7 +7,7 @@ type ProviderPreset struct {
 	ID       string
 	Label    string
 	BaseURL  string
-	WireType string // ollama | openai_compat
+	WireType string // openai_compat
 }
 
 var providerPresets = map[string]ProviderPreset{
@@ -85,15 +85,10 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "deepseek", Label: "DeepSeek",
 		BaseURL: "https://api.deepseek.com", WireType: "openai_compat",
 	},
-	"ollama": {
-		ID: "ollama", Label: "Ollama",
-		BaseURL: "http://localhost:11434/v1", WireType: "ollama",
-	},
 }
 
 // Wire protocol types (non-preset).
 const (
-	WireOllama       = "ollama"
 	WireOpenAICompat = "openai_compat"
 )
 
@@ -113,11 +108,11 @@ func IsPresetType(providerType string) bool {
 
 // ValidProviderTypes returns all allowed provider_type values for create/update.
 func ValidProviderTypes() []string {
-	out := make([]string, 0, len(providerPresets)+3)
+	out := make([]string, 0, len(providerPresets)+1)
 	for id := range providerPresets {
 		out = append(out, id)
 	}
-	out = append(out, WireOllama, WireOpenAICompat)
+	out = append(out, WireOpenAICompat)
 	return out
 }
 
@@ -130,7 +125,7 @@ func IsValidProviderType(t string) bool {
 		return true
 	}
 	switch t {
-	case WireOllama, WireOpenAICompat:
+	case WireOpenAICompat:
 		return true
 	default:
 		return false

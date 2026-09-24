@@ -8,7 +8,7 @@ export interface ProviderPreset {
   id: string;
   label: string;
   baseUrl: string;
-  wireType: 'ollama' | 'openai_compat' | 'anthropic_compat';
+  wireType: 'openai_compat' | 'anthropic_compat';
   urlOptions?: PresetURLOption[];
 }
 
@@ -146,13 +146,6 @@ const LEGACY_PRESETS: ProviderPreset[] = [
     urlOptions: [{ id: 'openai', label: 'OpenAI 兼容', baseUrl: 'https://api.deepseek.com' }],
   },
   {
-    id: 'ollama',
-    label: 'Ollama',
-    baseUrl: 'http://localhost:11434/v1',
-    wireType: 'ollama',
-    urlOptions: [{ id: 'local', label: '本地默认', baseUrl: 'http://localhost:11434/v1' }],
-  },
-  {
     id: 'anthropic',
     label: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
@@ -195,7 +188,6 @@ export function reasoningUI(providerType?: string): ReasoningUI | null {
     case 'volcengine':
     case 'qianfan':
     case 'zhipu':
-    case 'ollama':
     case 'openai_compat':
       return 'effort';
     default:

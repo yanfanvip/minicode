@@ -18,7 +18,8 @@ import (
 )
 
 // OpenAIProvider implements Provider for the OpenAI Chat Completions API.
-// Also used for OpenRouter and Ollama (same API format, different base URL).
+// Also used for OpenRouter and any OpenAI-compatible endpoint (same API
+// format, different base URL).
 type OpenAIProvider struct {
 	id         string
 	apiKey     string
@@ -26,7 +27,7 @@ type OpenAIProvider struct {
 	baseURL    string
 	presetType string // stored provider_type from DB (preset id or wire type)
 
-	// cachedModels caches models fetched from /v1/models for Ollama cloud.
+	// cachedModels caches models fetched from /v1/models for dynamic providers.
 	// Nil means not yet fetched; empty slice means fetched but none found.
 	cachedModels []ModelInfo
 	modelsOnce   sync.Once
@@ -75,13 +76,7 @@ func (p *OpenAIProvider) Embed(ctx context.Context, inputs []string) ([][]float3
 		return nil, fmt.Errorf("create embed request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		token := p.apiKey
-		if !strings.Contains(token, " ") {
-			token = "Bearer " + token
-		}
-		httpReq.Header.Set("Authorization", token)
-	}
+	p.setAuthHeader(httpReq.Header)
 
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(httpReq)
@@ -123,7 +118,7 @@ func isEmbeddingModel(model string) bool {
 }
 
 // NewEmbedProvider creates an OpenAIProvider configured for embedding.
-// providerID must be "openai", "openrouter", or "ollama".
+// providerID must be "openai" or "openrouter".
 // If apiKey is non-empty it overrides the env var key.
 // If model is non-empty it is stored as the provider model (used for embedding).
 // Deprecated: Use NewEmbedProviderWithConfig for full control over baseURL.
@@ -141,15 +136,13 @@ func NewEmbedProviderWithConfig(providerID, apiKey, model, baseURL string) (*Ope
 		p = NewOpenAIProvider()
 	case "openrouter":
 		p = NewOpenRouterProvider()
-	case "ollama":
-		p = NewOllamaProvider()
 	case "openai_compat":
 		p = NewCompatibleProvider("openai_compat", apiKey, baseURL, WireOpenAICompat)
 	default:
 		if IsCustomProviderID(providerID) {
 			p = NewCompatibleProvider(providerID, apiKey, baseURL, WireOpenAICompat)
 		} else {
-			return nil, fmt.Errorf("unknown embed provider %q; must be openai, openrouter, ollama, openai_compat, custom/<name>, or local", providerID)
+			return nil, fmt.Errorf("unknown embed provider %q; must be openai, openrouter, openai_compat, custom/<name>, or local", providerID)
 		}
 	}
 	if apiKey != "" {
@@ -210,31 +203,22 @@ func NewOpenRouterProvider() *OpenAIProvider {
 	}
 }
 
-// NewOllamaProvider creates an OpenAI-compatible provider for Ollama.
-// When OLLAMA_BASE_URL points to a cloud endpoint (not localhost), the model
-// list is fetched dynamically from /v1/models. For local Ollama, a static
-// fallback list is used.
-func NewOllamaProvider() *OpenAIProvider {
-	baseURL := os.Getenv("OLLAMA_BASE_URL")
-	// ✅ 修复: 不要设置默认值,让调用方通过 NewProviderWithConfig 传入数据库配置
-	apiKey := os.Getenv("OLLAMA_API_KEY")
-	model := os.Getenv("OLLAMA_MODEL")
-	if model == "" {
-		if baseURL != "" && isCloudURL(baseURL) {
-			model = "qwen3-coder-next"
-		} else {
-			model = "qwen3"
-		}
-	}
-	return &OpenAIProvider{
-		id:      "ollama",
-		apiKey:  apiKey,
-		model:   model,
-		baseURL: baseURL, // ✅ 可能为空,由调用方覆盖
-	}
-}
-
 func (p *OpenAIProvider) ID() string { return p.id }
+
+// setAuthHeader sets the Authorization header from p.apiKey, adding a
+// "Bearer " prefix unless the key already looks like a full header value
+// (contains a space, e.g. a caller-supplied "Bearer xyz" or a custom scheme).
+// No-op if apiKey is empty.
+func (p *OpenAIProvider) setAuthHeader(header http.Header) {
+	if p.apiKey == "" {
+		return
+	}
+	token := p.apiKey
+	if !strings.Contains(token, " ") {
+		token = "Bearer " + token
+	}
+	header.Set("Authorization", token)
+}
 
 // RefreshModels clears the cached model list so the next call to Models()
 // will re-fetch from the endpoint (for cloud providers).
@@ -246,19 +230,6 @@ func (p *OpenAIProvider) RefreshModels() {
 	p.modelsMu.Unlock()
 }
 
-// isCloudOllama returns true if the base URL points to a remote/cloud endpoint
-// (i.e. not localhost or a local network address).
-func isCloudURL(baseURL string) bool {
-	u := strings.ToLower(baseURL)
-	if strings.Contains(u, "localhost") || strings.Contains(u, "127.0.0.1") || strings.Contains(u, "0.0.0.0") {
-		return false
-	}
-	if strings.Contains(u, "://10.") || strings.Contains(u, "://192.168.") || strings.Contains(u, "://172.16.") || strings.Contains(u, "://172.17.") || strings.Contains(u, "://172.18.") || strings.Contains(u, "://172.19.") || strings.Contains(u, "://172.20.") || strings.Contains(u, "://172.21.") || strings.Contains(u, "://172.22.") || strings.Contains(u, "://172.23.") || strings.Contains(u, "://172.24.") || strings.Contains(u, "://172.25.") || strings.Contains(u, "://172.26.") || strings.Contains(u, "://172.27.") || strings.Contains(u, "://172.28.") || strings.Contains(u, "://172.29.") || strings.Contains(u, "://172.30.") || strings.Contains(u, "://172.31.") {
-		return false
-	}
-	return true
-}
-
 // oaiModelsResponse is the response from GET /v1/models (OpenAI-compatible).
 type oaiModelsResponse struct {
 	Data []oaiModelEntry `json:"data"`
@@ -266,7 +237,7 @@ type oaiModelsResponse struct {
 
 type oaiModelEntry struct {
 	ID      string `json:"id"`
-	Name    string `json:"name"` // populated by OpenRouter, empty for Ollama
+	Name    string `json:"name"` // populated by OpenRouter, empty for most others
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
 }
@@ -286,13 +257,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		return nil
 	}
 	req.Header.Set("Accept", "application/json")
-	if p.apiKey != "" {
-		token := p.apiKey
-		if !strings.Contains(token, " ") {
-			token = "Bearer " + token
-		}
-		req.Header.Set("Authorization", token)
-	}
+	p.setAuthHeader(req.Header)
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
@@ -345,9 +310,8 @@ var openRouterActiveDefaults = map[string]bool{
 	"meta-llama/llama-3.3-70b-instruct": true,
 }
 
-// ollamaLocalFallback is used when local Ollama is not running or has no models pulled.
 // visionModelHints are substrings of model IDs from known multimodal families.
-// Used to infer image support for dynamically-fetched models (OpenRouter/Ollama)
+// Used to infer image support for dynamically-fetched models (e.g. OpenRouter)
 // that carry no capability metadata. Conservative by design — unknown models
 // stay text-only.
 var visionModelHints = []string{
@@ -366,33 +330,6 @@ func modelNameSuggestsVision(modelID string) bool {
 		}
 	}
 	return false
-}
-
-var ollamaLocalFallback = []ModelInfo{
-	{ID: "qwen3", Name: "Qwen3", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 32000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "llama3.1", Name: "Llama 3.1", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "deepseek-coder-v2", Name: "DeepSeek Coder V2", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "mistral", Name: "Mistral", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 32000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "codellama", Name: "Code Llama", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 16000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "qwen3.5", Name: "Qwen3.5", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
-}
-
-// ollamaCloudFallback is used when the cloud Ollama endpoint is unreachable.
-var ollamaCloudFallback = []ModelInfo{
-	{ID: "qwen3-coder-next", Name: "Qwen3 Coder Next", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "kimi-k2.6", Name: "Kimi K2.6", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 256000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", ProviderID: "ollama", ActiveByDefault: true, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "glm-5.1", Name: "GLM-5.1", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 198000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 1000000, ContextWindowSource: ContextWindowSourceHeuristic},
-	{ID: "mistral-large-3", Name: "Mistral Large 3", ProviderID: "ollama", ActiveByDefault: false, ContextWindowTokens: 128000, ContextWindowSource: ContextWindowSourceHeuristic},
-}
-
-// OllamaStaticCatalog returns the offline model list for settings UI previews
-// without contacting an Ollama endpoint.
-func OllamaStaticCatalog() []ModelInfo {
-	return ensureFallbackContextWindows(ollamaLocalFallback)
 }
 
 // openAICompatFallback is shown when a compatible endpoint has no models yet.
@@ -449,38 +386,6 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 		list = p.cachedModels
 		p.modelsMu.Unlock()
 
-	case "ollama":
-		if strings.TrimSpace(p.baseURL) == "" {
-			return ensureFallbackContextWindows(append([]ModelInfo(nil), ollamaLocalFallback...))
-		}
-		// Always fetch live from /v1/models (works for both local and cloud endpoints).
-		// Local: reflects what the user has actually pulled; all enabled.
-		// Cloud: mark curated subset active; rest disabled.
-		p.modelsOnce.Do(func() {
-			fetched := p.fetchDynamicModels(context.Background())
-			p.modelsMu.Lock()
-			if len(fetched) > 0 {
-				for i := range fetched {
-					if isCloudURL(p.baseURL) {
-						// For cloud Ollama keep only a few active by default
-						fetched[i].ActiveByDefault = false
-					} else {
-						// Local: user explicitly pulled these — all active
-						fetched[i].ActiveByDefault = true
-					}
-				}
-				p.cachedModels = fetched
-			} else if isCloudURL(p.baseURL) {
-				p.cachedModels = ensureFallbackContextWindows(ollamaCloudFallback)
-			} else {
-				p.cachedModels = ensureFallbackContextWindows(ollamaLocalFallback)
-			}
-			p.modelsMu.Unlock()
-		})
-		p.modelsMu.Lock()
-		list = p.cachedModels
-		p.modelsMu.Unlock()
-
 	case "openai_compat":
 		p.modelsOnce.Do(func() {
 			fetched := p.fetchDynamicModels(context.Background())
@@ -519,11 +424,22 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 			p.modelsMu.Unlock()
 			break
 		}
-		// openai static catalog
-		list = make([]ModelInfo, 0, len(OpenAIModels))
-		for _, m := range OpenAIModels {
-			list = append(list, annotateCatalogModel(m, "openai", p.model))
-		}
+		// openai static catalog: annotation (context-window resolution etc.)
+		// is identical on every call, so compute it once and cache it. Default
+		// is intentionally left false here since p.model can change between
+		// calls; the loop below derives it fresh each time from a copy.
+		p.modelsOnce.Do(func() {
+			annotated := make([]ModelInfo, 0, len(OpenAIModels))
+			for _, m := range OpenAIModels {
+				annotated = append(annotated, annotateCatalogModel(m, "openai", ""))
+			}
+			p.modelsMu.Lock()
+			p.cachedModels = annotated
+			p.modelsMu.Unlock()
+		})
+		p.modelsMu.Lock()
+		list = append([]ModelInfo(nil), p.cachedModels...)
+		p.modelsMu.Unlock()
 	}
 
 	for i := range list {
@@ -542,8 +458,10 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	messages := make([]oaiMessage, 0, len(req.Messages)+4)
 	messages = appendOpenAISystemMessages(messages, req, p.id, p.presetType)
-	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama
+	// api.openai.com does its own automatic prefix caching and doesn't use
+	// (or document) this field — sending it there is dead-weight bytes on
+	// every request, so real OpenAI is excluded here.
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && p.id != "openai"
 	// OpenAI-compatible APIs reject images inside a tool result. Buffer any
 	// images attached to tool results and emit them as a follow-up user message
 	// once all of the turn's consecutive tool messages have been appended.
@@ -589,10 +507,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		if m.ToolCallID != "" {
 			// Tool result message: role=tool, content=output, tool_call_id, name
 			msg.ToolCallID = m.ToolCallID
-			// ✅ Ollama 兼容性: 某些版本不支持 name 字段
-			if p.id != "ollama" || m.Name != "" {
-				msg.Name = m.Name
-			}
+			msg.Name = m.Name
 			var content any
 			if err := json.Unmarshal(m.Content, &content); err != nil {
 				content = string(m.Content)
@@ -651,8 +566,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}
 
 	tools := make([]oaiTool, 0, len(req.Tools))
-	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled &&
-		p.presetType != WireOllama
+	cacheTools := req.CacheControl != nil && req.CacheControl.Enabled && p.id != "openai"
 	for i, t := range req.Tools {
 		toolDef := oaiTool{
 			Type: "function",
@@ -683,15 +597,12 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	if req.ReasoningMode != "" {
 		applyOpenAIReasoning(&body, p.presetType, WireTypeFor(p.presetType), req.ReasoningMode)
 	}
-	if req.SessionID != "" && p.presetType != "ollama" && p.presetType != WireOllama && p.id != "ollama" {
+	if req.SessionID != "" {
 		body.Metadata = map[string]string{"session_id": req.SessionID}
 	}
-	// stream_options.include_usage is supported by OpenAI, OpenRouter, and Ollama (v0.5+).
-	// The final chunk will contain a usage object alongside an empty choices array.
-	// ✅ 修复: Ollama 旧版本不支持 stream_options,需要排除
-	if p.presetType != "ollama" && p.presetType != WireOllama && p.id != "ollama" {
-		body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
-	}
+	// stream_options.include_usage is supported by OpenAI and OpenRouter; the
+	// final chunk will contain a usage object alongside an empty choices array.
+	body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
 
 	ApplyBuiltinSamplingToRequest(&req)
 	// Re-apply typed sampling after ApplyBuiltinSamplingToRequest may have updated req.
@@ -714,7 +625,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		"model", model,
 		"url", url,
 		"body_bytes", len(jsonBody),
-		"kv_cache", DescribeKVCacheStatus(req, p.presetType, p.id),
+		"kv_cache", DescribeKVCacheStatus(req, p.id),
 	)
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonBody))
 	if err != nil {
@@ -723,13 +634,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	httpReq.ContentLength = int64(len(jsonBody))
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		token := p.apiKey
-		if !strings.Contains(token, " ") {
-			token = "Bearer " + token
-		}
-		httpReq.Header.Set("Authorization", token)
-	}
+	p.setAuthHeader(httpReq.Header)
 	if p.id == "openrouter" {
 		httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
 		httpReq.Header.Set("X-Title", "minicode")
@@ -786,13 +691,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		httpReq.ContentLength = int64(len(jsonBody))
 		httpReq.Header.Set("Content-Type", "application/json")
-		if p.apiKey != "" {
-			token := p.apiKey
-			if !strings.Contains(token, " ") {
-				token = "Bearer " + token
-			}
-			httpReq.Header.Set("Authorization", token)
-		}
+		p.setAuthHeader(httpReq.Header)
 		if p.id == "openrouter" {
 			httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
 			httpReq.Header.Set("X-Title", "minicode")
@@ -882,18 +781,20 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
 	}
 
+	ssePrefix := []byte("data: ")
+	sseDone := []byte("[DONE]")
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		line := scanner.Bytes()
+		if !bytes.HasPrefix(line, ssePrefix) {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
-		if data == "[DONE]" {
+		data := bytes.TrimPrefix(line, ssePrefix)
+		if bytes.Equal(data, sseDone) {
 			break
 		}
 
 		var evt oaiStreamResponse
-		if err := json.Unmarshal([]byte(data), &evt); err != nil {
+		if err := json.Unmarshal(data, &evt); err != nil {
 			continue
 		}
 		sseEvents++
@@ -1094,23 +995,16 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error after %d sse events: %v", sseEvents, err)}
 		return
 	}
-	// Some providers (Ollama, OpenRouter routes) close with [DONE] but omit finish_reason.
+	// Some providers close with [DONE] but omit finish_reason.
 	if !finishSent {
 		emitFinish("stop")
 	}
 }
 
 func appendOpenAISystemMessages(messages []oaiMessage, req StreamRequest, providerID string, presetType string) []oaiMessage {
-	// ✅ 所有 OpenAI 兼容接口都强制启用 cache_control，仅排除明确不支持的 provider
-	// 排除: ollama (不支持 cache_control，返回 400)
-	cacheEnabled := false
-	if req.CacheControl != nil && req.CacheControl.Enabled {
-		// ✅ 所有 OpenAI 兼容接口都启用 cache_control，仅排除不支持的 provider
-		// 排除列表: Ollama (不支持 cache_control 字段，会返回 400)
-		if presetType != WireOllama {
-			cacheEnabled = true
-		}
-	}
+	// 所有 OpenAI 兼容接口都启用 cache_control；真正的 api.openai.com 自己做
+	// 前缀缓存、不使用也不识别这个字段，发了只是白白增加请求体积。
+	cacheEnabled := req.CacheControl != nil && req.CacheControl.Enabled && providerID != "openai"
 
 	if req.BaseSystem != "" {
 		msg := oaiMessage{Role: "system", Content: req.BaseSystem}

@@ -40,8 +40,6 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 		return ReasoningUIEffort
 	case "datacanvas":
 		return ReasoningUIEffort
-	case "ollama":
-		return ReasoningUIEffort
 	case WireOpenAICompat:
 		return ReasoningUIEffort
 	default:
@@ -75,7 +73,6 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ minimax          │ thinking.type:"disabled"         │ thinking.type:"adaptive"     │
 // │ mimo             │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
 // │                  │                                  │ + budget_tokens              │
-// │ ollama           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ tencent          │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ huawei           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ qianfan          │ reasoning_effort:"none"          │ reasoning_effort: level      │
@@ -101,30 +98,28 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"minimax": applyMiniMaxThinking,
 	// MiMo：thinking.type enabled / disabled + budget_tokens（无 effort 粒度）
 	"mimo": applyMiMoThinking,
-	// Ollama：reasoning_effort string
-	"ollama": applyOllamaReasoningEffort,
 	// 腾讯混元：reasoning_effort
-	"tencent": applyOllamaReasoningEffort,
+	"tencent": applyReasoningEffortField,
 	// 华为云：reasoning_effort
-	"huawei": applyOllamaReasoningEffort,
+	"huawei": applyReasoningEffortField,
 	// 百度千帆：reasoning_effort
-	"qianfan": applyOllamaReasoningEffort,
+	"qianfan": applyReasoningEffortField,
 	// 智谱：reasoning_effort
-	"zhipu": applyOllamaReasoningEffort,
+	"zhipu": applyReasoningEffortField,
 	// 阶跃星辰：reasoning_effort
-	"stepfun": applyOllamaReasoningEffort,
+	"stepfun": applyReasoningEffortField,
 	// 商汤 SenseNova：reasoning_effort
-	"sensenova": applyOllamaReasoningEffort,
+	"sensenova": applyReasoningEffortField,
 	// 讯飞星辰：reasoning_effort
-	"iflytek": applyOllamaReasoningEffort,
+	"iflytek": applyReasoningEffortField,
 	// 天翼云：reasoning_effort
-	"ctyun": applyOllamaReasoningEffort,
+	"ctyun": applyReasoningEffortField,
 	// 中国移动：reasoning_effort
-	"chinamobile": applyOllamaReasoningEffort,
+	"chinamobile": applyReasoningEffortField,
 	// 中国联通：reasoning_effort
-	"unicom": applyOllamaReasoningEffort,
+	"unicom": applyReasoningEffortField,
 	// 九章云极：reasoning_effort
-	"datacanvas": applyOllamaReasoningEffort,
+	"datacanvas": applyReasoningEffortField,
 }
 
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.
@@ -132,10 +127,6 @@ func applyOpenAIReasoning(body *oaiRequest, presetType, wireType, mode string) {
 	clearOpenAIReasoningFields(body)
 	if fn, ok := openAIReasoningTemplates[presetType]; ok {
 		fn(body, mode)
-		return
-	}
-	if wireType == WireOllama {
-		applyOllamaReasoningEffort(body, mode)
 		return
 	}
 	if wireType == WireOpenAICompat {
@@ -189,8 +180,8 @@ func applyMiMoThinking(body *oaiRequest, mode string) {
 	body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budgetTokens}
 }
 
-// Ollama：reasoning_effort
-func applyOllamaReasoningEffort(body *oaiRequest, mode string) {
+// 通用 reasoning_effort 字符串字段（腾讯混元/华为云/千帆/智谱等共用）
+func applyReasoningEffortField(body *oaiRequest, mode string) {
 	if mode == "" || mode == "none" {
 		body.ReasoningEffort = strPtr("none")
 		return

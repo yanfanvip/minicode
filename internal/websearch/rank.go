@@ -118,7 +118,7 @@ func scoreResult(query string, terms []string, r searchResult) int {
 	switch r.Engine {
 	case "baidu":
 		score += 2
-	case "bing":
+	case "bing-cn":
 		score += 1
 	}
 	return score

@@ -111,12 +111,15 @@ func TestDocContentHashRoundTrip(t *testing.T) {
 		t.Fatalf("expected miss, got ok=%v err=%v", ok, err)
 	}
 
-	if err := s.EnsureSectionMeta("/repo/a.md", 1, "Title", 1, "abc123"); err != nil {
+	if err := s.EnsureSectionMeta("/repo/a.md", 1, "Title", 1, "abc123", 1000, 42); err != nil {
 		t.Fatal(err)
 	}
 	hash, ok, err := s.DocContentHash("/repo/a.md")
 	if err != nil || !ok || hash != "abc123" {
 		t.Fatalf("hash = %q ok=%v err=%v", hash, ok, err)
+	}
+	if _, mtime, size, indexed, err := s.DocFileState("/repo/a.md"); err != nil || !indexed || mtime != 1000 || size != 42 {
+		t.Fatalf("file state = mtime=%d size=%d indexed=%v err=%v", mtime, size, indexed, err)
 	}
 
 	// A label-only upsert (what submit_doc_index does) must not erase the hash.

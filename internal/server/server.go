@@ -17,7 +17,6 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/askuser"
-	"github.com/prasenjeet-symon/minicode/internal/browser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -161,9 +160,6 @@ func (s *Server) Start() error {
 	s.askUser = askuser.NewManager()
 	toolRegistry := tool.NewRegistry()
 	toolRegistry.Register(tool.BrowserSearchTool{Run: s.runWebSearch})
-	toolRegistry.Register(tool.FetchPageTool{})
-	toolRegistry.Register(tool.BrowserScreenshotTool{})
-	toolRegistry.Register(tool.BrowserExtractTool{})
 	toolRegistry.Register(tool.NewAskUserTool(s.askUser))
 
 	s.mcpManager = newMCPManager()
@@ -369,8 +365,6 @@ func (s *Server) Start() error {
 		s.shutdownStep("正在关闭 MCP 连接…", s.mcpManager.CloseAll)
 	}
 
-	s.shutdownStep("正在关闭浏览器进程…", browser.Shutdown)
-
 	if s.terminalMgr != nil {
 		s.shutdownStep("正在关闭终端会话…", s.terminalMgr.CloseAll)
 	}
@@ -552,8 +546,8 @@ func (s *Server) openWorkspaceMemory(dir string, workspaceDB *db.DB) (*memory.Me
 // docEmbedder returns the embedding provider for document semantic search.
 // Uses the process-level singleton LocalEmbedder when memory settings are
 // unavailable or point to the local provider. For remote providers (openai,
-// ollama, etc.) a new instance is created on each call (they are lightweight
-// HTTP wrappers, no heavy model loading).
+// openrouter, etc.) a new instance is created on each call (they are
+// lightweight HTTP wrappers, no heavy model loading).
 func (s *Server) docEmbedder() (docindex.Embedder, error) {
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err == nil && cfg != nil {

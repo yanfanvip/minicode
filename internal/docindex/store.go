@@ -79,17 +79,23 @@ func (s *Store) Upsert(entry *PageEntry) error {
 
 // EnsureSectionMeta registers section metadata before labels are generated.
 // contentHash records the source file state this row was extracted from; an
-// empty value leaves any previously stored hash untouched.
-func (s *Store) EnsureSectionMeta(docPath string, pageNum int, sectionTitle string, headingLevel int, contentHash string) error {
+// empty value leaves any previously stored hash untouched. sourceMtime/
+// sourceSize record the file's mtime (unix millis) and byte size at the time
+// contentHash was computed, so a later run can skip re-hashing a file whose
+// mtime and size haven't changed (see DocFileState and the indexer's
+// staleness pre-filter); a non-positive value leaves the stored one alone.
+func (s *Store) EnsureSectionMeta(docPath string, pageNum int, sectionTitle string, headingLevel int, contentHash string, sourceMtime, sourceSize int64) error {
 	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(
-		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, indexed_at)
-		 VALUES (?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)
+		`INSERT INTO doc_page_index (id, doc_path, page_num, section_title, heading_level, keywords, labels, summary, content_hash, source_mtime, source_size, indexed_at)
+		 VALUES (?, ?, ?, ?, ?, '[]', '[]', '', ?, ?, ?, ?)
 		 ON CONFLICT(doc_path, page_num) DO UPDATE SET
 		   section_title = CASE WHEN excluded.section_title != '' THEN excluded.section_title ELSE doc_page_index.section_title END,
 		   heading_level = CASE WHEN excluded.heading_level > 0 THEN excluded.heading_level ELSE doc_page_index.heading_level END,
-		   content_hash = CASE WHEN excluded.content_hash != '' THEN excluded.content_hash ELSE doc_page_index.content_hash END`,
-		id.NewNoteID(), docPath, pageNum, sectionTitle, headingLevel, contentHash, now,
+		   content_hash = CASE WHEN excluded.content_hash != '' THEN excluded.content_hash ELSE doc_page_index.content_hash END,
+		   source_mtime = CASE WHEN excluded.source_mtime > 0 THEN excluded.source_mtime ELSE doc_page_index.source_mtime END,
+		   source_size = CASE WHEN excluded.source_size > 0 THEN excluded.source_size ELSE doc_page_index.source_size END`,
+		id.NewNoteID(), docPath, pageNum, sectionTitle, headingLevel, contentHash, sourceMtime, sourceSize, now,
 	)
 	return err
 }
@@ -109,6 +115,24 @@ func (s *Store) DocContentHash(docPath string) (string, bool, error) {
 		return "", false, fmt.Errorf("read doc content hash: %w", err)
 	}
 	return hash, true, nil
+}
+
+// DocFileState returns the content hash and recorded source mtime/size for an
+// indexed document, used by the indexer's staleness pre-filter to decide
+// whether a file needs re-hashing at all. It reports indexed=false when the
+// document has no rows yet.
+func (s *Store) DocFileState(docPath string) (hash string, mtime int64, size int64, indexed bool, err error) {
+	err = s.db.QueryRow(
+		`SELECT content_hash, source_mtime, source_size FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC LIMIT 1`,
+		docPath,
+	).Scan(&hash, &mtime, &size)
+	if err == sql.ErrNoRows {
+		return "", 0, 0, false, nil
+	}
+	if err != nil {
+		return "", 0, 0, false, fmt.Errorf("read doc file state: %w", err)
+	}
+	return hash, mtime, size, true, nil
 }
 
 // ListIndexedDocPaths returns the distinct document paths indexed under dirPrefix.

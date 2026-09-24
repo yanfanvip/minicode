@@ -16,17 +16,15 @@ type BrowserSearchFunc func(ctx context.Context, sessionID session.SessionID, qu
 const browserSearchTimeout = 240 * time.Second
 
 // BrowserSearchTool searches the web once per user message: top 20 ranked
-// results + top 3 page fetches. Part of the browser tool family alongside
-// fetch_page (single-page view), browser_screenshot, and browser_extract —
-// renamed from web_search now that it's one of several browser capabilities
-// rather than the only one.
+// results + top 3 page fetches. Renamed from web_search to leave room for
+// other browser-family tools in the future.
 type BrowserSearchTool struct {
 	Run BrowserSearchFunc
 }
 
 func (BrowserSearchTool) ID() string { return "browser_search" }
 func (BrowserSearchTool) Description() string {
-	return "每条用户消息执行一次网络搜索（百度/搜狗/Bing）。返回最多 20 条排序结果并自动抓取最相关的 3 个页面。同一用户请求不要重复调用；需要单独查看某个具体网页用 fetch_page。"
+	return "每条用户消息执行一次网络搜索（百度/搜狗/360/Bing）。返回最多 20 条排序结果并自动抓取最相关的 3 个页面。同一用户请求不要重复调用。"
 }
 func (BrowserSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{

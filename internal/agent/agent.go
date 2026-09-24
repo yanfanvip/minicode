@@ -18,7 +18,7 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-			Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "fetch_page", "browser_screenshot", "browser_extract", "ask_user"},
+			Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user"},
 		AllowMCP:    false,
 		System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
 无 bash/write/edit；用 read/glob/grep 查阅代码。勿尝试改文件。
@@ -36,7 +36,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-						Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "fetch_page", "browser_screenshot", "browser_extract", "ask_user"},
+						Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user"},
 		AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -55,7 +55,7 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-						Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "fetch_page", "browser_screenshot", "browser_extract", "read_plan", "edit_plan", "submit_plan", "ask_user"},
+						Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
 		AllowMCP:    false,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
@@ -187,7 +187,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-			Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "fetch_page", "browser_screenshot", "browser_extract", "project_context", "doc_retrieve", "callgraph"},
+			Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "project_context", "doc_retrieve", "callgraph"},
 	AllowMCP:    true,
 	System: `笔记代理。工作流见 AGENT.md「Note 模式」。输出完整 markdown（从 # 标题开始，无前言）。
 
@@ -208,15 +208,14 @@ var IndexAgent = Agent{
 }
 
 // SearchAgent performs web research via a single browser_search call per
-// user message, optionally following up with fetch_page for a specific
-// source that needs a closer read than browser_search's auto-fetched top 3.
+// user message.
 var SearchAgent = Agent{
 	ID:          "search",
 	Name:        "Search",
 	Description: "研究代理——每条用户消息执行一次网络搜索（20 条结果，抓取前 3 个页面）",
-	Tools:       []string{"browser_search", "fetch_page", "read", "grep"},
+	Tools:       []string{"browser_search", "read", "grep"},
 	AllowMCP:    true,
-	System: `研究代理。每条用户消息调用 browser_search 一次；某个来源需要更完整内容时用 fetch_page 单独抓取；综合结果输出 markdown（H1/H2 + 底部参考来源）。
+	System: `研究代理。每条用户消息调用 browser_search 一次；综合结果输出 markdown（H1/H2 + 底部参考来源）。
 
 ` + parallelToolCallsPrompt(),
 }

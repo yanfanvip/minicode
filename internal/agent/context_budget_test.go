@@ -9,8 +9,8 @@ import (
 )
 
 func TestInferContextWindow(t *testing.T) {
-	if got := provider.HeuristicContextWindow("qwen3", "ollama"); got != 32000 {
-		t.Fatalf("ollama default window = %d, want 32000", got)
+	if got := provider.HeuristicContextWindow("gpt-4o"); got != 128000 {
+		t.Fatalf("gpt-4o heuristic window = %d, want 128000", got)
 	}
 	res := provider.ResolveContextWindow(provider.ResolveContextWindowInput{
 		ModelID:      "gpt-4o",

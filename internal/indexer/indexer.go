@@ -87,10 +87,12 @@ type docItem struct {
 }
 
 // stalDoc is a document that needs indexing, paired with the hash of the bytes
-// that decision was made from.
+// that decision was made from and the file stat state observed while making it.
 type stalDoc struct {
-	path string
-	hash string
+	path  string
+	hash  string
+	mtime int64 // unix millis
+	size  int64
 }
 
 // pruneDeletedDocs drops index rows for documents that are no longer on disk.
@@ -131,6 +133,7 @@ func (idx *Indexer) pruneDeletedDocs(present []string) {
 func (idx *Indexer) Run(ctx context.Context) error {
 	// Phase 1: Walk, filter, dedup, and extract text.
 	var allFiles []string
+	statByPath := make(map[string]fs.FileInfo)
 	walkErr := filepath.WalkDir(idx.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip unreadable entries, keep walking
@@ -152,6 +155,11 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		ext := strings.ToLower(filepath.Ext(path))
 		if IsDocFile(ext) {
 			allFiles = append(allFiles, path)
+			// d.Info() reuses the stat data the directory read already produced
+			// on most platforms, so this doesn't cost an extra syscall per file.
+			if info, err := d.Info(); err == nil {
+				statByPath[path] = info
+			}
 		}
 		return nil
 	})
@@ -174,14 +182,32 @@ func (idx *Indexer) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+
+		var mtime, size int64
+		if info, ok := statByPath[filePath]; ok {
+			mtime = info.ModTime().UnixMilli()
+			size = info.Size()
+		}
+
+		indexedHash, indexedMtime, indexedSize, indexed, err := idx.docStore.DocFileState(filePath)
+		if err != nil {
+			slog.Warn("could not check index status, skipping", "path", filePath, "err", err)
+			continue
+		}
+
+		// A file whose mtime and size both match what was recorded at the last
+		// successful index is assumed unchanged, skipping the full content
+		// read+hash below. Either value differing (including a file the
+		// indexer has never stat'd, mtime=0) falls through to the real hash
+		// comparison, which stays the source of truth for actual staleness.
+		if indexed && mtime != 0 && size != 0 && mtime == indexedMtime && size == indexedSize {
+			slog.Debug("skipping unchanged document (mtime/size match)", "path", filePath)
+			continue
+		}
+
 		hash, err := FileContentHash(filePath)
 		if err != nil {
 			slog.Warn("could not hash document, skipping", "path", filePath, "err", err)
-			continue
-		}
-		indexedHash, indexed, err := idx.docStore.DocContentHash(filePath)
-		if err != nil {
-			slog.Warn("could not check index status, skipping", "path", filePath, "err", err)
 			continue
 		}
 		if indexed {
@@ -199,7 +225,7 @@ func (idx *Indexer) Run(ctx context.Context) error {
 				continue
 			}
 		}
-		toIndex = append(toIndex, stalDoc{path: filePath, hash: hash})
+		toIndex = append(toIndex, stalDoc{path: filePath, hash: hash, mtime: mtime, size: size})
 	}
 
 	if len(toIndex) == 0 {
@@ -243,7 +269,7 @@ func (idx *Indexer) processDocument(ctx context.Context, doc stalDoc) error {
 
 	// Ensure section metadata and build corpora.
 	for _, p := range pages {
-		if err := idx.docStore.EnsureSectionMeta(doc.path, p.PageNum, p.SectionTitle, p.HeadingLevel, doc.hash); err != nil {
+		if err := idx.docStore.EnsureSectionMeta(doc.path, p.PageNum, p.SectionTitle, p.HeadingLevel, doc.hash, doc.mtime, doc.size); err != nil {
 			slog.Warn("ensure section meta failed", "path", doc.path, "page", p.PageNum, "err", err)
 		}
 	}

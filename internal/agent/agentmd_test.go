@@ -124,7 +124,6 @@ func TestAgentMDToolNameConsistency(t *testing.T) {
 		tool.CallGraphTool{}, tool.ProjectContextTool{},
 		tool.DocRetrieveTool{}, tool.NotebookTool{},
 		tool.TaskSummaryTool{}, tool.BrowserSearchTool{},
-		tool.FetchPageTool{}, tool.BrowserScreenshotTool{}, tool.BrowserExtractTool{},
 		tool.BreakdownTool{}, tool.SubmitPlanTool{},
 		tool.ReadPlanTool{}, tool.EditPlanTool{},
 		tool.SubmitDocIndexTool{}, tool.AskUserTool{},

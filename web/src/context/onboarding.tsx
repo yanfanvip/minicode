@@ -19,15 +19,15 @@ interface OnboardingContextValue {
 const OnboardingContext = createContext<OnboardingContextValue>();
 
 // A provider counts as "configured" when its key is stored in the DB (apiKey
-// sentinel "__SET__") or supplied via environment variable. Keyless local
-// providers (Ollama) instead count as configured once a base URL is set —
-// otherwise completing the wizard with Ollama would leave the app looking
-// unconfigured and bounce the user back into onboarding.
+// sentinel "__SET__") or supplied via environment variable. Keyless custom
+// endpoints instead count as configured once a base URL is set — otherwise
+// completing the wizard with one would leave the app looking unconfigured
+// and bounce the user back into onboarding.
 function isConfigured(configs: ProviderConfig[]): boolean {
   return configs.some((c) => {
     if (c.apiKey === '__SET__' || c.envKeySet) return true;
     if (c.envBaseURLSet) return true;
-    if (c.providerId === 'ollama' || c.providerId === 'openai_compat' || c.isCustom || c.openaiCompat) {
+    if (c.providerId === 'openai_compat' || c.isCustom || c.openaiCompat) {
       return c.baseUrl.trim() !== '';
     }
     return false;

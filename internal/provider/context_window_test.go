@@ -51,18 +51,3 @@ func TestExtractContextLengthFromModelEntry(t *testing.T) {
 	}
 }
 
-func TestParseNumCtxAndModelInfo(t *testing.T) {
-	if got := parseNumCtx("num_ctx 8192\ntemperature 0.7"); got != 8192 {
-		t.Fatalf("parameters num_ctx=%d", got)
-	}
-	if got := parseNumCtx("PARAMETER num_ctx 16384\nPARAMETER stop <|eot|>"); got != 16384 {
-		t.Fatalf("modelfile num_ctx=%d", got)
-	}
-	info := map[string]any{
-		"llama.context_length": float64(131072),
-		"general.architecture": "llama",
-	}
-	if got := scanModelInfoContextLength(info); got != 131072 {
-		t.Fatalf("arch context=%d", got)
-	}
-}

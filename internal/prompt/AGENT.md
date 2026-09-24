@@ -23,7 +23,7 @@
 5. **project_context(action=doc_tree, subdir=...)** — 浏览已索引**文档**目录树（不含 `.go`）
 6. 索引未覆盖或需精确字符串时，回退 **glob/grep**
 7. 历史决策 → **memory_recall** → **`.minicode/MEMORY.md`**（L0 已注入）
-8. 外部信息 → **browser_search**（查看具体网页用 **fetch_page**；截图/结构化提取用 **browser_screenshot** / **browser_extract**）
+8. 外部信息 → **browser_search**
 
 ### 文档与代码不一致
 

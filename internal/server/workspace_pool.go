@@ -42,6 +42,11 @@ type WorkspaceHandle struct {
 	mem   *memory.Memory
 
 	lastAccess time.Time // 最近一次被访问的时间
+
+	// vacuumCancel stops this workspace's periodic VACUUM goroutine when the
+	// handle is closed (idle reap or pool shutdown) — mirrors globalDB's
+	// vacuumCancel in server.go, but scoped per workspace DB.
+	vacuumCancel context.CancelFunc
 }
 
 // MemoryOpener opens agentic memory for a workspace when enabled.
@@ -141,6 +146,12 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	}
 	h.Tools = buildWorkspaceTools(h, p, p.docEmbedderTool())
 
+	// Workspace DBs see the same insert/delete churn as globalDB (session/message
+	// rotation) but were never vacuumed — only globalDB had a scheduled VACUUM.
+	vacuumCtx, vacuumCancel := context.WithCancel(context.Background())
+	h.vacuumCancel = vacuumCancel
+	go database.ScheduledVacuum(vacuumCtx, 24*time.Hour)
+
 	if stuck, err := h.NoteStore.RecoverStuckNotes(); err != nil {
 		slog.Warn("recover stuck notes", "workspace", dir, "err", err)
 	} else if len(stuck) > 0 {
@@ -173,6 +184,7 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if existing, ok := p.handles[dir]; ok {
+		vacuumCancel()
 		_ = database.Close()
 		existing.lastAccess = time.Now()
 		return existing, nil
@@ -236,6 +248,9 @@ func (p *WorkspacePool) CloseAll() {
 	p.closed = true
 	close(p.stopCh)
 	for dir, h := range p.handles {
+		if h.vacuumCancel != nil {
+			h.vacuumCancel()
+		}
 		h.memMu.Lock()
 		if h.mem != nil && h.mem.Store != nil {
 			_ = h.mem.Store.Close()
@@ -361,6 +376,9 @@ func (p *WorkspacePool) closeOne(dir string) {
 	delete(p.handles, dir)
 	p.mu.Unlock()
 
+	if h.vacuumCancel != nil {
+		h.vacuumCancel()
+	}
 	h.memMu.Lock()
 	if h.mem != nil && h.mem.Store != nil {
 		_ = h.mem.Store.Close()
@@ -368,6 +386,13 @@ func (p *WorkspacePool) closeOne(dir string) {
 	h.mem = nil
 	h.memMu.Unlock()
 	if h.DB != nil {
+		// The idle timeout (10 min default) is far shorter than the 24h
+		// periodic VACUUM interval, so most workspace handles close long
+		// before a scheduled run ever fires. Vacuum opportunistically here
+		// instead, same as the final best-effort VACUUM on server shutdown.
+		if err := h.DB.Vacuum(); err != nil {
+			slog.Warn("vacuum workspace database on idle close", "dir", dir, "err", err)
+		}
 		_ = h.DB.Close()
 	}
 	slog.Info("workspace closed due to idle timeout", "dir", dir)

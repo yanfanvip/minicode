@@ -203,23 +203,13 @@ minicode serve --webroot /app/minicode
 | `MINICODE_LOG_LEVEL` | `debug` / `info` / `warn` / `error` |
 | `MINICODE_LOG_FORMAT` | `json` 或文本 |
 
-#### 浏览器工具（可选）
+#### 网页搜索（可选）
 
-启用后 Agent 可使用一组基于 Lightpanda 的浏览器工具：
-
-| 工具 | 说明 |
-| ---- | ---- |
-| `browser_search` | 网页搜索（**每条用户消息限 1 次**）：检索最多 20 条结果、按相关度排序，并自动抓取最相关的 3 个页面 |
-| `fetch_page` | 抓取单个网页并返回可读正文（Markdown/纯文本），不受 `browser_search` 的每消息限次约束 |
-| `browser_screenshot` | 在真实浏览器中渲染指定网页并截图（PNG）；需要 Lightpanda CDP 可用，无 HTTP 降级 |
-| `browser_extract` | 用 CSS 选择器从网页提取结构化数据（JSON），优先用 Lightpanda 渲染后的 DOM，不可用时降级为静态 HTML 解析 |
+启用后 Agent 可调用 `browser_search`（**每条用户消息限 1 次**）：并发查询百度/搜狗/360/必应(cn.bing.com)，合并去重排序返回最多 20 条结果，并自动抓取最相关的 3 个页面。纯 HTTP 抓取 + 解析，内置实现，无需第三方服务、无需 API Key。
 
 | 变量 | 说明 |
 | ---- | ---- |
-| `MINICODE_SEARCH_ENABLED` | `true` 启用浏览器工具（等同 **设置 → 通用 → 启用 Web 搜索**） |
-| `MINICODE_LIGHTPANDA_CDP_URL` | 指向一个已运行的 CDP 端点（如手动启动的 `lightpanda serve`，或其他兼容 CDP 的浏览器），跳过自动拉起 lightpanda；`browser_screenshot`/`browser_extract` 用 |
-| `MINICODE_LIGHTPANDA_SERVE_ARGS` | 覆盖自动拉起时 `lightpanda serve` 的参数（空格分隔，`--host`/`--port` 会自动追加） |
-| `MINICODE_BROWSER_SETTLE_MS` | 页面 `load` 事件后再等待多久（毫秒）才认为渲染完成，默认 500 |
+| `MINICODE_SEARCH_ENABLED` | `true` 启用网页搜索（等同 **设置 → 通用 → 启用 Web 搜索**） |
 
 在 **设置 → 通用** 中打开开关即可。详见 [网页搜索配置](#网页搜索可选)。
 
@@ -233,7 +223,7 @@ minicode serve --webroot /app/minicode
 
 Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_search`）。
 
-> 内置 **浏览器工具**（`browser_search`/`fetch_page`/`browser_screenshot`/`browser_extract`，其中 `browser_search` 每条用户消息 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
+> 内置 **网页搜索**（`browser_search`，每条用户消息 1 次）由 **设置 → 通用** 单独管理，与下方 MCP 示例无关。
 
 跨平台推荐配置（Linux / macOS / Windows 通用）：
 
@@ -290,25 +280,13 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 切换 Embedding 提供商或模型后会自动重建向量索引。
 
-### 浏览器工具（可选）
+### 网页搜索（可选）
 
-在 **设置 → 通用 → 启用 Web 搜索** 中打开开关，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。开启后 Agent 可使用整组浏览器工具，而不只是搜索：
+在 **设置 → 通用 → 启用 Web 搜索** 中打开开关，或设置环境变量 `MINICODE_SEARCH_ENABLED=true`。
 
-- **`browser_search`**（**每条用户消息 1 次**）：并发检索百度/搜狗/Bing，合并去重后按相关度排序返回 **20 条**结果，并并行抓取 **最相关的 3 个**页面正文。
-- **`fetch_page`**：抓取用户提到的单个网页，返回可读正文；不受每消息限次约束。
-- **`browser_screenshot`**：在真实浏览器中渲染网页并截图（PNG），用于查看视觉效果/布局。
-- **`browser_extract`**：用 CSS 选择器从网页提取结构化数据（表格行、链接、价格等），返回 JSON。
+启用后 Agent 可调用 **`browser_search`**（**每条用户消息 1 次**）：并发查询百度、搜狗、360、必应中国站（cn.bing.com），合并去重后按相关度排序返回 **20 条**结果，并并行抓取 **最相关的 3 个**页面正文。
 
-页面抓取/截图/提取优先使用 [Lightpanda](https://lightpanda.io/)（支持 JS 渲染，无需 Chromium）。若系统未安装，MiniCode 会**自动下载**到 data-dir（`lightpanda/` 目录，约 60–130 MB）。`browser_search`/`fetch_page`/`browser_extract` 在下载失败或未支持的平台（如 Windows 原生）时会**降级为 HTTP** 抓取静态 HTML；`browser_screenshot` 没有降级路径（截图必须依赖真实渲染引擎），会返回明确错误。
-
-| 变量 | 说明 |
-| ---- | ---- |
-| `MINICODE_LIGHTPANDA_PATH` | 指定已安装的 Lightpanda 可执行文件（优先于自动下载） |
-| `MINICODE_LIGHTPANDA_DIR` | 覆盖 Lightpanda 缓存目录（默认 `<data-dir>/lightpanda`） |
-| `MINICODE_LIGHTPANDA_WAIT_MS` | `fetch_page`/`browser_search` 页面加载等待毫秒数（默认 `2000`） |
-| `MINICODE_LIGHTPANDA_CDP_URL` | 指向已运行的 CDP 端点，跳过自动拉起 `lightpanda serve`；`browser_screenshot`/`browser_extract` 用 |
-| `MINICODE_LIGHTPANDA_SERVE_ARGS` | 覆盖自动拉起 `lightpanda serve` 时的参数 |
-| `MINICODE_BROWSER_SETTLE_MS` | `browser_screenshot`/`browser_extract` 页面 `load` 后的渲染等待毫秒数（默认 `500`） |
+基于纯 HTTP 请求 + 静态 HTML 解析实现，内置于程序本身，不依赖任何第三方服务或浏览器引擎，也不需要 API Key；代价是看不到需要 JavaScript 渲染才会出现的内容。
 
 ---
 
@@ -359,7 +337,6 @@ minicode serve
   config.db         # 全局配置（Provider API Key、模型开关、Memory/Search 设置等）
   mcp.json          # MCP 服务器配置（全局）
   embed-model/      # 本地 Embedding 模型缓存
-  lightpanda/       # Lightpanda 浏览器缓存
   minicode.sock     # Unix socket 模式下的套接字
 ```
 
@@ -518,7 +495,7 @@ rm -rf web/dist dist
 | Git Worktrees | Plan 任务隔离分支，支持并行与自动 PR |
 | Knowledge Graph | Agent 记忆与向量检索 |
 | Call Graph | 函数级调用关系 |
-| Browser | 内置 browser_search/fetch_page/browser_screenshot/browser_extract（基于 Lightpanda CDP） |
+| Search | 内置 browser_search（百度/搜狗/360/必应中国站，纯 HTTP 抓取 + 解析，无第三方服务） |
 
 ---
 

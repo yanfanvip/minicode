@@ -83,6 +83,6 @@ func (t ReadPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 
 	return Result{
 		Title:  title,
-		Output: output,
+		Output: LimitToolOutputForTool("read_plan", output),
 	}, nil
 }

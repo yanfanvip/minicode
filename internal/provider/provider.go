@@ -268,30 +268,15 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 
 // NewCustomProvider creates a user-configured endpoint with an explicit API protocol.
 func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, error) {
-	wireType, resolvedURL, _ := ResolveProviderConfig(providerType, baseURL, "")
+	_, resolvedURL, _ := ResolveProviderConfig(providerType, baseURL, "")
 	if resolvedURL == "" {
 		return nil, fmt.Errorf("base URL is required for provider %q", providerType)
 	}
-	switch wireType {
-	case WireOllama:
-		p := NewOllamaProvider()
-		p.id = id
-		p.presetType = providerType
-		if providerType == "" {
-			p.presetType = WireOllama
-		}
-		if apiKey != "" {
-			p.apiKey = apiKey
-		}
-		p.baseURL = resolvedURL
-		return p, nil
-	default:
-		pt := providerType
-		if pt == "" {
-			pt = WireOpenAICompat
-		}
-		return NewCompatibleProvider(id, apiKey, resolvedURL, pt), nil
+	pt := providerType
+	if pt == "" {
+		pt = WireOpenAICompat
 	}
+	return NewCompatibleProvider(id, apiKey, resolvedURL, pt), nil
 }
 
 // LocalEmbedderProvider is the provider ID for the inbuilt, no-dependency
@@ -318,7 +303,7 @@ func (r *Registry) RefreshModels() {
 
 // ProviderPriority is the stable order used to choose a default provider when a
 // session does not specify a model.
-var ProviderPriority = []string{"openai", "openrouter", "openai_compat", "ollama"}
+var ProviderPriority = []string{"openai", "openrouter", "openai_compat"}
 
 // Default returns the highest-priority registered provider, or nil if the
 // registry has no providers.

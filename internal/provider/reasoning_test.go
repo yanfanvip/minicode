@@ -127,20 +127,6 @@ func TestApplyOpenAIReasoning_Minimax(t *testing.T) {
 	}
 }
 
-// ── Ollama：reasoning_effort string ────────────────────────────────────────
-
-func TestApplyOpenAIReasoning_Ollama(t *testing.T) {
-	off := marshalReasoningBody(t, "ollama", "ollama", "none")
-	if off["reasoning_effort"] != "none" {
-		t.Fatalf("off: reasoning_effort = %#v", off["reasoning_effort"])
-	}
-
-	on := marshalReasoningBody(t, "ollama", "ollama", "medium")
-	if on["reasoning_effort"] != "medium" {
-		t.Fatalf("on: reasoning_effort = %#v", on["reasoning_effort"])
-	}
-}
-
 // ── 腾讯混元：reasoning_effort string ──────────────────────────────────────
 
 func TestApplyOpenAIReasoning_Tencent(t *testing.T) {
@@ -343,7 +329,7 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		"deepseek", "volcengine", "qianfan", "zhipu", "stepfun",
 		"tencent", "huawei", "sensenova", "iflytek", "ctyun",
 		"chinamobile", "unicom", "datacanvas",
-		"ollama", WireOpenAICompat,
+		WireOpenAICompat,
 	}
 	for _, v := range effortVendors {
 		if ui := ReasoningUIFor(v); ui != ReasoningUIEffort {

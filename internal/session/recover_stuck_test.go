@@ -74,3 +74,57 @@ func TestRecoverStuckMessagesAbortsOrphans(t *testing.T) {
 		t.Fatal("ask_user recovery should produce output")
 	}
 }
+
+// TestRecoverAllStuckMessagesSkipsFinishedSessions locks in the perf fix: a session
+// with no unfinished assistant message and no pending/running tool part must never
+// be visited by RecoverStuckMessages's expensive GetMessages(200)+parts load — the
+// SQL pre-filter should exclude it entirely, and its finished message must be
+// untouched by the batch run.
+func TestRecoverAllStuckMessagesSkipsFinishedSessions(t *testing.T) {
+	store := setupStore(t)
+	dir := t.TempDir()
+
+	stuckSess := &Session{ID: SessionID(id.NewSessionID()), Directory: dir, CreatedAt: Now(), UpdatedAt: Now()}
+	doneSess := &Session{ID: SessionID(id.NewSessionID()), Directory: dir, CreatedAt: Now(), UpdatedAt: Now()}
+	if err := store.Create(stuckSess); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(doneSess); err != nil {
+		t.Fatal(err)
+	}
+
+	stuckMsg := &MessageInfo{ID: MessageID(id.NewMessageID()), SessionID: stuckSess.ID, Role: RoleAssistant, CreatedAt: Now()}
+	if err := store.CreateMessage(stuckMsg); err != nil {
+		t.Fatal(err)
+	}
+
+	finish := "stop"
+	doneMsg := &MessageInfo{ID: MessageID(id.NewMessageID()), SessionID: doneSess.ID, Role: RoleAssistant, Finish: &finish, CreatedAt: Now()}
+	if err := store.CreateMessage(doneMsg); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := store.stuckCandidateSessionIDs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 || candidates[0] != stuckSess.ID {
+		t.Fatalf("candidates = %v, want only %v", candidates, stuckSess.ID)
+	}
+
+	result, err := store.RecoverAllStuckMessages(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.MessagesAborted != 1 {
+		t.Fatalf("MessagesAborted = %d, want 1", result.MessagesAborted)
+	}
+
+	doneAfter, err := store.GetMessages(doneSess.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doneAfter) != 1 || doneAfter[0].Info.Finish == nil || *doneAfter[0].Info.Finish != "stop" {
+		t.Fatalf("finished session's message was touched: %+v", doneAfter[0].Info)
+	}
+}

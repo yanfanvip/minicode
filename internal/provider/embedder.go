@@ -12,7 +12,6 @@ import (
 var embedEnvVars = map[string]struct{ key, baseURL string }{
 	"openai":        {key: "OPENAI_API_KEY", baseURL: "OPENAI_BASE_URL"},
 	"openrouter":    {key: "OPENROUTER_API_KEY"},
-	"ollama":        {key: "OLLAMA_API_KEY", baseURL: "OLLAMA_BASE_URL"},
 	"openai_compat": {key: "OPENAI_COMPAT_API_KEY", baseURL: "OPENAI_COMPAT_BASE_URL"},
 }
 
@@ -20,7 +19,6 @@ var embedEnvVars = map[string]struct{ key, baseURL string }{
 var DefaultEmbedModels = map[string]string{
 	"openai":     "text-embedding-3-small",
 	"openrouter": "openai/text-embedding-3-small",
-	"ollama":     "nomic-embed-text",
 }
 
 // BuildEmbedder constructs an embedding provider from memory config and saved
@@ -47,8 +45,8 @@ func BuildEmbedder(cfg *session.MemoryConfig, providerCfgs map[string]*session.P
 	}
 
 	switch providerID {
-	case "openai", "openrouter", "ollama", "openai_compat":
-		if providerID != "ollama" && apiKey == "" && baseURL == "" {
+	case "openai", "openrouter", "openai_compat":
+		if apiKey == "" && baseURL == "" {
 			return nil, fmt.Errorf("embedding provider %q is not configured — add API credentials in Settings → Models", providerID)
 		}
 		if model == "" {

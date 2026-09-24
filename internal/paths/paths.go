@@ -105,14 +105,6 @@ func EmbedModelDir() string {
 	return filepath.Join(GlobalRoot(), "embed-model")
 }
 
-// LightpandaDir returns the cache directory for the Lightpanda browser binary.
-func LightpandaDir() string {
-	if env := strings.TrimSpace(os.Getenv("MINICODE_LIGHTPANDA_DIR")); env != "" {
-		return env
-	}
-	return filepath.Join(GlobalRoot(), "lightpanda")
-}
-
 // PlansRelDir returns a path suitable for agent prompts (relative to workspace when possible).
 func PlansRelDir(workspace string) string {
 	dir := PlansDir(workspace)

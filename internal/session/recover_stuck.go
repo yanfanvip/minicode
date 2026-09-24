@@ -121,20 +121,65 @@ func recoverAskUserOutput(input json.RawMessage) string {
 }
 
 // RecoverAllStuckMessages heals orphan agent state across every session in a directory.
+//
+// Only sessions with an actual recovery candidate are loaded in full: RecoverStuckMessages
+// is a no-op for any session with no assistant message missing its Finish and no tool part
+// left pending/running (that's the only state it ever acts on — see its body), so a cheap
+// SQL pre-filter that finds just those candidate session IDs skips the expensive
+// GetMessages(200)+parts load for every unaffected session in the directory.
 func (s *Store) RecoverAllStuckMessages(directory string) (RecoverStuckResult, error) {
-	sessions, err := s.ListAll(directory)
+	sessionIDs, err := s.stuckCandidateSessionIDs(directory)
 	if err != nil {
 		return RecoverStuckResult{}, err
 	}
 	var total RecoverStuckResult
-	for _, sess := range sessions {
-		got, err := s.RecoverStuckMessages(sess.ID)
+	for _, sessionID := range sessionIDs {
+		got, err := s.RecoverStuckMessages(sessionID)
 		if err != nil {
-			slog.Warn("recover stuck session messages", "session", sess.ID, "err", err)
+			slog.Warn("recover stuck session messages", "session", sessionID, "err", err)
 			continue
 		}
 		total.MessagesAborted += got.MessagesAborted
 		total.ToolsCancelled += got.ToolsCancelled
 	}
 	return total, nil
+}
+
+// stuckCandidateSessionIDs returns the sessions in directory that have at least one
+// assistant message with no Finish yet, or one tool part still pending/running — the
+// only two conditions RecoverStuckMessages ever acts on.
+func (s *Store) stuckCandidateSessionIDs(directory string) ([]SessionID, error) {
+	rows, err := s.db.Query(
+		`SELECT s.id FROM session s
+		 WHERE s.directory = ?
+		 AND (
+		   EXISTS (
+		     SELECT 1 FROM part p
+		     WHERE p.session_id = s.id
+		       AND json_extract(p.data, '$.type') = 'tool'
+		       AND json_extract(p.data, '$.data.state.status') IN ('pending', 'running')
+		   )
+		   OR EXISTS (
+		     SELECT 1 FROM message m
+		     WHERE m.session_id = s.id
+		       AND json_extract(m.data, '$.role') = 'assistant'
+		       AND json_extract(m.data, '$.finish') IS NULL
+		   )
+		 )`,
+		directory,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("stuck candidate sessions: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []SessionID
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, SessionID(id))
+	}
+	return ids, rows.Err()
 }

@@ -22,7 +22,7 @@
 4. `read` 源码验证
 5. `project_context(action=doc_tree)` / `grep` / `glob` 按需回退
 6. `memory_recall` / `.minicode/MEMORY.md`
-7. `browser_search` — 外部信息；`fetch_page` 看具体网页；`browser_screenshot` / `browser_extract` 截图与结构化提取
+7. `browser_search` — 外部信息
 
 冲突时以 **callgraph + read 源码** 为准。
 

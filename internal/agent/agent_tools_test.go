@@ -21,9 +21,6 @@ var allRegisteredToolIDs = map[string]string{
 	"notebook":              "NotebookTool",
 	"project_context":       "ProjectContextTool",
 	"browser_search":        "BrowserSearchTool",
-	"fetch_page":            "FetchPageTool",
-	"browser_screenshot":    "BrowserScreenshotTool",
-	"browser_extract":       "BrowserExtractTool",
 	"memory_recall":         "MemoryRecallTool",
 	"read_plan":             "ReadPlanTool",
 	"edit_plan":             "EditPlanTool",
@@ -168,9 +165,9 @@ func TestAgentExcludedToolsConsistent(t *testing.T) {
 	excluded := map[string][]string{
 		"build":     {"read_plan", "edit_plan", "submit_plan"},
 		"chat":      {"bash", "write", "edit"},
-		"breakdown": {"browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
+		"breakdown": {"browser_search"},
 		"note":      {"write", "edit"},
-		"index":     {"write", "edit", "browser_search", "fetch_page", "browser_screenshot", "browser_extract"},
+		"index":     {"write", "edit", "browser_search"},
 	}
 
 	for _, a := range allAgents() {

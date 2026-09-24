@@ -43,9 +43,6 @@ func (s *Server) handleGetPricing(w http.ResponseWriter, r *http.Request) {
 	switch provider {
 	case "openrouter":
 		s.handleOpenRouterPricing(w, r)
-	case "ollama":
-		// Local Ollama is free; cloud Ollama has no public pricing API.
-		writeJSON(w, http.StatusOK, map[string]float64{})
 	case "":
 		writeError(w, http.StatusBadRequest, "provider is required")
 	default:

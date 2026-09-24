@@ -5,35 +5,14 @@ import { useSession } from '../context/session';
 import { setProviderConfig, validateProviderConfig, type ModelInfo } from '../api/client';
 import { PROVIDER_DEFS, type ProviderDef } from '../lib/providers';
 
-// Providers that work without an API key (local).
-const KEYLESS = new Set(['ollama']);
-const OLLAMA_DEFAULT_BASE_URL = 'http://localhost:11434/v1';
 const OPENAI_COMPAT_DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
 const KEY_HINTS: Record<string, string> = {
   anthropic: 'sk-ant-...',
   openai: 'sk-...',
   openrouter: 'sk-or-...',
-  ollama: '可选 — 仅用于受保护/远程 Ollama',
   openai_compat: '部分本地端点可选',
 };
-
-// isCloudURL mirrors the backend (internal/provider.openai.go isCloudURL) so the
-// onboarding wizard can decide whether Ollama is pointing at a remote/cloud
-// endpoint that may require an API key, versus a local install that never does.
-// An empty base URL is treated as local (defaults to the Ollama localhost URL).
-function isCloudURL(baseURL: string): boolean {
-  const u = baseURL.trim().toLowerCase();
-  if (!u) return false;
-  if (u.includes('localhost') || u.includes('127.0.0.1') || u.includes('0.0.0.0')) {
-    return false;
-  }
-  if (u.includes('://10.') || u.includes('://192.168.')) return false;
-  for (let i = 16; i <= 31; i++) {
-    if (u.includes(`://172.${i}.`)) return false;
-  }
-  return true;
-}
 
 // Onboarding wizard shown on first run when no LLM provider is configured.
 // Step 1 pick provider → step 2 enter credentials → step 3 choose default model.
@@ -57,19 +36,10 @@ export default function Onboarding() {
   const def = createMemo<ProviderDef | undefined>(() =>
     PROVIDER_DEFS.find((p) => p.id === providerId()),
   );
-  // A key field is shown for non-keyless providers, and also for Ollama when the
-  // base URL points at a remote/cloud endpoint (where a key may be required).
-  const showKey = createMemo(() => {
-    const id = providerId();
-    if (!KEYLESS.has(id) && id !== 'openai_compat') return true;
-    if (id === 'openai_compat') return true;
-    return isCloudURL(baseUrl());
-  });
-  const keyRequired = createMemo(() => {
-    const id = providerId();
-    if (id === 'openai_compat') return false;
-    return !KEYLESS.has(id);
-  });
+  // A key field is always shown; it's just not required for openai_compat
+  // (some local/self-hosted endpoints need none).
+  const showKey = createMemo(() => true);
+  const keyRequired = createMemo(() => providerId() !== 'openai_compat');
   const baseRequired = createMemo(() => providerId() === 'openai_compat' || def()?.openaiCompat === true);
   const providerModels = createMemo<ModelInfo[]>(() =>
     session.models().filter(
@@ -94,7 +64,7 @@ export default function Onboarding() {
     setProviderId(id);
     setError('');
     setApiKey('');
-    setBaseUrl(id === 'ollama' ? OLLAMA_DEFAULT_BASE_URL : id === 'openai_compat' ? OPENAI_COMPAT_DEFAULT_BASE_URL : '');
+    setBaseUrl(id === 'openai_compat' ? OPENAI_COMPAT_DEFAULT_BASE_URL : '');
     setModelQuery('');
     resetTest();
     setStep(2);
@@ -266,7 +236,7 @@ export default function Onboarding() {
             <Show when={def()?.hasBaseURL}>
               <label class="block">
                 <span class="mb-1.5 block text-xs font-medium text-zinc-400">
-                  Base URL{providerId() === 'ollama' ? '' : '（可选）'}
+                  Base URL（可选）
                 </span>
                 <input
                   type="text"
@@ -280,14 +250,6 @@ export default function Onboarding() {
                   class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
                 />
               </label>
-            </Show>
-
-            <Show when={providerId() === 'ollama'}>
-              <p class="text-xs text-zinc-500">
-                {isCloudURL(baseUrl())
-                  ? '检测到云端 Ollama 端点 — 若端点需要 API key 请输入，然后确认 base URL。'
-                  : 'Ollama 在本地运行 — 无需 API key。只需确认 base URL。'}
-              </p>
             </Show>
 
             <div class="flex items-center gap-3">

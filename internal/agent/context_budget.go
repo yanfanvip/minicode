@@ -352,19 +352,6 @@ func ResolveContextProfileWithOverride(registry *provider.Registry, modelID stri
 		profile.UseLLMSummary = false
 		profile.RecentBudgetTokens = inputBudget / 3
 	}
-	if profile.ProviderID == "ollama" {
-		// Prefer the resolved effective num_ctx window; keep slightly more
-		// conservative soft/hard ratios for local inference memory pressure.
-		profile.SoftLimitTokens = int(float64(inputBudget) * 0.70)
-		profile.HardLimitTokens = int(float64(inputBudget) * 0.88)
-		profile.RecentBudgetTokens = int(float64(inputBudget) * 0.30)
-		if profile.RecentBudgetTokens < 1536 {
-			profile.RecentBudgetTokens = 1536
-		}
-		if profile.ContextWindowTokens <= 32000 {
-			profile.UseLLMSummary = false
-		}
-	}
 
 	return profile
 }
@@ -487,36 +474,6 @@ func estimateRequestTokens(req provider.StreamRequest) int {
 	}
 	total += estimateToolTokens(req.Tools)
 	return total
-}
-
-// estimateRequestSize is a byte-based fallback kept for logging compatibility.
-func estimateRequestSize(req provider.StreamRequest) int {
-	size := 0
-	if req.BaseSystem != "" {
-		size += len(req.BaseSystem)
-	} else {
-		for _, s := range req.System {
-			size += len(s)
-		}
-	}
-	size += len(req.SessionSummary)
-	for _, m := range req.Messages {
-		size += len(m.Role)
-		if m.Content != nil {
-			size += len(m.Content)
-		}
-		if m.ToolCalls != nil {
-			size += len(m.ToolCalls)
-		}
-		size += len(m.ToolCallID) + len(m.Name)
-		for _, img := range m.Images {
-			size += len(img.Data)
-		}
-	}
-	for _, t := range req.Tools {
-		size += len(t.Name) + len(t.Description) + len(t.Parameters)
-	}
-	return size
 }
 
 func buildStreamRequestForEstimate(baseSystem, sessionSummary string, messages []provider.ModelMessage, tools []provider.ToolDefinition) provider.StreamRequest {

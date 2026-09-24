@@ -651,8 +651,11 @@ func (lr *LoopRunner) runSummaryCompaction(
 	if target <= 0 {
 		target = strategy.ForceCompressTargetTokens
 	}
+	// BaseSystem/SessionSummary/Tools are invariant across passes (only
+	// result.Messages shrinks each iteration), so compute their token cost
+	// once instead of re-estimating it on every one of the up to 8 passes.
+	overhead := estimateFixedOverhead(params.BaseSystem, result.SessionSummary, params.Tools)
 	for pass := 0; pass < 8 && result.TokensAfter > target && len(result.Messages) > 2; pass++ {
-		overhead := estimateFixedOverhead(params.BaseSystem, result.SessionSummary, params.Tools)
 		messageBudget := target - overhead
 		if messageBudget < 1024 {
 			messageBudget = 1024
@@ -663,9 +666,11 @@ func (lr *LoopRunner) runSummaryCompaction(
 			break
 		}
 		result.Messages = next
-		result.TokensAfter = estimateRequestTokens(buildStreamRequestForEstimate(
-			params.BaseSystem, result.SessionSummary, result.Messages, params.Tools,
-		))
+		msgTokens := 0
+		for _, m := range result.Messages {
+			msgTokens += estimateMessageTokens(m)
+		}
+		result.TokensAfter = overhead + msgTokens
 		result.Reason = compactionReasonHardTrunc
 	}
 
@@ -762,24 +767,6 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 		out.Tier = 3
 		return out
 	}
-}
-
-// SummarizeTurn is retained for compatibility but no longer used for automatic
-// per-turn L1 updates. Summary checkpoints are created only by Tier 2/3/Force.
-func (lr *LoopRunner) SummarizeTurn(
-	ctx context.Context,
-	p provider.Provider,
-	chatModelID string,
-	profile *ModelContextProfile,
-	turnMessages []provider.ModelMessage,
-	existingSummary string,
-) (string, bool) {
-	_ = ctx
-	_ = p
-	_ = chatModelID
-	_ = profile
-	_ = turnMessages
-	return existingSummary, false
 }
 
 func splitMessagesByTokenBudget(messages []provider.ModelMessage, recentBudget int) (old, recent []provider.ModelMessage) {

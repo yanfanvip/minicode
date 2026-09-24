@@ -218,19 +218,11 @@ func TestToolGuardConstants(t *testing.T) {
 	if MaxConsecutiveToolCalls <= 0 {
 		t.Errorf("MaxConsecutiveToolCalls = %d, want > 0", MaxConsecutiveToolCalls)
 	}
-	if MaxDuplicateToolCalls <= 0 {
-		t.Errorf("MaxDuplicateToolCalls = %d, want > 0", MaxDuplicateToolCalls)
-	}
 	if MaxToolConsecutiveFailures <= 0 {
 		t.Errorf("MaxToolConsecutiveFailures = %d, want > 0", MaxToolConsecutiveFailures)
 	}
 	if MaxToolCallsPerResponse <= 0 {
 		t.Errorf("MaxToolCallsPerResponse = %d, want > 0", MaxToolCallsPerResponse)
-	}
-	// Duplicate threshold should be strictly less than consecutive limit.
-	if MaxDuplicateToolCalls >= MaxConsecutiveToolCalls {
-		t.Errorf("MaxDuplicateToolCalls(%d) should be < MaxConsecutiveToolCalls(%d)",
-			MaxDuplicateToolCalls, MaxConsecutiveToolCalls)
 	}
 }
 

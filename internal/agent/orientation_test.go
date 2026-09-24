@@ -15,7 +15,10 @@ func TestCompressStaleToolResults_SkipsOrientationTools(t *testing.T) {
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 		{Role: "tool", Name: "read", Content: mustJSONStr(full)},
 	}
-	out := compressStaleToolResults(msgs, 1)
+	cfg := DefaultToolCompressionConfig()
+	cfg.ReadKeepWindow = 1
+	cfg.ToolWindowKeep = 1
+	out := compressToolResultsSmart(msgs, cfg)
 	var overview string
 	_ = json.Unmarshal(out[0].Content, &overview)
 	if overview != full {
