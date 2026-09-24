@@ -24,26 +24,27 @@ func (AskUserTool) ID() string { return "ask_user" }
 func (AskUserTool) PermitsParallel() bool { return false }
 
 func (AskUserTool) Description() string {
-	return `向用户提出最多 5 个互斥方案并等待单选决策。用户会看到标题列表并点击选择。
+	return `向用户提出 2–5 个互斥方案并等待单选决策。用户会看到标题列表并点击选择。
 
-调用场景：实现路径有多种合理选择、需要用户拍板时（架构/库/策略/风格等决策）。
-禁止场景：不要用来问事实性问题或自己可以查代码/文档确认的问题。
+何时用：实现路径/设计有多种合理选择、需要用户拍板（架构/依赖/策略/风格）。
+何时不用：事实性问题，或自己读代码/查文档就能确认的问题。
 
-参数说明：
-- question（string，必填）：一句话说清楚的决策问题
-- options（string 数组，必填，2–5 项）：每项必须严格遵循 "id: 标题" 或 "id: 标题 - 说明" 格式
-    id 为简短英文标识（如 "redis" / "a"），不能重复，不能用 "__custom__"
-    ⚠️ 每项必须以 "id: " 开头，冒号和空格不能省略。禁止使用 "标题 — 说明" 等不含 id 的格式
-- recommended（integer，必填）：推荐项的数组索引（从 0 开始），超时后自动采用
-- allow_custom（boolean，可选，默认 true）
-- timeout_seconds（integer，可选，默认 600）
+参数（每一条不满足都会直接调用失败）：
+- question（string，必填）：一句话说清楚的决策问题，不能为空
+- options（string 数组，必填，2–5 项）：每项严格为 "id: 标题" 或 "id: 标题 - 说明"
+    id 为短英文小写标识（如 a、redis）：非空、不重复、不得用 "__custom__"
+    ⚠️ 每项必须以 "id: "（英文冒号+空格）开头；中文或缺前缀的项无法生成 id，必然报错
+- recommended（integer，必填）：推荐项下标，从 0 开始，必须 < options 数量（2 项只能填 0/1）
+- allow_custom / timeout_seconds：可选，默认 true / 600
 
-格式示例（正确）：
-{"question": "缓存方案选择", "options": ["redis: Redis - 成熟稳定", "memcached: Memcached - 轻量", "inmemory: 进程内缓存 - 零依赖"], "recommended": 0}
+简短示例：
+{"question": "用哪种缓存方案？", "options": ["redis: Redis - 成熟稳定", "memc: Memcached - 轻量零依赖"], "recommended": 0}
 
-格式错误示例（禁止）：
-❌ ["Redis — 成熟稳定", "Memcached — 轻量"]  （缺少 id: 前缀）
-❌ ["全部提交 — 将修改按功能拆分"]           （缺少 id: 前缀）`
+常见失败（避免）：
+❌ 缺 id 前缀：["Redis - 成熟稳定", "Memcached - 轻量"] → 应为 ["redis: Redis - 成熟稳定", ...]
+❌ recommended 越界：2 个选项却填 2（有效范围 0–1）
+❌ 上一次调用未回复就再发一次 → 报 "already pending"，同问题不要重复调用
+❌ question 为空、JSON 格式错误、选项少于 2 或多于 5 个`
 }
 
 func (AskUserTool) Parameters() json.RawMessage {
@@ -52,7 +53,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 		"properties": {
 			"question": {
 				"type": "string",
-				"description": "需要用户决策的问题（必填）。一句话说清楚"
+				"description": "需要用户决策的问题（必填，非空）。一句话说清楚"
 			},
 			"options": {
 				"type": "array",
@@ -63,7 +64,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 			},
 			"recommended": {
 				"type": "integer",
-				"description": "推荐方案的数组索引（从 0 开始，必填），超时后自动采用"
+				"description": "推荐方案的数组下标（必填，从 0 开始且必须小于 options 数量），超时后自动采用"
 			},
 			"allow_custom": {
 				"type": "boolean",
