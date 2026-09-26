@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1105,11 +1106,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				pendingToolCalls = append(pendingToolCalls, tc)
 
 				// Create tool part
-				toolInput := evt.ToolInput
-				if len(toolInput) == 0 {
-					toolInput = json.RawMessage("{}")
-				}
-				toolData, _ := json.Marshal(session.ToolPartData{
+				toolInput := safeToolInput(evt.ToolInput)
+				toolData, err := json.Marshal(session.ToolPartData{
 					Tool:   tc.Name,
 					CallID: callID,
 					State: session.ToolState{
@@ -1117,6 +1115,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 						Input:  toolInput,
 					},
 				})
+				if err != nil || len(toolData) == 0 {
+					// Never persist a nil/empty part.Data: the follow-up
+					// unmarshal would yield a zero ToolPartData and wipe
+					// Tool/CallID on the next update.
+					slog.Error("marshal tool part data, using fallback", "err", err, "tool", tc.Name, "callId", callID)
+					toolData = []byte(`{"tool":` + strconv.Quote(tc.Name) + `,"callId":` + strconv.Quote(callID) +
+						`,"state":{"status":"pending","input":{}}}`)
+				}
 				toolPart := &session.Part{
 					ID:        session.PartID(id.NewPartID()),
 					MessageID: assistantID,
@@ -1436,14 +1442,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CallID: tc.CallID,
 					State: session.ToolState{
 						Status: session.ToolError,
-						Input:  tc.Input,
+						Input:  safeToolInput(tc.Input),
 						Error:  &skippedMsg,
 						Title:  &tc.Name,
 						Time:   toolDataStateTime(part),
 					},
 				}
 				completedByCallID[tc.CallID] = toolData
-				updatedData, _ := json.Marshal(toolData)
+				updatedData, merr := json.Marshal(toolData)
+				if merr != nil || len(updatedData) == 0 {
+					slog.Error("marshal skipped tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
+					continue
+				}
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
 				lr.storeOf(ctx).UpdatePart(part)
@@ -1502,7 +1512,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					CallID: tc.CallID,
 					State: session.ToolState{
 						Status:   session.ToolCompleted,
-						Input:    tc.Input,
+						Input:    safeToolInput(tc.Input),
 						Output:   &cachedOutput,
 						Title:    &title,
 						Image:    tc._cached.Image,
@@ -1511,7 +1521,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					},
 				}
 				completedByCallID[tc.CallID] = toolData
-				updatedData, _ := json.Marshal(toolData)
+				updatedData, merr := json.Marshal(toolData)
+				if merr != nil || len(updatedData) == 0 {
+					slog.Error("marshal cached tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
+					continue
+				}
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
 				lr.storeOf(ctx).UpdatePart(part)
@@ -1574,7 +1588,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					return
 				}
 				var toolData session.ToolPartData
-				json.Unmarshal(part.Data, &toolData)
+				if err := json.Unmarshal(part.Data, &toolData); err != nil {
+					// Unreadable (e.g. previously persisted nil) part data: rebuild
+					// below rather than persisting a zero ToolPartData, which would
+					// permanently wipe Tool/CallID from the DB.
+					slog.Warn("tool part data unreadable, rebuilding", "part", part.ID, "err", err)
+					toolData = session.ToolPartData{}
+				}
+				// Re-assert identity so no round-trip can drop it.
+				toolData.Tool = tc.Name
+				toolData.CallID = tc.CallID
 				// Preserve existing metadata so ask_user markers (question, options,
 				// deadline, etc.) survive the transition from pending → running.
 				// Without this, a polling fetch between markToolRunning and
@@ -1582,14 +1605,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// causing the frontend choice panel to disappear.
 				toolData.State = session.ToolState{
 					Status:   session.ToolRunning,
-					Input:    toolData.State.Input,
+					Input:    safeToolInput(toolData.State.Input),
 					Title:    &tc.Name,
 					Metadata: toolData.State.Metadata,
 					Time: session.ToolTime{
 						Start: session.Now(),
 					},
 				}
-				updatedData, _ := json.Marshal(toolData)
+				updatedData, err := json.Marshal(toolData)
+				if err != nil || len(updatedData) == 0 {
+					slog.Error("marshal running tool part", "err", err, "tool", tc.Name, "callId", tc.CallID)
+					return
+				}
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
 				lr.storeOf(ctx).UpdatePart(part)
@@ -1655,15 +1682,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 				var toolData session.ToolPartData
 				if err := json.Unmarshal(part.Data, &toolData); err != nil {
-					slog.Error("unmarshal tool data", "err", err)
-					continue
+					// Unreadable (e.g. previously persisted nil) part data: rebuild
+					// from the in-memory call instead of skipping, so the completed
+					// state below still self-heals Tool/CallID into the DB.
+					slog.Warn("unmarshal tool data, rebuilding", "part", part.ID, "err", err)
+					toolData = session.ToolPartData{}
 				}
+				// Re-assert identity so no round-trip can drop it.
+				toolData.Tool = tc.Name
+				toolData.CallID = tc.CallID
 
 				if info.err != nil {
 					errStr := info.err.Error()
 					toolData.State = session.ToolState{
 						Status: session.ToolError,
-						Input:  tc.Input,
+						Input:  safeToolInput(tc.Input),
 						Error:  &errStr,
 						Title:  &tc.Name,
 						Time:   toolData.State.Time,
@@ -1671,7 +1704,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				} else {
 					toolData.State = session.ToolState{
 						Status:   session.ToolCompleted,
-						Input:    tc.Input,
+						Input:    safeToolInput(tc.Input),
 						Output:   &info.result.Output,
 						Title:    &info.result.Title,
 						Metadata: mustMarshal(info.result.Metadata),
@@ -1718,13 +1751,17 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					dl.ToolCall(tc.CallID, tc.Name, tc.Input, output, errStr, toolDur)
 				}
 
-				updatedData, _ := json.Marshal(toolData)
-				part.Data = updatedData
-				part.UpdatedAt = session.Now()
-				// Persist synchronously so UI and subsequent reads see completed output.
-				// Creating the LLM tool-result message below uses completedByCallID (not DB).
-				if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
-					slog.Error("update tool part", "err", err)
+				updatedData, merr := json.Marshal(toolData)
+				if merr != nil || len(updatedData) == 0 {
+					slog.Error("marshal completed tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
+				} else {
+					part.Data = updatedData
+					part.UpdatedAt = session.Now()
+					// Persist synchronously so UI and subsequent reads see completed output.
+					// Creating the LLM tool-result message below uses completedByCallID (not DB).
+					if err := lr.storeOf(ctx).UpdatePart(part); err != nil {
+						slog.Error("update tool part", "err", err)
+					}
 				}
 				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
 					MessageID: string(assistantID),
@@ -1830,11 +1867,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					slog.Error("missing completed tool result", "callId", tc.CallID, "tool", tc.Name)
 					continue
 				}
-				resultData, _ := json.Marshal(session.ToolPartData{
-					Tool:   toolData.Tool,
-					CallID: toolData.CallID,
+				resultData, merr := json.Marshal(session.ToolPartData{
+					Tool:   tc.Name,
+					CallID: tc.CallID,
 					State:  toolData.State,
 				})
+				if merr != nil || len(resultData) == 0 {
+					slog.Error("marshal tool result part, using fallback", "err", merr, "tool", tc.Name, "callId", tc.CallID)
+					resultData = []byte(`{"tool":` + strconv.Quote(tc.Name) + `,"callId":` + strconv.Quote(tc.CallID) +
+						`,"state":{"status":"completed","input":{}}}`)
+				}
 				resultPart := &session.Part{
 					ID:        session.PartID(id.NewPartID()),
 					MessageID: toolResultID,
@@ -2167,8 +2209,13 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			}
 			var toolData session.ToolPartData
 			if err := json.Unmarshal(part.Data, &toolData); err != nil {
-				return err
+				// Unreadable part data: rebuild instead of failing, so this update
+				// still self-heals Tool/CallID into the DB.
+				slog.Warn("metadata update: unreadable tool part, rebuilding", "part", partID, "err", err)
+				toolData = session.ToolPartData{}
 			}
+			toolData.Tool = tc.Name
+			toolData.CallID = tc.CallID
 			title := meta.Title
 			if title == "" && toolData.State.Title != nil {
 				title = *toolData.State.Title
@@ -2182,7 +2229,10 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			if len(meta.Metadata) > 0 {
 				toolData.State.Metadata = metaJSON
 			}
-			updated, _ := json.Marshal(toolData)
+			updated, merr := json.Marshal(toolData)
+			if merr != nil || len(updated) == 0 {
+				return merr
+			}
 			part.Data = updated
 			part.UpdatedAt = session.Now()
 			partCopy := *part
@@ -2321,6 +2371,21 @@ func buildToolCallsFingerprint(calls []pendingToolCall) string {
 		b.WriteByte('|')
 	}
 	return b.String()
+}
+
+// safeToolInput guards against malformed streamed tool arguments. Providers may
+// split arguments across SSE chunks or resend fragments, and accumulating them
+// can leave an invalid JSON payload. json.Marshal of a ToolPartData containing
+// an invalid json.RawMessage fails — and the old `toolData, _ := json.Marshal(...)`
+// pattern then persisted a nil part.Data, after which the next unmarshal silently
+// produced a zero ToolPartData and wiped Tool/CallID from the DB (causing
+// "Cannot have 2 or more assistant messages at the end of the list" 400s on
+// strict providers like llama.cpp). Never marshal tool state without this.
+func safeToolInput(in json.RawMessage) json.RawMessage {
+	if len(in) == 0 || !json.Valid(in) {
+		return json.RawMessage("{}")
+	}
+	return in
 }
 
 // toolDataStateTime extracts the time fields from a tool part for reuse in synthetic states.
@@ -2745,23 +2810,23 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					Type: "function",
 				}
 				call.Function.Name = tc.Tool
-				// Arguments must be a JSON string (the OpenAI API expects a string, not a raw object)
-				if tc.State.Input != nil {
-					call.Function.Arguments = string(tc.State.Input)
-				} else {
-					call.Function.Arguments = "{}"
-				}
+				// Arguments must be a JSON string (the OpenAI API expects a string,
+				// not a raw object); legacy corrupted inputs degrade to "{}".
+				call.Function.Arguments = string(safeToolInput(tc.State.Input))
 				calls = append(calls, call)
 			}
 			if len(calls) == 0 {
 				// All tool calls had empty names — treat as a plain assistant message.
+				// Skip it entirely when there is no text either: an empty assistant
+				// message carries no information, and strict providers reject
+				// message lists ending in consecutive assistant messages (llama.cpp:
+				// "Cannot have 2 or more assistant messages at the end of the list").
 				content := strings.Join(textParts, "")
-				msg := provider.ModelMessage{Role: "assistant"}
-				if content != "" {
-					msg.Content, _ = json.Marshal(content)
-				} else {
-					msg.Content = nil
+				if content == "" {
+					continue
 				}
+				msg := provider.ModelMessage{Role: "assistant"}
+				msg.Content, _ = json.Marshal(content)
 				result = append(result, msg)
 				continue
 			}
@@ -2851,7 +2916,39 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	}
 	// Do not ephemerally rewrite tool results here — history must stay byte-stable
 	// for KV cache. Compression is persisted at turn end / compaction instead.
-	return result
+	return mergeConsecutiveAssistantMessages(result)
+}
+
+// mergeConsecutiveAssistantMessages folds adjacent plain assistant messages into
+// one. Sessions whose tool parts lost their Tool/CallID to legacy DB corruption
+// degrade their tool_calls/tool results into plain assistant messages, and
+// strict providers (llama.cpp) reject a list ending in 2+ assistant messages
+// with "Cannot have 2 or more assistant messages at the end of the list." The
+// merge is deterministic, so the KV cache prefix stays stable per history.
+func mergeConsecutiveAssistantMessages(msgs []provider.ModelMessage) []provider.ModelMessage {
+	if len(msgs) < 2 {
+		return msgs
+	}
+	merged := make([]provider.ModelMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg.Role == "assistant" && len(merged) > 0 {
+			prev := &merged[len(merged)-1]
+			// Only fold plain text-only messages; anything carrying tool_calls must
+			// stay a distinct message to keep its pairing with role=tool results.
+			if prev.Role == "assistant" && len(prev.ToolCalls) == 0 && len(msg.ToolCalls) == 0 {
+				var a, b string
+				_ = json.Unmarshal(prev.Content, &a)
+				_ = json.Unmarshal(msg.Content, &b)
+				if a == "" && b == "" {
+					continue
+				}
+				prev.Content, _ = json.Marshal(a + b)
+				continue
+			}
+		}
+		merged = append(merged, msg)
+	}
+	return merged
 }
 
 func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {

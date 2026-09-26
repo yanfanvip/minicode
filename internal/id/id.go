@@ -9,7 +9,12 @@ import (
 )
 
 var (
-	entropy = rand.New(rand.NewSource(time.Now().UnixNano()))
+	// monotonic entropy keeps ULIDs strictly increasing within the same
+	// millisecond. History is ordered by message id (see Store.GetMessages),
+	// so a purely random entropy source lets a tool-result message created in
+	// the same millisecond as its assistant tool_calls message sort BEFORE it
+	// — producing an invalid conversation order that strict providers reject.
+	entropy = ulid.Monotonic(rand.New(rand.NewSource(time.Now().UnixNano())), 0)
 	mu      sync.Mutex
 )
 
