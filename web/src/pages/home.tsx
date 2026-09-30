@@ -144,7 +144,7 @@ function HomeContent() {
         <MobileHeader title="MiniCode" />
 
         <div class="relative flex-1 app-scroll-y flex flex-col">
-          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-2xl mx-auto px-4 sm:px-6 pb-20 sm:pb-24">
+          <div class="flex-1 flex flex-col items-center justify-center w-full max-w-5xl mx-auto px-3 sm:px-4 md:px-6 pb-20 sm:pb-24">
             {/* Brand */}
             <div class="mb-8 flex flex-col items-center">
               <div class="w-11 h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-4">

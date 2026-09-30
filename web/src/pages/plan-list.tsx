@@ -140,7 +140,7 @@ function PlanListContent() {
         <MobileHeader hideTitle trailing={<NotificationBell />} />
 
         <div class="relative flex-1 app-scroll-y flex flex-col safe-bottom">
-          <div class={`flex-1 flex flex-col items-center w-full max-w-2xl mx-auto px-3 sm:px-6 ${mobile.isMobile() ? 'pt-4 pb-16 justify-start' : 'pb-20 sm:pb-24 justify-center'}`}>
+          <div class={`flex-1 flex flex-col items-center w-full max-w-5xl mx-auto px-3 sm:px-4 md:px-6 ${mobile.isMobile() ? 'pt-4 pb-16 justify-start' : 'pb-20 sm:pb-24 justify-center'}`}>
             {/* Brand */}
             <div class={`flex flex-col items-center ${mobile.isMobile() ? 'mb-5 mt-2' : 'mb-8'}`}>
               <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[color:var(--accent)] flex items-center justify-center shadow-lg ring-1 ring-white/10 mb-3 sm:mb-4">
@@ -286,7 +286,7 @@ function PlanListContent() {
             </div>
 
             {/* Pre-flight checklist */}
-            <div class="mt-4 sm:mt-6 w-full rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] divide-y divide-[color:var(--border-subtle)]">
+            <div class="mt-4 sm:mt-6 w-full max-w-2xl mx-auto rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] divide-y divide-[color:var(--border-subtle)]">
               <div class="px-4 py-2.5 flex items-center gap-2">
                 <svg class="w-3.5 h-3.5 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
