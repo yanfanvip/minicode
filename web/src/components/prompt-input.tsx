@@ -162,7 +162,7 @@ export default function PromptInput() {
 
   return (
     <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-2 sm:pt-4 safe-bottom">
-      <form onSubmit={handleSubmit} class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pb-3 sm:pb-4">
+      <form onSubmit={handleSubmit} class="max-w-5xl mx-auto px-3 sm:px-4 md:px-6 pb-3 sm:pb-4">
         <Show when={showQueue()}>
           <div class="mb-2 rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)]/90 overflow-hidden">
             <button

@@ -132,7 +132,7 @@ export default function PlanPromptInput(props: PlanPromptInputProps) {
 
   return (
     <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-2 sm:pt-4 safe-bottom">
-      <form onSubmit={handleSubmit} class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pb-3 sm:pb-4">
+      <form onSubmit={handleSubmit} class="max-w-5xl mx-auto px-3 sm:px-4 md:px-6 pb-3 sm:pb-4">
         <div
           class={`rounded-2xl border bg-[color:var(--bg-surface)] transition-all duration-150
             ${dragOver() ? 'border-[color:var(--accent)] ring-2 ring-[color:var(--accent-ring)]' : ''}

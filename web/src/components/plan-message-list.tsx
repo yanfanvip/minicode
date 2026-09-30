@@ -155,7 +155,7 @@ export default function PlanMessageList() {
     <div ref={scrollRef} class="flex-1 overflow-y-auto overflow-x-hidden relative">
         {/* Load-more button at the top */}
         <Show when={visibleMessages().length > 0}>
-          <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 pt-4">
+          <div class="max-w-5xl mx-auto px-3 sm:px-4 md:px-6 pt-4">
             <Show when={plan.locating()} fallback={
               <Show
                 when={plan.hasMoreMessages()}
@@ -196,7 +196,7 @@ export default function PlanMessageList() {
           </div>
         </Show>
 
-        <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 relative">
+        <div class="max-w-5xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 relative">
           {/* Empty state */}
           <Show when={visibleMessages().length === 0 && !plan.loading()}>
             <div>

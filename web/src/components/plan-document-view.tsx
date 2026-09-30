@@ -16,7 +16,7 @@ export default function PlanDocumentView() {
 
   return (
     <div class="flex-1 overflow-y-auto min-h-0">
-      <div class="max-w-3xl mx-auto px-3 sm:px-4 md:px-8 py-4 sm:py-6 md:py-8">
+      <div class="max-w-5xl mx-auto px-3 sm:px-4 md:px-8 py-4 sm:py-6 md:py-8">
         <Show
           when={hasDraft()}
           fallback={
