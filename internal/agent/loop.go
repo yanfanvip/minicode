@@ -1479,7 +1479,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			var cachedCalls []pendingToolCall
 			for _, tc := range readyCalls {
 				dedupKey := toolDedupKey(tc.Name, tc.Input)
-				if cached, ok := toolResultCache[dedupKey]; ok {
+				// 副作用工具（edit/write/bash 等）永不命中缓存：相同参数的重复
+				// 调用必须重新执行，否则会虚报"已替换/已写入"而磁盘未变化。
+				if cached, ok := toolResultCache[dedupKey]; ok && !tool.IsSideEffecting(tc.Name, tc.Input) {
 					// Cached result exists — mark for cached return, don't re-execute.
 					tc._cached = cached
 					cachedCalls = append(cachedCalls, tc)
@@ -1725,7 +1727,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 				// P1: Populate result cache for successful tool calls so subsequent
 				// identical calls (same tool + same normalised args) return cached results.
-				if info.err == nil && toolData.State.Output != nil {
+				// 副作用工具的结果不缓存，且执行后清空整个缓存——否则后续同参
+				// read 会返回写盘前的旧内容，造成"edit 已替换但未落盘"假象。
+				if tool.IsSideEffecting(tc.Name, tc.Input) {
+					clear(toolResultCache)
+				} else if info.err == nil && toolData.State.Output != nil {
 					dedupKey := toolDedupKey(tc.Name, tc.Input)
 					toolResultCache[dedupKey] = toolCacheEntry{
 						Output:   *toolData.State.Output,
