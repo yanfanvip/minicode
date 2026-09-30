@@ -5,24 +5,11 @@ import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
 import { useSession } from '../context/session';
 
+// 固定展示 yyyy-MM-dd HH:mm:ss（24 小时制），不再显示"x 分钟前"这种相对时间
 function formatTime(ts: number): string {
   const d = new Date(ts);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-  if (diffSec < 60) return `${diffSec} 秒前`;
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
-  // 超过24小时显示具体日期时间
   const pad = (n: number) => String(n).padStart(2, '0');
-  const month = pad(d.getMonth() + 1);
-  const day = pad(d.getDate());
-  const hours = pad(d.getHours());
-  const minutes = pad(d.getMinutes());
-  const seconds = pad(d.getSeconds());
-  return `${d.getFullYear()}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function summarizeInput(tool: string, input: any): string | null {
@@ -600,6 +587,9 @@ function UserMessage(props: {
   const [sendingToNote, setSendingToNote] = createSignal(false);
   const [noteSaved, setNoteSaved] = createSignal(false);
   const [retrying, setRetrying] = createSignal(false);
+  const [copied, setCopied] = createSignal(false);
+  let copyTimer: ReturnType<typeof setTimeout>;
+  onCleanup(() => clearTimeout(copyTimer));
   const noteCtx = useNote();
   const sessionCtx = useSession();
   let contentRef: HTMLDivElement | undefined;
@@ -645,7 +635,20 @@ function UserMessage(props: {
     }
   };
 
-  const actionBtnClass = `p-1.5 rounded-md transition opacity-0 group-hover:opacity-100 disabled:pointer-events-none disabled:cursor-not-allowed
+  const handleCopy = (e: MouseEvent) => {
+    e.stopPropagation();
+    const text = userText();
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+
+  // 常驻显示（不依赖 hover，手机端也可用）；移动端触摸目标更大，桌面端略小
+  const actionBtnClass = `w-8 h-8 sm:w-7 sm:h-7 rounded-md transition flex items-center justify-center shrink-0
+    disabled:pointer-events-none disabled:cursor-not-allowed touch-manipulation
     text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]`;
 
   // Clamp height for ~4 lines of text
@@ -689,17 +692,36 @@ function UserMessage(props: {
             />
           </Show>
         </div>
-        <Show when={overflow()}>
-          <button
-            type="button"
-            onClick={() => { setExpanded(!expanded()); requestAnimationFrame(checkOverflow); }}
-            class="text-[11px] text-zinc-500 hover:text-zinc-300 mt-1 mr-1 transition"
-          >
-            {expanded() ? '收起' : '展开更多'}
-          </button>
-        </Show>
-        <div class="flex items-center justify-end gap-1.5 mt-1 mr-1">
-          <span class="text-[10px] text-zinc-600">{timestamp()}</span>
+        <button
+          type="button"
+          onClick={() => { setExpanded(!expanded()); requestAnimationFrame(checkOverflow); }}
+          class="text-[11px] text-zinc-500 hover:text-zinc-300 mt-1 mr-1 px-2 py-1.5 sm:py-0.5 rounded transition touch-manipulation"
+        >
+          {expanded() ? '收起' : '展开'}
+        </button>
+        <div class="flex items-center justify-end flex-wrap gap-1 sm:gap-1.5 mt-1 mr-1">
+          <span class="text-[9px] sm:text-[10px] text-zinc-600 whitespace-nowrap">{timestamp()}</span>
+          <Show when={userText()}>
+            <button
+              type="button"
+              onClick={handleCopy}
+              title={copied() ? '已复制' : '复制'}
+              class={`${actionBtnClass} ${copied() ? 'text-emerald-400 bg-emerald-500/10' : ''}`}
+            >
+              <Show
+                when={copied()}
+                fallback={
+                  <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                }
+              >
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              </Show>
+            </button>
+          </Show>
           <Show when={userText() && props.onRetry}>
             <button
               type="button"
@@ -708,7 +730,7 @@ function UserMessage(props: {
               title="重试"
               class={actionBtnClass}
             >
-              <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
               </svg>
             </button>
@@ -719,14 +741,14 @@ function UserMessage(props: {
               onClick={handleSendToNotes}
               disabled={sendingToNote() || props.retryDisabled?.()}
               title={noteSaved() ? '已保存' : sendingToNote() ? '保存中…' : '保存到笔记'}
-              class={`${actionBtnClass} ${noteSaved() ? 'text-emerald-400 bg-emerald-500/10 opacity-100' : ''} ${sendingToNote() ? 'opacity-60' : ''}`}
+              class={`${actionBtnClass} ${noteSaved() ? 'text-emerald-400 bg-emerald-500/10' : ''} ${sendingToNote() ? 'opacity-60' : ''}`}
             >
               <Show when={noteSaved()} fallback={
-                <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
                 </svg>
               }>
-                <svg class="w-[18px] h-[18px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </Show>
@@ -742,6 +764,7 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
   const timestamp = () => formatTime(props.msg.info.createdAt);
   const [copied, setCopied] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout>;
+  onCleanup(() => clearTimeout(copyTimer));
 
   const handleCopy = () => {
     const text = messageParts(props.msg)
@@ -804,31 +827,30 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
           </div>
         </Show>
 
-        {/* Action bar (hover) */}
+        {/* Action bar（常驻显示，手机端无 hover 也可操作） */}
         <Show when={props.msg.info.finish}>
-          <div class="mt-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+          <div class="mt-1.5 flex items-center gap-1">
             <button
               onClick={handleCopy}
-              class={`text-[11px] px-2 py-1 rounded-md flex items-center gap-1.5 transition ${
+              class={`w-8 h-8 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition touch-manipulation ${
                 copied()
                   ? 'text-emerald-400 bg-emerald-500/10'
-                  : 'text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]'
+                  : 'text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]'
               }`}
-              title="复制回复"
+              title={copied() ? '已复制' : '复制回复'}
             >
               <Show
                 when={copied()}
                 fallback={
-                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                   </svg>
                 }
               >
-                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </Show>
-              {copied() ? '已复制！' : '复制'}
             </button>
           </div>
         </Show>
