@@ -509,6 +509,7 @@ textarea.auto-resize {
   flex-direction: column;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-default);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Drag handle at top edge of terminal panel */
@@ -577,14 +578,15 @@ textarea.auto-resize {
     border-bottom: 1px solid var(--border-default);
     overflow-x: auto;
     overflow-y: hidden;
-    max-height: 40px;
-    min-height: 40px;
+    max-height: 44px;
+    min-height: 44px;
   }
   .terminal-manager-header {
     border-bottom: none;
     border-right: 1px solid var(--border-default);
-    padding: 4px 10px;
+    padding: 4px 6px;
     white-space: nowrap;
+    gap: 4px;
   }
   .terminal-manager-list {
     display: flex;
@@ -592,17 +594,24 @@ textarea.auto-resize {
     overflow-x: auto;
     overflow-y: hidden;
     padding: 2px 4px;
-    gap: 2px;
+    gap: 4px;
     align-items: center;
   }
   .terminal-manager-item {
     flex-shrink: 0;
-    padding: 4px 8px;
-    border-radius: 6px;
+    padding: 6px 10px;
+    min-height: 36px;
+    max-width: 180px;
+    border-radius: 8px;
     white-space: nowrap;
+    touch-action: manipulation;
   }
+  /* Touch targets ≥ 28px; disconnect stays reachable on mobile. */
+  .terminal-manager-add-btn,
+  .terminal-manager-close-btn,
   .terminal-manager-disconnect-btn {
-    display: none;
+    width: 28px;
+    height: 28px;
   }
   /* Wider touch target for drag bar on mobile */
   .terminal-panel-drag-bar {
@@ -624,6 +633,12 @@ textarea.auto-resize {
   flex-shrink: 0;
 }
 
+.terminal-manager-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .terminal-manager-add-btn {
   width: 18px;
   height: 18px;
@@ -641,6 +656,25 @@ textarea.auto-resize {
 .terminal-manager-add-btn:hover {
   background: rgba(255,255,255,0.08);
   color: var(--text-primary, #e4e4e7);
+}
+
+.terminal-manager-close-btn {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.terminal-manager-close-btn:hover {
+  background: rgba(239,68,68,0.18);
+  color: #ef4444;
 }
 
 .terminal-manager-list {

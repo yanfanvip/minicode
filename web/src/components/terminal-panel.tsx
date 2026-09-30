@@ -139,6 +139,38 @@ export default function TerminalPanel() {
     }
   });
 
+  // When every session is gone (all connections closed/disconnected), close
+  // the panel itself so no empty console box lingers. Guarded by
+  // hasInitialized so the auto-create effect above can provision a session
+  // first when the panel opens.
+  createEffect(() => {
+    if (!terminal.visible() || !hasInitialized) return;
+    if (terminal.sessions().length === 0) {
+      terminal.close();
+    }
+  });
+
+  // Mobile virtual-keyboard avoidance: when the on-screen keyboard opens the
+  // visual viewport shrinks while the layout viewport (100dvh) stays the same,
+  // so the bottom panel gets covered by the keyboard. Track the covered height
+  // and lift the panel above the keyboard via margin-bottom.
+  const [keyboardInset, setKeyboardInset] = createSignal(0);
+  onMount(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardInset(covered);
+    };
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    update();
+    onCleanup(() => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    });
+  });
+
   // Connect/disconnect sessions when the session list or visibility changes
   createEffect(() => {
     if (!terminal.visible()) return;
@@ -230,11 +262,14 @@ export default function TerminalPanel() {
         };
         const resizeObserver = new ResizeObserver(() => fitAndResize());
         resizeObserver.observe(rt!.container!);
-        const onContainerMouseDown = () => fitAndResize(true);
-        rt!.container!.addEventListener('mousedown', onContainerMouseDown);
+        // pointerdown covers both mouse and touch, so tapping the terminal on
+        // mobile refits + focuses it (focus inside the gesture is required for
+        // the virtual keyboard to pop up on iOS).
+        const onContainerPointerDown = () => fitAndResize(true);
+        rt!.container!.addEventListener('pointerdown', onContainerPointerDown);
         rt!.cleanupFns.push(() => {
           resizeObserver.disconnect();
-          rt!.container?.removeEventListener('mousedown', onContainerMouseDown);
+          rt!.container?.removeEventListener('pointerdown', onContainerPointerDown);
         });
       }
       requestAnimationFrame(() => {
@@ -292,11 +327,12 @@ export default function TerminalPanel() {
         fitAndResize(true);
         setTimeout(() => fitAndResize(true), 100);
       });
-      const onContainerMouseDown = () => fitAndResize(true);
-      rt!.container!.addEventListener('mousedown', onContainerMouseDown);
+      // pointerdown covers both mouse and touch (see reconnect path above).
+      const onContainerPointerDown = () => fitAndResize(true);
+      rt!.container!.addEventListener('pointerdown', onContainerPointerDown);
       rt!.cleanupFns.push(() => {
         resizeObserver.disconnect();
-        rt!.container?.removeEventListener('mousedown', onContainerMouseDown);
+        rt!.container?.removeEventListener('pointerdown', onContainerPointerDown);
       });
     })();
   }
@@ -442,7 +478,10 @@ export default function TerminalPanel() {
     const touch = e.touches[0];
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
-      setContextMenu({ x: touch.clientX, y: touch.clientY, sessionId });
+      // Clamp so the menu (centered on the touch point) stays on-screen.
+      const x = Math.min(Math.max(touch.clientX, 80), window.innerWidth - 80);
+      const y = Math.min(Math.max(touch.clientY, 10), window.innerHeight - 100);
+      setContextMenu({ x, y, sessionId });
     }, 500);
   }
 
@@ -577,7 +616,7 @@ export default function TerminalPanel() {
         });
         return (
       <>
-      <div class="terminal-panel" style={{ height: `${terminal.height()}px` }}>
+      <div class="terminal-panel" style={{ height: `${terminal.height()}px`, 'margin-bottom': `${keyboardInset()}px` }}>
         {/* Drag handle at top edge */}
         <div
           class="terminal-panel-drag-bar"
@@ -590,16 +629,28 @@ export default function TerminalPanel() {
           <div class="terminal-manager">
             <div class="terminal-manager-header">
               <span>会话</span>
-              <button
-                class="terminal-manager-add-btn"
-                title="新建会话"
-                onClick={createNewSession}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                  <line x1="6" y1="2" x2="6" y2="10" />
-                  <line x1="2" y1="6" x2="10" y2="6" />
-                </svg>
-              </button>
+              <div class="terminal-manager-actions">
+                <button
+                  class="terminal-manager-add-btn"
+                  title="新建会话"
+                  onClick={createNewSession}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <line x1="6" y1="2" x2="6" y2="10" />
+                    <line x1="2" y1="6" x2="10" y2="6" />
+                  </svg>
+                </button>
+                <button
+                  class="terminal-manager-close-btn"
+                  title="关闭控制台"
+                  onClick={() => terminal.close()}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <line x1="3" y1="3" x2="9" y2="9" />
+                    <line x1="9" y1="3" x2="3" y2="9" />
+                  </svg>
+                </button>
+              </div>
             </div>
             <div class="terminal-manager-list">
               <For each={terminal.sessions()}>
