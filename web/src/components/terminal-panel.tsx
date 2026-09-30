@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, Show, For, createSignal } from 'solid-js';
+import { createEffect, onCleanup, onMount, Show, For, createSignal } from 'solid-js';
 import { useTerminal, useTerminalDirectory } from '../context/terminal';
 import { connectTerminal, deleteTerminalSession } from '../lib/terminal-ws';
 import { loadScript, loadStylesheet, vendorUrl } from '../lib/vendor';
