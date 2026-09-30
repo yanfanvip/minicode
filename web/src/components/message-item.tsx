@@ -762,22 +762,7 @@ function UserMessage(props: {
 
 function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: string }) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
-  const [copied, setCopied] = createSignal(false);
-  let copyTimer: ReturnType<typeof setTimeout>;
-  onCleanup(() => clearTimeout(copyTimer));
 
-  const handleCopy = () => {
-    const text = messageParts(props.msg)
-      .filter((p) => p.type === 'text')
-      .map((p) => parsePartData<TextPartData>(p.data).text || '')
-      .join('\n\n');
-    if (!text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {});
-  };
   const isStreaming = () => !props.msg.info.finish && !props.msg.info.error;
 
   return (
@@ -827,33 +812,6 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
           </div>
         </Show>
 
-        {/* Action bar（常驻显示，手机端无 hover 也可操作） */}
-        <Show when={props.msg.info.finish}>
-          <div class="mt-1.5 flex items-center gap-1">
-            <button
-              onClick={handleCopy}
-              class={`w-8 h-8 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition touch-manipulation ${
-                copied()
-                  ? 'text-emerald-400 bg-emerald-500/10'
-                  : 'text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] bg-[color:var(--bg-elevated)]'
-              }`}
-              title={copied() ? '已复制' : '复制回复'}
-            >
-              <Show
-                when={copied()}
-                fallback={
-                  <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                  </svg>
-                }
-              >
-                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              </Show>
-            </button>
-          </div>
-        </Show>
       </div>
     </div>
   );
