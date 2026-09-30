@@ -417,11 +417,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// P1: Track the last tool call fingerprint (name+input) for duplicate detection.
 	lastToolFingerprint := ""
 	lastToolCallCount := 0
-	// P1-enhanced: Per-tool (name+normalisedArgs) → cached result for dedup reuse.
-	// When the model calls the same tool with the same arguments again, the loop
-	// returns the cached result instead of re-executing, preventing wasted work and
-	// context bloat from repeated identical calls.
-	toolResultCache := make(map[string]toolCacheEntry) // key: "toolName:hash(args)" → cached result
 	// P2: Per-tool consecutive failure counters (tool name → count).
 	toolConsecutiveFailures := make(map[string]int)
 	compactionEpoch := 0
@@ -1470,29 +1465,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		if toolCallsExecuted {
-			// P1: Per-tool argument-level dedup with result cache.
-			// Instead of comparing whole-call-set fingerprints (which reset on any text
-			// or parameter change), we check each tool call individually: if the same
-			// tool with the same normalised arguments was already executed successfully,
-			// return the cached result instead of re-executing.
-			var dedupedCalls []pendingToolCall
-			var cachedCalls []pendingToolCall
-			for _, tc := range readyCalls {
-				dedupKey := toolDedupKey(tc.Name, tc.Input)
-				// 副作用工具（edit/write/bash 等）永不命中缓存：相同参数的重复
-				// 调用必须重新执行，否则会虚报"已替换/已写入"而磁盘未变化。
-				if cached, ok := toolResultCache[dedupKey]; ok && !tool.IsSideEffecting(tc.Name, tc.Input) {
-					// Cached result exists — mark for cached return, don't re-execute.
-					tc._cached = cached
-					cachedCalls = append(cachedCalls, tc)
-					slog.Debug("P1: returning cached result for duplicate tool call",
-						"session", sessionID, "tool", tc.Name, "dedupKey", dedupKey)
-				} else {
-					dedupedCalls = append(dedupedCalls, tc)
-				}
-			}
-
-			// Also keep the whole-call-set fingerprint for the consecutive-same-set guard.
+			// Whole-call-set fingerprint for the consecutive-same-set guard.
 			fp := buildToolCallsFingerprint(readyCalls)
 			if fp == lastToolFingerprint && fp != "" {
 				lastToolCallCount++
@@ -1501,53 +1474,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lastToolCallCount = 1
 			}
 
-			// Return cached results for duplicate calls (as completed, not error).
-			for _, tc := range cachedCalls {
-				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
-				if perr != nil || part == nil {
-					continue
-				}
-				title := tc.Name + " (cached)"
-				cachedOutput := tc._cached.Output
-				toolData := session.ToolPartData{
-					Tool:   tc.Name,
-					CallID: tc.CallID,
-					State: session.ToolState{
-						Status:   session.ToolCompleted,
-						Input:    safeToolInput(tc.Input),
-						Output:   &cachedOutput,
-						Title:    &title,
-						Image:    tc._cached.Image,
-						Metadata: tc._cached.Metadata,
-						Time:     toolDataStateTime(part),
-					},
-				}
-				completedByCallID[tc.CallID] = toolData
-				updatedData, merr := json.Marshal(toolData)
-				if merr != nil || len(updatedData) == 0 {
-					slog.Error("marshal cached tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
-					continue
-				}
-				part.Data = updatedData
-				part.UpdatedAt = session.Now()
-				lr.storeOf(ctx).UpdatePart(part)
-				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-					MessageID: string(assistantID),
-					SessionID: string(sessionID),
-					PartID:    string(part.ID),
-					FullPart:  part,
-				})
-			}
-
-			// If ALL calls were cached duplicates, don't re-execute anything.
-			if len(dedupedCalls) == 0 {
-				slog.Warn("P1: all tool calls are cached duplicates, skipping execution",
-					"session", sessionID, "cachedCount", len(cachedCalls))
-				toolCallsExecuted = false
-			} else {
-				// Replace readyCalls with only the non-cached calls for execution.
-				readyCalls = dedupedCalls
-			}
 		}
 
 		if toolCallsExecuted {
@@ -1724,21 +1650,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				}
 
 				completedByCallID[tc.CallID] = toolData
-
-				// P1: Populate result cache for successful tool calls so subsequent
-				// identical calls (same tool + same normalised args) return cached results.
-				// 副作用工具的结果不缓存，且执行后清空整个缓存——否则后续同参
-				// read 会返回写盘前的旧内容，造成"edit 已替换但未落盘"假象。
-				if tool.IsSideEffecting(tc.Name, tc.Input) {
-					clear(toolResultCache)
-				} else if info.err == nil && toolData.State.Output != nil {
-					dedupKey := toolDedupKey(tc.Name, tc.Input)
-					toolResultCache[dedupKey] = toolCacheEntry{
-						Output:   *toolData.State.Output,
-						Image:    toolData.State.Image,
-						Metadata: toolData.State.Metadata,
-					}
-				}
 
 				// Debug logger: log tool call result
 				if dl != nil && dl.Enabled() {
@@ -2054,9 +1965,8 @@ const MaxToolCallsPerResponse = 20
 // "empty" at Start time drops legitimate calls (e.g. two distinct bash
 // commands in one turn) — the model never sees a result, retries, and the
 // per-tool failure counter (P2) eventually disables the tool. Real
-// duplicate-argument detection already happens correctly downstream (P1,
-// see toolResultCache/toolDedupKey) once each call's input has fully
-// accumulated.
+// duplicate-argument detection is intentionally left out: every admitted
+// call executes for real.
 type toolCallAdmission struct {
 	maxPerResponse int
 	seen           int
@@ -2338,22 +2248,11 @@ func (lr *LoopRunner) notifyPlanDraftSaved(workDir string, sessionID session.Ses
 }
 
 type pendingToolCall struct {
-	CallID  string
-	Name    string
-	Input   json.RawMessage
-	Ready   bool
-	PartID  session.PartID
-	_cached toolCacheEntry // populated by P1 dedup when a cached result is available
-}
-
-// toolCacheEntry is a full cached tool result (P1 dedup), not just its text
-// Output — a cache hit must be able to replay everything the original
-// execution produced, including any image/metadata, or that data is
-// silently lost on every replay after the first.
-type toolCacheEntry struct {
-	Output   string
-	Image    *session.ToolImage
-	Metadata json.RawMessage
+	CallID string
+	Name   string
+	Input  json.RawMessage
+	Ready  bool
+	PartID session.PartID
 }
 
 // toolNames returns the names of all tool calls for logging.
@@ -2426,26 +2325,6 @@ func mustMarshalJSON(v any) json.RawMessage {
 		panic(fmt.Sprintf("mustMarshalJSON: %v", err))
 	}
 	return data
-}
-
-// toolDedupKey returns a cache key for per-tool argument-level dedup.
-// It normalises the JSON arguments (sorted keys, trimmed whitespace) so that
-// cosmetic differences (reordering, extra spaces) don't defeat the cache.
-func toolDedupKey(name string, input json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(input))
-	if trimmed == "" || trimmed == "{}" {
-		return name + ":{}"
-	}
-	// Try to normalise by unmarshalling into interface{} and re-marshalling.
-	// This canonicalises key order and whitespace.
-	var parsed any
-	if json.Unmarshal(input, &parsed) == nil {
-		if canonical, err := json.Marshal(parsed); err == nil {
-			return name + ":" + string(canonical)
-		}
-	}
-	// Fallback: use trimmed raw string.
-	return name + ":" + trimmed
 }
 
 // extractLastAssistantText returns visible assistant text for L1 continuity (text parts only).

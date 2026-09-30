@@ -1,10 +1,10 @@
 package agent
 
-// 回归测试：P1 toolResultCache 曾对有副作用的 edit 工具做参数级去重，
-// 当同一 RunLoop 内出现「相同参数」的重复 edit 调用（例如第一次 edit 后
-// 文件被外部 revert，模型重试同样的编辑）时，第二次调用直接返回缓存的
-// "已替换" 结果而不重新执行 → 工具报告成功但磁盘内容未改变。
-// 修复：副作用工具（tool.IsSideEffecting）永不命中/写入结果缓存。
+// 回归测试（原 P1 toolResultCache 缓存缺陷）：缓存曾对同参调用做参数级
+// 去重，当同一 RunLoop 内出现「相同参数」的重复 edit 调用（例如第一次
+// edit 后文件被外部 revert，模型重试同样的编辑）时，第二次调用直接返回
+// 缓存的 "已替换" 结果而不重新执行 → 工具报告成功但磁盘内容未改变。
+// 现缓存功能已整体删除，所有调用均真实执行；本测试保留作行为回归保护。
 
 import (
 	"context"
@@ -148,9 +148,9 @@ func TestEditDedupCacheSwallowsRepeatedEdit(t *testing.T) {
 	}
 }
 
-// 场景二：read → edit → read（同参数）。修复前第二次 read 命中
+// 场景二：read → edit → read（同参数）。缓存存在时第二次 read 会命中
 // toolResultCache 返回编辑前的旧内容，让模型/用户误以为 edit
-// 「已替换但磁盘未落盘」。修复：edit 执行后清空结果缓存。
+// 「已替换但磁盘未落盘」。现缓存已整体删除，read 永远真实执行。
 type editDedupMockProvider2 struct {
 	round int
 	file  string

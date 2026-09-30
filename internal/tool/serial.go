@@ -33,24 +33,6 @@ var callgraphMutatingActions = map[string]bool{
 	"clear":               true,
 }
 
-// IsSideEffecting reports whether a tool call mutates persistent state (files,
-// database, session store) or interacts with the user. Results of such calls
-// must never be served from the loop's result-dedup cache, and any such call
-// must invalidate previously cached read results: a repeated identical call may
-// need to run again (e.g. the file was reverted after the first edit), and a
-// cached read taken before the mutation would otherwise falsely show the
-// pre-edit content ("已替换但磁盘未落盘"假象).
-func IsSideEffecting(name string, input json.RawMessage) bool {
-	id := CanonicalName(name)
-	if serialTools[id] {
-		return true
-	}
-	if id == "callgraph" {
-		return callgraphMutatingAction(input)
-	}
-	return false
-}
-
 // NeedsSerialExecution reports whether a tool call must run alone (no parallel batch).
 func NeedsSerialExecution(name string, input json.RawMessage, primary, fallback *Registry) bool {
 	if t := ResolveFromRegistries(name, primary, fallback); t != nil {
