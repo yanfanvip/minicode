@@ -220,3 +220,84 @@ func TestRecommendedIndexArgsJSON(t *testing.T) {
 		t.Errorf("expected recommended=1, got %d", args.Recommended)
 	}
 }
+
+func TestDecodeAskUserArgs_ObjectOptions(t *testing.T) {
+	// Regression: models emit object entries despite the string schema; this used
+	// to fail with "cannot unmarshal object into Go struct field askUserArgs.options
+	// of type string".
+	raw := `{"question":"用哪种缓存？","options":[{"id":"redis","title":"Redis","description":"成熟稳定"},{"id":"memc","label":"Memcached","desc":"轻量"}],"recommended":0}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("want 2 options, got %d", len(opts))
+	}
+	if opts[0].ID != "redis" || opts[0].Label != "Redis" || opts[0].Description != "成熟稳定" {
+		t.Errorf("opts[0] = %+v", opts[0])
+	}
+	if opts[1].ID != "memc" || opts[1].Label != "Memcached" || opts[1].Description != "轻量" {
+		t.Errorf("opts[1] = %+v", opts[1])
+	}
+}
+
+func TestDecodeAskUserArgs_MixedOptions(t *testing.T) {
+	// Mixed array: one plain string entry + one object entry; object without id
+	// gets an auto-derived id from its label.
+	raw := `{"question":"q","options":["a: A - da",{"title":"Batch 优先","description":"吞吐高"}],"recommended":1}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("want 2 options, got %d", len(opts))
+	}
+	if opts[1].ID != "batch" || opts[1].Label != "Batch 优先" || opts[1].Description != "吞吐高" {
+		t.Errorf("opts[1] = %+v", opts[1])
+	}
+}
+
+func TestDecodeAskUserArgs_TruncatedStream(t *testing.T) {
+	// A stream cut off mid-payload (server closed before the arguments finished)
+	// is repaired by closing the open string/brackets.
+	raw := `{"question":"q","options":[{"id":"a","title":"A"},{"id":"b"`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if args.Question != "q" || len(args.Options) != 2 {
+		t.Errorf("args = %+v", args)
+	}
+}
+
+func TestDecodeAskUserArgs_TruncatedInString(t *testing.T) {
+	raw := `{"question":"q","options":["a: A","b: B`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(args.Options) != 2 {
+		t.Fatalf("want 2 options, got %d", len(args.Options))
+	}
+}
+
+func TestDecodeAskUserArgs_UnfixableStillErrors(t *testing.T) {
+	// Mismatched closers can't be repaired by bracket-closing: report the error.
+	if _, err := decodeAskUserArgs([]byte(`{"options":]}`)); err == nil {
+		t.Fatal("want error for unfixable input")
+	}
+}
+
+func TestRepairTruncatedJSON_NoOp(t *testing.T) {
+	if _, ok := repairTruncatedJSON([]byte(`{"a":[1,2]}`)); ok {
+		t.Error("complete JSON should not be repaired")
+	}
+}

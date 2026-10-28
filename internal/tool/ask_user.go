@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,7 @@ func (AskUserTool) Description() string {
 - options（string 数组，必填，2–5 项）：每项严格为 "id: 标题" 或 "id: 标题 - 说明"
     id 为短英文小写标识（如 a、redis）：非空、不重复、不得用 "__custom__"
     ⚠️ 每项必须以 "id: "（英文冒号+空格）开头；中文或缺前缀的项无法生成 id，必然报错
+    也兼容对象格式 {"id": "...", "title": "...", "description": "..."}，但仍优先用字符串格式
 - recommended（integer，必填）：推荐项下标，从 0 开始，必须 < options 数量（2 项只能填 0/1）
 - allow_custom / timeout_seconds：可选，默认 true / 600
 
@@ -60,7 +62,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 				"items": { "type": "string" },
 				"minItems": 2,
 				"maxItems": 5,
-				"description": "2到5个互斥方案（必填）。每项必须为 'id: 标题 - 说明' 或 'id: 标题' 格式，id 为简短英文标识。禁止不带 id: 前缀的格式"
+				"description": "2到5个互斥方案（必填）。每项必须为 'id: 标题 - 说明' 或 'id: 标题' 格式，id 为简短英文标识。禁止不带 id: 前缀的格式。也兼容对象 {\"id\":..., \"title\":..., \"description\":...}"
 			},
 			"recommended": {
 				"type": "integer",
@@ -80,21 +82,169 @@ func (AskUserTool) Parameters() json.RawMessage {
 }
 
 // askUserArgs receives options as a plain string array in the format "id: Label - Desc".
+// Options is tolerant: models frequently emit object entries ({"id":...,"title":...})
+// despite the schema asking for strings; optionStrings normalizes both shapes.
 type askUserArgs struct {
-	Question       string   `json:"question"`
-	Options        []string `json:"options"`
-	Recommended    int      `json:"recommended"`
-	AllowCustom    *bool    `json:"allow_custom"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
+	Question       string        `json:"question"`
+	Options        optionStrings `json:"options"`
+	Recommended    int           `json:"recommended"`
+	AllowCustom    *bool         `json:"allow_custom"`
+	TimeoutSeconds int           `json:"timeout_seconds"`
+}
+
+// optionStrings unmarshals the "options" field from either a string array
+// ("id: label - desc") or an object array ({"id":..., "title":..., "description":...}),
+// including mixed arrays. Object entries are normalized to the canonical string
+// form so the downstream parseStringValues pipeline keeps working unchanged.
+type optionStrings []string
+
+func (o *optionStrings) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return fmt.Errorf("options 应为数组: %w", err)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := bytes.TrimSpace(item)
+		if len(trimmed) == 0 {
+			continue
+		}
+		switch trimmed[0] {
+		case '"':
+			var s string
+			if err := json.Unmarshal(trimmed, &s); err != nil {
+				return err
+			}
+			out = append(out, s)
+		case '{':
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(trimmed, &obj); err != nil {
+				return fmt.Errorf("options 元素不是合法对象: %w", err)
+			}
+			s, err := normalizeOptionObject(obj)
+			if err != nil {
+				return err
+			}
+			out = append(out, s)
+		default:
+			return fmt.Errorf("options 元素必须是字符串或对象，收到: %s", string(trimmed))
+		}
+	}
+	*o = out
+	return nil
+}
+
+// normalizeOptionObject flattens {"id","title","description"}-style entries into
+// the canonical "id: label - desc" string. Recognized keys: id/key → id,
+// title/label/name → label, description/desc/detail/details → description.
+func normalizeOptionObject(obj map[string]json.RawMessage) (string, error) {
+	get := func(keys ...string) string {
+		for _, k := range keys {
+			if raw, ok := obj[k]; ok {
+				var s string
+				if json.Unmarshal(raw, &s) == nil {
+					return strings.TrimSpace(s)
+				}
+			}
+		}
+		return ""
+	}
+	id := get("id", "key")
+	label := get("title", "label", "name")
+	desc := get("description", "desc", "detail", "details")
+	if label == "" {
+		// Allow {"id": "..."} alone: label defaults to id downstream.
+		label = id
+	}
+	if label == "" {
+		return "", fmt.Errorf("options 对象元素缺少 id/title 字段: %v", obj)
+	}
+	if id == "" {
+		// No id: derive one now so the "id: " prefix is always present —
+		// a bare label containing ':' would otherwise be misparsed as id.
+		id = autoIDFromLabel(label)
+	}
+	s := id + ": " + label
+	if desc != "" {
+		s += " - " + desc
+	}
+	return s, nil
+}
+
+// decodeAskUserArgs parses tool arguments, tolerating streams that were cut off
+// mid-payload (the stream layer marks calls ready even when the provider closed
+// early): truncated JSON gets its unclosed string/brackets repaired and retried
+// before giving up.
+func decodeAskUserArgs(args json.RawMessage) (askUserArgs, error) {
+	var input askUserArgs
+	err := json.Unmarshal(args, &input)
+	if err == nil {
+		return input, nil
+	}
+	if fixed, ok := repairTruncatedJSON(args); ok {
+		var retried askUserArgs
+		if err2 := json.Unmarshal(fixed, &retried); err2 == nil {
+			return retried, nil
+		}
+	}
+	return askUserArgs{}, fmt.Errorf("参数解析失败，请检查 JSON 格式: %w", err)
+}
+
+// repairTruncatedJSON closes an unclosed trailing string and/or open brackets
+// so a payload cut off mid-stream can still be decoded. Returns false when the
+// input is malformed in ways simple bracket-closing cannot fix (e.g. mismatched
+// closers) — the caller then reports the original error.
+func repairTruncatedJSON(in []byte) ([]byte, bool) {
+	var stack []byte
+	inString := false
+	esc := false
+	for _, b := range in {
+		if inString {
+			switch {
+			case esc:
+				esc = false
+			case b == '\\':
+				esc = true
+			case b == '"':
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if len(stack) == 0 || stack[len(stack)-1] != b {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	if len(stack) == 0 && !inString {
+		return nil, false // nothing to repair
+	}
+	fixed := make([]byte, 0, len(in)+len(stack)+1)
+	fixed = append(fixed, in...)
+	if inString {
+		fixed = append(fixed, '"')
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		fixed = append(fixed, stack[i])
+	}
+	return fixed, true
 }
 
 func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	if t.Manager == nil {
 		return Result{}, fmt.Errorf("ask_user manager not configured")
 	}
-	var input askUserArgs
-	if err := json.Unmarshal(args, &input); err != nil {
-		return Result{}, fmt.Errorf("参数解析失败，请检查 JSON 格式: %w", err)
+	input, err := decodeAskUserArgs(args)
+	if err != nil {
+		return Result{}, err
 	}
 	question := strings.TrimSpace(input.Question)
 	if question == "" {
