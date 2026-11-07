@@ -169,6 +169,21 @@ export interface ToolState {
   metadata?: any;
 }
 
+/** Extract the tool state status of a part, if it is a tool part. */
+export function toolPartStatus(p: Part): ToolState['status'] | undefined {
+  if (p.type !== 'tool') return undefined;
+  return (p.data as ToolPartData | undefined)?.state?.status;
+}
+
+/**
+ * True when a tool part has reached a state it must never leave
+ * (completed/error). Used to block stale out-of-order updates from
+ * resurrecting a finished tool back into a spinner.
+ */
+export function isTerminalToolStatus(s: ToolState['status'] | undefined): boolean {
+  return s === 'completed' || s === 'error';
+}
+
 export interface ReasoningPartData {
   text: string;
 }

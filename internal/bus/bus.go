@@ -8,6 +8,11 @@ import (
 )
 
 type Event struct {
+	// Seq is a global monotonically increasing sequence number assigned at
+	// publish time. Clients deliver every event over both SSE and WebSocket;
+	// the seq lets them deduplicate the mirrored copies and drop stale
+	// out-of-order copies instead of trusting arrival timing.
+	Seq        uint64          `json:"seq"`
 	Type       string          `json:"type"`
 	Properties json.RawMessage `json:"properties"`
 }
@@ -18,6 +23,7 @@ type Bus struct {
 	closed       bool
 	bufSize      int
 	droppedCount int64 // number of events dropped due to full channels
+	seq          uint64
 }
 
 func New(bufSize int) *Bus {
@@ -37,7 +43,7 @@ func (b *Bus) Publish(eventType string, properties any) {
 	if err != nil {
 		return
 	}
-	evt := Event{Type: eventType, Properties: data}
+	evt := Event{Seq: atomic.AddUint64(&b.seq, 1), Type: eventType, Properties: data}
 	b.mu.RLock()
 	if b.closed {
 		b.mu.RUnlock()

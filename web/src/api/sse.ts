@@ -3,6 +3,13 @@ import { getAPIPath } from '../lib/webroot';
 import { withWorkspaceQuery } from '../lib/workspace';
 
 export interface SSEEvent {
+  /**
+   * Global monotonically increasing sequence number assigned by the server
+   * bus at publish time. Present on all business events; used to deduplicate
+   * the mirrored SSE/WebSocket copies and drop stale out-of-order updates.
+   * Absent on transport-local events (server.connected/heartbeat/...).
+   */
+  seq?: number;
   type: string;
   properties?: any;
 }

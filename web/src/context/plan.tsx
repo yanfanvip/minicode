@@ -36,6 +36,8 @@ import {
   getSession,
   deletePlan as deletePlanAPI,
   uploadFile,
+  toolPartStatus,
+  isTerminalToolStatus,
 } from '../api/client';
 import { useServer } from './server';
 import { FAST_POLL_MS, LOW_FREQ_POLL_MS } from '../lib/polling';
@@ -274,8 +276,20 @@ export const PlanProvider: ParentComponent = (props) => {
     setMessagesRaw((prev) => {
       const idx = prev.findIndex((m) => m.info.id === updated.info.id);
       if (idx >= 0) {
+        // Snapshot race guard: a REST snapshot read before a fresh inline
+        // update can arrive late and must not roll a finished tool
+        // (completed/error) back to a spinner.
+        const prevPartById = new Map((prev[idx].parts || []).map((p) => [p.id, p]));
+        const mergedParts = (updated.parts || []).map((p) => {
+          const prevPart = prevPartById.get(p.id);
+          if (prevPart && isTerminalToolStatus(toolPartStatus(prevPart)) &&
+              !isTerminalToolStatus(toolPartStatus(p))) {
+            return prevPart;
+          }
+          return p;
+        });
         const next = [...prev];
-        next[idx] = updated;
+        next[idx] = { ...updated, parts: mergedParts };
         return next;
       }
       if (hasMoreNewer()) {
@@ -316,7 +330,15 @@ export const PlanProvider: ParentComponent = (props) => {
   }
 
   // Inline part update for SSE fast path (ask_user metadata / tool status).
-  const mergeSinglePart = (updatedPart: Part) => {
+  // Tracks the highest bus seq applied per part so stale out-of-order copies
+  // (the same event is mirrored over SSE and WebSocket) cannot roll state back.
+  const partAppliedSeq = new Map<string, number>();
+  const mergeSinglePart = (updatedPart: Part, seq?: number) => {
+    if (seq && seq > 0) {
+      const applied = partAppliedSeq.get(updatedPart.id);
+      if (applied !== undefined && seq < applied) return;
+      partAppliedSeq.set(updatedPart.id, seq);
+    }
     setMessagesRaw((prev) => {
       const idx = prev.findIndex((m) => m.info.id === updatedPart.messageId);
       if (idx < 0) {
@@ -334,6 +356,12 @@ export const PlanProvider: ParentComponent = (props) => {
           existing.updatedAt === updatedPart.updatedAt &&
           JSON.stringify(existing.data) === JSON.stringify(updatedPart.data)
         ) {
+          return prev;
+        }
+        // Terminal-state monotonicity: a finished tool (completed/error) must
+        // never be rolled back to pending/running by a stale update.
+        if (isTerminalToolStatus(toolPartStatus(existing)) &&
+            !isTerminalToolStatus(toolPartStatus(updatedPart))) {
           return prev;
         }
         const newParts = [...parts];
@@ -1250,7 +1278,7 @@ export const PlanProvider: ParentComponent = (props) => {
     if (last.type === 'message.part.updated') {
       const inlinePart = (last.properties as any)?.part as Part | undefined;
       if (inlinePart) {
-        mergeSinglePart(inlinePart);
+        mergeSinglePart(inlinePart, last.seq);
         lastSSEUpdate = Date.now();
         server.markPush?.();
         return;

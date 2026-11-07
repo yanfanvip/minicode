@@ -88,6 +88,10 @@ export const ServerProvider: ParentComponent = (props) => {
   const markPush = () => setLastPushAt(Date.now());
   let lastBizKey = '';
   let lastBizAt = 0;
+  // Seen-seq set for exact dedup of mirrored SSE/WS copies (FIFO-bounded).
+  const seenSeqCapacity = 512;
+  const seenSeqs = new Set<number>();
+  const seenSeqOrder: number[] = [];
 
   const syncConnected = () => {
     setConnected(sseUp() || wsUp());
@@ -185,14 +189,32 @@ export const ServerProvider: ParentComponent = (props) => {
     }
 
     // Deduplicate identical business events delivered on both SSE and WS.
-    const bizKey = `${event.type}:${event.properties?.id ?? ''}:${event.properties?.messageId ?? ''}:${event.properties?.partId ?? ''}:${event.properties?.sessionId ?? ''}`;
-    const now = Date.now();
-    if (bizKey === lastBizKey && now - lastBizAt < 100) {
-      markPush();
-      return;
+    // Primary guard: the server assigns each published event a global seq, so
+    // the mirrored copy is recognized exactly regardless of channel timing —
+    // the old 100 ms heuristic below missed interleaved/delayed copies (double
+    // notifications) and also swallowed distinct rapid updates on one part.
+    const seq = typeof event.seq === 'number' && event.seq > 0 ? event.seq : 0;
+    if (seq > 0) {
+      if (seenSeqs.has(seq)) {
+        markPush();
+        return;
+      }
+      seenSeqs.add(seq);
+      seenSeqOrder.push(seq);
+      while (seenSeqOrder.length > seenSeqCapacity) {
+        seenSeqs.delete(seenSeqOrder.shift()!);
+      }
+    } else {
+      // Fallback for events without a seq (older server / transport-local).
+      const bizKey = `${event.type}:${event.properties?.id ?? ''}:${event.properties?.messageId ?? ''}:${event.properties?.partId ?? ''}:${event.properties?.sessionId ?? ''}`;
+      const now = Date.now();
+      if (bizKey === lastBizKey && now - lastBizAt < 100) {
+        markPush();
+        return;
+      }
+      lastBizKey = bizKey;
+      lastBizAt = now;
     }
-    lastBizKey = bizKey;
-    lastBizAt = now;
     markPush();
     setLastEvent(event);
     setEventTick((n) => n + 1);

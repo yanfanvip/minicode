@@ -27,6 +27,8 @@ import {
   deletePromptQueueItem,
   sendNowPromptQueueItem,
   type PromptQueueItem,
+  toolPartStatus,
+  isTerminalToolStatus,
 } from '../api/client';
 import { useServer } from './server';
 import {
@@ -296,8 +298,20 @@ export const SessionProvider: ParentComponent = (props) => {
       const idx = filtered.findIndex((m) => m.info.id === updated.info.id);
       if (idx >= 0) {
         if (shallowEqualMessage(filtered[idx], updated)) return filtered;
+        // Snapshot race guard: a REST snapshot read before a fresh inline
+        // update can arrive late and must not roll a finished tool
+        // (completed/error) back to a spinner.
+        const prevPartById = new Map(filtered[idx].parts.map((p) => [p.id, p]));
+        const mergedParts = updated.parts.map((p) => {
+          const prevPart = prevPartById.get(p.id);
+          if (prevPart && isTerminalToolStatus(toolPartStatus(prevPart)) &&
+              !isTerminalToolStatus(toolPartStatus(p))) {
+            return prevPart;
+          }
+          return p;
+        });
         const next = [...filtered];
-        next[idx] = updated;
+        next[idx] = { ...updated, parts: mergedParts };
         return next;
       }
       if (hasMoreNewer()) {
@@ -341,7 +355,15 @@ export const SessionProvider: ParentComponent = (props) => {
   // Inline part update: merge a single Part into an existing message without
   // fetching the full message from the REST API. Used by the SSE fast path
   // when message.part.updated carries an inline "part" object.
-  const mergeSinglePart = (updatedPart: Part) => {
+  // Tracks the highest bus seq applied per part so stale out-of-order copies
+  // (the same event is mirrored over SSE and WebSocket) cannot roll state back.
+  const partAppliedSeq = new Map<string, number>();
+  const mergeSinglePart = (updatedPart: Part, seq?: number) => {
+    if (seq && seq > 0) {
+      const applied = partAppliedSeq.get(updatedPart.id);
+      if (applied !== undefined && seq < applied) return;
+      partAppliedSeq.set(updatedPart.id, seq);
+    }
     setMessagesRaw((prev) => {
       const idx = prev.findIndex((m) => m.info.id === updatedPart.messageId);
       if (idx < 0) {
@@ -357,6 +379,13 @@ export const SessionProvider: ParentComponent = (props) => {
         const existing = msg.parts[partIdx];
         if (existing.updatedAt === updatedPart.updatedAt &&
             JSON.stringify(existing.data) === JSON.stringify(updatedPart.data)) {
+          return prev;
+        }
+        // Terminal-state monotonicity: a finished tool (completed/error) must
+        // never be rolled back to pending/running by a stale update — this is
+        // what made finished tool calls start spinning again.
+        if (isTerminalToolStatus(toolPartStatus(existing)) &&
+            !isTerminalToolStatus(toolPartStatus(updatedPart))) {
           return prev;
         }
         const newParts = [...msg.parts];
@@ -1292,7 +1321,7 @@ export const SessionProvider: ParentComponent = (props) => {
     if (last.type === 'message.part.updated') {
       const inlinePart = (last.properties as any)?.part as Part | undefined;
       if (inlinePart) {
-        mergeSinglePart(inlinePart);
+        mergeSinglePart(inlinePart, last.seq);
         notePushApplied();
         return;
       }
