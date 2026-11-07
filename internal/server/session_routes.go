@@ -511,13 +511,29 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "message not found", http.StatusNotFound)
 		return
 	}
-	if msg.Info.Role != session.RoleUser {
-		http.Error(w, "only user messages can be retried", http.StatusBadRequest)
-		return
-	}
-
-	if err := ws.Store.DeleteMessagesAfter(sessionID, messageID); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	switch msg.Info.Role {
+	case session.RoleUser:
+		// Re-run the whole turn: drop everything after the user prompt.
+		if err := ws.Store.DeleteMessagesAfter(sessionID, messageID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	case session.RoleAssistant:
+		// Server-side failure (busy / 40x / thinking overflow / stream cut):
+		// drop the failed reply and resume from the intact history above it.
+		// Aborted messages (e.g. orphaned by a server restart) qualify too.
+		isFailed := msg.Info.Error != nil ||
+			(msg.Info.Finish != nil && *msg.Info.Finish == "aborted")
+		if !isFailed {
+			http.Error(w, "only failed assistant messages can be retried", http.StatusBadRequest)
+			return
+		}
+		if err := ws.Store.DeleteMessagesFrom(sessionID, messageID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	default:
+		http.Error(w, "only user or failed assistant messages can be retried", http.StatusBadRequest)
 		return
 	}
 

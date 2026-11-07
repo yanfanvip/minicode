@@ -195,6 +195,20 @@ func (s *Store) DeleteMessagesAfter(sessionID SessionID, afterMessageID MessageI
 	return nil
 }
 
+// DeleteMessagesFrom removes the message itself and everything after it (and their
+// parts via CASCADE) in the same session. Used to drop a failed assistant reply
+// before resuming the agent loop, keeping all earlier history intact.
+func (s *Store) DeleteMessagesFrom(sessionID SessionID, fromMessageID MessageID) error {
+	_, err := s.db.Exec(
+		`DELETE FROM message WHERE session_id = ? AND id >= ?`,
+		sessionID, fromMessageID,
+	)
+	if err != nil {
+		return fmt.Errorf("delete messages from %s: %w", fromMessageID, err)
+	}
+	return nil
+}
+
 // Message operations
 
 func (s *Store) CreateMessage(msg *MessageInfo) error {

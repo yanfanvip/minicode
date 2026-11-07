@@ -760,10 +760,32 @@ function UserMessage(props: {
   );
 }
 
-function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: string }) {
+function AssistantMessage(props: {
+  msg: MessageWithParts;
+  overrideSessionId?: string;
+  onRetry?: (messageId: string) => void;
+  retryDisabled?: () => boolean;
+}) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
 
   const isStreaming = () => !props.msg.info.finish && !props.msg.info.error;
+
+  // Server-side failure (error) or interruption (aborted) — both can be resumed.
+  const canRetry = () => props.msg.info.error || props.msg.info.finish === 'aborted';
+  const [retrying, setRetrying] = createSignal(false);
+
+  const handleRetry = async (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!props.onRetry || retrying() || props.retryDisabled?.()) return;
+    setRetrying(true);
+    try {
+      await props.onRetry(props.msg.info.id);
+    } catch (err) {
+      console.error('retry failed:', err);
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <div class="flex gap-3 animate-fade-in-left group">
@@ -799,7 +821,25 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
 
         <Show when={props.msg.info.error}>
           <div class="mt-2 text-[12px] text-red-300 bg-red-950/30 border border-red-800/40 rounded-md px-3 py-2">
-            <span class="font-medium">错误：</span> {props.msg.info.error}
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 break-words">
+                <span class="font-medium">错误：</span> {props.msg.info.error}
+              </div>
+              <Show when={props.onRetry}>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={retrying() || props.retryDisabled?.()}
+                  title="接续上面内容重试"
+                  class="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 text-red-200 text-[11px] font-medium transition disabled:opacity-60 disabled:pointer-events-none touch-manipulation"
+                >
+                  <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                  </svg>
+                  {retrying() ? '重试中…' : '重试'}
+                </button>
+              </Show>
+            </div>
           </div>
         </Show>
 
@@ -809,6 +849,20 @@ function AssistantMessage(props: { msg: MessageWithParts; overrideSessionId?: st
               <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
             </svg>
             <span>生成已取消</span>
+            <Show when={props.onRetry}>
+              <button
+                type="button"
+                onClick={handleRetry}
+                disabled={retrying() || props.retryDisabled?.()}
+                title="接续上面内容重试"
+                class="ml-auto shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-[11px] font-medium transition disabled:opacity-60 disabled:pointer-events-none touch-manipulation"
+              >
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                </svg>
+                {retrying() ? '重试中…' : '重试'}
+              </button>
+            </Show>
           </div>
         </Show>
 
@@ -828,7 +882,7 @@ export default function MessageItem(props: {
   return (
     <Show when={props.msg?.info}>
       <div data-message-id={props.msg.info.id}>
-        <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} overrideSessionId={props.overrideSessionId} />}>
+        <Show when={isUser()} fallback={<AssistantMessage msg={props.msg} overrideSessionId={props.overrideSessionId} onRetry={props.onRetry} retryDisabled={props.retryDisabled} />}>
           <UserMessage msg={props.msg} onRetry={props.onRetry} retryDisabled={props.retryDisabled} />
         </Show>
       </div>
