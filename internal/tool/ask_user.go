@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -103,7 +104,18 @@ func (o *optionStrings) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &items); err != nil {
 		return fmt.Errorf("options 应为数组: %w", err)
 	}
-	out := make([]string, 0, len(items))
+	out, err := flattenOptionItems(nil, items)
+	if err != nil {
+		return err
+	}
+	*o = pairBareIDTitle(out)
+	return nil
+}
+
+// flattenOptionItems recursively flattens option entries. Nested arrays are
+// tolerated: models sometimes wrap the whole option list (or each id/title
+// pair) in an extra array layer; "["-prefixed elements are expanded recursively.
+func flattenOptionItems(dst []string, items []json.RawMessage) ([]string, error) {
 	for _, item := range items {
 		trimmed := bytes.TrimSpace(item)
 		if len(trimmed) == 0 {
@@ -113,25 +125,77 @@ func (o *optionStrings) UnmarshalJSON(data []byte) error {
 		case '"':
 			var s string
 			if err := json.Unmarshal(trimmed, &s); err != nil {
-				return err
+				return nil, err
 			}
-			out = append(out, s)
+			dst = append(dst, s)
 		case '{':
 			var obj map[string]json.RawMessage
 			if err := json.Unmarshal(trimmed, &obj); err != nil {
-				return fmt.Errorf("options 元素不是合法对象: %w", err)
+				return nil, fmt.Errorf("options 元素不是合法对象: %w", err)
 			}
 			s, err := normalizeOptionObject(obj)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			out = append(out, s)
+			dst = append(dst, s)
+		case '[':
+			var inner []json.RawMessage
+			if err := json.Unmarshal(trimmed, &inner); err != nil {
+				return nil, fmt.Errorf("options 元素不是合法数组: %w", err)
+			}
+			var err error
+			dst, err = flattenOptionItems(dst, inner)
+			if err != nil {
+				return nil, err
+			}
 		default:
-			return fmt.Errorf("options 元素必须是字符串或对象，收到: %s", string(trimmed))
+			return nil, fmt.Errorf("options 元素必须是字符串、对象或数组，收到: %s。正确格式如 \"id: 标题 - 说明\" 或 {\"id\":\"...\",\"title\":\"...\"}", string(trimmed))
 		}
 	}
-	*o = out
-	return nil
+	return dst, nil
+}
+
+// bareIDRe matches a short ASCII identifier usable as an option id.
+var bareIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// looksCanonicalOption reports whether s is already in "id: label" form
+// (half-width colon preceded by a short ASCII identifier).
+func looksCanonicalOption(s string) bool {
+	colon := strings.Index(s, ":")
+	if colon <= 0 {
+		return false
+	}
+	return bareIDRe.MatchString(strings.TrimSpace(s[:colon]))
+}
+
+// pairBareIDTitle repairs the malformed shape where models split each option
+// into alternating bare id/title strings, e.g. ["a_only", "仅 A：...", "ab", ...].
+// Pairing only kicks in when the whole list is bare entries, even-indexed ones
+// are all short ASCII identifiers and odd-indexed ones are all non-identifiers;
+// otherwise the list is returned unchanged (no false merging of plain word
+// labels like ["Python", "Go", "Rust", "Java"]).
+func pairBareIDTitle(strs []string) []string {
+	if len(strs) < 2 || len(strs)%2 != 0 {
+		return strs
+	}
+	for i, s := range strs {
+		s = strings.TrimSpace(s)
+		if s == "" || looksCanonicalOption(s) {
+			return strs
+		}
+		isID := bareIDRe.MatchString(s)
+		if i%2 == 0 && !isID {
+			return strs
+		}
+		if i%2 == 1 && isID {
+			return strs
+		}
+	}
+	out := make([]string, 0, len(strs)/2)
+	for i := 0; i < len(strs); i += 2 {
+		out = append(out, strings.TrimSpace(strs[i])+": "+strings.TrimSpace(strs[i+1]))
+	}
+	return out
 }
 
 // normalizeOptionObject flattens {"id","title","description"}-style entries into

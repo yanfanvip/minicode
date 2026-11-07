@@ -301,3 +301,88 @@ func TestRepairTruncatedJSON_NoOp(t *testing.T) {
 		t.Error("complete JSON should not be repaired")
 	}
 }
+
+func TestDecodeAskUserArgs_NestedFlatList(t *testing.T) {
+	// Regression: the model wrapped the whole option list in one extra array
+	// layer and split each option into alternating bare id/title strings —
+	// this used to fail with "options 元素必须是字符串或对象".
+	raw := `{"question":"q","options":[["a_only","仅 A：最小修复 - markToolRunning 改用 tc.Input","ab","A+B：后端完整修复 - 叠加 delta 实时回写","abc","A+B+C：全做 - 再加前端渲染","ac","A+C：修复+前端优化 - 不做 delta 回写","c_only","仅 C：只改前端 - 不解决根因"]],"recommended":1}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 5 {
+		t.Fatalf("want 5 options, got %d: %+v", len(opts), opts)
+	}
+	if opts[0].ID != "a_only" || opts[0].Label != "仅 A：最小修复" || opts[0].Description != "markToolRunning 改用 tc.Input" {
+		t.Errorf("opts[0] = %+v", opts[0])
+	}
+	if opts[1].ID != "ab" || opts[1].Label != "A+B：后端完整修复" || opts[1].Description != "叠加 delta 实时回写" {
+		t.Errorf("opts[1] = %+v", opts[1])
+	}
+	if opts[4].ID != "c_only" || opts[4].Label != "仅 C：只改前端" {
+		t.Errorf("opts[4] = %+v", opts[4])
+	}
+}
+
+func TestDecodeAskUserArgs_FlatIDTitlePairs(t *testing.T) {
+	// Same malformed shape without the extra nesting: bare id/title alternating.
+	raw := `{"question":"q","options":["a_only","仅 A","ab","A+B"],"recommended":0}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("want 2 options, got %d: %+v", len(opts), opts)
+	}
+	if opts[0].ID != "a_only" || opts[0].Label != "仅 A" || opts[1].ID != "ab" || opts[1].Label != "A+B" {
+		t.Errorf("opts = %+v", opts)
+	}
+}
+
+func TestDecodeAskUserArgs_NestedPairs(t *testing.T) {
+	// Each option wrapped in its own two-element [id, title] array.
+	raw := `{"question":"q","options":[["a_only","仅 A"],["ab","A+B"]],"recommended":0}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 2 || opts[0].ID != "a_only" || opts[1].Label != "A+B" {
+		t.Fatalf("opts = %+v", opts)
+	}
+}
+
+func TestPairBareIDTitle_NoFalsePositive(t *testing.T) {
+	// Plain word labels: every entry looks like an identifier — never merge.
+	words := []string{"Python", "Go", "Rust", "Java"}
+	if got := pairBareIDTitle(words); len(got) != 4 {
+		t.Errorf("word labels should stay 4 entries, got %v", got)
+	}
+	// Odd count: pairing would lose an entry — stay unchanged.
+	odd := []string{"a_only", "仅 A", "ab"}
+	if got := pairBareIDTitle(odd); len(got) != 3 {
+		t.Errorf("odd list should stay 3 entries, got %v", got)
+	}
+	// Already canonical entries: unchanged.
+	canonical := []string{"redis: Redis", "memc: Memcached"}
+	if got := pairBareIDTitle(canonical); len(got) != 2 || got[0] != "redis: Redis" {
+		t.Errorf("canonical list should be untouched, got %v", got)
+	}
+	// Mixed canonical + bare: ambiguous — stay unchanged.
+	mixed := []string{"a_only", "仅 A", "b: B", "c: C"}
+	if got := pairBareIDTitle(mixed); len(got) != 4 {
+		t.Errorf("mixed list should stay 4 entries, got %v", got)
+	}
+}
