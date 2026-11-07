@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -16,6 +17,20 @@ import (
 // with the same id; the ping keeps the connection alive through proxies while
 // the page is open.
 const heartbeatInterval = 30 * time.Second
+
+// pingTimeout bounds how long we wait for a pong. On a half-open connection
+// (network interruption without FIN/RST) writes succeed but no pong ever
+// arrives; without a deadline Ping would block forever, the connection would
+// never be reaped and the session would never enter its grace period.
+const pingTimeout = 10 * time.Second
+
+// wsWriteTimeout bounds a single WebSocket write (PTY output / exit notice).
+// The session's readLoop writes PTY output synchronously to this connection;
+// on a half-open peer an unbounded write would block readLoop forever, so a
+// resumed session (same id, new connection) would silently receive no output
+// while the shell stayed stuck on a full PTY buffer. On write timeout the
+// connection is closed so the handler unwinds and the grace period starts.
+const wsWriteTimeout = 10 * time.Second
 
 func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -68,9 +83,20 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Register this connection with the session (single active connection).
 	// PTY output is forwarded straight to the WebSocket by the session's
-	// readLoop via this callback.
+	// readLoop via this callback. Every write is bounded by wsWriteTimeout so
+	// a dead/half-open peer can never wedge readLoop on an old connection.
 	cs := sess.AddConnection(func(data []byte) error {
-		return conn.Write(ctx, websocket.MessageBinary, data)
+		wctx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+		defer cancel()
+		if err := conn.Write(wctx, websocket.MessageBinary, data); err != nil {
+			// Timed-out or failed write: the peer is gone. Close the
+			// connection so the handler below unwinds and the session is
+			// handed over to the grace period instead of lingering with a
+			// half-open socket that swallows all PTY output.
+			conn.Close(websocket.StatusNormalClosure, "write failed")
+			return err
+		}
+		return nil
 	})
 
 	readDone := make(chan struct{})
@@ -108,7 +134,13 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := conn.Ping(ctx); err != nil {
+				// Bound the ping: a half-open connection accepts the ping frame
+				// but never answers, and an unbounded Ping would block forever —
+				// the session would never notice the dead peer.
+				pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+				err := conn.Ping(pingCtx)
+				cancel()
+				if err != nil {
 					// Ping failure means the connection is dead. Close it
 					// so the handler select unblocks and the session enters
 					// the grace period (instead of lingering as a half-open
@@ -132,8 +164,11 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Send exit notification if the session has ended. Use the session's
 	// ExitCodeValue method which is safe for multiple concurrent callers.
+	// The write is bounded as well: the peer may already be gone.
 	if code, ok := sess.ExitCodeValue(); ok {
-		_ = conn.Write(ctx, websocket.MessageText, terminal.EncodeExit(code))
+		wctx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+		_ = conn.Write(wctx, websocket.MessageText, terminal.EncodeExit(code))
+		cancel()
 	}
 
 	// Unregister this connection. The session (and its PTY shell) is NOT torn

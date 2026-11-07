@@ -21,6 +21,8 @@ export type TerminalConnection = {
   sendJSON: (msg: object) => void;
   /** Whether the underlying WebSocket is still open. */
   isConnected: () => boolean;
+  /** Whether the WebSocket handshake is still in progress. */
+  isConnecting: () => boolean;
 };
 
 function wsURL(directory: string, id?: string | null, label?: string): string {
@@ -45,6 +47,14 @@ export function connectTerminal(directory: string, id?: string | null, label?: s
   const url = wsURL(directory, id, label);
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
+
+  // A handshake that hangs (half-open network after sleep, black-holed SYN)
+  // would otherwise stay CONNECTING forever and block the reconnect scheduler.
+  // Closing it resolves the attempt into a close event so the backoff can retry.
+  const CONNECT_TIMEOUT_MS = 15_000;
+  const connectTimer = setTimeout(() => {
+    if (ws.readyState === WebSocket.CONNECTING) ws.close();
+  }, CONNECT_TIMEOUT_MS);
 
   const dataHandlers = new Set<(data: Uint8Array) => void>();
   const connectHandlers = new Set<(sessionId: string) => void>();
@@ -79,6 +89,7 @@ export function connectTerminal(directory: string, id?: string | null, label?: s
   });
 
   ws.addEventListener('close', () => {
+    clearTimeout(connectTimer);
     closeHandlers.forEach(h => h());
   });
 
@@ -125,6 +136,9 @@ export function connectTerminal(directory: string, id?: string | null, label?: s
     },
     isConnected() {
       return ws.readyState === WebSocket.OPEN;
+    },
+    isConnecting() {
+      return ws.readyState === WebSocket.CONNECTING;
     },
   };
 }

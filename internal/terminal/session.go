@@ -234,9 +234,11 @@ func (s *Session) readLoop() {
 			copy(chunk, buf[:n])
 			s.mu.Unlock()
 			if fn != nil {
-				// PTY output goes straight to the attached WebSocket. A write
-				// failure just ends this read; the session stays disconnected
-				// (reaped later) so a reconnect can resume the shell.
+				// PTY output goes straight to the attached WebSocket. The
+				// write is bounded (see server wsWriteTimeout) and a write
+				// failure is ignored: the session stays disconnected
+				// (reaped later) so a reconnect can resume the shell, and
+				// the next chunk picks up whatever writeFn is current.
 				_ = fn(chunk)
 			}
 		}

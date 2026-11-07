@@ -72,7 +72,12 @@ interface SessionRuntime {
   container: HTMLDivElement | null;
   connectionId: number;
   disposed: boolean;
+  /** Runtime-level cleanups (ResizeObserver, listeners); run once on destroy. */
   cleanupFns: (() => void)[];
+  /** Per-connection cleanups (WS handlers, term.onData); run on every (re)connect. */
+  connCleanups: (() => void)[];
+  /** Pending reconnect timer for this session (per-session, never shared). */
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
   /** Number of consecutive reconnect attempts since the last successful connection. */
   reconnectAttempts: number;
 }
@@ -87,14 +92,17 @@ export default function TerminalPanel() {
   const [xtermLoaded, setXtermLoaded] = createSignal(false);
 
   // Reconnect back-off: starts at 1.5 s and doubles up to 30 s. After
-  // MAX_RECONNECT_ATTEMPTS consecutive failures we give up and show a manual
-  // retry prompt instead of looping forever (which can freeze the page on
-  // mobile when the PTY is gone and every attempt immediately fails).
+  // MAX_RECONNECT_ATTEMPTS consecutive failures we print a one-time notice but
+  // keep retrying at the 30 s cap so a recovered server is picked up
+  // automatically. EVERY (re)connect goes through scheduleReconnect — no path
+  // may call connectSession directly for a previously-connected runtime:
+  // the mount effect re-runs on every setSessions (including the ones emitted
+  // by its own close events), so a direct connect would loop as fast as the
+  // server refuses connections and freeze the whole page (this happened after
+  // long idle periods followed by a server outage/restart).
   const RECONNECT_BASE_MS = 1500;
   const RECONNECT_MAX_MS = 30_000;
   const MAX_RECONNECT_ATTEMPTS = 10;
-  // Track the single pending reconnect timer so faster scheduling replaces it.
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Lazy-load xterm once
   let xtermPromise: Promise<void> | null = null;
@@ -105,18 +113,50 @@ export default function TerminalPanel() {
     return xtermPromise;
   }
 
-  // On page unload, close all connections
+  // On real page unload, detach all connections cleanly. `detachRuntime`
+  // deregisters the connection handlers first, so the resulting close event
+  // cannot trigger setSessions/reconnect on a dying page. Note: pagehide is
+  // deliberately NOT handled here — closing the socket on pagehide (tab switch,
+  // app switch) used to immediately auto-reconnect anyway; keeping the socket
+  // open lets hidden tabs keep their shells with zero churn, and if the browser
+  // tears the socket down anyway the close path + backoff handles it.
   const onBeforeUnload = () => {
     for (const [, rt] of runtimes) {
-      rt.conn?.close();
-      rt.conn = null;
+      detachRuntime(rt);
     }
   };
   window.addEventListener('beforeunload', onBeforeUnload);
-  window.addEventListener('pagehide', onBeforeUnload);
   onCleanup(() => {
     window.removeEventListener('beforeunload', onBeforeUnload);
-    window.removeEventListener('pagehide', onBeforeUnload);
+  });
+
+  // Recovery hooks: after a long idle period (laptop sleep, server outage,
+  // tab hidden) the WebSocket may be dead or half-open. When the network
+  // comes back or the tab becomes visible again, make sure every session is
+  // reconnecting. All reconnects funnel through scheduleReconnect (backoff,
+  // single timer per session), so these events can never storm the server.
+  const reconnectAll = () => {
+    if (!terminal.visible()) return;
+    for (const [, rt] of runtimes) {
+      if (rt.disposed || rt.reconnectTimer) continue;
+      if (rt.conn?.isConnected() || rt.conn?.isConnecting()) continue;
+      const sess = terminal.sessions().find(s => s.id === rt.id);
+      if (!sess) continue;
+      scheduleReconnect(rt, sess.directory, sess.label, true);
+    }
+  };
+  const onOnline = () => reconnectAll();
+  const onPageShow = () => reconnectAll();
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') reconnectAll();
+  };
+  window.addEventListener('online', onOnline);
+  window.addEventListener('pageshow', onPageShow);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  onCleanup(() => {
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('pageshow', onPageShow);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   });
 
   // --- Session handling is entirely client-side ---
@@ -214,7 +254,7 @@ export default function TerminalPanel() {
       }
     }
     if (!rt) {
-      rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [], reconnectAttempts: 0 };
+      rt = { id: sessionId, term: null, fitAddon: null, conn: null, container: null, connectionId: 0, disposed: false, cleanupFns: [], connCleanups: [], reconnectTimer: null, reconnectAttempts: 0 };
       runtimes.set(sessionId, rt);
     }
 
@@ -241,37 +281,27 @@ export default function TerminalPanel() {
 
     if (rt.term) {
       // Already mounted — make sure it fits and the connection is alive.
-      // Reconnect if the previous connection was cleaned up or closed.
-      if (!rt.conn || !rt.conn.isConnected()) {
-        // Clean up old connection handlers before reconnecting
-        if (rt.conn) {
-          rt.conn.close();
-        }
-        const thisConnId = ++rt!.connectionId;
-        connectSession(rt!, sessData.directory, thisConnId, sessData.label);
-
-        // Re-register the ResizeObserver that was cleaned up on detach.
-        const fitAndResize = (refocus = false) => {
-          if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
-          try {
-            rt!.fitAddon?.fit();
-            const dims = rt!.fitAddon?.proposeDimensions();
-            if (dims) rt!.conn?.resize(dims.cols, dims.rows);
-          } catch { /* ignore */ }
-          if (refocus) rt!.term?.focus();
-        };
-        const resizeObserver = new ResizeObserver(() => fitAndResize());
-        resizeObserver.observe(rt!.container!);
-        // pointerdown covers both mouse and touch, so tapping the terminal on
-        // mobile refits + focuses it (focus inside the gesture is required for
-        // the virtual keyboard to pop up on iOS).
-        const onContainerPointerDown = () => fitAndResize(true);
-        rt!.container!.addEventListener('pointerdown', onContainerPointerDown);
-        rt!.cleanupFns.push(() => {
-          resizeObserver.disconnect();
-          rt!.container?.removeEventListener('pointerdown', onContainerPointerDown);
-        });
+      //
+      // IMPORTANT: never connect directly here. This effect re-runs on every
+      // setSessions — including the ones emitted by our own close handlers —
+      // so a direct connectSession would loop connect→fail→close→effect→
+      // connect at whatever rate the server refuses connections, leaking a
+      // term.onData handler + ResizeObserver + cleanup closure per iteration
+      // (the freeze users hit after long idle + server outage). Reconnects go
+      // through scheduleReconnect's backoff only.
+      if (!rt.conn) {
+        // Fresh attach (panel reopened / runtime detached): connect at once.
+        rt.reconnectAttempts = 0;
+        rt.connectionId++;
+        connectSession(rt, sessData.directory, rt.connectionId, sessData.label);
+      } else if (!rt.conn.isConnected() && !rt.conn.isConnecting()) {
+        // A previously-connected socket died: retry via the backoff scheduler
+        // (no-op when a reconnect is already pending or another path won).
+        scheduleReconnect(rt, sessData.directory, sessData.label);
       }
+      // A CONNECTING socket is left alone — killing and re-creating handshakes
+      // here is what fed the storm; the connect timeout in terminal-ws makes
+      // sure a hung handshake eventually resolves into a close event.
       requestAnimationFrame(() => {
         rt!.fitAddon?.fit();
       });
@@ -308,8 +338,14 @@ export default function TerminalPanel() {
       const thisConnId = ++rt!.connectionId;
       connectSession(rt!, sessData.directory, thisConnId, sessData.label);
 
+      // Runtime-scoped resize handler: registered once for the lifetime of the
+      // terminal (not per connection) and always talks to the *current*
+      // connection via rt.conn. Re-registering observers per reconnect was
+      // what made them accumulate without bound during outages — every layout
+      // change then fired N observers × N xterm.fit() reflows, freezing the
+      // page exactly when the session recovered.
       const fitAndResize = (refocus = false) => {
-        if (rt!.disposed || thisConnId !== rt!.connectionId || !rt!.container) return;
+        if (rt!.disposed || !rt!.container) return;
         try {
           fitAddon.fit();
           const dims = fitAddon.proposeDimensions();
@@ -339,26 +375,27 @@ export default function TerminalPanel() {
 
   // Reconnect a session whose socket dropped. The server keeps the PTY alive
   // for a grace period and reuses the same id, so retrying with the same id
-  // resumes the existing shell. Uses exponential backoff and gives up after
-  // MAX_RECONNECT_ATTEMPTS to avoid infinite reconnect loops (which can freeze
-  // the page on mobile).
-  function scheduleReconnect(rt: SessionRuntime, dir: string, label?: string) {
-    if (reconnectTimer) clearTimeout(reconnectTimer);
+  // resumes the existing shell. Uses exponential backoff capped at
+  // RECONNECT_MAX_MS; after MAX_RECONNECT_ATTEMPTS failures a notice is shown
+  // once but retrying continues at the cap, so a recovered server is picked up
+  // automatically. This is the ONLY place a reconnect is scheduled: every
+  // timer is per-session and single-flight, so no event storm can build up.
+  function scheduleReconnect(rt: SessionRuntime, dir: string, label?: string, immediate = false) {
+    if (rt.disposed) return;
+    if (rt.reconnectTimer) return;
     const attempt = rt.reconnectAttempts;
-    if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-      rt.term?.writeln('\r\n\x1b[31m[重连失败，请刷新页面重试]\x1b[0m');
-      rt.reconnectAttempts = 0;
-      return;
+    if (attempt === MAX_RECONNECT_ATTEMPTS) {
+      rt.term?.writeln('\r\n\x1b[31m[重连失败，将持续自动重试]\x1b[0m');
     }
-    const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, attempt), RECONNECT_MAX_MS);
     rt.reconnectAttempts = attempt + 1;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
+    const delay = immediate ? 0 : Math.min(RECONNECT_BASE_MS * Math.pow(2, attempt), RECONNECT_MAX_MS);
+    rt.reconnectTimer = setTimeout(() => {
+      rt.reconnectTimer = null;
       // Bail if the runtime was torn down, is no longer tracked, or another
       // path (e.g. the mount effect) already re-established a live connection.
       if (rt.disposed || !rt.term) return;
       if (!terminal.sessions().some(s => s.id === rt.id)) return;
-      if (rt.conn?.isConnected()) return;
+      if (rt.conn?.isConnected() || rt.conn?.isConnecting()) return;
       rt.connectionId++;
       connectSession(rt, dir, rt.connectionId, label);
     }, delay);
@@ -366,6 +403,14 @@ export default function TerminalPanel() {
 
   function connectSession(rt: SessionRuntime, dir: string, thisConnId: number, label?: string) {
     if (rt.disposed || thisConnId !== rt.connectionId || !rt.term) return;
+
+    // Tear down the previous connection's handlers BEFORE wiring the new one.
+    // These must be cleaned per connection (not on destroy only): otherwise
+    // every reconnect leaks another term.onData handler + WS handler set +
+    // cleanup closure, which accumulated without bound during long outages
+    // and froze the page on recovery (N handlers per keystroke / write).
+    for (const fn of rt.connCleanups) fn();
+    rt.connCleanups = [];
 
     // Pass the local session id so the server creates a session carrying the
     // same id, avoiding any id-migration between client and server.
@@ -409,6 +454,11 @@ export default function TerminalPanel() {
     });
     const offClose = conn.onClose(() => {
       offData(); offConnect(); offExit(); offError(); offClose();
+      // A stale or disposed connection must not touch session state: its
+      // setSessions would re-trigger the mount effect and, combined with any
+      // direct-reconnect path, spin connect→close→connect as fast as the
+      // server can refuse connections (the page-freeze bug).
+      if (shellExited || rt!.disposed || thisConnId !== rt!.connectionId) return;
       terminal.setSessions(prev => prev.map(s =>
         s.id === rt!.id ? { ...s, connected: false } : s
       ));
@@ -416,21 +466,16 @@ export default function TerminalPanel() {
       // shell hasn't exited and the runtime is still alive and tracked. The
       // server keeps the PTY alive for a grace period and reuses the id, so
       // this resumes the existing shell instead of spawning a new one.
-      if (shellExited || rt.disposed || thisConnId !== rt!.connectionId) {
-        if (!shellExited && !rt.disposed && thisConnId === rt!.connectionId) {
-          rt!.term?.writeln('\r\n\x1b[90m[连接已断开]\x1b[0m');
-        }
-        return;
-      }
       rt!.term?.writeln('\r\n\x1b[90m[连接中断，正在重连…]\x1b[0m');
       scheduleReconnect(rt!, dir, label);
     });
 
     const offInput = rt!.term!.onData((data: string) => {
+      if (thisConnId !== rt!.connectionId) return;
       conn.sendInput(data);
     });
 
-    rt!.cleanupFns.push(
+    rt!.connCleanups.push(
       () => { offData(); offConnect(); offExit(); offError(); offClose(); offInput.dispose(); conn.close(); }
     );
   }
@@ -439,7 +484,9 @@ export default function TerminalPanel() {
     if (rt.disposed) return;
     rt.disposed = true;
     rt.connectionId++;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (rt.reconnectTimer) { clearTimeout(rt.reconnectTimer); rt.reconnectTimer = null; }
+    for (const fn of rt.connCleanups) fn();
+    rt.connCleanups = [];
     for (const fn of rt.cleanupFns) fn();
     rt.cleanupFns = [];
     rt.conn = null;
@@ -453,15 +500,19 @@ export default function TerminalPanel() {
   /**
    * Detach a runtime: close the WebSocket but keep the xterm instance and
    * container alive (hidden) so the panel can be reopened without losing the
-   * terminal scrollback buffer.
+   * terminal scrollback buffer. Only per-connection resources are torn down;
+   * the runtime-level ResizeObserver/listeners stay registered (they are
+   * idle while the container is hidden). The connectionId bump
+   * invalidates any in-flight callbacks so the close event of the dropped
+   * socket cannot trigger setSessions/reconnect churn.
    */
   function detachRuntime(rt: SessionRuntime) {
     if (rt.disposed) return;
     rt.connectionId++;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    for (const fn of rt.cleanupFns) fn();
-    rt.cleanupFns = [];
-    rt.conn?.close();
+    if (rt.reconnectTimer) { clearTimeout(rt.reconnectTimer); rt.reconnectTimer = null; }
+    rt.reconnectAttempts = 0;
+    for (const fn of rt.connCleanups) fn();
+    rt.connCleanups = [];
     rt.conn = null;
     // Hide the container but don't remove it from the DOM or dispose xterm.
     if (rt.container) rt.container.style.display = 'none';
