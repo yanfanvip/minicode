@@ -52,16 +52,16 @@ type ImportRecord struct {
 
 // CallRecord is a row in call_index.
 type CallRecord struct {
-	ID              int64
-	Directory       string
-	CallerSymbolID  int64
-	CalleeSymbolID  int64
-	CallType        callgraph.CallType
-	FilePath        string
-	Line            int
-	StartByte       int
-	EndByte         int
-	CreatedAt       int64
+	ID             int64
+	Directory      string
+	CallerSymbolID int64
+	CalleeSymbolID int64
+	CallType       callgraph.CallType
+	FilePath       string
+	Line           int
+	StartByte      int
+	EndByte        int
+	CreatedAt      int64
 	// Roles is a SCIP SymbolRole bitmask for this occurrence.
 	Roles SymbolRole
 	// Source names the backend that produced this edge.

@@ -62,13 +62,13 @@ type SymbolHit struct {
 
 // CallEdgeHit is a directed relationship between two symbols.
 type CallEdgeHit struct {
-	ID         int64    `json:"id"`
-	Directory  string   `json:"directory"`
-	Caller     SymbolHit `json:"caller"`
-	Callee     SymbolHit `json:"callee"`
-	CallType   CallType `json:"callType"`
-	FilePath   string   `json:"filePath"`
-	Line       int      `json:"line"`
+	ID        int64     `json:"id"`
+	Directory string    `json:"directory"`
+	Caller    SymbolHit `json:"caller"`
+	Callee    SymbolHit `json:"callee"`
+	CallType  CallType  `json:"callType"`
+	FilePath  string    `json:"filePath"`
+	Line      int       `json:"line"`
 }
 
 // ImportHit is an import record for a source file.
@@ -78,15 +78,15 @@ type ImportHit struct {
 	FilePath   string `json:"filePath"`
 	ImportPath string `json:"importPath"`
 	Alias      string `json:"alias,omitempty"`
-	Line       int     `json:"line"`
+	Line       int    `json:"line"`
 	IsStdlib   bool   `json:"isStdlib,omitempty"`
 }
 
 // IndexStats summarizes indexed data for a workspace directory.
 type IndexStats struct {
-	Symbols int `json:"symbols"`
-	Imports int `json:"imports"`
-	Calls   int `json:"calls"`
+	Symbols int  `json:"symbols"`
+	Imports int  `json:"imports"`
+	Calls   int  `json:"calls"`
 	Partial bool `json:"partial,omitempty"`
 }
 
@@ -100,10 +100,10 @@ type NeighborsResult struct {
 
 // BuildProgress reports incremental build status.
 type BuildProgress struct {
-	FilesDone      int `json:"filesDone"`
-	FilesTotal     int `json:"filesTotal"`
-	SymbolsWritten int `json:"symbolsWritten"`
-	CallsWritten   int `json:"callsWritten"`
+	FilesDone      int    `json:"filesDone"`
+	FilesTotal     int    `json:"filesTotal"`
+	SymbolsWritten int    `json:"symbolsWritten"`
+	CallsWritten   int    `json:"callsWritten"`
 	Phase          string `json:"phase"`
 }
 

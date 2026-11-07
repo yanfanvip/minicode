@@ -12,11 +12,11 @@ import (
 )
 
 var (
-	port       int
-	dataDir    string
-	listenType string
-	webRoot    string
-	socketPath string
+	port        int
+	dataDir     string
+	listenType  string
+	webRoot     string
+	socketPath  string
 	showVersion bool
 )
 

@@ -136,18 +136,18 @@ func TestAgentMDToolNameConsistency(t *testing.T) {
 	// These are common words in AGENT.md that match the bold/backtick pattern
 	// but refer to concepts, parameters, or categories rather than tools.
 	allowedNonTool := map[string]bool{
-		"architecture":  true,
-		"flow":          true,
-		"convention":    true,
-		"category":      true,
-		"topic":         true,
-		"subdir":        true,
-		"git":           true,
-		"embed":         true,
-		"notes":         true,
-		"archives":      true,
-		"plan":          true,
-		"task":          true,
+		"architecture": true,
+		"flow":         true,
+		"convention":   true,
+		"category":     true,
+		"topic":        true,
+		"subdir":       true,
+		"git":          true,
+		"embed":        true,
+		"notes":        true,
+		"archives":     true,
+		"plan":         true,
+		"task":         true,
 	}
 
 	// Extract tool names from **bold** markers (must match word boundary).

@@ -532,4 +532,3 @@ func (p *WorkspacePool) refreshAllMemories(ctx context.Context) error {
 	}
 	return firstErr
 }
-

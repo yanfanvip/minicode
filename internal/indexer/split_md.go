@@ -7,7 +7,7 @@ import (
 
 var (
 	markdownHeadingRe = regexp.MustCompile(`^(\s{0,3})(#{1,6})\s*(.+?)(?:\s+\{#.+?\})?\s*$`)
-	setextHeadingRe = regexp.MustCompile(`^(\s{0,3})(=+|-+)\s*$`)
+	setextHeadingRe   = regexp.MustCompile(`^(\s{0,3})(=+|-+)\s*$`)
 )
 
 type mdSection struct {

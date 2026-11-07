@@ -384,27 +384,27 @@ var TopLevel = 1
 			absent: []string{"name", "count", "Save"},
 		},
 		{
-				file: "app.ts",
-				src: `export class Store {
+			file: "app.ts",
+			src: `export class Store {
   count: number = 0;
   save(): number { return this.count; }
 }
 export function free(): number { return 2; }
 `,
-				want:   []string{"Store", "Store.save", "free"},
-				absent: []string{"save"},
-			},
-			{
-				file: "app.js",
-				src: `class Store {
+			want:   []string{"Store", "Store.save", "free"},
+			absent: []string{"save"},
+		},
+		{
+			file: "app.js",
+			src: `class Store {
   count = 0;
   save() { return this.count; }
 }
 function free() { return 2; }
 `,
-				want:   []string{"Store", "Store.save", "free"},
-				absent: []string{"save"},
-			},
+			want:   []string{"Store", "Store.save", "free"},
+			absent: []string{"save"},
+		},
 		{
 			file: "app.py",
 			src: `class Store:

@@ -235,7 +235,7 @@ func legacyToHit(n callgraph.CallNode) SymbolHit {
 	return SymbolHit{
 		ID: n.ID, Directory: n.Directory, Package: n.Package, Name: n.Symbol,
 		QualifiedName: semindex.QualifiedName(n.Package, n.Symbol),
-		Kind: n.Kind, FilePath: n.FilePath, Line: n.Line,
+		Kind:          n.Kind, FilePath: n.FilePath, Line: n.Line,
 		Signature: n.Signature, Doc: n.Doc, Confidence: ConfidenceIndexOnly,
 	}
 }

@@ -257,7 +257,6 @@ func packageName(langName, relPath string, src []byte) string {
 	return strings.ReplaceAll(dir, string(filepath.Separator), "/")
 }
 
-
 func extractGenericFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (*FileSymbols, error) {
 	return extractWithTagsQuery(relPath, pkg, src, entry, grammars.ResolveTagsQuery(*entry))
 }

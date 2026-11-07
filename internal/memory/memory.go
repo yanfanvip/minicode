@@ -17,8 +17,8 @@ import (
 // Memory provides the agentic memory lifecycle: read, recall, and write.
 // It wraps a local SQLite-backed knowledge graph with optional LLM inference.
 type Memory struct {
-	Store  *Store
-	Graph  *Graph
+	Store   *Store
+	Graph   *Graph
 	enabled bool
 }
 
@@ -364,7 +364,7 @@ func (m *Memory) SemanticSearch(ctx context.Context, collection, query string, t
 			score = 0
 		}
 		candidates = append(candidates, SearchResult{
-			Doc: Document{ID: id, Collection: collection, Content: content, CreatedAt: created},
+			Doc:   Document{ID: id, Collection: collection, Content: content, CreatedAt: created},
 			Score: score,
 		})
 	}

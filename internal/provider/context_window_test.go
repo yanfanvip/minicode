@@ -50,4 +50,3 @@ func TestExtractContextLengthFromModelEntry(t *testing.T) {
 		t.Fatalf("fallback top_provider, got %d", got)
 	}
 }
-

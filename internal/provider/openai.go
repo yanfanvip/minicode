@@ -303,7 +303,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 // openRouterActiveDefaults is the curated subset that starts enabled.
 // All other live-fetched OpenRouter models are fetched but disabled until the user enables them.
 var openRouterActiveDefaults = map[string]bool{
-		"openai/gpt-4o":                     true,
+	"openai/gpt-4o":                     true,
 	"openai/o4-mini":                    true,
 	"google/gemini-2.5-pro":             true,
 	"deepseek/deepseek-r1":              true,

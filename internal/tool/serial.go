@@ -24,13 +24,13 @@ var serialTools = map[string]bool{
 }
 
 var callgraphMutatingActions = map[string]bool{
-	"sync_file":           true,
-	"upsert_node":         true,
-	"add_edge":            true,
-	"add_nodes_batch":     true,
-	"add_edges_batch":     true,
+	"sync_file":            true,
+	"upsert_node":          true,
+	"add_edge":             true,
+	"add_nodes_batch":      true,
+	"add_edges_batch":      true,
 	"delete_nodes_by_file": true,
-	"clear":               true,
+	"clear":                true,
 }
 
 // NeedsSerialExecution reports whether a tool call must run alone (no parallel batch).

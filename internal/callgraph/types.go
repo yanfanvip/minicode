@@ -13,10 +13,10 @@ const (
 	KindInit        NodeKind = "init"        // module/package initializer: Go init(), Python module-level setup, static initializers
 
 	// ── Structural entities ───────────────────────────────────────────────────
-		KindType      NodeKind = "type"      // composite data type: Go struct, Python/Java/TS class, Rust struct/enum-with-data, Swift struct, record
-		KindInterface NodeKind = "interface" // behavioral contract: Go interface, Rust trait, Java/C# interface, Python ABC/Protocol, Swift protocol, TS interface
-		KindEnum      NodeKind = "enum"      // pure named-value set: Java enum, TS enum, Python Enum, C/C++ enum, Swift enum (no associated values)
-		KindField     NodeKind = "field"     // struct/class member field: Go struct field, Java/C# field, Python class variable, TS property
+	KindType      NodeKind = "type"      // composite data type: Go struct, Python/Java/TS class, Rust struct/enum-with-data, Swift struct, record
+	KindInterface NodeKind = "interface" // behavioral contract: Go interface, Rust trait, Java/C# interface, Python ABC/Protocol, Swift protocol, TS interface
+	KindEnum      NodeKind = "enum"      // pure named-value set: Java enum, TS enum, Python Enum, C/C++ enum, Swift enum (no associated values)
+	KindField     NodeKind = "field"     // struct/class member field: Go struct field, Java/C# field, Python class variable, TS property
 
 	// ── Value entities ────────────────────────────────────────────────────────
 	KindConst    NodeKind = "const"    // named constant: Go const, Rust const/static, Java static final, JS/TS const, C #define/constexpr
@@ -109,13 +109,13 @@ func ValidCallType(t CallType) bool {
 // CalleeOfResult holds a call edge along with the callee's info,
 // returned by queries like "what does X call?".
 type CalleeOfResult struct {
-	Edge   CallEdge  `json:"edge"`
-	Callee CallNode  `json:"callee"`
+	Edge   CallEdge `json:"edge"`
+	Callee CallNode `json:"callee"`
 }
 
 // CallerOfResult holds a call edge along with the caller's info,
 // returned by queries like "who calls X?".
 type CallerOfResult struct {
-	Edge   CallEdge  `json:"edge"`
-	Caller CallNode  `json:"caller"`
+	Edge   CallEdge `json:"edge"`
+	Caller CallNode `json:"caller"`
 }

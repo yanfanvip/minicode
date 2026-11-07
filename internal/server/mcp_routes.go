@@ -91,13 +91,13 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{
-		"directory":        dir,
-		"configPath":       configPath,
-		"raw":              body.Raw,
-		"connected":        connected,
-		"toolCount":        toolCount,
-		"activeCommand":    summary,
-		"servers":          serverStatusList(merged, hub, probeErrors),
+		"directory":     dir,
+		"configPath":    configPath,
+		"raw":           body.Raw,
+		"connected":     connected,
+		"toolCount":     toolCount,
+		"activeCommand": summary,
+		"servers":       serverStatusList(merged, hub, probeErrors),
 	}
 	if reloadErr != nil && merged != nil && len(merged.EnabledServers()) > 0 {
 		resp["error"] = reloadErr.Error()

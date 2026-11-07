@@ -20,30 +20,30 @@ const (
 
 // Node is the fundamental unit in the knowledge graph.
 type Node struct {
-	ID         int64     `json:"id"`
-	SessionID  string    `json:"sessionId"`
-	Type       NodeType  `json:"type"`
-	Key        string    `json:"key"`
-	Content    string    `json:"content,omitempty"`    // question + " [ANSWER] " + response for facts
-	Question   string    `json:"question,omitempty"`   // original question
-	Response   string    `json:"response,omitempty"`   // original answer
-	TopicName  string    `json:"topicName,omitempty"` // only set for concept/fact nodes
-	Summary    string    `json:"summary,omitempty"`    // LLM-generated one-line summary per fact
-	Labels     []string  `json:"labels,omitempty"`    // LLM-generated labels per fact
-	Order      int       `json:"order,omitempty"`     // position in conversation (1-indexed)
-	CreatedAt  int64     `json:"createdAt"`
-	AccessedAt int64     `json:"accessedAt"`
+	ID         int64    `json:"id"`
+	SessionID  string   `json:"sessionId"`
+	Type       NodeType `json:"type"`
+	Key        string   `json:"key"`
+	Content    string   `json:"content,omitempty"`   // question + " [ANSWER] " + response for facts
+	Question   string   `json:"question,omitempty"`  // original question
+	Response   string   `json:"response,omitempty"`  // original answer
+	TopicName  string   `json:"topicName,omitempty"` // only set for concept/fact nodes
+	Summary    string   `json:"summary,omitempty"`   // LLM-generated one-line summary per fact
+	Labels     []string `json:"labels,omitempty"`    // LLM-generated labels per fact
+	Order      int      `json:"order,omitempty"`     // position in conversation (1-indexed)
+	CreatedAt  int64    `json:"createdAt"`
+	AccessedAt int64    `json:"accessedAt"`
 }
 
 // Edge represents a named relationship between two nodes.
 type Edge struct {
-	ID        int64     `json:"id"`
-	SessionID string    `json:"sessionId"`
-	FromKey   string    `json:"fromKey"`   // concept key
-	ToKey     string    `json:"toKey"`     // concept key (cross-topic allowed)
-	RelType   string    `json:"relType"`   // e.g. "related", "prerequisite", "opposite"
-	Weight    float32   `json:"weight"`
-	CreatedAt int64     `json:"createdAt"`
+	ID        int64   `json:"id"`
+	SessionID string  `json:"sessionId"`
+	FromKey   string  `json:"fromKey"` // concept key
+	ToKey     string  `json:"toKey"`   // concept key (cross-topic allowed)
+	RelType   string  `json:"relType"` // e.g. "related", "prerequisite", "opposite"
+	Weight    float32 `json:"weight"`
+	CreatedAt int64   `json:"createdAt"`
 }
 
 // SessionMeta is the metadata for a session.

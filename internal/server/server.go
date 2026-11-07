@@ -27,8 +27,8 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -43,20 +43,20 @@ const (
 )
 
 type Server struct {
-	port       int
-	dir        string
-	mode       ServerMode
-	listenType ListenType
-	webRoot    string
-	socketPath string
-	version    string
-	globalDB   *db.DB // global config (providers, models, memory/search settings, …)
-	pool       *WorkspacePool
-	bus        *bus.Bus
-	registry   *provider.Registry
+	port            int
+	dir             string
+	mode            ServerMode
+	listenType      ListenType
+	webRoot         string
+	socketPath      string
+	version         string
+	globalDB        *db.DB // global config (providers, models, memory/search settings, …)
+	pool            *WorkspacePool
+	bus             *bus.Bus
+	registry        *provider.Registry
 	defaultProvider provider.Provider
-	loopRunner  *agent.LoopRunner
-	mcpManager  *mcpManager
+	loopRunner      *agent.LoopRunner
+	mcpManager      *mcpManager
 
 	// vacuumCancel stops the periodic VACUUM goroutine on shutdown.
 	vacuumCancel context.CancelFunc
@@ -69,9 +69,9 @@ type Server struct {
 	nextToken    uint64
 
 	// Track the active call graph build (protected by cgBuildMu)
-	cgBuildMu      sync.Mutex
-	cgBuildRunning bool
-	cgBuildDir     string
+	cgBuildMu         sync.Mutex
+	cgBuildRunning    bool
+	cgBuildDir        string
 	cgEnsureScheduled map[string]struct{} // dirs with a lazy ensure goroutine already spawned
 
 	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
@@ -101,15 +101,15 @@ type Options struct {
 
 func New(opts Options) *Server {
 	return &Server{
-		port:       opts.Port,
-		dir:        opts.Dir,
-		mode:       opts.Mode,
-		listenType: normalizeListenType(opts.ListenType),
-		webRoot:    normalizeWebRoot(opts.WebRoot),
-		version:    opts.Version,
-		running:      make(map[session.SessionID]context.CancelFunc),
-		runningToken: make(map[session.SessionID]uint64),
-		runningDir:   make(map[session.SessionID]string),
+		port:              opts.Port,
+		dir:               opts.Dir,
+		mode:              opts.Mode,
+		listenType:        normalizeListenType(opts.ListenType),
+		webRoot:           normalizeWebRoot(opts.WebRoot),
+		version:           opts.Version,
+		running:           make(map[session.SessionID]context.CancelFunc),
+		runningToken:      make(map[session.SessionID]uint64),
+		runningDir:        make(map[session.SessionID]string),
 		cgEnsureScheduled: make(map[string]struct{}),
 	}
 }
@@ -217,20 +217,20 @@ func (s *Server) Start() error {
 	cgAgentCfg := &session.CallGraphAgentConfig{Enabled: true}
 
 	s.loopRunner = &agent.LoopRunner{
-		Bus:              s.bus,
-		Registry:         registry,
-		DefaultProvider:  defaultProvider,
-		Tools:            toolRegistry,
-		Dir:              s.dir,
-		Memory:           mem,
-		GlobalDB:         globalDatabase,
-		AskUser:          s.askUser,
-		DebugMu:          &sync.Mutex{},
-		StoreFor:         s.storeForDir,
-		NoteStoreFor:     s.noteStoreForDir,
-		MemoryFor:        s.memoryForDir,
-		ToolsFor:         s.toolsForDir,
-		PlanStoreFor:     s.planStoreForDir,
+		Bus:               s.bus,
+		Registry:          registry,
+		DefaultProvider:   defaultProvider,
+		Tools:             toolRegistry,
+		Dir:               s.dir,
+		Memory:            mem,
+		GlobalDB:          globalDatabase,
+		AskUser:           s.askUser,
+		DebugMu:           &sync.Mutex{},
+		StoreFor:          s.storeForDir,
+		NoteStoreFor:      s.noteStoreForDir,
+		MemoryFor:         s.memoryForDir,
+		ToolsFor:          s.toolsForDir,
+		PlanStoreFor:      s.planStoreForDir,
 		CallgraphStoreFor: s.callgraphStoreForDir,
 		SemanticFor:       s.semanticForDir,
 		DocindexStoreFor:  s.docindexStoreForDir,

@@ -114,14 +114,14 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 		masked := session.MaskedProviderConfig(cfg)
 
 		resp := providerConfigResponse{
-			ProviderID:    masked.ProviderID,
-			DisplayName:   providerDisplayName(id, masked.DisplayName),
-			ProviderType:  providerTypeForResponse(id, masked.ProviderType),
-			APIKey:        masked.APIKey,
-			BaseURL:       masked.BaseURL,
-			UpdatedAt:     masked.UpdatedAt,
-			IsCustom:      true,
-			OpenAICompat:  true,
+			ProviderID:   masked.ProviderID,
+			DisplayName:  providerDisplayName(id, masked.DisplayName),
+			ProviderType: providerTypeForResponse(id, masked.ProviderType),
+			APIKey:       masked.APIKey,
+			BaseURL:      masked.BaseURL,
+			UpdatedAt:    masked.UpdatedAt,
+			IsCustom:     true,
+			OpenAICompat: true,
 		}
 		out = append(out, resp)
 	}

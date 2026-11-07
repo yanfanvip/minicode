@@ -46,26 +46,26 @@ var minifiedSuffixes = []string{
 // index with machine-produced symbols that never correspond to hand-written
 // call sites.
 var generatedSuffixes = []string{
-	".pb.go",         // protobuf
-	".pb.gw.go",      // grpc-gateway
-	".pb.h",          // protobuf C/C++
-	"_grpc.pb.go",    // grpc
-	".generated.go",  // go generate / protobuf
-	".gen.go",        // generic generated
-	".gen.ts",        // TypeScript generated
-	".gen.js",        // JavaScript generated
-	"_generated.go",  // go generate
-	"_generated.py",  // Python generated
-	"_generated.rs",  // Rust generated
-	"_generated.ts",  // TypeScript generated
-	"_generated.js",  // JavaScript generated
-	".g.dart",        // Flutter/Dart
-	".freezed.dart",  // Freezed (Dart)
-	".mocks.dart",    // mockito (Dart)
-	".g.h",           // generated C/C++ header
-	".g.cpp",         // generated C++ source
-	".swagger.json",  // Swagger/OpenAPI
-	".openapi.json",  // OpenAPI
+	".pb.go",        // protobuf
+	".pb.gw.go",     // grpc-gateway
+	".pb.h",         // protobuf C/C++
+	"_grpc.pb.go",   // grpc
+	".generated.go", // go generate / protobuf
+	".gen.go",       // generic generated
+	".gen.ts",       // TypeScript generated
+	".gen.js",       // JavaScript generated
+	"_generated.go", // go generate
+	"_generated.py", // Python generated
+	"_generated.rs", // Rust generated
+	"_generated.ts", // TypeScript generated
+	"_generated.js", // JavaScript generated
+	".g.dart",       // Flutter/Dart
+	".freezed.dart", // Freezed (Dart)
+	".mocks.dart",   // mockito (Dart)
+	".g.h",          // generated C/C++ header
+	".g.cpp",        // generated C++ source
+	".swagger.json", // Swagger/OpenAPI
+	".openapi.json", // OpenAPI
 }
 
 // generatedBasenamePatterns match files whose base name contains these

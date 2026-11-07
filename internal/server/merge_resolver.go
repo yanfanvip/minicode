@@ -164,7 +164,7 @@ func (mr *MergeResolver) runMergeFixAgent(ctx context.Context, sess *session.Ses
 func (mr *MergeResolver) buildConflictAnalysisPrompt(t *task.Task, repoDir string) string {
 	// Get conflict details
 	conflictFiles := mr.getConflictFiles(repoDir)
-	
+
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("任务 '%s' 的合并冲突分析：\n\n", t.Title))
 	sb.WriteString("冲突文件：\n")
@@ -348,7 +348,7 @@ func (mr *MergeResolver) runReviewAgent(ctx context.Context, sess *session.Sessi
 func (mr *MergeResolver) buildReviewPrompt(t *task.Task, repoDir string) string {
 	// Get changed files
 	changedFiles := mr.getChangedFiles(t.WorktreePath)
-	
+
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("任务 '%s' 的代码审查：\n\n", t.Title))
 	sb.WriteString("任务描述：\n")

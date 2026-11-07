@@ -19,10 +19,10 @@ import (
 // FsNotifyWatcher can skip them — preventing the same file from being synced
 // twice (once by the tool inline path, once by fsnotify).
 type syncQueue struct {
-	mu      sync.Mutex
-	pending map[string]struct{}
+	mu       sync.Mutex
+	pending  map[string]struct{}
 	draining bool
-	syncFn  func(relPath string) error
+	syncFn   func(relPath string) error
 
 	// recentlySynced tracks paths synced by the tool inline path so that
 	// FsNotifyWatcher can skip them. Entries expire after a grace window.

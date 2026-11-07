@@ -74,7 +74,9 @@ func (s *Server) handleMemoryCollections(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleMemoryCreateCollection(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name string `json:"name"` }
+	var req struct {
+		Name string `json:"name"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		writeError(w, http.StatusBadRequest, "collection name required")
 		return

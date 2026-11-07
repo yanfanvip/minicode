@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	autoIndexMaxLabels    = 8
-	autoIndexMaxKeywords  = 5
+	autoIndexMaxLabels     = 8
+	autoIndexMaxKeywords   = 5
 	autoIndexMinLabelRunes = 2
 )
 

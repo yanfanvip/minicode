@@ -197,17 +197,17 @@ func collectPackage(dir string, p *packages.Package, res *backend.Result, fileSe
 			endLine = line
 		}
 		res.Symbols = append(res.Symbols, backend.Symbol{
-				Package:    pkgName,
-				Name:       name,
-				Kind:       kindOf(obj),
-				FilePath:   file,
-				Line:       line,
-				EndLine:    endLine,
-				Signature:  truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
-				TypeRef:    baseTypeName(obj.Type()),
-				Exported:   obj.Exported(),
-				TypeParams: genericTypeParams(obj),
-			})
+			Package:    pkgName,
+			Name:       name,
+			Kind:       kindOf(obj),
+			FilePath:   file,
+			Line:       line,
+			EndLine:    endLine,
+			Signature:  truncate(types.ObjectString(obj, types.RelativeTo(p.Types)), 200),
+			TypeRef:    baseTypeName(obj.Type()),
+			Exported:   obj.Exported(),
+			TypeParams: genericTypeParams(obj),
+		})
 
 		// Remember named types and interfaces for exact satisfaction matching.
 		if tn, isType := obj.(*types.TypeName); isType {

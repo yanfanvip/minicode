@@ -30,11 +30,11 @@ type BuildResult struct {
 
 // Pipeline builds semantic indexes with parallel extract and batched writes.
 type Pipeline struct {
-	Index        *semindex.Store
-	Legacy       *callgraph.Store
-	Workers      int
-	BatchSize    int
-	OnProgress   ProgressFunc
+	Index      *semindex.Store
+	Legacy     *callgraph.Store
+	Workers    int
+	BatchSize  int
+	OnProgress ProgressFunc
 }
 
 // NewPipeline creates a build pipeline with sensible defaults.
@@ -69,14 +69,14 @@ type extractedItem struct {
 //
 // Two-pass architecture (down from four), each file parsed exactly once:
 //
-//   Pass 1 (extract + symbols + legacy + interfaces):
-//     Parse once, then in the same batch: write symbols/imports, feed legacy
-//     callgraph ingest, and retain the extracted Defs/Refs (fsByRelPath).
+//	Pass 1 (extract + symbols + legacy + interfaces):
+//	  Parse once, then in the same batch: write symbols/imports, feed legacy
+//	  callgraph ingest, and retain the extracted Defs/Refs (fsByRelPath).
 //
-//   Pass 2 (reference resolution):
-//     Build call edges using the resolver, reusing Pass 1's retained Defs/Refs
-//     instead of re-parsing. This pass must follow Pass 1 because the resolver
-//     needs every symbol written before it can resolve cross-file calls.
+//	Pass 2 (reference resolution):
+//	  Build call edges using the resolver, reusing Pass 1's retained Defs/Refs
+//	  instead of re-parsing. This pass must follow Pass 1 because the resolver
+//	  needs every symbol written before it can resolve cross-file calls.
 //
 // CPU cost is 1× file parses (was 2×, down from an original 4×). Peak memory
 // grows by fsByRelPath's Defs/Refs slices — small per-file metadata, not the

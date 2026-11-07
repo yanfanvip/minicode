@@ -68,10 +68,11 @@ type backendOutcome struct {
 // to the next backend, so at most N reloads happen (one per successful write).
 //
 // Users can disable individual backends via environment variables:
-//   MINICODE_DISABLE_GOTYPES=1     – skip go/types analysis
-//   MINICODE_DISABLE_NODEBACKEND=1 – skip TypeScript/JavaScript analysis
-//   MINICODE_DISABLE_PYBACKEND=1   – skip Python analysis
-//   MINICODE_DISABLE_CLANGBACKEND=1 – skip C/C++ analysis
+//
+//	MINICODE_DISABLE_GOTYPES=1     – skip go/types analysis
+//	MINICODE_DISABLE_NODEBACKEND=1 – skip TypeScript/JavaScript analysis
+//	MINICODE_DISABLE_PYBACKEND=1   – skip Python analysis
+//	MINICODE_DISABLE_CLANGBACKEND=1 – skip C/C++ analysis
 func (p *Pipeline) applyBackends(ctx context.Context, directory string, existingSymMap map[semindex.SymbolKey]int64) (map[semindex.SymbolKey]int64, error) {
 	bs := p.backends()
 

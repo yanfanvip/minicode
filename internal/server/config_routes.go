@@ -63,21 +63,21 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type ModelEntry struct {
-		ID                     string         `json:"id"`
-		Name                   string         `json:"name"`
-		ProviderID             string         `json:"providerId"`
-		ProviderType           string         `json:"providerType,omitempty"`
-		Default                bool           `json:"default"`
-		Enabled                bool           `json:"enabled"`
-		IsCustom               bool           `json:"isCustom"`
-		InputPricePerM         float64        `json:"inputPricePerM"`
-		OutputPricePerM        float64        `json:"outputPricePerM"`
-		SupportsImages         bool           `json:"supportsImages"`
-		ProviderAvailable      bool           `json:"providerAvailable"`
-		RequestParams          map[string]any `json:"requestParams,omitempty"`
-		ContextWindowTokens    int            `json:"contextWindowTokens,omitempty"`
-		ContextWindowSource    string         `json:"contextWindowSource,omitempty"`
-		ContextWindowProbedAt  int64          `json:"contextWindowProbedAt,omitempty"`
+		ID                    string         `json:"id"`
+		Name                  string         `json:"name"`
+		ProviderID            string         `json:"providerId"`
+		ProviderType          string         `json:"providerType,omitempty"`
+		Default               bool           `json:"default"`
+		Enabled               bool           `json:"enabled"`
+		IsCustom              bool           `json:"isCustom"`
+		InputPricePerM        float64        `json:"inputPricePerM"`
+		OutputPricePerM       float64        `json:"outputPricePerM"`
+		SupportsImages        bool           `json:"supportsImages"`
+		ProviderAvailable     bool           `json:"providerAvailable"`
+		RequestParams         map[string]any `json:"requestParams,omitempty"`
+		ContextWindowTokens   int            `json:"contextWindowTokens,omitempty"`
+		ContextWindowSource   string         `json:"contextWindowSource,omitempty"`
+		ContextWindowProbedAt int64          `json:"contextWindowProbedAt,omitempty"`
 	}
 
 	byID := make(map[string]ModelEntry)
@@ -215,11 +215,11 @@ func (s *Server) configPayload() map[string]any {
 		"memoryEnabled":    memoryEnabled,
 		"memoryProvider":   memoryProvider,
 		"memoryEmbedModel": memoryEmbedModel,
-		"mcpEnabled":     mcpEnabled,
-		"mcpProvider":    mcpProvider,
-		"mcpToolCount":   mcpToolCount,
-		"searchEnabled":  searchEnabled,
-		"searchRunning":  searchRunning,
+		"mcpEnabled":       mcpEnabled,
+		"mcpProvider":      mcpProvider,
+		"mcpToolCount":     mcpToolCount,
+		"searchEnabled":    searchEnabled,
+		"searchRunning":    searchRunning,
 	}
 }
 

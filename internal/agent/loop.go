@@ -1586,16 +1586,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// Without this, a polling fetch between markToolRunning and
 				// tctx.Metadata would see status=running but no ask_user metadata,
 				// causing the frontend choice panel to disappear.
-							toolData.State = session.ToolState{
-				Status: session.ToolRunning,
-				// Use the fully accumulated call input (tc.Input) rather than the
-				// stale part value: the part was created from the first streamed
-				// arguments fragment only, so its input is usually still "{}" here.
-				// Without this the UI cannot show what the tool is running (e.g. a
-				// long bash script) while the call is in flight.
-				Input:    safeToolInput(tc.Input),
-				Title:    &tc.Name,
-				Metadata: toolData.State.Metadata,
+				toolData.State = session.ToolState{
+					Status: session.ToolRunning,
+					// Use the fully accumulated call input (tc.Input) rather than the
+					// stale part value: the part was created from the first streamed
+					// arguments fragment only, so its input is usually still "{}" here.
+					// Without this the UI cannot show what the tool is running (e.g. a
+					// long bash script) while the call is in flight.
+					Input:    safeToolInput(tc.Input),
+					Title:    &tc.Name,
+					Metadata: toolData.State.Metadata,
 					Time: session.ToolTime{
 						Start: session.Now(),
 					},

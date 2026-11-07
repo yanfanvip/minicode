@@ -20,16 +20,16 @@ type Entry struct {
 
 // Content is a paginated file read result.
 type Content struct {
-	Path       string `json:"path"`
-	Language   string `json:"language"`
-	Content    string `json:"content"`
-	TotalLines int    `json:"totalLines"`
-	Offset     int    `json:"offset"`
-	Limit      int    `json:"limit"`
-	Truncated  bool   `json:"truncated"`
-	Binary        bool   `json:"binary"`
-	Size          int64  `json:"size"`
-	ModTime       int64  `json:"modTime"`
-	TooLarge      bool   `json:"tooLarge,omitempty"`
-	NeedsConfirm  bool   `json:"needsConfirm,omitempty"`
+	Path         string `json:"path"`
+	Language     string `json:"language"`
+	Content      string `json:"content"`
+	TotalLines   int    `json:"totalLines"`
+	Offset       int    `json:"offset"`
+	Limit        int    `json:"limit"`
+	Truncated    bool   `json:"truncated"`
+	Binary       bool   `json:"binary"`
+	Size         int64  `json:"size"`
+	ModTime      int64  `json:"modTime"`
+	TooLarge     bool   `json:"tooLarge,omitempty"`
+	NeedsConfirm bool   `json:"needsConfirm,omitempty"`
 }

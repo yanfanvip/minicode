@@ -9,19 +9,19 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
+	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
 type loopScope struct {
-	store      *session.Store
-	noteStore  *note.Store
-	memory     *memory.Memory
-	tools      *tool.Registry
-	syncWiring *syncWiring
+	store       *session.Store
+	noteStore   *note.Store
+	memory      *memory.Memory
+	tools       *tool.Registry
+	syncWiring  *syncWiring
 	debugLogger *debuglog.Logger
 }
 

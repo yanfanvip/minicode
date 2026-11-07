@@ -32,13 +32,13 @@ type ModelContextProfile struct {
 	ForceCompressTargetTokens int
 
 	// Capacity-scaled tool / summary knobs.
-	ToolKeepExchanges          int
-	ToolReadKeepWindow         int
-	ToolMaxUncompressedBytes   int
-	ToolResultTokenBudget      int
-	PruneProtectToolTokens     int
-	PruneMinimumReclaimTokens  int
-	ProtectRecentUserTurns     int
+	ToolKeepExchanges         int
+	ToolReadKeepWindow        int
+	ToolMaxUncompressedBytes  int
+	ToolResultTokenBudget     int
+	PruneProtectToolTokens    int
+	PruneMinimumReclaimTokens int
+	ProtectRecentUserTurns    int
 }
 
 // ensureTierDefaults derives tier thresholds from the declared model window.

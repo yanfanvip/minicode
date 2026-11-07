@@ -11,7 +11,7 @@ import (
 
 type ReadTool struct{}
 
-func (ReadTool) ID() string          { return "read" }
+func (ReadTool) ID() string { return "read" }
 func (ReadTool) Description() string {
 	return "读取文件内容（支持 offset/limit 分页），或列出目录树（默认 max_depth=3）。"
 }

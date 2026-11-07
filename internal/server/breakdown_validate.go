@@ -154,5 +154,5 @@ func buildTaskPrompt(title, branch, description string) string {
 			"- action: create, category: flow, topic: \"任务进度\", content: 当前进度摘要（含已完成和待做事项）\n"+
 			"- 每次有新进展时更新同一条笔记（先用 notebook search \"任务进度\" 找到 id，再 action: update）\n"+
 			"- 任务完成时，用 action: delete 删除该笔记（不要保留临时进度记录）",
-			title, branch, description, branch)
+		title, branch, description, branch)
 }

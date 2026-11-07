@@ -46,7 +46,7 @@ func tinyImage() string {
 func ProbeImageSupport(ctx context.Context, p Provider, modelID string) (supports bool, definitive bool, err error) {
 	textJSON, _ := json.Marshal("Reply with: ok")
 	req := StreamRequest{
-		Model:     modelID,
+		Model: modelID,
 		Messages: []ModelMessage{{
 			Role:    "user",
 			Content: textJSON,

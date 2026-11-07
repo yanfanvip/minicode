@@ -775,8 +775,8 @@ func main() {
 	tctx := Context{SessionDir: dir, ProjectDir: dir}
 	// Replace the whole symbol body without old_string
 	args, _ := json.Marshal(map[string]interface{}{
-		"path":       "main.go",
-		"symbol":     "greet",
+		"path":   "main.go",
+		"symbol": "greet",
 		"new_string": `func greet() string {
 	return "hi there"
 }`,
@@ -862,8 +862,8 @@ func main() {
 	tctx := Context{SessionDir: dir, ProjectDir: dir}
 	// Replace whole function body using EndLine-based region
 	args, _ := json.Marshal(map[string]interface{}{
-		"path":       "main.go",
-		"symbol":     "greet",
+		"path":   "main.go",
+		"symbol": "greet",
 		"new_string": `func greet() string {
 	return "world"
 }`,
@@ -915,8 +915,8 @@ func main() {
 	tool := NewEditTool(store)
 	tctx := Context{SessionDir: dir, ProjectDir: dir}
 	args, _ := json.Marshal(map[string]interface{}{
-		"path":       "main.go",
-		"symbol":     "greet",
+		"path":   "main.go",
+		"symbol": "greet",
 		"new_string": `func greet() string {
 	return "hi"
 }`,
@@ -982,12 +982,12 @@ func TestContainsRealBrace(t *testing.T) {
 		{"return \"}\"", '{', false},
 		{"s := `use {`", '{', false},
 		{"// comment { here", '{', false},
-		{"return \"}\"", '}', false},  // } is inside a string literal
-		{"return nil}", '}', true},     // } is real
+		{"return \"}\"", '}', false}, // } is inside a string literal
+		{"return nil}", '}', true},   // } is real
 		{"x := 1 // end }", '}', false},
-		{`x := "hello"`, '"', false}, // " starts a string, never "real"
-		{"func()", '{', false},        // no brace
-		{"fmt.Println(\"{a}\") + func() {}", '{', true}, // { inside string is skipped, outer { is real
+		{`x := "hello"`, '"', false},                       // " starts a string, never "real"
+		{"func()", '{', false},                             // no brace
+		{"fmt.Println(\"{a}\") + func() {}", '{', true},    // { inside string is skipped, outer { is real
 		{"s := \"hello\" // comment { done }", '}', false}, // } in comment
 	}
 	for _, tt := range tests {

@@ -14,11 +14,11 @@ type Session struct {
 	Model             string    `json:"model,omitempty"`
 	SessionType       string    `json:"sessionType,omitempty"`
 	Permission        string    `json:"permission,omitempty"`
-	CompactionSummary  string    `json:"compactionSummary,omitempty"`
+	CompactionSummary string    `json:"compactionSummary,omitempty"`
 	TaskSummary       string    `json:"taskSummary,omitempty"`
-	MemoryTokensSaved  int       `json:"memoryTokensSaved,omitempty"`
-	CreatedAt          int64     `json:"createdAt"`
-	UpdatedAt          int64     `json:"updatedAt"`
+	MemoryTokensSaved int       `json:"memoryTokensSaved,omitempty"`
+	CreatedAt         int64     `json:"createdAt"`
+	UpdatedAt         int64     `json:"updatedAt"`
 }
 
 type MessageRole string
@@ -29,17 +29,17 @@ const (
 )
 
 type MessageInfo struct {
-	ID        MessageID   `json:"id"`
-	SessionID SessionID   `json:"sessionId"`
-	Role      MessageRole `json:"role"`
-	Agent     string      `json:"agent,omitempty"`
-	Model     string      `json:"model,omitempty"` // 实际使用的模型（用户可能在会话中切换模型）
-	ParentID  *MessageID  `json:"parentId,omitempty"`
-	Finish    *string     `json:"finish,omitempty"`
-	Cost      float64     `json:"cost,omitempty"`
+	ID        MessageID    `json:"id"`
+	SessionID SessionID    `json:"sessionId"`
+	Role      MessageRole  `json:"role"`
+	Agent     string       `json:"agent,omitempty"`
+	Model     string       `json:"model,omitempty"` // 实际使用的模型（用户可能在会话中切换模型）
+	ParentID  *MessageID   `json:"parentId,omitempty"`
+	Finish    *string      `json:"finish,omitempty"`
+	Cost      float64      `json:"cost,omitempty"`
 	Tokens    *TokenCounts `json:"tokens,omitempty"`
-	Error     *string     `json:"error,omitempty"`
-	CreatedAt int64       `json:"createdAt"`
+	Error     *string      `json:"error,omitempty"`
+	CreatedAt int64        `json:"createdAt"`
 }
 
 type TokenCounts struct {
@@ -52,17 +52,17 @@ type TokenCounts struct {
 }
 
 type MessageWithParts struct {
-	Info   MessageInfo `json:"info"`
-	Parts  []Part      `json:"parts"`
+	Info  MessageInfo `json:"info"`
+	Parts []Part      `json:"parts"`
 }
 
 type PartType string
 
 const (
-	PartText     PartType = "text"
-	PartTool     PartType = "tool"
+	PartText      PartType = "text"
+	PartTool      PartType = "tool"
 	PartReasoning PartType = "reasoning"
-	PartFile     PartType = "file"
+	PartFile      PartType = "file"
 )
 
 type Part struct {
@@ -89,15 +89,15 @@ const (
 )
 
 type ToolPartData struct {
-	Tool   string          `json:"tool"`
-	CallID string          `json:"callId"`
-	State  ToolState       `json:"state"`
+	Tool   string    `json:"tool"`
+	CallID string    `json:"callId"`
+	State  ToolState `json:"state"`
 }
 
 type ToolState struct {
-	Status   ToolStatus      `json:"status"`
-	Input    json.RawMessage `json:"input"`
-	Output   *string         `json:"output,omitempty"`
+	Status ToolStatus      `json:"status"`
+	Input  json.RawMessage `json:"input"`
+	Output *string         `json:"output,omitempty"`
 	// OriginalOutput preserves the full tool output after Output is compressed for KV/token savings.
 	OriginalOutput *string         `json:"originalOutput,omitempty"`
 	Error          *string         `json:"error,omitempty"`
@@ -115,8 +115,8 @@ type ToolImage struct {
 }
 
 type ToolTime struct {
-	Start int64  `json:"start,omitempty"`
-	End   int64  `json:"end,omitempty"`
+	Start int64 `json:"start,omitempty"`
+	End   int64 `json:"end,omitempty"`
 }
 
 type FilePartData struct {

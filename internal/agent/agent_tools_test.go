@@ -192,7 +192,7 @@ func TestGetAgentCoversAllAgents(t *testing.T) {
 		{"callgraph", "callgraph"},
 		{"index", "index"},
 		{"search", "search"},
-		{"", "build"},       // default
+		{"", "build"},        // default
 		{"unknown", "build"}, // default
 	}
 	for _, tc := range tests {

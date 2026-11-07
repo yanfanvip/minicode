@@ -22,7 +22,7 @@ import (
 
 // benchEnv 为 benchmark 提供一个完整的临时工作区（含 SQLite DB + 所有 store）。
 type benchEnv struct {
-	dir       string       // 临时工作区根目录
+	dir       string // 临时工作区根目录
 	db        *db.DB
 	sessionID session.SessionID
 	sessions  *session.Store
@@ -260,8 +260,6 @@ func BenchmarkTool_ProjectContext_Overview(b *testing.B) {
 	}
 }
 
-
-
 func BenchmarkTool_Notebook(b *testing.B) {
 	env := newBenchEnv(b)
 	t := NewNotebookTool(env.note, nil)
@@ -299,8 +297,8 @@ func BenchmarkTool_AskUser_ParseArgs(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = mustJSON(map[string]any{
-			"question":   "选择方案",
-			"options":    []map[string]any{{"id": "a", "label": "方案A"}, {"id": "b", "label": "方案B"}},
+			"question":    "选择方案",
+			"options":     []map[string]any{{"id": "a", "label": "方案A"}, {"id": "b", "label": "方案B"}},
 			"recommended": "a",
 		})
 	}
@@ -348,8 +346,8 @@ func BenchmarkRegistry_List(b *testing.B) {
 		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
 	}))
 	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note))
-			reg.Register(NewNotebookTool(env.note, nil))
-	
+	reg.Register(NewNotebookTool(env.note, nil))
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		reg.List()

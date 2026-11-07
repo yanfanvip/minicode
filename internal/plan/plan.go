@@ -18,24 +18,24 @@ const (
 // between the user and the PlanAgent. Once locked, no further messages
 // can be added. The plan serves as the reference point for all derived tasks.
 type Plan struct {
-	ID                string `json:"id"`
-	SessionID         string `json:"sessionId"`
-	ProjectID         string `json:"projectId"`
-	Directory         string `json:"directory"`
-	Title             string `json:"title"`
-	Status            string `json:"status"`            // "open" | "locked"
-	Model             string `json:"model,omitempty"`
-	ReasoningMode     string `json:"reasoningMode,omitempty"`
-	DraftContent      string `json:"-"`
-	HasDraft          bool   `json:"hasDraft,omitempty"`
-	CompactionSummary string `json:"compactionSummary,omitempty"`
-	BreakdownStatus    string `json:"breakdownStatus,omitempty"`    // "" | "in_progress" | "completed" | "failed"
-	BreakdownWarnings       string `json:"breakdownWarnings,omitempty"`       // non-empty when some tasks failed to create
-	IntegrationMergeError   string `json:"integrationMergeError,omitempty"`   // non-empty when chain branch could not merge into default branch
-	IntegrationMergePending bool   `json:"integrationMergePending"`           // true when all tasks done but default branch is not up to date
-	AllTasksCompleted       bool   `json:"allTasksCompleted,omitempty"`       // true when locked and all tasks done
-	Archived           bool   `json:"archived,omitempty"`           // true when ArchivedAt > 0
-	CreatedAt          int64  `json:"createdAt"`
-	UpdatedAt          int64  `json:"updatedAt"`
-	ArchivedAt         int64  `json:"archivedAt,omitempty"`
+	ID                      string `json:"id"`
+	SessionID               string `json:"sessionId"`
+	ProjectID               string `json:"projectId"`
+	Directory               string `json:"directory"`
+	Title                   string `json:"title"`
+	Status                  string `json:"status"` // "open" | "locked"
+	Model                   string `json:"model,omitempty"`
+	ReasoningMode           string `json:"reasoningMode,omitempty"`
+	DraftContent            string `json:"-"`
+	HasDraft                bool   `json:"hasDraft,omitempty"`
+	CompactionSummary       string `json:"compactionSummary,omitempty"`
+	BreakdownStatus         string `json:"breakdownStatus,omitempty"`       // "" | "in_progress" | "completed" | "failed"
+	BreakdownWarnings       string `json:"breakdownWarnings,omitempty"`     // non-empty when some tasks failed to create
+	IntegrationMergeError   string `json:"integrationMergeError,omitempty"` // non-empty when chain branch could not merge into default branch
+	IntegrationMergePending bool   `json:"integrationMergePending"`         // true when all tasks done but default branch is not up to date
+	AllTasksCompleted       bool   `json:"allTasksCompleted,omitempty"`     // true when locked and all tasks done
+	Archived                bool   `json:"archived,omitempty"`              // true when ArchivedAt > 0
+	CreatedAt               int64  `json:"createdAt"`
+	UpdatedAt               int64  `json:"updatedAt"`
+	ArchivedAt              int64  `json:"archivedAt,omitempty"`
 }

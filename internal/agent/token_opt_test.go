@@ -30,7 +30,7 @@ func TestConvertMessages_DateFromMessageCreatedAtStable(t *testing.T) {
 	created := time.Date(2024, 3, 15, 18, 30, 0, 0, time.Local).UnixMilli()
 	msgs := []*session.MessageWithParts{
 		{
-			Info: session.MessageInfo{Role: session.RoleUser, CreatedAt: created},
+			Info:  session.MessageInfo{Role: session.RoleUser, CreatedAt: created},
 			Parts: []session.Part{{Type: session.PartText, Data: jsonTextPart("hello")}},
 		},
 	}

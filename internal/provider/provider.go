@@ -10,14 +10,14 @@ import (
 type StreamEventType string
 
 const (
-	EventTextDelta      StreamEventType = "text-delta"
-	EventToolCallStart  StreamEventType = "tool-call-start"
-	EventToolCallDelta  StreamEventType = "tool-call-delta"
-	EventToolCallEnd    StreamEventType = "tool-call-end"
-	EventReasoning      StreamEventType = "reasoning"
-	EventFinish         StreamEventType = "finish"
-	EventUsage          StreamEventType = "usage"
-	EventError          StreamEventType = "error"
+	EventTextDelta     StreamEventType = "text-delta"
+	EventToolCallStart StreamEventType = "tool-call-start"
+	EventToolCallDelta StreamEventType = "tool-call-delta"
+	EventToolCallEnd   StreamEventType = "tool-call-end"
+	EventReasoning     StreamEventType = "reasoning"
+	EventFinish        StreamEventType = "finish"
+	EventUsage         StreamEventType = "usage"
+	EventError         StreamEventType = "error"
 )
 
 // TokenUsage carries per-message token accounting from a provider.
@@ -31,14 +31,14 @@ type TokenUsage struct {
 }
 
 type StreamEvent struct {
-	Type         StreamEventType  `json:"type"`
-	Text         string           `json:"text,omitempty"`
-	ToolCallID   string           `json:"toolCallId,omitempty"`
-	ToolName     string           `json:"toolName,omitempty"`
-	ToolInput    json.RawMessage  `json:"toolInput,omitempty"`
-	FinishReason *string          `json:"finishReason,omitempty"`
-	Usage        *TokenUsage      `json:"usage,omitempty"`
-	Error        string           `json:"error,omitempty"`
+	Type         StreamEventType `json:"type"`
+	Text         string          `json:"text,omitempty"`
+	ToolCallID   string          `json:"toolCallId,omitempty"`
+	ToolName     string          `json:"toolName,omitempty"`
+	ToolInput    json.RawMessage `json:"toolInput,omitempty"`
+	FinishReason *string         `json:"finishReason,omitempty"`
+	Usage        *TokenUsage     `json:"usage,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 
 type ContentPart struct {
@@ -71,8 +71,8 @@ type ToolDefinition struct {
 }
 
 type StreamRequest struct {
-	Model       string           `json:"model"`
-	System      []string         `json:"system"`
+	Model  string   `json:"model"`
+	System []string `json:"system"`
 	// BaseSystem is the stable agent prompt (L0). Cached separately from summary.
 	BaseSystem string `json:"baseSystem,omitempty"`
 	// SessionSummary is persisted compaction context (L1). Not merged into BaseSystem.
@@ -114,17 +114,17 @@ type CacheControl struct {
 }
 
 type ModelInfo struct {
-	ID                   string  `json:"id"`
-	Name                 string  `json:"name"`
-	ProviderID           string  `json:"providerId"`
-	Default              bool    `json:"default"`
-	ActiveByDefault      bool    `json:"activeByDefault"`
-	InputPricePerM       float64 `json:"inputPricePerM"`
-	OutputPricePerM      float64 `json:"outputPricePerM"`
-	SupportsImages       bool    `json:"supportsImages"`
-	ContextWindowTokens  int     `json:"contextWindowTokens,omitempty"`
-	ContextWindowSource  string  `json:"contextWindowSource,omitempty"` // override|provider|catalog|heuristic|default
-	ContextWindowProbedAt int64  `json:"contextWindowProbedAt,omitempty"`
+	ID                    string  `json:"id"`
+	Name                  string  `json:"name"`
+	ProviderID            string  `json:"providerId"`
+	Default               bool    `json:"default"`
+	ActiveByDefault       bool    `json:"activeByDefault"`
+	InputPricePerM        float64 `json:"inputPricePerM"`
+	OutputPricePerM       float64 `json:"outputPricePerM"`
+	SupportsImages        bool    `json:"supportsImages"`
+	ContextWindowTokens   int     `json:"contextWindowTokens,omitempty"`
+	ContextWindowSource   string  `json:"contextWindowSource,omitempty"` // override|provider|catalog|heuristic|default
+	ContextWindowProbedAt int64   `json:"contextWindowProbedAt,omitempty"`
 }
 
 type Provider interface {

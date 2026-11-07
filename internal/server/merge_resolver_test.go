@@ -52,7 +52,7 @@ func TestGetConflictFiles(t *testing.T) {
 	// This test would require a git repository with conflicts
 	// For now, we'll just test the function signature
 	resolver := &MergeResolver{}
-	
+
 	// Test with empty repoDir (should return nil)
 	files := resolver.getConflictFiles("")
 	if files != nil {

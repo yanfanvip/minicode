@@ -52,15 +52,15 @@ func TestMergeResolver_Integration(t *testing.T) {
 func TestMergeResolver_ResolveMergeConflict_Mock(t *testing.T) {
 	// This test validates the structure of the resolve function
 	// In a real implementation, you would mock the git operations and agent loops
-	
+
 	server := &Server{}
 	resolver := NewMergeResolver(server)
-	
+
 	// Verify resolver is created correctly
 	if resolver == nil {
 		t.Error("Expected resolver to be created")
 	}
-	
+
 	if resolver.server != server {
 		t.Error("Expected resolver to reference the server")
 	}
@@ -70,7 +70,7 @@ func TestMergeResolver_ReviewTask_Mock(t *testing.T) {
 	// This test validates the structure of the review function
 	server := &Server{}
 	resolver := NewMergeResolver(server)
-	
+
 	// Verify resolver is created correctly
 	if resolver == nil {
 		t.Error("Expected resolver to be created")

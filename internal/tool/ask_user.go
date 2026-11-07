@@ -438,10 +438,10 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 	fmt.Fprintf(&out, "\n问题: %s\n请按选定方案继续执行。", question)
 
 	resultMeta := map[string]any{
-		"ask_user":    true,
-		"status":      "answered",
-		"source":      reply.Source,
-		"option_id":   chosen.ID,
+		"ask_user":     true,
+		"status":       "answered",
+		"source":       reply.Source,
+		"option_id":    chosen.ID,
 		"option_label": chosen.Label,
 	}
 	return Result{
@@ -543,7 +543,7 @@ func autoIDFromLabel(label string) string {
 		}
 	}
 	return b.String()
-}// dedupOptions validates and deduplicates options. Auto-fixes duplicate IDs by appending suffix,
+} // dedupOptions validates and deduplicates options. Auto-fixes duplicate IDs by appending suffix,
 // auto-fixes empty labels by using ID, and skips reserved IDs.
 func dedupOptions(opts []askuser.Option) ([]askuser.Option, error) {
 	if len(opts) == 0 {

@@ -179,12 +179,12 @@ func EnsureChainBranch(repoDir, chainBranch string) error {
 	if chainBranch == "" {
 		return fmt.Errorf("chain branch name is empty")
 	}
-	
+
 	// ✅ 修复: 如果仓库没有初始提交,先创建一个空提交
 	if err := ensureInitialCommit(repoDir); err != nil {
 		return fmt.Errorf("ensure initial commit: %w", err)
 	}
-	
+
 	return ensureBranch(repoDir, chainBranch, "")
 }
 
@@ -839,14 +839,14 @@ func ensureInitialCommit(repoDir string) error {
 		// HEAD存在,说明已经有提交
 		return nil
 	}
-	
+
 	// HEAD不存在,需要创建初始提交
 	// 使用git commit --allow-empty创建一个空提交
 	err = runGit(repoDir, "commit", "--allow-empty", "-m", "Initial commit")
 	if err != nil {
 		return fmt.Errorf("create initial commit: %w", err)
 	}
-	
+
 	return nil
 }
 

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sync/errgroup"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"golang.org/x/sync/errgroup"
 )
 
 // ChatClient is the minimal interface the Graph needs to call an LLM.
@@ -519,11 +519,11 @@ type RecallOptions struct {
 	MaxRounds int     // max refinement rounds, default 3
 	Threshold float32 // confidence threshold to stop early, default 0.7
 	Limit     int     // max facts in lightweight tree, default 50
-	MinScore       float32  // minimum cosine similarity to include fact
-	Since          int64
-	Until          int64
-	FromOrder      int
-	ToOrder        int
+	MinScore  float32 // minimum cosine similarity to include fact
+	Since     int64
+	Until     int64
+	FromOrder int
+	ToOrder   int
 	// Chat is the synthesis LLM client used for the convergence refinement
 	// loop. It should be built from the session's selected provider+model.
 	// When nil, recall returns the raw semantically filtered tree without
@@ -1005,7 +1005,7 @@ func (c *chatClient) Chat(ctx context.Context, system, prompt string) (string, e
 		model = c.provider.Models()[0].ID
 	}
 	req := provider.StreamRequest{
-		Model: model,
+		Model:  model,
 		System: []string{system},
 		Messages: []provider.ModelMessage{
 			{Role: "user", Content: json.RawMessage(fmt.Sprintf("%q", prompt))},
@@ -1046,5 +1046,3 @@ func (c *embedClient) Embed(ctx context.Context, inputs []string) ([][]float32, 
 func NewEmbedClient(e provider.Embedder) EmbedClient {
 	return &embedClient{e: e}
 }
-
-

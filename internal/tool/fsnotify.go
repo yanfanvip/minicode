@@ -29,12 +29,12 @@ var watcherSkipDirs = map[string]struct{}{
 // (e.g. another editor, terminal, or git operation). The watcher debounces
 // events within a 500ms window to avoid redundant re-parses.
 type FsNotifyWatcher struct {
-	watcher   *fsnotify.Watcher
-	syncBatch func([]string) error
-	debounce  *time.Timer
-	done      chan struct{}
-	mu        sync.Mutex
-	pending   map[string]struct{}
+	watcher    *fsnotify.Watcher
+	syncBatch  func([]string) error
+	debounce   *time.Timer
+	done       chan struct{}
+	mu         sync.Mutex
+	pending    map[string]struct{}
 	projectDir string // root directory for converting abs→rel paths
 }
 

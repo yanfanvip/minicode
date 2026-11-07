@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	maxInsightChars   = 2000
+	maxInsightChars    = 2000
 	insightQueryPrefix = "insight:"
 )
 

@@ -19,7 +19,7 @@ var AgentExampleMD string
 var MemoryExampleMD string
 
 const (
-	DefaultAgentMDPath  = "internal/prompt/AGENT.md"
-	AgentExamplePath    = "internal/prompt/AGENT.example.md"
-	MemoryExamplePath   = "internal/prompt/MEMORY.example.md"
+	DefaultAgentMDPath = "internal/prompt/AGENT.md"
+	AgentExamplePath   = "internal/prompt/AGENT.example.md"
+	MemoryExamplePath  = "internal/prompt/MEMORY.example.md"
 )

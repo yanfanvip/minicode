@@ -243,10 +243,10 @@ func (s *Store) ListForSemantic(directory string) ([]*Note, error) {
 
 // NoteSearchHit is a single result from combined semantic + FTS note search.
 type NoteSearchHit struct {
-	ID    string  `json:"id"`
-	Title string  `json:"title"`
-	Content string `json:"content"`
-	Score float64 `json:"score"`
+	ID      string  `json:"id"`
+	Title   string  `json:"title"`
+	Content string  `json:"content"`
+	Score   float64 `json:"score"`
 }
 
 // FinalizeBySession is called when the note agent loop completes. It increments

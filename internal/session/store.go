@@ -582,21 +582,21 @@ func (s *Store) GetPart(partID PartID) (*Part, error) {
 
 // HistorySession is a lightweight session summary for the history tool.
 type HistorySession struct {
-	ID        SessionID `json:"id"`
-	Title     string    `json:"title"`
-	UpdatedAt int64     `json:"updatedAt"`
-	Running   bool      `json:"running"`
-	Interrupted bool    `json:"interrupted"`
+	ID          SessionID `json:"id"`
+	Title       string    `json:"title"`
+	UpdatedAt   int64     `json:"updatedAt"`
+	Running     bool      `json:"running"`
+	Interrupted bool      `json:"interrupted"`
 }
 
 // HistoryTask is a user message summary for the history tool.
 type HistoryTask struct {
 	SessionID    SessionID `json:"sessionId"`
-	SessionTitle string   `json:"sessionTitle"`
+	SessionTitle string    `json:"sessionTitle"`
 	MessageID    MessageID `json:"messageId"`
 	Text         string    `json:"text"`
-	Summary      string    `json:"summary,omitempty"`  // assistant reply summary for this task
-	Finish       string    `json:"finish,omitempty"`   // assistant finish reason: "stop", "interrupt", etc.
+	Summary      string    `json:"summary,omitempty"` // assistant reply summary for this task
+	Finish       string    `json:"finish,omitempty"`  // assistant finish reason: "stop", "interrupt", etc.
 	CreatedAt    int64     `json:"createdAt"`
 	Running      bool      `json:"running"`
 	Interrupted  bool      `json:"interrupted"`
@@ -604,12 +604,12 @@ type HistoryTask struct {
 
 // HistoryDetail is the full detail of a conversation for the history tool.
 type HistoryDetail struct {
-	SessionID   SessionID `json:"id"`
-	Title       string    `json:"title"`
-	CompactionSummary string `json:"compactionSummary,omitempty"`
-	Messages    []HistoryMessage `json:"messages"`
-	Running     bool      `json:"running"`
-	Interrupted bool      `json:"interrupted"`
+	SessionID         SessionID        `json:"id"`
+	Title             string           `json:"title"`
+	CompactionSummary string           `json:"compactionSummary,omitempty"`
+	Messages          []HistoryMessage `json:"messages"`
+	Running           bool             `json:"running"`
+	Interrupted       bool             `json:"interrupted"`
 }
 
 // HistoryMessage is a simplified message in the detail view.
@@ -623,10 +623,10 @@ type HistoryMessage struct {
 // HistorySearchResult is a single search hit.
 type HistorySearchResult struct {
 	SessionID    SessionID `json:"sessionId"`
-	SessionTitle string   `json:"sessionTitle"`
+	SessionTitle string    `json:"sessionTitle"`
 	MessageID    MessageID `json:"messageId"`
-	Text         string   `json:"text"`
-	CreatedAt    int64    `json:"createdAt"`
+	Text         string    `json:"text"`
+	CreatedAt    int64     `json:"createdAt"`
 }
 
 // ListSessions returns lightweight session info for the given directory,
@@ -722,7 +722,7 @@ func (s *Store) ListUserTasks(directory string, sessionID SessionID, limit int) 
 	}
 	defer rows.Close()
 
-			var result []*HistoryTask
+	var result []*HistoryTask
 	for rows.Next() {
 		var t HistoryTask
 		var userText sql.NullString
@@ -817,7 +817,7 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 	// $.data.text, not top-level $.text — the top level only has id/type/etc.
 	if sessionID != "" {
 		rows, err = s.db.Query(
-					`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
 				 FROM message m
 				 JOIN session s ON s.id = m.session_id
 				 JOIN part p ON p.message_id = m.id
@@ -830,7 +830,7 @@ func (s *Store) SearchMessagesFullText(directory string, query string, sessionID
 		)
 	} else {
 		rows, err = s.db.Query(
-					`SELECT m.id, m.session_id, s.title, m.time_created, p.data
+			`SELECT m.id, m.session_id, s.title, m.time_created, p.data
 				 FROM message m
 				 JOIN session s ON s.id = m.session_id
 				 JOIN part p ON p.message_id = m.id

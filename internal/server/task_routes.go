@@ -107,7 +107,7 @@ func (s *Server) handleCreateTasks(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-	created = append(created, newTask)
+		created = append(created, newTask)
 	}
 
 	if allTasks, listErr := ws.TaskStore.ListByPlan(planID); listErr == nil && len(allTasks) > 0 {
@@ -692,12 +692,12 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 
 	if mergeErr != nil {
 		slog.Error("merge task into chain branch", "task", t.ID, "chain", t.ChainBranch, "err", mergeErr)
-		
+
 		// Attempt automatic merge conflict resolution
 		resolver := NewMergeResolver(s)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		
+
 		if resolveErr := resolver.ResolveMergeConflict(ctx, t, p, repoDir, mergeErr); resolveErr != nil {
 			slog.Error("automatic merge conflict resolution failed", "task", t.ID, "err", resolveErr)
 			t.PRError = fmt.Sprintf("chain merge failed: %s", mergeErr.Error())
@@ -705,7 +705,7 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 			_ = ws.TaskStore.Update(t)
 			return mergeErr
 		}
-		
+
 		// Merge succeeded after resolution, continue with success path
 		slog.Info("merge conflict resolved automatically", "task", t.ID)
 	}
@@ -721,7 +721,7 @@ func (s *Server) mergeChainTask(t *task.Task, p *plan.Plan, repoDir string) erro
 		resolver := NewMergeResolver(s)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		
+
 		if reviewErr := resolver.ReviewTask(ctx, t, p, repoDir); reviewErr != nil {
 			slog.Warn("code review failed", "task", t.ID, "err", reviewErr)
 			// Don't fail the task for review failures

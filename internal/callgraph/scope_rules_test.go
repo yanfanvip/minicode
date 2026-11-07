@@ -71,12 +71,12 @@ func TestTagsQueries_Compile(t *testing.T) {
 		query  string
 	}{
 		{"main.go", goTagsQuery},
-			{"main.go", goReceiverQuery},
-			{"main.rs", rustTagsQuery},
-			{"main.rs", rustImplMethodQuery},
-			{"main.py", pythonTagsQuery},
-			{"main.js", javascriptTagsQuery},
-			{"main.ts", typescriptTagsQuery},
+		{"main.go", goReceiverQuery},
+		{"main.rs", rustTagsQuery},
+		{"main.rs", rustImplMethodQuery},
+		{"main.py", pythonTagsQuery},
+		{"main.js", javascriptTagsQuery},
+		{"main.ts", typescriptTagsQuery},
 	}
 	for _, c := range cases {
 		entry := grammars.DetectLanguage(c.sample)

@@ -10,7 +10,7 @@ import (
 
 type WriteTool struct{}
 
-func (WriteTool) ID() string { return "write" }
+func (WriteTool) ID() string            { return "write" }
 func (WriteTool) PermitsParallel() bool { return false }
 func (WriteTool) Description() string {
 	return "将内容写入文件，如果文件不存在则创建"

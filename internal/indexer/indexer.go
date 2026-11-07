@@ -24,11 +24,11 @@ var skipDirs = map[string]struct{}{
 // a local RAG index with keyword extraction, auto-labeling, and vector embeddings.
 // No LLM is required — all processing is rule-based.
 type Indexer struct {
-	dir           string
-	excludes      []string
-	docStore      *docindex.Store
-	finalizeOpts  docindex.FinalizeOptions
-	progress      *ProgressTracker
+	dir          string
+	excludes     []string
+	docStore     *docindex.Store
+	finalizeOpts docindex.FinalizeOptions
+	progress     *ProgressTracker
 }
 
 // ProgressTracker tracks indexing progress and publishes events via the bus.

@@ -101,7 +101,7 @@ func BuildSectionSummary(relPath, sectionTitle string, labels []string, sectionT
 		b.WriteString(strings.Join(labels, " · "))
 		b.WriteString("\n\n")
 	}
-			preview := strings.TrimSpace(sectionText)
+	preview := strings.TrimSpace(sectionText)
 	if preview != "" {
 		runes := []rune(preview)
 		if len(runes) > 1000 {

@@ -16,23 +16,23 @@ import (
 
 // APIMisuseFinding is one detected API misuse pattern.
 type APIMisuseFinding struct {
-	Rule      string   `json:"rule"`
-	Severity  string   `json:"severity"`
-	Title     string   `json:"title"`
-	Caller    SymbolHit `json:"caller"`
-	Callee    SymbolHit `json:"callee"`
-	FilePath  string   `json:"filePath"`
-	Line      int      `json:"line"`
-	Why       string   `json:"why"`
-	Caveats   []string `json:"caveats,omitempty"`
+	Rule     string    `json:"rule"`
+	Severity string    `json:"severity"`
+	Title    string    `json:"title"`
+	Caller   SymbolHit `json:"caller"`
+	Callee   SymbolHit `json:"callee"`
+	FilePath string    `json:"filePath"`
+	Line     int       `json:"line"`
+	Why      string    `json:"why"`
+	Caveats  []string  `json:"caveats,omitempty"`
 }
 
 // APIMisuseResult is the full report.
 type APIMisuseResult struct {
-	Findings   []APIMisuseFinding `json:"findings"`
-	FilesChecked int              `json:"filesChecked"`
-	Limitations []string          `json:"limitations"`
-	Truncated   bool              `json:"truncated,omitempty"`
+	Findings     []APIMisuseFinding `json:"findings"`
+	FilesChecked int                `json:"filesChecked"`
+	Limitations  []string           `json:"limitations"`
+	Truncated    bool               `json:"truncated,omitempty"`
 }
 
 var apiMisuseLimitations = []string{
@@ -43,10 +43,10 @@ var apiMisuseLimitations = []string{
 
 // APIMisusePatterns defines the patterns to detect.
 type APIMisusePattern struct {
-	Rule      string
-	Severity  string
-	Title     string
-	Why       string
+	Rule     string
+	Severity string
+	Title    string
+	Why      string
 	// CalleeMatch is a regex matched against callee qualified_name or name.
 	CalleeMatch func(name, qualifiedName string) bool
 	// CallerCheck optionally validates the caller context.

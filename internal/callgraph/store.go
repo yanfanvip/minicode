@@ -419,7 +419,7 @@ func (s *Store) ReachableFrom(nodeID int64, maxDepth int) ([]CallNode, error) {
 				visited[c.Edge.CalleeID] = true
 				nextQueue = append(nextQueue, c.Edge.CalleeID)
 				result = append(result, c.Callee)
-		}
+			}
 		}
 		queue = nextQueue
 	}
