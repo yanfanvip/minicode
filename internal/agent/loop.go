@@ -1011,6 +1011,59 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			})
 		}
 
+		// Streaming tool-input preview: the tool part is created from the first
+		// arguments fragment, so without periodic flushes the UI would show an
+		// empty input ("{}") for the whole pending/running phase. Flush the
+		// accumulated (possibly truncated-repaired) input into the part on a
+		// throttle, and once more at call end so long scripts are visible while
+		// they are still being streamed.
+		var lastToolInputFlush = make(map[string]time.Time)
+		const toolInputFlushInterval = 300 * time.Millisecond
+		flushToolInputPreview := func(tc pendingToolCall, final bool) {
+			if tc.PartID == "" {
+				return
+			}
+			now := time.Now()
+			if !final {
+				if last, ok := lastToolInputFlush[tc.CallID]; ok && now.Sub(last) < toolInputFlushInterval {
+					return
+				}
+			}
+			lastToolInputFlush[tc.CallID] = now
+			part, err := lr.storeOf(ctx).GetPart(tc.PartID)
+			if err != nil || part == nil {
+				return
+			}
+			var toolData session.ToolPartData
+			if err := json.Unmarshal(part.Data, &toolData); err != nil {
+				toolData = session.ToolPartData{}
+			}
+			// Never touch finalized states: the executor owns completed/error.
+			if toolData.State.Status != session.ToolPending && toolData.State.Status != session.ToolRunning {
+				return
+			}
+			input := previewToolInput(tc.Input)
+			if final {
+				input = safeToolInput(tc.Input)
+			}
+			toolData.Tool = tc.Name
+			toolData.CallID = tc.CallID
+			toolData.State.Input = input
+			updated, err := json.Marshal(toolData)
+			if err != nil || len(updated) == 0 {
+				return
+			}
+			part.Data = updated
+			part.UpdatedAt = session.Now()
+			lr.storeOf(ctx).UpdatePart(part)
+			lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+				MessageID: string(assistantID),
+				SessionID: string(sessionID),
+				PartID:    string(part.ID),
+				FullPart:  part,
+			})
+		}
+
 		for evt := range streamCh {
 			if dl != nil && dl.Enabled() {
 				streamResponseEvents = append(streamResponseEvents, evt)
@@ -1101,7 +1154,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				pendingToolCalls = append(pendingToolCalls, tc)
 
 				// Create tool part
-				toolInput := safeToolInput(evt.ToolInput)
+				toolInput := previewToolInput(evt.ToolInput)
 				toolData, err := json.Marshal(session.ToolPartData{
 					Tool:   tc.Name,
 					CallID: callID,
@@ -1145,6 +1198,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				for i := range pendingToolCalls {
 					if pendingToolCalls[i].CallID == evt.ToolCallID {
 						pendingToolCalls[i].Input = append(pendingToolCalls[i].Input, evt.ToolInput...)
+						flushToolInputPreview(pendingToolCalls[i], false)
 						break
 					}
 				}
@@ -1154,6 +1208,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				for i := range pendingToolCalls {
 					if pendingToolCalls[i].CallID == evt.ToolCallID {
 						pendingToolCalls[i].Ready = true
+						flushToolInputPreview(pendingToolCalls[i], true)
 						break
 					}
 				}
@@ -1531,11 +1586,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// Without this, a polling fetch between markToolRunning and
 				// tctx.Metadata would see status=running but no ask_user metadata,
 				// causing the frontend choice panel to disappear.
-				toolData.State = session.ToolState{
-					Status:   session.ToolRunning,
-					Input:    safeToolInput(toolData.State.Input),
-					Title:    &tc.Name,
-					Metadata: toolData.State.Metadata,
+							toolData.State = session.ToolState{
+				Status: session.ToolRunning,
+				// Use the fully accumulated call input (tc.Input) rather than the
+				// stale part value: the part was created from the first streamed
+				// arguments fragment only, so its input is usually still "{}" here.
+				// Without this the UI cannot show what the tool is running (e.g. a
+				// long bash script) while the call is in flight.
+				Input:    safeToolInput(tc.Input),
+				Title:    &tc.Name,
+				Metadata: toolData.State.Metadata,
 					Time: session.ToolTime{
 						Start: session.Now(),
 					},
@@ -2291,6 +2351,62 @@ func safeToolInput(in json.RawMessage) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return in
+}
+
+// previewToolInput is a best-effort variant of safeToolInput for mid-stream use:
+// when the accumulated arguments are still an incomplete JSON fragment (the
+// common case while deltas are arriving), it closes any dangling string and
+// brackets so the payload becomes valid JSON showing everything received so far
+// (e.g. a bash script growing line by line). If the fragment cannot be repaired,
+// it falls back to "{}". Only safe for previews — always persist the final input
+// via safeToolInput once the call is complete.
+func previewToolInput(in json.RawMessage) json.RawMessage {
+	if len(in) == 0 {
+		return json.RawMessage("{}")
+	}
+	if json.Valid(in) {
+		return in
+	}
+	var stack []byte
+	inString := false
+	escaped := false
+	for _, c := range in {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if n := len(stack); n > 0 && stack[n-1] == c {
+				stack = stack[:n-1]
+			}
+		}
+	}
+	repaired := make([]byte, 0, len(in)+len(stack)+2)
+	repaired = append(repaired, in...)
+	if inString {
+		repaired = append(repaired, '"')
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		repaired = append(repaired, stack[i])
+	}
+	if !json.Valid(repaired) {
+		return json.RawMessage("{}")
+	}
+	return json.RawMessage(repaired)
 }
 
 // toolDataStateTime extracts the time fields from a tool part for reuse in synthetic states.
