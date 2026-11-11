@@ -337,3 +337,185 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		}
 	}
 }
+
+// ── OpenAI 官方端点识别 ───────────────────────────────────────────────────
+
+func TestIsOfficialOpenAIEndpoint(t *testing.T) {
+	cases := []struct {
+		id, baseURL string
+		want        bool
+	}{
+		{"openai", "https://api.openai.com/v1", true},
+		{"openai", "", true}, // id 优先
+		{"custom/foo", "https://api.openai.com/v1", true},
+		{"custom/foo", "https://api.openai.com/v1/", true},
+		{"custom/foo", "API.OPENAI.COM/v1", true},
+		{"custom/foo", "http://api.openai.com/v1", true},
+		{"custom/foo", "https://api.openai.com.evil.com/v1", false},
+		{"custom/foo", "https://relay.example.com/openai/v1", false},
+		{"openrouter", "https://openrouter.ai/api/v1", false},
+		{"custom/foo", "", false},
+	}
+	for _, c := range cases {
+		if got := isOfficialOpenAIEndpoint(c.id, c.baseURL); got != c.want {
+			t.Errorf("isOfficialOpenAIEndpoint(%q, %q) = %v, want %v", c.id, c.baseURL, got, c.want)
+		}
+	}
+}
+
+// ── OpenAI 官方格式：仅 reasoning_effort 字符串 ────────────────────────────
+
+func TestApplyOpenAIReasoningEffortOnly(t *testing.T) {
+	on := marshalReasoningBody(t, "", WireOpenAICompat, "low") // 先污染字段
+	_ = on
+
+	body := &oaiRequest{Model: "test", Messages: []oaiMessage{{Role: "user", Content: "hi"}}}
+	applyOpenAICompatReasoning(body, "low") // 先按 compat 写入 reasoning 对象
+	applyOpenAIReasoningEffortOnly(body, "medium")
+	raw, _ := json.Marshal(body)
+	var out map[string]any
+	json.Unmarshal(raw, &out)
+	if out["reasoning_effort"] != "medium" {
+		t.Fatalf("on: reasoning_effort = %#v", out["reasoning_effort"])
+	}
+	if _, has := out["reasoning"]; has {
+		t.Fatalf("on: reasoning object should be cleared: %#v", out)
+	}
+
+	// none 不发送任何字段（官方无显式禁用参数）
+	applyOpenAIReasoningEffortOnly(body, "none")
+	raw, _ = json.Marshal(body)
+	out = map[string]any{}
+	json.Unmarshal(raw, &out)
+	if _, has := out["reasoning_effort"]; has {
+		t.Fatalf("none: reasoning_effort should be omitted: %#v", out)
+	}
+	if _, has := out["reasoning"]; has {
+		t.Fatalf("none: reasoning should be omitted: %#v", out)
+	}
+}
+
+// ── 未知参数错误识别 ─────────────────────────────────────────────────────
+
+func TestMatchReasoningParamError(t *testing.T) {
+	cases := []struct {
+		body    string
+		wantOK  bool
+		wantPar string
+	}{
+		// OpenAI 官方报错体（用户实际遇到的）
+		{`{"error":{"message":"Unknown parameter: 'reasoning'.","type":"invalid_request_error","param":"reasoning","code":"unknown_parameter"}}`, true, "reasoning"},
+		// reasoning_effort 值非法（如 o 系列拒绝 "none"）
+		{`{"error":{"message":"Invalid value: 'none'","type":"invalid_request_error","param":"reasoning_effort","code":"invalid_value"}}`, true, "reasoning_effort"},
+		// 厂商字段被拒
+		{`{"error":{"message":"Unknown parameter: 'thinking'","type":"invalid_request_error","param":"thinking","code":"unknown_parameter"}}`, true, "thinking"},
+		{`{"error":{"param":"enable_thinking","code":"unknown_parameter"}}`, true, "enable_thinking"},
+		// 无 param 字段，文本兜底
+		{`{"error":{"message":"Unknown parameter: 'reasoning_effort'.","code":"unknown_parameter"}}`, true, "reasoning_effort"},
+		// 无关错误
+		{`{"error":{"message":"Invalid API key","type":"invalid_request_error"}}`, false, ""},
+		{`{"error":{"message":"model not found","param":"model"}}`, false, ""},
+		{`{"error":{"message":"rate limited"}}`, false, ""},
+	}
+	for _, c := range cases {
+		par, ok := matchReasoningParamError([]byte(c.body))
+		if ok != c.wantOK || par != c.wantPar {
+			t.Errorf("matchReasoningParamError(%s) = (%q, %v), want (%q, %v)", c.body, par, ok, c.wantPar, c.wantOK)
+		}
+	}
+}
+
+// ── 降级级别推进 ─────────────────────────────────────────────────────────
+
+func TestDowngradeReasoning(t *testing.T) {
+	p := &OpenAIProvider{id: "custom/relay"}
+
+	// reasoning 对象被拒：降到 level 1（reasoning_effort）
+	if !p.downgradeReasoning("reasoning") || p.reasoningFallback.Load() != 1 {
+		t.Fatalf("reasoning → level = %d, want 1", p.reasoningFallback.Load())
+	}
+	// reasoning_effort 被拒：直接降到 level 2（不发）
+	if !p.downgradeReasoning("reasoning_effort") || p.reasoningFallback.Load() != 2 {
+		t.Fatalf("reasoning_effort → level = %d, want 2", p.reasoningFallback.Load())
+	}
+	// 已最低：不再重试
+	if p.downgradeReasoning("reasoning") {
+		t.Fatal("level 2 should not downgrade further")
+	}
+
+	// reasoning_effort 在 level 0 直接跳到 2（换格式无意义）
+	p2 := &OpenAIProvider{id: "custom/relay"}
+	if !p2.downgradeReasoning("reasoning_effort") || p2.reasoningFallback.Load() != 2 {
+		t.Fatalf("effort@0 → level = %d, want 2", p2.reasoningFallback.Load())
+	}
+
+	// thinking 被拒：先试 reasoning_effort
+	p3 := &OpenAIProvider{id: "custom/relay"}
+	if !p3.downgradeReasoning("thinking") || p3.reasoningFallback.Load() != 1 {
+		t.Fatalf("thinking → level = %d, want 1", p3.reasoningFallback.Load())
+	}
+}
+
+// ── applyReasoningCompat：官方域名与降级级别 ─────────────────────────────
+
+func marshalCompatBody(t *testing.T, p *OpenAIProvider, mode string) map[string]any {
+	t.Helper()
+	body := &oaiRequest{Model: "test", Messages: []oaiMessage{{Role: "user", Content: "hi"}}}
+	p.applyReasoningCompat(body, mode)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestApplyReasoningCompat_OfficialEndpoint(t *testing.T) {
+	// 自定义 provider 指向 OpenAI 官方域名：直接用 reasoning_effort
+	p := &OpenAIProvider{id: "custom/official", baseURL: "https://api.openai.com/v1"}
+	on := marshalCompatBody(t, p, "high")
+	if on["reasoning_effort"] != "high" {
+		t.Fatalf("official on: reasoning_effort = %#v", on["reasoning_effort"])
+	}
+	if _, has := on["reasoning"]; has {
+		t.Fatalf("official on: reasoning object should not be set: %#v", on)
+	}
+
+	off := marshalCompatBody(t, p, "none")
+	if _, has := off["reasoning_effort"]; has {
+		t.Fatalf("official none: reasoning_effort should be omitted: %#v", off)
+	}
+}
+
+func TestApplyReasoningCompat_FallbackLevels(t *testing.T) {
+	// 中转域名默认发 reasoning 对象（现状保持，兼容 OpenRouter 类网关）
+	p := &OpenAIProvider{id: "custom/relay", baseURL: "https://relay.example.com/v1"}
+	out := marshalCompatBody(t, p, "low")
+	reasoning, ok := out["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "low" {
+		t.Fatalf("level0: reasoning = %#v", out["reasoning"])
+	}
+
+	// level 1：reasoning_effort 字符串
+	p.reasoningFallback.Store(1)
+	out = marshalCompatBody(t, p, "low")
+	if out["reasoning_effort"] != "low" {
+		t.Fatalf("level1: reasoning_effort = %#v", out["reasoning_effort"])
+	}
+	if _, has := out["reasoning"]; has {
+		t.Fatalf("level1: reasoning should be cleared: %#v", out)
+	}
+
+	// level 2：全部不发
+	p.reasoningFallback.Store(2)
+	out = marshalCompatBody(t, p, "low")
+	if _, has := out["reasoning_effort"]; has {
+		t.Fatalf("level2: reasoning_effort should be omitted: %#v", out)
+	}
+	if _, has := out["reasoning"]; has {
+		t.Fatalf("level2: reasoning should be omitted: %#v", out)
+	}
+}

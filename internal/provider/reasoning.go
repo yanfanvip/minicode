@@ -1,5 +1,10 @@
 package provider
 
+import (
+	"encoding/json"
+	"strings"
+)
+
 // ReasoningUI describes which selector control the frontend should show.
 type ReasoningUI string
 
@@ -196,6 +201,72 @@ func applyOpenAICompatReasoning(body *oaiRequest, mode string) {
 		return
 	}
 	body.Reasoning = &oaiReasoningEffort{Effort: mode}
+}
+
+// applyOpenAIReasoningEffortOnly 仅发送 reasoning_effort 字符串字段——OpenAI
+// 官方 Chat Completions API 接受的格式（官方不认 reasoning 对象）。"none" 时
+// 不发送任何字段：官方没有显式禁用参数，且部分模型拒绝 "none" 取值。
+func applyOpenAIReasoningEffortOnly(body *oaiRequest, mode string) {
+	clearOpenAIReasoningFields(body)
+	if mode == "" || mode == "none" {
+		return
+	}
+	body.ReasoningEffort = strPtr(mode)
+}
+
+// isOfficialOpenAIEndpoint reports whether requests target OpenAI's official
+// API, which accepts reasoning_effort but rejects the `reasoning` object used
+// by OpenRouter-style gateways.
+func isOfficialOpenAIEndpoint(providerID, baseURL string) bool {
+	if providerID == "openai" {
+		return true
+	}
+	u := strings.ToLower(strings.TrimSpace(baseURL))
+	u = strings.TrimPrefix(u, "https://")
+	u = strings.TrimPrefix(u, "http://")
+	return u == "api.openai.com" || strings.HasPrefix(u, "api.openai.com/")
+}
+
+// reasoningParamNames lists request parameters related to thinking/reasoning,
+// most-specific first for the textual fallback matcher.
+var reasoningParamNames = []string{"reasoning_effort", "enable_thinking", "reasoning", "thinking"}
+
+// matchReasoningParamError reports whether a 4xx response body rejects a
+// thinking/reasoning request parameter (unknown parameter or invalid value).
+// It returns the normalized parameter name: reasoning, reasoning_effort,
+// thinking or enable_thinking.
+func matchReasoningParamError(body []byte) (string, bool) {
+	var parsed struct {
+		Error struct {
+			Param string `json:"param"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) == nil {
+		switch {
+		case parsed.Error.Param == "reasoning_effort":
+			return "reasoning_effort", true
+		case strings.HasPrefix(parsed.Error.Param, "reasoning"):
+			return "reasoning", true
+		case parsed.Error.Param == "thinking", parsed.Error.Param == "enable_thinking":
+			return parsed.Error.Param, true
+		}
+	}
+	// Fallback: match by message text when the gateway omits error.param.
+	s := string(body)
+	if !strings.Contains(s, "reasoning") && !strings.Contains(s, "thinking") {
+		return "", false
+	}
+	if !strings.Contains(s, "unknown_parameter") && !strings.Contains(s, "Unknown parameter") &&
+		!strings.Contains(s, "invalid_value") && !strings.Contains(s, "Invalid value") &&
+		!strings.Contains(s, "unrecognized request argument") {
+		return "", false
+	}
+	for _, p := range reasoningParamNames {
+		if strings.Contains(s, "'"+p+"'") || strings.Contains(s, `"`+p+`"`) {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 func strPtr(s string) *string { return &s }

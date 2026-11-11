@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/id"
@@ -32,6 +33,12 @@ type OpenAIProvider struct {
 	cachedModels []ModelInfo
 	modelsOnce   sync.Once
 	modelsMu     sync.Mutex
+
+	// reasoningFallback is the learned reasoning-parameter format level:
+	// 0 = as configured, 1 = reasoning_effort string only, 2 = omit all
+	// thinking/reasoning fields. Raised when the endpoint rejects a reasoning
+	// parameter (e.g. OpenAI official API rejecting the `reasoning` object).
+	reasoningFallback atomic.Int32
 }
 
 func (p *OpenAIProvider) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
@@ -450,6 +457,43 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 	return list
 }
 
+// applyReasoningCompat applies thinking/reasoning request fields honoring the
+// learned fallback level (0 = as configured, 1 = reasoning_effort string only,
+// 2 = omit all fields). OpenAI's official endpoint always uses the
+// reasoning_effort format since it rejects the `reasoning` object.
+func (p *OpenAIProvider) applyReasoningCompat(body *oaiRequest, mode string) {
+	switch p.reasoningFallback.Load() {
+	case 2:
+		clearOpenAIReasoningFields(body)
+	case 1:
+		applyOpenAIReasoningEffortOnly(body, mode)
+	default:
+		if isOfficialOpenAIEndpoint(p.id, p.baseURL) {
+			applyOpenAIReasoningEffortOnly(body, mode)
+		} else {
+			applyOpenAIReasoning(body, p.presetType, WireTypeFor(p.presetType), mode)
+		}
+	}
+}
+
+// downgradeReasoning raises the reasoning fallback level after the endpoint
+// rejected a reasoning parameter. A rejection of the `reasoning` object (or a
+// vendor-specific field) falls back to the reasoning_effort string first; a
+// rejection of reasoning_effort itself skips straight to omitting the fields.
+// Returns false when already at the lowest level (no retry possible).
+func (p *OpenAIProvider) downgradeReasoning(param string) bool {
+	cur := p.reasoningFallback.Load()
+	next := int32(2)
+	if param != "reasoning_effort" && cur == 0 {
+		next = 1
+	}
+	if next <= cur {
+		return false
+	}
+	p.reasoningFallback.Store(next)
+	return true
+}
+
 func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-chan StreamEvent, error) {
 	model := req.Model
 	if model == "" {
@@ -595,7 +639,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		applyOpenAIOutputLimit(&body, p.presetType, WireTypeFor(p.presetType), req.MaxTokens)
 	}
 	if req.ReasoningMode != "" {
-		applyOpenAIReasoning(&body, p.presetType, WireTypeFor(p.presetType), req.ReasoningMode)
+		p.applyReasoningCompat(&body, req.ReasoningMode)
 	}
 	if req.SessionID != "" {
 		body.Metadata = map[string]string{"session_id": req.SessionID}
@@ -667,6 +711,28 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 				if strings.Contains(string(bodyBytes), "failed to read request body") {
 					slog.Warn("transient request body error, retrying", "provider", p.id, "attempt", attempt+1)
 					shouldRetry = true
+				} else if req.ReasoningMode != "" {
+					// The endpoint rejected a thinking/reasoning parameter
+					// (e.g. OpenAI official API rejecting the `reasoning`
+					// object). Retry with the downgraded format; the level is
+					// remembered on the provider so later requests skip the
+					// rejected format entirely.
+					if param, ok := matchReasoningParamError(bodyBytes); ok && p.downgradeReasoning(param) {
+						slog.Warn("reasoning parameter rejected, downgrading request format",
+							"provider", p.id, "model", model,
+							"param", param, "level", p.reasoningFallback.Load())
+						clearOpenAIReasoningFields(&body)
+						p.applyReasoningCompat(&body, req.ReasoningMode)
+						var buildErr error
+						jsonBody, buildErr = json.Marshal(body)
+						if buildErr == nil {
+							jsonBody, buildErr = MergeRequestBody(jsonBody, req.RequestParams)
+						}
+						if buildErr != nil {
+							return nil, fmt.Errorf("rebuild request body after reasoning downgrade: %w", buildErr)
+						}
+						shouldRetry = true
+					}
 				}
 				// Always reconstruct resp.Body so the generic error path can log it.
 				resp = &http.Response{StatusCode: resp.StatusCode, Body: io.NopCloser(bytes.NewReader(bodyBytes))}
