@@ -45,9 +45,13 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 		return ReasoningUIEffort
 	case "datacanvas":
 		return ReasoningUIEffort
-	case "moonshot", "baichuan", "agnes":
+	case "moonshot", "baichuan", "agnes", "longcat":
 		return ReasoningUIEffort
 	case "siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras":
+		return ReasoningUIEffort
+	case "ppio", "qiniu":
+		return ReasoningUIEffort
+	case "gemini", "xai", "mistral", "perplexity", "cohere", "nvidia":
 		return ReasoningUIEffort
 	case WireOpenAICompat:
 		return ReasoningUIEffort
@@ -93,6 +97,11 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ chinamobile      │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ unicom           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ datacanvas       │ reasoning_effort:"none"          │ reasoning_effort: level      │
+// │ longcat/ppio/    │ reasoning_effort:"none"          │ reasoning_effort: level      │
+// │ qiniu/gemini/    │                                  │                              │
+// │ xai/mistral/     │                                  │                              │
+// │ perplexity/      │                                  │                              │
+// │ cohere/nvidia    │                                  │                              │
 // │ moonshot 等新厂商 │ （未注册模板，走 openai_compat 兜底）│ reasoning.effort: mode        │
 // │ openai_compat    │ reasoning.effort: mode           │ reasoning.effort: mode       │
 // └──────────────────┴──────────────────────────────────┴──────────────────────────────┘
@@ -130,6 +139,18 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"unicom": applyReasoningEffortField,
 	// 九章云极：reasoning_effort
 	"datacanvas": applyReasoningEffortField,
+	// 美团 LongCat：reasoning_effort
+	"longcat": applyReasoningEffortField,
+	// PPIO 派欧云 / 七牛云：reasoning_effort
+	"ppio": applyReasoningEffortField,
+	"qiniu": applyReasoningEffortField,
+	// 海外原厂 / 推理服务：reasoning_effort
+	"gemini":     applyReasoningEffortField,
+	"xai":        applyReasoningEffortField,
+	"mistral":    applyReasoningEffortField,
+	"perplexity": applyReasoningEffortField,
+	"cohere":     applyReasoningEffortField,
+	"nvidia":     applyReasoningEffortField,
 }
 
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.

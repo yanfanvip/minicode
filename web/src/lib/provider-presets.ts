@@ -156,6 +156,51 @@ const cerebrasOptions: PresetURLOption[] = [
   { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.cerebras.ai/v1' },
 ];
 
+/** 模型聚合 / 推理服务：PPIO 派欧云 */
+const ppioOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.ppinfra.com/v3/openai' },
+];
+
+/** 模型聚合 / 推理服务：七牛云 Token Plan */
+const qiniuOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.qiniu.com/ai/v1' },
+];
+
+/** 模型原厂：美团 LongCat */
+const longcatOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.longcat.chat/openai/v1' },
+];
+
+/** 海外模型原厂：Google Gemini（OpenAI 兼容层） */
+const geminiOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+];
+
+/** 海外模型原厂：xAI Grok */
+const xaiOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.x.ai/v1' },
+];
+
+/** 海外模型原厂：Mistral AI */
+const mistralOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.mistral.ai/v1' },
+];
+
+/** 海外模型原厂：Perplexity */
+const perplexityOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.perplexity.ai' },
+];
+
+/** 海外模型原厂：Cohere（OpenAI 兼容层） */
+const cohereOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.cohere.ai/compatibility/v1' },
+];
+
+/** 海外推理服务：NVIDIA */
+const nvidiaOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://integrate.api.nvidia.com/v1' },
+];
+
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'bailian', label: '阿里云百炼', baseUrl: DASHSCOPE_PAYG, wireType: 'openai_compat', urlOptions: bailianOptions },
   { id: 'tencent', label: '腾讯云', baseUrl: tencentOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: tencentOptions },
@@ -181,6 +226,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'fireworks', label: 'Fireworks AI', baseUrl: fireworksOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: fireworksOptions },
   { id: 'deepinfra', label: 'DeepInfra', baseUrl: deepinfraOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: deepinfraOptions },
   { id: 'cerebras', label: 'Cerebras', baseUrl: cerebrasOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: cerebrasOptions },
+  { id: 'ppio', label: 'PPIO 派欧云', baseUrl: ppioOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: ppioOptions },
+  { id: 'qiniu', label: '七牛云 Token Plan', baseUrl: qiniuOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: qiniuOptions },
+  { id: 'longcat', label: '美团 LongCat', baseUrl: longcatOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: longcatOptions },
+  { id: 'gemini', label: 'Google Gemini', baseUrl: geminiOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: geminiOptions },
+  { id: 'xai', label: 'xAI Grok', baseUrl: xaiOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: xaiOptions },
+  { id: 'mistral', label: 'Mistral AI', baseUrl: mistralOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: mistralOptions },
+  { id: 'perplexity', label: 'Perplexity', baseUrl: perplexityOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: perplexityOptions },
+  { id: 'cohere', label: 'Cohere', baseUrl: cohereOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: cohereOptions },
+  { id: 'nvidia', label: 'NVIDIA', baseUrl: nvidiaOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: nvidiaOptions },
 ];
 
 export const CUSTOM_WIRE_TYPE = 'openai_compat';
@@ -235,6 +289,7 @@ export type ReasoningUI = 'toggle' | 'effort';
 export function reasoningUI(providerType?: string): ReasoningUI | null {
   if (!providerType) return null;
   switch (providerType) {
+    case 'qwen':
     case 'bailian':
     case 'minimax':
     case 'mimo':

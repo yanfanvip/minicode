@@ -315,6 +315,33 @@ func TestApplyOpenAIReasoning_UnknownPresetFallback(t *testing.T) {
 
 // ── ReasoningUIFor 映射完整性 ─────────────────────────────────────────────
 
+// ── 新增厂商（LongCat/PPIO/七牛云/Gemini/xAI/Mistral/Perplexity/Cohere/NVIDIA）：
+// reasoning_effort 扁平字段，思考强度 low/medium/high 透传 ─────────────────
+func TestApplyOpenAIReasoning_EffortFieldPresets(t *testing.T) {
+	presets := []string{"longcat", "ppio", "qiniu", "gemini", "xai", "mistral", "perplexity", "cohere", "nvidia"}
+	for _, preset := range presets {
+		off := marshalReasoningBody(t, preset, "openai_compat", "none")
+		if off["reasoning_effort"] != "none" {
+			t.Errorf("%s off: reasoning_effort = %#v, want \"none\"", preset, off["reasoning_effort"])
+		}
+		if _, has := off["thinking"]; has {
+			t.Errorf("%s off: should not set thinking: %#v", preset, off)
+		}
+		if _, has := off["reasoning"]; has {
+			t.Errorf("%s off: should not set reasoning object: %#v", preset, off)
+		}
+		for _, level := range []string{"low", "medium", "high"} {
+			on := marshalReasoningBody(t, preset, "openai_compat", level)
+			if on["reasoning_effort"] != level {
+				t.Errorf("%s on(%s): reasoning_effort = %#v, want %q", preset, level, on["reasoning_effort"], level)
+			}
+			if _, has := on["enable_thinking"]; has {
+				t.Errorf("%s on: should not set enable_thinking: %#v", preset, on)
+			}
+		}
+	}
+}
+
 func TestReasoningUIFor_AllPresets(t *testing.T) {
 	// Toggle 类型厂商
 	toggleVendors := []string{"qwen", "bailian", "minimax", "mimo"}
@@ -329,8 +356,10 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		"deepseek", "volcengine", "qianfan", "zhipu", "stepfun",
 		"tencent", "huawei", "sensenova", "iflytek", "ctyun",
 		"chinamobile", "unicom", "datacanvas",
-		"moonshot", "baichuan", "agnes",
+		"moonshot", "baichuan", "agnes", "longcat",
 		"siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras",
+		"ppio", "qiniu",
+		"gemini", "xai", "mistral", "perplexity", "cohere", "nvidia",
 		WireOpenAICompat,
 	}
 	for _, v := range effortVendors {

@@ -57,6 +57,10 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "baichuan", Label: "百川智能",
 		BaseURL: "https://api.baichuan-ai.com/v1", WireType: "openai_compat",
 	},
+	"longcat": {
+		ID: "longcat", Label: "美团 LongCat",
+		BaseURL: "https://api.longcat.chat/openai/v1", WireType: "openai_compat",
+	},
 	"agnes": {
 		ID: "agnes", Label: "Agnes AI",
 		BaseURL: "https://api.agnes-ai.cn/v1", WireType: "openai_compat",
@@ -112,6 +116,40 @@ var providerPresets = map[string]ProviderPreset{
 	"cerebras": {
 		ID: "cerebras", Label: "Cerebras",
 		BaseURL: "https://api.cerebras.ai/v1", WireType: "openai_compat",
+	},
+	"ppio": {
+		ID: "ppio", Label: "PPIO 派欧云",
+		BaseURL: "https://api.ppinfra.com/v3/openai", WireType: "openai_compat",
+	},
+	"qiniu": {
+		ID: "qiniu", Label: "七牛云 Token Plan",
+		BaseURL: "https://api.qiniu.com/ai/v1", WireType: "openai_compat",
+	},
+	// 海外模型原厂
+	"gemini": {
+		ID: "gemini", Label: "Google Gemini",
+		BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", WireType: "openai_compat",
+	},
+	"xai": {
+		ID: "xai", Label: "xAI Grok",
+		BaseURL: "https://api.x.ai/v1", WireType: "openai_compat",
+	},
+	"mistral": {
+		ID: "mistral", Label: "Mistral AI",
+		BaseURL: "https://api.mistral.ai/v1", WireType: "openai_compat",
+	},
+	"perplexity": {
+		ID: "perplexity", Label: "Perplexity",
+		BaseURL: "https://api.perplexity.ai", WireType: "openai_compat",
+	},
+	"cohere": {
+		ID: "cohere", Label: "Cohere",
+		BaseURL: "https://api.cohere.ai/compatibility/v1", WireType: "openai_compat",
+	},
+	// 海外推理服务
+	"nvidia": {
+		ID: "nvidia", Label: "NVIDIA",
+		BaseURL: "https://integrate.api.nvidia.com/v1", WireType: "openai_compat",
 	},
 	// 旧版预设（兼容已保存配置）
 	"qwen": {
