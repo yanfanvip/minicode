@@ -49,6 +49,18 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "stepfun", Label: "阶跃星辰",
 		BaseURL: "https://api.stepfun.com/v1", WireType: "openai_compat",
 	},
+	"moonshot": {
+		ID: "moonshot", Label: "月之暗面 Kimi",
+		BaseURL: "https://api.moonshot.cn/v1", WireType: "openai_compat",
+	},
+	"baichuan": {
+		ID: "baichuan", Label: "百川智能",
+		BaseURL: "https://api.baichuan-ai.com/v1", WireType: "openai_compat",
+	},
+	"agnes": {
+		ID: "agnes", Label: "Agnes AI",
+		BaseURL: "https://api.agnes-ai.cn/v1", WireType: "openai_compat",
+	},
 	// 多模态原厂
 	"sensenova": {
 		ID: "sensenova", Label: "商汤 SenseNova",
@@ -75,6 +87,31 @@ var providerPresets = map[string]ProviderPreset{
 	"datacanvas": {
 		ID: "datacanvas", Label: "九章云极",
 		BaseURL: "https://codingplan.alayanew.com/v1", WireType: "openai_compat",
+	},
+	// 模型聚合 / 推理服务
+	"siliconflow": {
+		ID: "siliconflow", Label: "硅基流动",
+		BaseURL: "https://api.siliconflow.cn/v1", WireType: "openai_compat",
+	},
+	"groq": {
+		ID: "groq", Label: "Groq",
+		BaseURL: "https://api.groq.com/openai/v1", WireType: "openai_compat",
+	},
+	"together": {
+		ID: "together", Label: "Together AI",
+		BaseURL: "https://api.together.xyz/v1", WireType: "openai_compat",
+	},
+	"fireworks": {
+		ID: "fireworks", Label: "Fireworks AI",
+		BaseURL: "https://api.fireworks.ai/inference/v1", WireType: "openai_compat",
+	},
+	"deepinfra": {
+		ID: "deepinfra", Label: "DeepInfra",
+		BaseURL: "https://api.deepinfra.com/v1/openai", WireType: "openai_compat",
+	},
+	"cerebras": {
+		ID: "cerebras", Label: "Cerebras",
+		BaseURL: "https://api.cerebras.ai/v1", WireType: "openai_compat",
 	},
 	// 旧版预设（兼容已保存配置）
 	"qwen": {

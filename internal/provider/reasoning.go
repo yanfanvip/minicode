@@ -45,6 +45,10 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 		return ReasoningUIEffort
 	case "datacanvas":
 		return ReasoningUIEffort
+	case "moonshot", "baichuan", "agnes":
+		return ReasoningUIEffort
+	case "siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras":
+		return ReasoningUIEffort
 	case WireOpenAICompat:
 		return ReasoningUIEffort
 	default:
@@ -89,6 +93,7 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ chinamobile      │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ unicom           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ datacanvas       │ reasoning_effort:"none"          │ reasoning_effort: level      │
+// │ moonshot 等新厂商 │ （未注册模板，走 openai_compat 兜底）│ reasoning.effort: mode        │
 // │ openai_compat    │ reasoning.effort: mode           │ reasoning.effort: mode       │
 // └──────────────────┴──────────────────────────────────┴──────────────────────────────┘
 var openAIReasoningTemplates = map[string]openAIReasoningFn{

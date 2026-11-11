@@ -329,6 +329,8 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		"deepseek", "volcengine", "qianfan", "zhipu", "stepfun",
 		"tencent", "huawei", "sensenova", "iflytek", "ctyun",
 		"chinamobile", "unicom", "datacanvas",
+		"moonshot", "baichuan", "agnes",
+		"siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras",
 		WireOpenAICompat,
 	}
 	for _, v := range effortVendors {

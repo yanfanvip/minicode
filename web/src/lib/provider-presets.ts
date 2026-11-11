@@ -76,6 +76,22 @@ const stepfunOptions: PresetURLOption[] = [
   { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.stepfun.com/v1' },
 ];
 
+/** 模型原厂：月之暗面 Kimi */
+const moonshotOptions: PresetURLOption[] = [
+  { id: 'cn', label: '国内', baseUrl: 'https://api.moonshot.cn/v1' },
+  { id: 'intl', label: '国际', baseUrl: 'https://api.moonshot.ai/v1' },
+];
+
+/** 模型原厂：百川智能 */
+const baichuanOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.baichuan-ai.com/v1' },
+];
+
+/** 模型原厂：Agnes AI（新加坡全模态，文本 / 图像 / 视频） */
+const agnesOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.agnes-ai.cn/v1' },
+];
+
 /** 多模态原厂：商汤 SenseNova */
 const sensenovaOptions: PresetURLOption[] = [
   { id: 'openai', label: 'OpenAI 兼容（积分）', baseUrl: 'https://token.sensenova.cn/v1' },
@@ -109,6 +125,37 @@ const datacanvasOptions: PresetURLOption[] = [
   { id: 'coding_plan', label: 'Coding Plan（Credits）', baseUrl: 'https://codingplan.alayanew.com/v1' },
 ];
 
+/** 模型聚合 / 推理服务：硅基流动 */
+const siliconflowOptions: PresetURLOption[] = [
+  { id: 'cn', label: '国内', baseUrl: 'https://api.siliconflow.cn/v1' },
+  { id: 'intl', label: '国际', baseUrl: 'https://api.siliconflow.com/v1' },
+];
+
+/** 模型聚合 / 推理服务：Groq */
+const groqOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.groq.com/openai/v1' },
+];
+
+/** 模型聚合 / 推理服务：Together AI */
+const togetherOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.together.xyz/v1' },
+];
+
+/** 模型聚合 / 推理服务：Fireworks AI */
+const fireworksOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.fireworks.ai/inference/v1' },
+];
+
+/** 模型聚合 / 推理服务：DeepInfra */
+const deepinfraOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.deepinfra.com/v1/openai' },
+];
+
+/** 模型聚合 / 推理服务：Cerebras */
+const cerebrasOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.cerebras.ai/v1' },
+];
+
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'bailian', label: '阿里云百炼', baseUrl: DASHSCOPE_PAYG, wireType: 'openai_compat', urlOptions: bailianOptions },
   { id: 'tencent', label: '腾讯云', baseUrl: tencentOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: tencentOptions },
@@ -119,12 +166,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'zhipu', label: '智谱', baseUrl: zhipuOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: zhipuOptions },
   { id: 'mimo', label: '小米 MiMo', baseUrl: mimoOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: mimoOptions },
   { id: 'stepfun', label: '阶跃星辰', baseUrl: stepfunOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: stepfunOptions },
+  { id: 'moonshot', label: '月之暗面 Kimi', baseUrl: moonshotOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: moonshotOptions },
+  { id: 'baichuan', label: '百川智能', baseUrl: baichuanOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: baichuanOptions },
+  { id: 'agnes', label: 'Agnes AI', baseUrl: agnesOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: agnesOptions },
   { id: 'sensenova', label: '商汤 SenseNova', baseUrl: sensenovaOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: sensenovaOptions },
   { id: 'iflytek', label: '讯飞星辰', baseUrl: iflytekOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: iflytekOptions },
   { id: 'ctyun', label: '天翼云', baseUrl: ctyunOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: ctyunOptions },
   { id: 'chinamobile', label: '中国移动', baseUrl: chinamobileOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: chinamobileOptions },
   { id: 'unicom', label: '中国联通', baseUrl: unicomOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: unicomOptions },
   { id: 'datacanvas', label: '九章云极', baseUrl: datacanvasOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: datacanvasOptions },
+  { id: 'siliconflow', label: '硅基流动', baseUrl: siliconflowOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: siliconflowOptions },
+  { id: 'groq', label: 'Groq', baseUrl: groqOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: groqOptions },
+  { id: 'together', label: 'Together AI', baseUrl: togetherOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: togetherOptions },
+  { id: 'fireworks', label: 'Fireworks AI', baseUrl: fireworksOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: fireworksOptions },
+  { id: 'deepinfra', label: 'DeepInfra', baseUrl: deepinfraOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: deepinfraOptions },
+  { id: 'cerebras', label: 'Cerebras', baseUrl: cerebrasOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: cerebrasOptions },
 ];
 
 export const CUSTOM_WIRE_TYPE = 'openai_compat';
