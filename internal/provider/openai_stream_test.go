@@ -102,3 +102,39 @@ func TestStreamEventsHandlesToolCallWithoutAnyID(t *testing.T) {
 		t.Fatalf("accumulated arguments = %q, want %q", args, want)
 	}
 }
+
+// TestStreamEventsAcceptsDataWithoutSpace 复现 newegg 等兼容网关的流式格式：
+// SSE 数据行写作 `data:{...}`（`data:` 后无空格）。旧解析器用 `bytes.HasPrefix(line, "data: ")`
+// 强制要求空格，导致这些 chunk 被整行跳过、正文全部丢失，最后由流尾兜底
+// emitFinish("stop") 让消息"完成但零内容"，前端据此显示"无回复"。
+func TestStreamEventsAcceptsDataWithoutSpace(t *testing.T) {
+	sse := strings.Join([]string{
+		`data:{"choices":[{"index":0,"delta":{"role":"model","content":"Hello"}}]}`,
+		`data:{"choices":[{"index":0,"delta":{"role":"model","content":" world"}}]}`,
+		`data:{"choices":[{"index":0,"delta":{"role":"model"},"finish_reason":"stop"}],"usage":{"completion_tokens":2,"prompt_tokens":1,"total_tokens":3}}`,
+		`data:[DONE]`,
+		``,
+	}, "\n")
+
+	p := &OpenAIProvider{}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var text strings.Builder
+	var finishes int
+	for evt := range ch {
+		switch evt.Type {
+		case EventTextDelta:
+			text.WriteString(evt.Text)
+		case EventFinish:
+			finishes++
+		}
+	}
+
+	if got := text.String(); got != "Hello world" {
+		t.Fatalf("text = %q, want %q", got, "Hello world")
+	}
+	if finishes != 1 {
+		t.Fatalf("EventFinish count = %d, want 1", finishes)
+	}
+}

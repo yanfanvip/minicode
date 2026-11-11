@@ -867,14 +867,17 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		ch <- StreamEvent{Type: EventFinish, FinishReason: &reason}
 	}
 
-	ssePrefix := []byte("data: ")
+	// SSE 规范中 `data:` 后的空格是可选的：OpenAI 发 `data: {...}`，部分兼容网关
+	// （如 newegg）发 `data:{...}`。两者都必须接受，否则无空格的 chunk 会被整行
+	// 丢弃、流式正文全部丢失（界面表现为"无回复"）。
+	ssePrefix := []byte("data:")
 	sseDone := []byte("[DONE]")
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if !bytes.HasPrefix(line, ssePrefix) {
 			continue
 		}
-		data := bytes.TrimPrefix(line, ssePrefix)
+		data := bytes.TrimSpace(bytes.TrimPrefix(line, ssePrefix))
 		if bytes.Equal(data, sseDone) {
 			break
 		}
