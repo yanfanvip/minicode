@@ -8,6 +8,7 @@ type CustomConfig struct {
 	ProviderType string
 	APIKey       string
 	BaseURL      string
+	ParamPolicy  *ParamPolicy
 }
 
 // BuildCustomProviders registers only custom/* providers from saved configs.
@@ -28,6 +29,9 @@ func BuildCustomProviders(configs []CustomConfig) map[string]Provider {
 		p, err := NewCustomProvider(cfg.ID, providerType, cfg.APIKey, resolvedURL)
 		if err != nil {
 			continue
+		}
+		if setter, ok := p.(ParamPolicySetter); ok {
+			setter.SetParamPolicy(cfg.ParamPolicy)
 		}
 		providers[cfg.ID] = p
 	}

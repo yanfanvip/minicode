@@ -2,6 +2,7 @@ package session
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -14,7 +15,11 @@ type ProviderConfig struct {
 	ProviderType string `json:"providerType,omitempty"` // openai_compat, or a built-in preset id
 	APIKey       string `json:"apiKey"`
 	BaseURL      string `json:"baseUrl"`
-	UpdatedAt    int64  `json:"updatedAt"`
+	// ParamPolicy is the per-provider request body parameter policy as raw
+	// JSON (validated by the provider package at the API boundary). Nil means
+	// none configured.
+	ParamPolicy json.RawMessage `json:"paramPolicy,omitempty"`
+	UpdatedAt   int64           `json:"updatedAt"`
 }
 
 // GetProviderConfig returns the stored config for a provider. Returns a zero-value
@@ -22,23 +27,25 @@ type ProviderConfig struct {
 func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, error) {
 	var c ProviderConfig
 	var updated int64
+	var policyRaw string
 	err := database.QueryRow(
-		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, time_updated FROM provider_config WHERE provider_id = ?`,
+		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), time_updated FROM provider_config WHERE provider_id = ?`,
 		providerID,
-	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &updated)
+	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &updated)
 	if err == sql.ErrNoRows {
 		return &ProviderConfig{ProviderID: providerID}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get provider config: %w", err)
 	}
+	c.ParamPolicy = rawParamPolicy(policyRaw)
 	c.UpdatedAt = updated
 	return &c, nil
 }
 
 // GetAllProviderConfigs returns stored configs for all providers.
 func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
-	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, time_updated FROM provider_config`)
+	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), time_updated FROM provider_config`)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -46,12 +53,23 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 	var out []*ProviderConfig
 	for rows.Next() {
 		var c ProviderConfig
-		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &c.UpdatedAt); err != nil {
+		var policyRaw string
+		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
+		c.ParamPolicy = rawParamPolicy(policyRaw)
 		out = append(out, &c)
 	}
 	return out, rows.Err()
+}
+
+// rawParamPolicy converts the stored param_policy column to raw JSON.
+// Empty column → nil.
+func rawParamPolicy(raw string) json.RawMessage {
+	if raw == "" {
+		return nil
+	}
+	return json.RawMessage(raw)
 }
 
 // SetProviderConfig upserts a provider config row.
@@ -59,16 +77,21 @@ func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
 	if c.ProviderType == "" {
 		c.ProviderType = "openai_compat"
 	}
+	policyRaw := string(c.ParamPolicy)
+	if policyRaw == "null" {
+		policyRaw = ""
+	}
 	_, err := database.Exec(`
-		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, time_updated)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, param_policy, time_updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider_id) DO UPDATE SET
 			display_name  = excluded.display_name,
 			provider_type = excluded.provider_type,
 			api_key       = excluded.api_key,
 			base_url      = excluded.base_url,
+			param_policy  = excluded.param_policy,
 			time_updated  = excluded.time_updated
-	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, Now())
+	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, policyRaw, Now())
 	if err != nil {
 		return fmt.Errorf("set provider config: %w", err)
 	}

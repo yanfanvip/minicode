@@ -39,6 +39,26 @@ type OpenAIProvider struct {
 	// thinking/reasoning fields. Raised when the endpoint rejects a reasoning
 	// parameter (e.g. OpenAI official API rejecting the `reasoning` object).
 	reasoningFallback atomic.Int32
+
+	// paramPolicy is the per-provider request body parameter policy
+	// (drop/override wire fields for endpoints that reject them). Applied
+	// after RequestParams so it always has the final say.
+	paramPolicy *ParamPolicy
+}
+
+// SetParamPolicy installs the provider-level request body parameter policy.
+func (p *OpenAIProvider) SetParamPolicy(policy *ParamPolicy) {
+	p.paramPolicy = policy
+}
+
+// finalizeBody merges model-level RequestParams and then applies the
+// provider-level ParamPolicy (which may drop or override any key).
+func (p *OpenAIProvider) finalizeBody(jsonBody []byte, params map[string]any) ([]byte, error) {
+	jsonBody, err := MergeRequestBody(jsonBody, params)
+	if err != nil {
+		return nil, err
+	}
+	return ApplyParamPolicy(jsonBody, p.paramPolicy)
 }
 
 func (p *OpenAIProvider) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
@@ -658,7 +678,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
-	jsonBody, err = MergeRequestBody(jsonBody, req.RequestParams)
+	jsonBody, err = p.finalizeBody(jsonBody, req.RequestParams)
 	if err != nil {
 		return nil, fmt.Errorf("merge request params: %w", err)
 	}
@@ -726,7 +746,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 						var buildErr error
 						jsonBody, buildErr = json.Marshal(body)
 						if buildErr == nil {
-							jsonBody, buildErr = MergeRequestBody(jsonBody, req.RequestParams)
+							jsonBody, buildErr = p.finalizeBody(jsonBody, req.RequestParams)
 						}
 						if buildErr != nil {
 							return nil, fmt.Errorf("rebuild request body after reasoning downgrade: %w", buildErr)

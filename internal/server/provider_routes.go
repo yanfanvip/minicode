@@ -15,16 +15,17 @@ import (
 
 // providerConfigResponse extends ProviderConfig with env-sourced status flags.
 type providerConfigResponse struct {
-	ProviderID    string `json:"providerId"`
-	DisplayName   string `json:"displayName,omitempty"`
-	ProviderType  string `json:"providerType,omitempty"`
-	APIKey        string `json:"apiKey"` // "__SET__" if stored in DB, "" otherwise
-	BaseURL       string `json:"baseUrl"`
-	UpdatedAt     int64  `json:"updatedAt"`
-	EnvKeySet     bool   `json:"envKeySet"`
-	EnvBaseURLSet bool   `json:"envBaseURLSet"`
-	IsCustom      bool   `json:"isCustom"`
-	OpenAICompat  bool   `json:"openaiCompat"`
+	ProviderID    string          `json:"providerId"`
+	DisplayName   string          `json:"displayName,omitempty"`
+	ProviderType  string          `json:"providerType,omitempty"`
+	APIKey        string          `json:"apiKey"` // "__SET__" if stored in DB, "" otherwise
+	BaseURL       string          `json:"baseUrl"`
+	ParamPolicy   json.RawMessage `json:"paramPolicy,omitempty"`
+	UpdatedAt     int64           `json:"updatedAt"`
+	EnvKeySet     bool            `json:"envKeySet"`
+	EnvBaseURLSet bool            `json:"envBaseURLSet"`
+	IsCustom      bool            `json:"isCustom"`
+	OpenAICompat  bool            `json:"openaiCompat"`
 }
 
 func providerDisplayName(id, stored string) string {
@@ -119,6 +120,7 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 			ProviderType: providerTypeForResponse(id, masked.ProviderType),
 			APIKey:       masked.APIKey,
 			BaseURL:      masked.BaseURL,
+			ParamPolicy:  masked.ParamPolicy,
 			UpdatedAt:    masked.UpdatedAt,
 			IsCustom:     true,
 			OpenAICompat: true,
@@ -162,6 +164,32 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	}
 	if incoming.APIKey == "__SET__" {
 		incoming.APIKey = existing.APIKey
+	}
+	// Preserve the existing param policy when absent (JSON null); an explicit
+	// object (even an empty one) replaces it, so {} clears the policy.
+	if len(incoming.ParamPolicy) == 0 || string(incoming.ParamPolicy) == "null" {
+		incoming.ParamPolicy = existing.ParamPolicy
+	} else {
+		var policy provider.ParamPolicy
+		if err := json.Unmarshal(incoming.ParamPolicy, &policy); err != nil {
+			http.Error(w, "invalid paramPolicy", http.StatusBadRequest)
+			return
+		}
+		normalized, err := provider.NormalizeParamPolicy(&policy)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		raw, err := provider.MarshalParamPolicyJSON(normalized)
+		if err != nil {
+			http.Error(w, "invalid paramPolicy", http.StatusBadRequest)
+			return
+		}
+		if raw == "" {
+			incoming.ParamPolicy = nil
+		} else {
+			incoming.ParamPolicy = json.RawMessage(raw)
+		}
 	}
 	if resolvedName == "" {
 		resolvedName = existing.DisplayName

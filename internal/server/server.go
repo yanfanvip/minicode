@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -423,6 +424,7 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 			ProviderType: cfg.ProviderType,
 			APIKey:       cfg.APIKey,
 			BaseURL:      cfg.BaseURL,
+			ParamPolicy:  parseParamPolicy(cfg.ParamPolicy),
 		})
 	}
 	providers := provider.BuildCustomProviders(customCfgs)
@@ -430,6 +432,21 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 		slog.Info("registered custom provider", "id", id)
 	}
 	return providers
+}
+
+// parseParamPolicy converts stored raw param_policy JSON to a typed policy.
+// Invalid JSON is logged and ignored so one bad row never bricks provider
+// loading.
+func parseParamPolicy(raw json.RawMessage) *provider.ParamPolicy {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var p provider.ParamPolicy
+	if err := json.Unmarshal(raw, &p); err != nil {
+		slog.Warn("ignoring invalid param_policy", "err", err)
+		return nil
+	}
+	return &p
 }
 
 // reloadProviders rebuilds the provider registry from the current DB + env

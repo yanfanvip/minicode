@@ -451,12 +451,21 @@ export function setMemoryConfig(cfg: Omit<MemoryConfig, 'updatedAt'>): Promise<M
 }
 
 // Provider config API
+/** Per-provider request body parameter policy: drop or override wire params. */
+export interface ParamPolicy {
+  /** Top-level request body keys to remove. */
+  drop?: string[];
+  /** Keys to override/add; values are arbitrary JSON (nested objects allowed). */
+  set?: Record<string, unknown>;
+}
+
 export interface ProviderConfig {
   providerId: string;
   displayName?: string;
   providerType?: 'openai_compat' | 'anthropic_compat';
   apiKey: string;
   baseUrl: string;
+  paramPolicy?: ParamPolicy;
   updatedAt: number;
   envKeySet: boolean;
   envBaseURLSet: boolean;
@@ -478,6 +487,8 @@ export function setProviderConfig(id: string, cfg: {
   baseUrl: string;
   displayName?: string;
   providerType?: string;
+  /** Omit to preserve existing; `{}` clears the policy. */
+  paramPolicy?: ParamPolicy;
 }): Promise<ProviderConfig> {
   return fetchAPI(providerConfigPath(id), {
     method: 'POST',

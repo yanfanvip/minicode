@@ -1,6 +1,6 @@
 import { For, Show, createSignal, createMemo, onMount, createEffect, Index } from 'solid-js';
 import { useSession } from '../../context/session';
-import type { ModelInfo, ProviderConfig, RequestParamValue } from '../../api/client';
+import type { ModelInfo, ParamPolicy, ProviderConfig, RequestParamValue } from '../../api/client';
 import {
   getProviderConfigs,
   setProviderConfig,
@@ -694,6 +694,8 @@ function ProviderCredForm(props: {
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal('');
   const [saved, setSaved] = createSignal(false);
+  const [dropKeys, setDropKeys] = createSignal<string[]>([]);
+  const [policySetRows, setPolicySetRows] = createSignal<PolicySetRow[]>([]);
 
   const providerType = () => props.config?.providerType || 'openai_compat';
   const isPreset = () => isPresetType(providerType());
@@ -708,7 +710,44 @@ function ProviderCredForm(props: {
     if (preset) {
       setPresetEndpointId(endpointIdForBaseUrl(preset, cfg?.baseUrl || preset.baseUrl));
     }
+    const pp = cfg?.paramPolicy;
+    setDropKeys(pp?.drop ? [...pp.drop] : []);
+    setPolicySetRows(
+      pp?.set
+        ? Object.entries(pp.set).map(([key, value]) => ({ key, value: JSON.stringify(value) }))
+        : [],
+    );
   });
+
+  const buildParamPolicy = (): { policy?: ParamPolicy; error: string } => {
+    const drop = dropKeys().map((k) => k.trim()).filter((k) => k !== '');
+    const set: Record<string, unknown> = {};
+    const seen = new Set<string>();
+    for (const key of drop) {
+      if (!PARAM_KEY_RE.test(key)) return { error: `参数名 “${key}” 不合法` };
+      if (PROTECTED_POLICY_KEYS.has(key)) return { error: `“${key}” 受保护，不可修改` };
+      if (seen.has(key)) return { error: `参数名 “${key}” 重复` };
+      seen.add(key);
+    }
+    for (const row of policySetRows()) {
+      const key = row.key.trim();
+      const raw = row.value.trim();
+      if (key === '' && raw === '') continue;
+      if (key === '') return { error: '覆写参数名不能为空' };
+      if (!PARAM_KEY_RE.test(key)) return { error: `参数名 “${key}” 不合法` };
+      if (PROTECTED_POLICY_KEYS.has(key)) return { error: `“${key}” 受保护，不可修改` };
+      if (seen.has(key)) return { error: `参数名 “${key}” 不能同时被屏蔽和覆写` };
+      seen.add(key);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw === '' ? 'null' : raw);
+      } catch {
+        return { error: `参数 “${key}” 的值不是合法 JSON` };
+      }
+      set[key] = parsed;
+    }
+    return { policy: { drop, set }, error: '' };
+  };
 
   const handleSave = async () => {
     setError('');
@@ -722,6 +761,11 @@ function ProviderCredForm(props: {
       setError('显示名称不能为空');
       return;
     }
+    const { policy, error: policyErr } = buildParamPolicy();
+    if (policyErr) {
+      setError(policyErr);
+      return;
+    }
     setSaving(true);
     try {
       const savedCfg = await setProviderConfig(props.def.id, {
@@ -729,6 +773,7 @@ function ProviderCredForm(props: {
         baseUrl: url,
         displayName: isPreset() ? props.config?.displayName : displayName().trim(),
         providerType: providerType(),
+        paramPolicy: policy,
       });
       props.onSaved(savedCfg);
       setSaved(true);
@@ -779,6 +824,13 @@ function ProviderCredForm(props: {
         envKeySet={envKeySet()}
       />
 
+      <ParamPolicyEditor
+        dropKeys={dropKeys()}
+        setRows={policySetRows()}
+        onDropKeysChange={setDropKeys}
+        onSetRowsChange={setPolicySetRows}
+      />
+
       <div class="flex items-center justify-between gap-3 pt-1">
         <Show when={error()}><p class="text-[11px] text-red-400">{error()}</p></Show>
         <Show when={saved() && !error()}><p class="text-[11px] text-emerald-400">已保存</p></Show>
@@ -791,6 +843,116 @@ function ProviderCredForm(props: {
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Keys a ParamPolicy may never touch (mirrors provider.ProtectedParamKeys).
+const PROTECTED_POLICY_KEYS = new Set(['messages', 'stream']);
+
+interface PolicySetRow {
+  key: string;
+  value: string; // raw JSON text
+}
+
+function ParamPolicyEditor(props: {
+  dropKeys: string[];
+  setRows: PolicySetRow[];
+  onDropKeysChange: (keys: string[]) => void;
+  onSetRowsChange: (rows: PolicySetRow[]) => void;
+}) {
+  const [dropInput, setDropInput] = createSignal('');
+
+  const addDropKey = () => {
+    const key = dropInput().trim();
+    if (key === '' || props.dropKeys.includes(key)) {
+      setDropInput('');
+      return;
+    }
+    props.onDropKeysChange([...props.dropKeys, key]);
+    setDropInput('');
+  };
+
+  const updateSetRow = (idx: number, patch: Partial<PolicySetRow>) => {
+    props.onSetRowsChange(props.setRows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  };
+
+  return (
+    <div class="space-y-2 pt-3 border-t border-[color:var(--border-subtle)]">
+      <div>
+        <span class="text-[11px] text-zinc-500">请求参数策略</span>
+        <p class="text-[11px] text-zinc-600 mt-0.5 leading-relaxed">
+          对该提供商的请求体移除或覆写参数（messages / stream 除外），用于兼容不支持某些字段的代理端点。覆写值支持嵌套 JSON，如 0.7、"low"、{'{"type":"disabled"}'}。
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <For each={props.dropKeys}>
+          {(key) => (
+            <span class="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-red-500/10 border border-red-500/20 text-[11px] text-red-300 font-mono">
+              {key}
+              <button
+                type="button"
+                onClick={() => props.onDropKeysChange(props.dropKeys.filter((k) => k !== key))}
+                class="text-red-400/70 hover:text-red-300"
+                aria-label={`移除 ${key}`}
+              >
+                ×
+              </button>
+            </span>
+          )}
+        </For>
+        <input
+          type="text"
+          value={dropInput()}
+          onInput={(e) => setDropInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addDropKey();
+            }
+          }}
+          onBlur={addDropKey}
+          placeholder="屏蔽参数名，回车添加"
+          class="h-6 px-2 min-w-[140px] rounded-md bg-transparent border border-[color:var(--border-default)] text-[11px] text-zinc-200 font-mono placeholder:text-zinc-600 focus:outline-none focus:border-[color:var(--accent)]"
+        />
+      </div>
+
+      <For each={props.setRows}>
+        {(row, idx) => (
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              value={row.key}
+              onInput={(e) => updateSetRow(idx(), { key: e.currentTarget.value })}
+              placeholder="参数名"
+              class="h-8 w-[160px] px-2.5 rounded-md bg-transparent border border-[color:var(--border-default)] text-[11.5px] text-zinc-200 font-mono placeholder:text-zinc-600 focus:outline-none focus:border-[color:var(--accent)]"
+            />
+            <input
+              type="text"
+              value={row.value}
+              onInput={(e) => updateSetRow(idx(), { value: e.currentTarget.value })}
+              placeholder='JSON 值，如 0.7、"low"、{"type":"disabled"}'
+              class="flex-1 h-8 px-2.5 rounded-md bg-transparent border border-[color:var(--border-default)] text-[11.5px] text-zinc-200 font-mono placeholder:text-zinc-600 focus:outline-none focus:border-[color:var(--accent)]"
+            />
+            <button
+              type="button"
+              onClick={() => props.onSetRowsChange(props.setRows.filter((_, i) => i !== idx()))}
+              class="w-8 h-8 flex items-center justify-center rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition shrink-0"
+              aria-label="移除"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+            </button>
+          </div>
+        )}
+      </For>
+      <button
+        type="button"
+        onClick={() => props.onSetRowsChange([...props.setRows, { key: '', value: '' }])}
+        class="h-7 px-2.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent-soft)] transition"
+      >
+        + 添加覆写参数
+      </button>
     </div>
   );
 }
