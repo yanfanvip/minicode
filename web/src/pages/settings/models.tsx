@@ -43,6 +43,11 @@ function providerTypeLabel(t?: string): string {
   return opt?.label || t;
 }
 
+function baseUrlPlaceholder(t: CustomWireType): string {
+  if (t === 'anthropic_compat') return 'https://api.anthropic.com';
+  return 'https://api.example.com/v1';
+}
+
 function providerMeta(id: string, def?: ProviderDef): ProviderMeta {
   if (def) {
     return { label: def.label, dot: def.dot, text: 'text-zinc-300', bg: def.bg, ring: def.ring };
@@ -257,11 +262,6 @@ export default function ModelsSettings() {
 
   const toggleModels = (pid: string) => {
     setModelsExpanded({ ...modelsExpanded(), [pid]: !modelsExpanded()[pid] });
-  };
-
-  const baseUrlPlaceholder = (t: CustomWireType) => {
-    if (t === 'anthropic_compat') return 'https://api.anthropic.com';
-    return 'https://api.example.com/v1';
   };
 
   return (
