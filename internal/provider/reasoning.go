@@ -47,6 +47,8 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 		return ReasoningUIEffort
 	case "moonshot", "baichuan", "agnes", "longcat":
 		return ReasoningUIEffort
+	case "modelbest", "antling", "ai360", "scnet":
+		return ReasoningUIEffort
 	case "siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras":
 		return ReasoningUIEffort
 	case "ppio", "qiniu":
@@ -151,6 +153,11 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"perplexity": applyReasoningEffortField,
 	"cohere":     applyReasoningEffortField,
 	"nvidia":     applyReasoningEffortField,
+	// 面壁 MiniCPM / 蚂蚁百灵 / 360 智脑 / 国家超算：reasoning_effort
+	"modelbest": applyReasoningEffortField,
+	"antling":   applyReasoningEffortField,
+	"ai360":     applyReasoningEffortField,
+	"scnet":     applyReasoningEffortField,
 }
 
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.

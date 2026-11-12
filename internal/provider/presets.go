@@ -65,6 +65,18 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "agnes", Label: "Agnes AI",
 		BaseURL: "https://api.agnes-ai.cn/v1", WireType: "openai_compat",
 	},
+	"modelbest": {
+		ID: "modelbest", Label: "面壁智能 MiniCPM",
+		BaseURL: "https://api.modelbest.cn/v1", WireType: "openai_compat",
+	},
+	"antling": {
+		ID: "antling", Label: "蚂蚁百灵 InclusionAI",
+		BaseURL: "https://api.ant-ling.com/v1", WireType: "openai_compat",
+	},
+	"ai360": {
+		ID: "ai360", Label: "360 智脑",
+		BaseURL: "https://api.360.cn/v1", WireType: "openai_compat",
+	},
 	// 多模态原厂
 	"sensenova": {
 		ID: "sensenova", Label: "商汤 SenseNova",
@@ -124,6 +136,10 @@ var providerPresets = map[string]ProviderPreset{
 	"qiniu": {
 		ID: "qiniu", Label: "七牛云 Token Plan",
 		BaseURL: "https://api.qiniu.com/ai/v1", WireType: "openai_compat",
+	},
+	"scnet": {
+		ID: "scnet", Label: "国家超算中心",
+		BaseURL: "https://api.scnet.cn/api/llm/v1", WireType: "openai_compat",
 	},
 	// 海外模型原厂
 	"gemini": {

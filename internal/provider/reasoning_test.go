@@ -360,6 +360,7 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		"siliconflow", "groq", "together", "fireworks", "deepinfra", "cerebras",
 		"ppio", "qiniu",
 		"gemini", "xai", "mistral", "perplexity", "cohere", "nvidia",
+		"modelbest", "antling", "ai360", "scnet",
 		WireOpenAICompat,
 	}
 	for _, v := range effortVendors {

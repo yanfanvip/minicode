@@ -171,6 +171,26 @@ const longcatOptions: PresetURLOption[] = [
   { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.longcat.chat/openai/v1' },
 ];
 
+/** 面壁智能 MiniCPM */
+const modelbestOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.modelbest.cn/v1' },
+];
+
+/** 蚂蚁百灵 InclusionAI */
+const antlingOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.ant-ling.com/v1' },
+];
+
+/** 360 智脑 */
+const ai360Options: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.360.cn/v1' },
+];
+
+/** 国家超算中心 */
+const scnetOptions: PresetURLOption[] = [
+  { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://api.scnet.cn/api/llm/v1' },
+];
+
 /** 海外模型原厂：Google Gemini（OpenAI 兼容层） */
 const geminiOptions: PresetURLOption[] = [
   { id: 'default', label: 'OpenAI 兼容', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
@@ -229,6 +249,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'ppio', label: 'PPIO 派欧云', baseUrl: ppioOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: ppioOptions },
   { id: 'qiniu', label: '七牛云 Token Plan', baseUrl: qiniuOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: qiniuOptions },
   { id: 'longcat', label: '美团 LongCat', baseUrl: longcatOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: longcatOptions },
+  { id: 'modelbest', label: '面壁智能 MiniCPM', baseUrl: modelbestOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: modelbestOptions },
+  { id: 'antling', label: '蚂蚁百灵 InclusionAI', baseUrl: antlingOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: antlingOptions },
+  { id: 'ai360', label: '360 智脑', baseUrl: ai360Options[0].baseUrl, wireType: 'openai_compat', urlOptions: ai360Options },
+  { id: 'scnet', label: '国家超算中心', baseUrl: scnetOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: scnetOptions },
   { id: 'gemini', label: 'Google Gemini', baseUrl: geminiOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: geminiOptions },
   { id: 'xai', label: 'xAI Grok', baseUrl: xaiOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: xaiOptions },
   { id: 'mistral', label: 'Mistral AI', baseUrl: mistralOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: mistralOptions },
