@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -40,19 +41,20 @@ func (s *Server) handleEnqueuePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var input struct {
-		Content        string `json:"content"`
-		Agent          string `json:"agent,omitempty"`
-		Model          string `json:"model,omitempty"`
-		ViewportWidth  int    `json:"viewportWidth,omitempty"`
-		ViewportHeight int    `json:"viewportHeight,omitempty"`
-		ReasoningMode  string `json:"reasoningMode,omitempty"`
+		Content        string                `json:"content"`
+		Agent          string                `json:"agent,omitempty"`
+		Model          string                `json:"model,omitempty"`
+		ViewportWidth  int                   `json:"viewportWidth,omitempty"`
+		ViewportHeight int                   `json:"viewportHeight,omitempty"`
+		ReasoningMode  string                `json:"reasoningMode,omitempty"`
+		Files          []session.FilePartData `json:"files,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	content := strings.TrimSpace(input.Content)
-	if content == "" {
+	if content == "" && len(input.Files) == 0 {
 		http.Error(w, "content is required", http.StatusBadRequest)
 		return
 	}
@@ -102,7 +104,7 @@ func (s *Server) handleEnqueuePrompt(w http.ResponseWriter, r *http.Request) {
 
 	// Idle: execute immediately (same as /prompt), do not accumulate.
 	if !running {
-		if err := s.submitUserPrompt(ws, sessionID, content, agentName, input.Model, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode); err != nil {
+		if err := s.submitUserPrompt(ws, sessionID, content, agentName, input.Model, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, input.Files); err != nil {
 			slog.Error("submit queued prompt while idle", "err", err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -122,6 +124,7 @@ func (s *Server) handleEnqueuePrompt(w http.ResponseWriter, r *http.Request) {
 		ReasoningMode:  input.ReasoningMode,
 		ViewportWidth:  input.ViewportWidth,
 		ViewportHeight: input.ViewportHeight,
+		Files:          input.Files,
 	}
 	if err := ws.Store.EnqueuePrompt(item); err != nil {
 		slog.Error("enqueue prompt", "err", err)
@@ -274,7 +277,7 @@ func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Req
 	if agent == "" {
 		agent = "build"
 	}
-	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode); err != nil {
+	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode, item.Files); err != nil {
 		slog.Error("send-now: submit prompt failed", "session", sessionID, "err", err)
 		// Re-enqueue on failure so the item is not lost.
 		item.ID = ""
@@ -302,7 +305,7 @@ func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 // with an error), the task context is persisted into the agentic memory graph so
 // the model can recall it on demand via memory_recall or through the L1 session
 // summary — without modifying the user's message content.
-func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string) error {
+func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string, files []session.FilePartData) error {
 	// Detect /debug prefix: enable debug logging for this turn only.
 	var dbgLogger *debuglog.Logger
 	trimmed := strings.TrimSpace(content)
@@ -372,18 +375,51 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 	if err := ws.Store.CreateMessage(userMsg); err != nil {
 		return err
 	}
-	textData, _ := json.Marshal(session.TextPartData{Text: content})
-	userPart := &session.Part{
-		ID:        session.NewPartID(),
-		MessageID: userMsg.ID,
-		SessionID: sessionID,
-		Type:      session.PartText,
-		Data:      textData,
-		CreatedAt: session.Now(),
-		UpdatedAt: session.Now(),
+	now := session.Now()
+	// Emit attachments (e.g. images) and the text as parts of ONE user message.
+	// File parts come first so the attachment renders above the text, matching the
+	// previous visual order while keeping image + text in a single message.
+	addedFiles := 0
+	for _, f := range files {
+		if strings.TrimSpace(f.Data) == "" {
+			continue
+		}
+		fd := f
+		if fd.Size == 0 {
+			if decoded, err := base64.StdEncoding.DecodeString(fd.Data); err == nil {
+				fd.Size = len(decoded)
+			}
+		}
+		fileData, _ := json.Marshal(fd)
+		filePart := &session.Part{
+			ID:        session.NewPartID(),
+			MessageID: userMsg.ID,
+			SessionID: sessionID,
+			Type:      session.PartFile,
+			Data:      fileData,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := ws.Store.CreatePart(filePart); err != nil {
+			return err
+		}
+		addedFiles++
 	}
-	if err := ws.Store.CreatePart(userPart); err != nil {
-		return err
+	// Text part — omitted when empty and the message already carries attachments.
+	if strings.TrimSpace(content) != "" || addedFiles == 0 {
+		textData, _ := json.Marshal(session.TextPartData{Text: content})
+		userPart := &session.Part{
+			ID:        session.NewPartID(),
+			MessageID: userMsg.ID,
+			SessionID: sessionID,
+			Type:      session.PartText,
+			Data:      textData,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := ws.Store.CreatePart(userPart); err != nil {
+			return err
+		}
 	}
 	s.bus.Publish("message.updated", userMsg)
 	s.startSessionLoopWithDebug(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, nil, dbgLogger)
@@ -559,7 +595,7 @@ func (s *Server) drainPromptQueueAfterLoop(ws *WorkspaceHandle, sessionID sessio
 		return
 	}
 	s.publishPromptQueueUpdated(sessionID)
-	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode); err != nil {
+	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode, item.Files); err != nil {
 		slog.Error("drain prompt queue submit failed", "session", sessionID, "err", err)
 		item.ID = "" // new id on re-insert
 		if reErr := ws.Store.EnqueuePrompt(item); reErr != nil {

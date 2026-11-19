@@ -240,6 +240,12 @@ export function getUserPrompts(sessionId: string): Promise<UserPrompt[]> {
   return fetchAPI(`/session/${sessionId}/message/user-prompts`);
 }
 
+export interface PromptFile {
+  fileName: string;
+  mediaType: string;
+  data: string; // base64-encoded file bytes
+}
+
 export function sendPrompt(
   sessionId: string,
   content: string,
@@ -248,6 +254,7 @@ export function sendPrompt(
   viewportHeight?: number,
   agent?: string,
   reasoningMode?: string,
+  files?: PromptFile[],
 ): Promise<void> {
   const body: Record<string, unknown> = { content };
   if (model) body.model = model;
@@ -255,6 +262,7 @@ export function sendPrompt(
   if (viewportWidth) body.viewportWidth = viewportWidth;
   if (viewportHeight) body.viewportHeight = viewportHeight;
   if (reasoningMode) body.reasoningMode = reasoningMode;
+  if (files && files.length > 0) body.files = files;
   return fetchAPI(`/session/${sessionId}/prompt`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -270,6 +278,7 @@ export interface PromptQueueItem {
   reasoningMode?: string;
   viewportWidth?: number;
   viewportHeight?: number;
+  files?: PromptFile[];
   position: number;
   createdAt: number;
 }
@@ -293,6 +302,7 @@ export function enqueuePrompt(
     viewportWidth?: number;
     viewportHeight?: number;
     reasoningMode?: string;
+    files?: PromptFile[];
   },
 ): Promise<EnqueuePromptResult> {
   const body: Record<string, unknown> = { content, agent: opts?.agent || 'build' };
@@ -300,6 +310,7 @@ export function enqueuePrompt(
   if (opts?.viewportWidth) body.viewportWidth = opts.viewportWidth;
   if (opts?.viewportHeight) body.viewportHeight = opts.viewportHeight;
   if (opts?.reasoningMode) body.reasoningMode = opts.reasoningMode;
+  if (opts?.files && opts.files.length > 0) body.files = opts.files;
   return fetchAPI(`/session/${sessionId}/prompt-queue`, {
     method: 'POST',
     body: JSON.stringify(body),

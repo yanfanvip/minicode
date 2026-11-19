@@ -14,7 +14,6 @@ import {
   getMessage,
   sendPrompt,
   retryPrompt,
-  uploadFile,
   getModels,
   updateSession,
   abortSession,
@@ -1040,22 +1039,10 @@ export const SessionProvider: ParentComponent = (props) => {
     const agent = modeToAgent(sessionMode());
     const running = loading() || hasRunningTools();
 
-    // First upload any pending files — each creates a file message in the session.
-    let fileMessageIds: string[] = [];
-    if (files && files.length > 0) {
-      for (const f of files) {
-        try {
-          const result = await uploadFile(session.id, f.fileName, f.mediaType, f.data);
-          fileMessageIds.push(result.messageId);
-        } catch (e) {
-          console.error('upload file failed:', e);
-        }
-      }
-      // Refresh message window to show uploaded file messages
-      if (fileMessageIds.length > 0) {
-        await refreshCurrentMessageWindow(session.id);
-      }
-    }
+    // Files travel inline with the prompt (both direct send and queue) so image +
+    // text are emitted as ONE user message. No separate pre-upload that would split
+    // them into two messages or send the image ahead of a queued text.
+    const promptFiles = files && files.length > 0 ? files : undefined;
 
     // Agent mode while busy: enqueue instead of interrupting the current loop.
     if (agent === 'build' && running) {
@@ -1066,6 +1053,7 @@ export const SessionProvider: ParentComponent = (props) => {
           viewportWidth: window.innerWidth,
           viewportHeight: window.innerHeight,
           reasoningMode: reasoningModeParam(),
+          files: promptFiles,
         });
         if (activeSession()?.id !== session.id) return;
         if (result.queued) {
@@ -1088,25 +1076,40 @@ export const SessionProvider: ParentComponent = (props) => {
     const wasAwayFromTail = hasMoreNewer();
     setLoadingSessionId(session.id);
 
-    // Optimistic: add user message immediately
+    // Optimistic: add user message immediately (file parts + text merged together).
     const tempParts: Part[] = [];
+    const tempMsgId = 'temp-' + Date.now();
+    const ts = Date.now();
+    if (promptFiles) {
+      for (const f of promptFiles) {
+        tempParts.push({
+          id: 'temp-part-' + ts + '-' + tempParts.length,
+          messageId: tempMsgId,
+          sessionId: session.id,
+          type: 'file',
+          data: { fileName: f.fileName, mediaType: f.mediaType, data: f.data, size: 0 },
+          createdAt: ts,
+          updatedAt: ts,
+        });
+      }
+    }
     if (content) {
       tempParts.push({
-        id: 'temp-part-' + Date.now(),
-        messageId: 'temp-' + Date.now(),
+        id: 'temp-part-' + ts + '-text',
+        messageId: tempMsgId,
         sessionId: session.id,
         type: 'text',
         data: { text: content },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: ts,
+        updatedAt: ts,
       });
     }
     const tempUserMsg: MessageWithParts = {
       info: {
-        id: 'temp-' + Date.now(),
+        id: tempMsgId,
         sessionId: session.id,
         role: 'user',
-        createdAt: Date.now(),
+        createdAt: ts,
       },
       parts: tempParts,
     };
@@ -1123,6 +1126,7 @@ export const SessionProvider: ParentComponent = (props) => {
         window.innerHeight,
         agent,
         reasoningModeParam(),
+        promptFiles,
       );
       // Immediately fetch to get the real user message + start seeing assistant
       if (wasAwayFromTail) {

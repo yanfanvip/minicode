@@ -772,6 +772,12 @@ function AssistantMessage(props: {
 
   // Server-side failure (error) or interruption (aborted) — both can be resumed.
   const canRetry = () => props.msg.info.error || props.msg.info.finish === 'aborted';
+  // Truncated reply: the model hit the token/context limit mid-answer (e.g. very
+  // long thinking) and the turn ended without completing. Re-generate from the
+  // intact history above to continue the unfinished task.
+  const isTruncated = () =>
+    !props.msg.info.error &&
+    (props.msg.info.finish === 'length' || props.msg.info.finish === 'max_tokens');
   const [retrying, setRetrying] = createSignal(false);
 
   const handleRetry = async (e: MouseEvent) => {
@@ -861,6 +867,29 @@ function AssistantMessage(props: {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
                 </svg>
                 {retrying() ? '重试中…' : '重试'}
+              </button>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={isTruncated()}>
+          <div class="mt-2 text-[12px] text-sky-300 bg-sky-950/30 border border-sky-700/40 rounded-md px-3 py-1.5 flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+            </svg>
+            <span>回复被截断（思考/输出过长）</span>
+            <Show when={props.onRetry}>
+              <button
+                type="button"
+                onClick={handleRetry}
+                disabled={retrying() || props.retryDisabled?.()}
+                title="丢弃截断的回复，带上历史消息继续未完成的任务"
+                class="ml-auto shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-[11px] font-medium transition disabled:opacity-60 disabled:pointer-events-none touch-manipulation"
+              >
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+                </svg>
+                {retrying() ? '继续中…' : '继续'}
               </button>
             </Show>
           </div>

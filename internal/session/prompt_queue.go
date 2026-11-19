@@ -2,6 +2,7 @@ package session
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/prasenjeet-symon/minicode/internal/id"
@@ -21,13 +22,17 @@ type PromptQueueItem struct {
 	ReasoningMode  string        `json:"reasoningMode,omitempty"`
 	ViewportWidth  int           `json:"viewportWidth,omitempty"`
 	ViewportHeight int           `json:"viewportHeight,omitempty"`
-	Position       int           `json:"position"`
-	CreatedAt      int64         `json:"createdAt"`
+	// Files carries inline attachments (e.g. images) for the queued prompt so the
+	// file + text are emitted as a single user message when the item is drained.
+	// Stored as a JSON blob in the files column.
+	Files     []FilePartData `json:"files,omitempty"`
+	Position  int            `json:"position"`
+	CreatedAt int64          `json:"createdAt"`
 }
 
 func (s *Store) ListPromptQueue(sessionID SessionID) ([]*PromptQueueItem, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, position, time_created
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
 		 FROM session_prompt_queue WHERE session_id = ? ORDER BY position ASC, time_created ASC`,
 		sessionID,
 	)
@@ -52,7 +57,7 @@ func (s *Store) ListPromptQueue(sessionID SessionID) ([]*PromptQueueItem, error)
 
 func (s *Store) GetPromptQueueItem(sessionID SessionID, itemID PromptQueueID) (*PromptQueueItem, error) {
 	row := s.db.QueryRow(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, position, time_created
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
 		 FROM session_prompt_queue WHERE session_id = ? AND id = ?`,
 		sessionID, itemID,
 	)
@@ -85,12 +90,18 @@ func (s *Store) EnqueuePrompt(item *PromptQueueItem) error {
 	if maxPos.Valid {
 		item.Position = int(maxPos.Int64) + 1
 	}
+	filesJSON := ""
+	if len(item.Files) > 0 {
+		if b, err := json.Marshal(item.Files); err == nil {
+			filesJSON = string(b)
+		}
+	}
 	_, err = s.db.Exec(
 		`INSERT INTO session_prompt_queue
-		 (id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, position, time_created)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 (id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.SessionID, item.Content, item.Agent, item.Model, item.ReasoningMode,
-		item.ViewportWidth, item.ViewportHeight, item.Position, item.CreatedAt,
+		item.ViewportWidth, item.ViewportHeight, filesJSON, item.Position, item.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("enqueue prompt: %w", err)
@@ -124,7 +135,7 @@ func (s *Store) DeletePromptQueueItem(sessionID SessionID, itemID PromptQueueID)
 // PeekPromptFIFO returns the earliest queued prompt without removing it.
 func (s *Store) PeekPromptFIFO(sessionID SessionID) (*PromptQueueItem, error) {
 	row := s.db.QueryRow(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, position, time_created
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
 		 FROM session_prompt_queue WHERE session_id = ? ORDER BY position ASC, time_created ASC LIMIT 1`,
 		sessionID,
 	)
@@ -153,12 +164,19 @@ type promptQueueScanner interface {
 
 func scanPromptQueueItem(row promptQueueScanner) (*PromptQueueItem, error) {
 	var item PromptQueueItem
+	var filesJSON string
 	err := row.Scan(
 		&item.ID, &item.SessionID, &item.Content, &item.Agent, &item.Model, &item.ReasoningMode,
-		&item.ViewportWidth, &item.ViewportHeight, &item.Position, &item.CreatedAt,
+		&item.ViewportWidth, &item.ViewportHeight, &filesJSON, &item.Position, &item.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if filesJSON != "" {
+		if err := json.Unmarshal([]byte(filesJSON), &item.Files); err != nil {
+			// Non-fatal: a corrupt files blob should not break queue listing.
+			item.Files = nil
+		}
 	}
 	return &item, nil
 }

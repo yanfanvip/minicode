@@ -411,12 +411,13 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var input struct {
-		Content        string `json:"content"`
-		Agent          string `json:"agent,omitempty"`
-		Model          string `json:"model,omitempty"`
-		ViewportWidth  int    `json:"viewportWidth,omitempty"`
-		ViewportHeight int    `json:"viewportHeight,omitempty"`
-		ReasoningMode  string `json:"reasoningMode,omitempty"`
+		Content        string                 `json:"content"`
+		Agent          string                 `json:"agent,omitempty"`
+		Model          string                 `json:"model,omitempty"`
+		ViewportWidth  int                    `json:"viewportWidth,omitempty"`
+		ViewportHeight int                    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string                 `json:"reasoningMode,omitempty"`
+		Files          []session.FilePartData `json:"files,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -469,7 +470,7 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.submitUserPrompt(ws, sessionID, input.Content, agentName, input.Model, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode); err != nil {
+	if err := s.submitUserPrompt(ws, sessionID, input.Content, agentName, input.Model, input.ViewportWidth, input.ViewportHeight, input.ReasoningMode, input.Files); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -519,13 +520,19 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case session.RoleAssistant:
-		// Server-side failure (busy / 40x / thinking overflow / stream cut):
-		// drop the failed reply and resume from the intact history above it.
-		// Aborted messages (e.g. orphaned by a server restart) qualify too.
+		// Server-side failure (busy / 40x / thinking overflow / stream cut) or a
+		// truncated reply (hit the token/context limit mid-answer): drop the partial
+		// reply and resume from the intact history above it. Aborted messages (e.g.
+		// orphaned by a server restart) qualify too.
+		finish := ""
+		if msg.Info.Finish != nil {
+			finish = *msg.Info.Finish
+		}
 		isFailed := msg.Info.Error != nil ||
-			(msg.Info.Finish != nil && *msg.Info.Finish == "aborted")
+			finish == "aborted" || finish == "error" ||
+			finish == "length" || finish == "max_tokens"
 		if !isFailed {
-			http.Error(w, "only failed assistant messages can be retried", http.StatusBadRequest)
+			http.Error(w, "only failed or truncated assistant messages can be retried", http.StatusBadRequest)
 			return
 		}
 		if err := ws.Store.DeleteMessagesFrom(sessionID, messageID); err != nil {
