@@ -179,6 +179,11 @@ export default function PromptInput() {
               <span class="text-[12px] font-medium text-zinc-300">排队中的需求</span>
               <span class="text-[11px] text-zinc-500 tabular-nums">{queue().length}</span>
               <Show when={!queueExpanded() && hiddenCount() === 0 && queue().length > 0}>
+                <Show when={(queue()[0].files?.length ?? 0) > 0}>
+                  <svg class="w-3 h-3 text-zinc-600 shrink-0 ml-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+                  </svg>
+                </Show>
                 <span class="text-[11px] text-zinc-600 truncate flex-1 ml-1">{truncate(queue()[0].content, 40)}</span>
               </Show>
             </button>
@@ -199,6 +204,17 @@ export default function PromptInput() {
                             title="点击编辑"
                           >
                             <span class="line-clamp-2">{item.content}</span>
+                            <Show when={(item.files?.length ?? 0) > 0}>
+                              <span
+                                class="mt-1 inline-flex max-w-full items-center gap-1 rounded border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-zinc-400"
+                                title={item.files!.map((f) => f.fileName).join('、')}
+                              >
+                                <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+                                </svg>
+                                {item.files!.length} 个附件
+                              </span>
+                            </Show>
                           </button>
                         }
                       >
@@ -208,6 +224,9 @@ export default function PromptInput() {
                             value={editText()}
                             onInput={(e) => setEditText(e.currentTarget.value)}
                           />
+                          <Show when={(item.files?.length ?? 0) > 0}>
+                            <div class="text-[10px] text-zinc-500">含 {item.files!.length} 个附件（保存后保留）</div>
+                          </Show>
                           <div class="flex gap-2 justify-end">
                             <button type="button" class="text-[11px] text-zinc-500 hover:text-zinc-300 px-2 py-0.5" onClick={cancelEdit}>取消</button>
                             <button type="button" class="text-[11px] text-[color:var(--accent)] hover:underline px-2 py-0.5" onClick={saveEdit}>保存</button>
