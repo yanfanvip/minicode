@@ -405,9 +405,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	}
 
 	// thinkingRetries tracks consecutive retries when the model produces only
-	// thinking content that hits the token limit. The loop breaks after
-	// MaxThinkingRetries to prevent an infinite retry cycle.
+	// thinking content that hits the token limit. Retries never abort the task;
+	// the thinking-loop detector (ThinkingLoopDetector) is the safety net against
+	// infinite retry cycles.
 	thinkingRetries := 0
+	// 死循环检测：思考内容重复（每 1000 字检查一次）与工具重复调用。
+	// 两者命中任一即中断任务，错误消息自带「重试」按钮。
+	thinkingLoopDetector := NewThinkingLoopDetector()
+	toolLoopDetector := NewToolLoopDetector()
 	effectiveReasoningMode := reasoningMode
 	initialViewportW, initialViewportH := viewportWidth, viewportHeight
 	memoryTurnsSinceWrite := 0
@@ -585,37 +590,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 		if breakResult.retryNeeded {
 			thinkingRetries++
-			if thinkingRetries >= MaxThinkingRetries {
-				// All retries exhausted — create an error message so the user sees the failure
-				slog.Warn("thinking overflow retry limit reached, breaking",
-					"session", sessionID, "retries", thinkingRetries, "finish", breakResult.finish)
-				exitReason = "thinking-overflow"
-				errMsg := fmt.Sprintf("思考溢出（thinking-overflow）: 在第 %d 次重试后仍然失败，模型无法产生有效输出。请尝试简化问题或切换到其他模型。", thinkingRetries)
-				// Create an error assistant message so the user sees the failure in the chat
-				errorID := session.MessageID(id.NewMessageID())
-				errorMsg := &session.MessageInfo{
-					ID:        errorID,
-					SessionID: sessionID,
-					Role:      session.RoleAssistant,
-					Agent:     agent.ID,
-					Model:     modelID,
-					ParentID:  lastUserMessageID(messages),
-					CreatedAt: session.Now(),
-					Finish:    &breakResult.finish,
-					Error:     &errMsg,
-				}
-				if createErr := lr.storeOf(ctx).CreateMessage(errorMsg); createErr != nil {
-					slog.Error("failed to create error message for thinking overflow", "err", createErr)
-				} else {
-					lr.Bus.Publish("message.updated", errorMsg)
-				}
-				return nil
-			}
+			// 不再因重试次数耗尽而中断任务：重试持续进行（退避 +逐步关闭思考），
+			// 无限重试风险由思考死循环检测（ThinkingLoopDetector）兜底——重复思考
+			// 内容会被检测并中断。
 
 			// Backoff before retrying (5s → 10s → 15s → … → 30s max)
 			backoff := thinkingRetryBackoff(thinkingRetries)
 			slog.Warn("retrying due to thinking overflow", "session", sessionID,
-				"finish", breakResult.finish, "attempt", thinkingRetries, "maxRetries", MaxThinkingRetries,
+				"finish", breakResult.finish, "attempt", thinkingRetries,
 				"backoff", backoff, "reasoningMode", effectiveReasoningMode)
 
 			select {
@@ -631,11 +613,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				effectiveReasoningMode = downgradeReasoningMode(effectiveReasoningMode)
 			}
 
-			// Publish retry event so the frontend can show a hint
+			// Publish retry event so the frontend can show a hint.
+			// maxRetries is 0 = unlimited (retries no longer abort the task;
+			// the thinking-loop detector is the safety net).
 			lr.Bus.Publish("loop.thinking-retry", map[string]any{
 				"sessionId":      string(sessionID),
 				"attempt":        thinkingRetries,
-				"maxRetries":     MaxThinkingRetries,
+				"maxRetries":     0,
 				"reasoningMode":  effectiveReasoningMode,
 				"backoffSeconds": int(backoff.Seconds()),
 			})
@@ -1215,6 +1199,29 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 			case provider.EventReasoning:
 				currentReasoning.WriteString(evt.Text)
+				// 思考死循环检测：每累积 1000 字检查一次重复，命中即中断任务
+				// （错误消息自带「重试」按钮），替代旧的按长度/次数中断。
+				if looping, reason := thinkingLoopDetector.Add(evt.Text); looping {
+					slog.Warn("thinking dead loop detected, interrupting task",
+						"session", sessionID, "reason", reason)
+					flushTextPart(true)
+					flushReasoningPart(true)
+					loopErr := fmt.Sprintf("检测到思考死循环（%s），已中断任务。", reason)
+					assistantMsg.Error = &loopErr
+					loopFinish := "error"
+					assistantMsg.Finish = &loopFinish
+					if err := lr.storeOf(ctx).UpdateMessage(assistantMsg); err != nil {
+						slog.Error("update message for thinking loop interrupt", "err", err)
+					}
+					lr.Bus.Publish("message.updated", assistantMsg)
+					// 排空剩余流事件，避免 provider goroutine 写满 channel 后阻塞泄漏。
+					go func() {
+						for range streamCh {
+						}
+					}()
+					exitReason = "thinking-loop"
+					return nil
+				}
 				if streamReasoningPart == nil {
 					text := currentReasoning.String()
 					const maxReasoningLen = 50_000
@@ -1410,6 +1417,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// (text or tool calls), so retries only count consecutive thinking-only failures.
 		if currentText.Len() > 0 || len(pendingToolCalls) > 0 {
 			thinkingRetries = 0
+			// 思考死循环检测同样只针对连续纯思考阶段：正常输出后清空，
+			// 避免长多步任务中跨步骤思考被误判为重复。
+			thinkingLoopDetector.Reset()
 		}
 
 		// Execute ready tool calls: side-effect tools (bash/write/edit) run serially;
@@ -1440,12 +1450,52 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// tool-result message is built from execution results, not a raced DB read.
 		completedByCallID := make(map[string]session.ToolPartData, len(readyCalls))
 
+		// skipReadyCalls 将本轮 ready 调用标记为「已跳过」（error 状态）并写入
+		// completedByCallID：这些 Part 不真正执行，但仍需配对 tool-result 消息
+		// （见 hasReadyCalls 注释），前端也不能把它们留在 pending/running。
+		skipReadyCalls := func(skipMsg string) {
+			for _, tc := range readyCalls {
+				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
+				if perr != nil || part == nil {
+					continue
+				}
+				toolData := session.ToolPartData{
+					Tool:   tc.Name,
+					CallID: tc.CallID,
+					State: session.ToolState{
+						Status: session.ToolError,
+						Input:  safeToolInput(tc.Input),
+						Error:  &skipMsg,
+						Title:  &tc.Name,
+						Time:   toolDataStateTime(part),
+					},
+				}
+				completedByCallID[tc.CallID] = toolData
+				updatedData, merr := json.Marshal(toolData)
+				if merr != nil || len(updatedData) == 0 {
+					slog.Error("marshal skipped tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
+					continue
+				}
+				part.Data = updatedData
+				part.UpdatedAt = session.Now()
+				lr.storeOf(ctx).UpdatePart(part)
+				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
+					MessageID: string(assistantID),
+					SessionID: string(sessionID),
+					PartID:    string(part.ID),
+					FullPart:  part,
+				})
+			}
+		}
+
 		// P0: Reset consecutive tool call counter when model produces plain text.
 		if !toolCallsExecuted {
 			consecutiveToolCalls = 0
 			// P1: Also reset duplicate tracking on natural break.
 			lastToolFingerprint = ""
 			lastToolCallCount = 0
+			// 工具死循环跟踪同样在自然断点清零。
+			toolLoopDetector.Reset()
 		}
 
 		// P0: Guard — if consecutive tool calls exceed limit, inject a force-stop hint
@@ -1481,39 +1531,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// than leaving their Parts stuck at Status=Pending forever: they
 			// still need a paired tool-result message (see hasReadyCalls above),
 			// and the frontend must not show them as perpetually "running".
-			skippedMsg := "工具调用已跳过：单轮工具调用次数达到上限"
-			for _, tc := range readyCalls {
-				part, perr := lr.storeOf(ctx).GetPart(tc.PartID)
-				if perr != nil || part == nil {
-					continue
-				}
-				toolData := session.ToolPartData{
-					Tool:   tc.Name,
-					CallID: tc.CallID,
-					State: session.ToolState{
-						Status: session.ToolError,
-						Input:  safeToolInput(tc.Input),
-						Error:  &skippedMsg,
-						Title:  &tc.Name,
-						Time:   toolDataStateTime(part),
-					},
-				}
-				completedByCallID[tc.CallID] = toolData
-				updatedData, merr := json.Marshal(toolData)
-				if merr != nil || len(updatedData) == 0 {
-					slog.Error("marshal skipped tool part", "err", merr, "tool", tc.Name, "callId", tc.CallID)
-					continue
-				}
-				part.Data = updatedData
-				part.UpdatedAt = session.Now()
-				lr.storeOf(ctx).UpdatePart(part)
-				lr.Bus.Publish("message.part.updated", session.PartUpdatedEvent{
-					MessageID: string(assistantID),
-					SessionID: string(sessionID),
-					PartID:    string(part.ID),
-					FullPart:  part,
-				})
-			}
+			skipReadyCalls("工具调用已跳过：单轮工具调用次数达到上限")
 			toolCallsExecuted = false
 			forceStopAfterResults = true
 			finishReason = "stop"
@@ -1529,6 +1547,28 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lastToolCallCount = 1
 			}
 
+			// 工具死循环检测：同名同参连续多轮 / 整轮同名连续多轮即中断任务。
+			// 本轮调用不执行（前几轮已执行过同样的调用），标记为跳过并保留
+			// tool_call/tool_result 配对，避免孤儿 tool_call 触发 provider 400。
+			if looping, reason := toolLoopDetector.Observe(readyCalls); looping {
+				slog.Warn("tool dead loop detected, interrupting task",
+					"session", sessionID, "reason", reason)
+				lr.Bus.Publish("loop.tool-guard", map[string]any{
+					"sessionId": string(sessionID),
+					"guard":     "P5_tool_dead_loop",
+					"reason":    reason,
+				})
+				loopErr := fmt.Sprintf("检测到工具调用死循环（%s），已中断任务。", reason)
+				skipReadyCalls("工具调用已跳过：检测到重复调用死循环")
+				toolCallsExecuted = false
+				forceStopAfterResults = true
+				finishReason = "error"
+				assistantMsg.Error = &loopErr
+				if err := lr.storeOf(ctx).UpdateMessage(assistantMsg); err != nil {
+					slog.Error("update message for tool loop interrupt", "err", err)
+				}
+				lr.Bus.Publish("message.updated", assistantMsg)
+			}
 		}
 
 		if toolCallsExecuted {
@@ -1988,11 +2028,6 @@ func buildTurnResponse(messages []*session.MessageWithParts, userMsgIdx int) str
 // probeImageTimeout bounds the one-time capability probe so a slow/unreachable
 // provider can't stall the first turn for long.
 const probeImageTimeout = 15 * time.Second
-
-// MaxThinkingRetries limits how many consecutive times the agent loop retries
-// when the model produces only thinking content that hits the token limit.
-// After this many retries, the loop breaks to avoid an infinite retry cycle.
-const MaxThinkingRetries = 10
 
 // MaxConsecutiveToolCalls (P0) limits the total number of consecutive tool call
 // rounds without a plain assistant text response. When exceeded, the loop injects

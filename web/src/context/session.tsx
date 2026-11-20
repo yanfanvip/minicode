@@ -54,6 +54,7 @@ import { FAST_POLL_MS, LOW_FREQ_POLL_MS } from '../lib/polling';
 /** Info about an ongoing thinking-overflow retry, shown as a hint in the message area. */
 export interface ThinkingRetryInfo {
   attempt: number;
+  /** 0 = 不限次数（重试不再中断任务，死循环检测兜底）。 */
   maxRetries: number;
   reasoningMode: string;
   backoffSeconds: number;
@@ -1242,7 +1243,7 @@ export const SessionProvider: ParentComponent = (props) => {
         if (thinkingRetryTimer) clearTimeout(thinkingRetryTimer);
         setThinkingRetry({
           attempt: Number(last.properties?.attempt ?? 0),
-          maxRetries: Number(last.properties?.maxRetries ?? 10),
+          maxRetries: Number(last.properties?.maxRetries ?? 0),
           reasoningMode: String(last.properties?.reasoningMode ?? ''),
           backoffSeconds: Number(last.properties?.backoffSeconds ?? 0),
         });
