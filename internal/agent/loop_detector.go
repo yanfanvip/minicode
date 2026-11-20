@@ -7,7 +7,8 @@ package agent
 // 中断任务（错误消息自带「重试」按钮），替代旧的「重试耗尽后报错中断」。
 //
 // 工具死循环（ToolLoopDetector）：同一工具被反复以相同参数调用（同名同参连续
-// 多轮），或整轮全是同一工具的调用且持续多轮，判定为死循环并中断任务。
+// 多轮），或整轮全是同一工具且参数不再出现新值（在已有参数里打转），判定为
+// 死循环并中断任务。同名但参数持续变化视为正常探索，不判定。
 
 import (
 	"fmt"
@@ -28,9 +29,9 @@ const (
 
 	// MaxIdenticalToolCallStreak 是同名同参工具调用的连续轮数上限，超过即判定死循环。
 	MaxIdenticalToolCallStreak = 3
-	// MaxSameToolNameStreak 是整轮均为同一工具（参数可不同）的连续轮数上限，
-	// 超过即判定同名工具死循环。
-	MaxSameToolNameStreak = 8
+	// MaxStaleArgStreak 是整轮均为同一工具且参数全为旧值（未出现新参数）的
+	// 连续轮数上限，超过即判定参数打转死循环。参数持续变化的同名调用不判定。
+	MaxStaleArgStreak = 2
 )
 
 // ThinkingLoopDetector 累积思考内容并在每满 checkInterval 字时检查一次重复。
@@ -175,9 +176,10 @@ func segPreview(s string) string {
 // ToolLoopDetector 跟踪跨轮工具调用指纹，检测重复调用同一工具的死循环。
 // 每轮工具调用执行后调用 Observe；未在本轮出现的指纹自动清零（连续语义）。
 type ToolLoopDetector struct {
-	fpStreak   map[string]int // 同名同参指纹 → 连续出现轮数
-	name       string         // 当前「整轮同名」的工具名
-	nameStreak int            // 整轮均为同一工具的连续轮数
+	fpStreak    map[string]int  // 同名同参指纹 → 连续出现轮数
+	name        string          // 当前「整轮同名」的工具名
+	seenArgs    map[string]bool // 当前同名连续期间出现过的参数指纹
+	staleStreak int             // 整轮参数全为旧值（未出现新参数）的连续轮数
 }
 
 // NewToolLoopDetector 创建工具死循环检测器。
@@ -188,7 +190,9 @@ func NewToolLoopDetector() *ToolLoopDetector {
 // Reset 清空所有跟踪状态（模型输出纯文本的自然断点时调用）。
 func (d *ToolLoopDetector) Reset() {
 	d.fpStreak = make(map[string]int)
-	d.nameStreak = 0
+	d.name = ""
+	d.seenArgs = nil
+	d.staleStreak = 0
 }
 
 // Observe 记录一轮工具调用（同一步内确定要执行的调用集合，在执行前调用，
@@ -214,16 +218,28 @@ func (d *ToolLoopDetector) Observe(calls []pendingToolCall) (bool, string) {
 		}
 	}
 	d.fpStreak = next
-	if sameName {
-		if name != d.name {
-			d.name, d.nameStreak = name, 0
+	if !sameName {
+		// 混合工具轮：退出同名语境，参数打转跟踪重新开始。
+		d.name, d.seenArgs, d.staleStreak = "", nil, 0
+		return false, ""
+	}
+	if name != d.name {
+		d.name, d.seenArgs, d.staleStreak = name, make(map[string]bool, len(next)), 0
+	}
+	stale := true
+	for fp := range next {
+		if !d.seenArgs[fp] {
+			stale = false
 		}
-		d.nameStreak++
-		if d.nameStreak >= MaxSameToolNameStreak {
-			return true, fmt.Sprintf("工具 %s 连续 %d 轮被调用", name, d.nameStreak)
+		d.seenArgs[fp] = true
+	}
+	if stale {
+		d.staleStreak++
+		if d.staleStreak >= MaxStaleArgStreak {
+			return true, fmt.Sprintf("工具 %s 参数不再变化，连续 %d 轮调用的均为已出现过的参数", name, d.staleStreak)
 		}
 	} else {
-		d.nameStreak = 0
+		d.staleStreak = 0
 	}
 	return false, ""
 }

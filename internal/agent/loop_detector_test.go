@@ -109,8 +109,8 @@ func TestToolLoopDetector_IdenticalCallStreak(t *testing.T) {
 
 func TestToolLoopDetector_DifferentInputResets(t *testing.T) {
 	d := NewToolLoopDetector()
-	// 同名但参数不同：同参指纹每轮清零，不会在 3 轮触发（轮数保持低于同名阈值）。
-	for i := 0; i < MaxIdenticalToolCallStreak+2; i++ {
+	// 同名但参数持续变化：每轮都出现新参数，视为正常探索，永不判循环。
+	for i := 0; i < 20; i++ {
 		input := `{"path":"f` + string(rune('a'+i)) + `.go"}`
 		if looping, _ := d.Observe(pendingCalls("read", input, 1)); looping {
 			t.Fatalf("different args at round %d must not loop", i)
@@ -121,7 +121,7 @@ func TestToolLoopDetector_DifferentInputResets(t *testing.T) {
 func TestToolLoopDetector_MixedToolsResetNameStreak(t *testing.T) {
 	d := NewToolLoopDetector()
 	// 每轮 read + edit 混合且参数各异：既非同参也非「整轮同名」，不构成死循环。
-	for i := 0; i < MaxSameToolNameStreak+2; i++ {
+	for i := 0; i < 12; i++ {
 		mixed := append(
 			pendingCalls("read", `{"path":"a`+string(rune('a'+i))+`"}`, 1),
 			pendingCalls("edit", `{"path":"b`+string(rune('a'+i))+`"}`, 1)...,
@@ -132,22 +132,55 @@ func TestToolLoopDetector_MixedToolsResetNameStreak(t *testing.T) {
 	}
 }
 
-func TestToolLoopDetector_SameNameStreak(t *testing.T) {
+func TestToolLoopDetector_SameNameStaleArgsLoop(t *testing.T) {
 	d := NewToolLoopDetector()
-	// 整轮只有 bash 但参数不同：连续 8 轮触发同名死循环。
-	for i := 0; i < MaxSameToolNameStreak-1; i++ {
-		input := `{"command":"ls ` + string(rune('a'+i)) + `"}`
-		if looping, _ := d.Observe(pendingCalls("bash", input, 1)); looping {
+	// 整轮只有 bash，在两个旧参数间打转（A→B→A→B）：参数不再变化，判定死循环。
+	a, b := `{"command":"ls a"}`, `{"command":"ls b"}`
+	seq := []string{a, b}
+	for i := 0; i < MaxStaleArgStreak+1; i++ {
+		if looping, _ := d.Observe(pendingCalls("bash", seq[i%2], 1)); looping {
 			t.Fatalf("round %d must not loop yet", i)
 		}
 	}
-	input := `{"command":"ls z"}`
-	looping, reason := d.Observe(pendingCalls("bash", input, 1))
+	looping, reason := d.Observe(pendingCalls("bash", seq[(MaxStaleArgStreak+1)%2], 1))
 	if !looping {
-		t.Fatal("same-name streak must loop at threshold")
+		t.Fatal("stale-args streak must loop at threshold")
 	}
 	if !strings.Contains(reason, "bash") {
 		t.Fatalf("reason should mention bash, got %q", reason)
+	}
+}
+
+func TestToolLoopDetector_RevisitWithNewArgsNotLoop(t *testing.T) {
+	d := NewToolLoopDetector()
+	// 偶尔回头重读旧文件，但每轮夹杂新参数：不算打转。
+	seq := []string{`{"path":"a"}`, `{"path":"b"}`, `{"path":"a"}`, `{"path":"c"}`, `{"path":"a"}`, `{"path":"d"}`}
+	for i, input := range seq {
+		if looping, _ := d.Observe(pendingCalls("read", input, 1)); looping {
+			t.Fatalf("round %d must not loop (new args keep appearing)", i)
+		}
+	}
+}
+
+func TestToolLoopDetector_MixedOldNewArgsNotLoop(t *testing.T) {
+	d := NewToolLoopDetector()
+	// 同轮内新旧参数混合（每轮一个旧参数+一个新参数）：只要出现新参数就
+	// 视为探索，重置打转计数。注意旧参数不连续 3 轮出现，避开同参规则。
+	rounds := [][]string{
+		{`{"path":"a"}`, `{"path":"b"}`},
+		{`{"path":"b"}`, `{"path":"c"}`},
+		{`{"path":"c"}`, `{"path":"d"}`},
+		{`{"path":"d"}`, `{"path":"e"}`},
+		{`{"path":"e"}`, `{"path":"f"}`},
+	}
+	for i, inputs := range rounds {
+		var calls []pendingToolCall
+		for _, input := range inputs {
+			calls = append(calls, pendingCalls("read", input, 1)...)
+		}
+		if looping, _ := d.Observe(calls); looping {
+			t.Fatalf("round %d must not loop (mixed old/new args)", i)
+		}
 	}
 }
 
@@ -169,7 +202,7 @@ func TestLoopDetectorConstants(t *testing.T) {
 	if MaxIdenticalToolCallStreak <= 1 {
 		t.Errorf("MaxIdenticalToolCallStreak = %d, want > 1", MaxIdenticalToolCallStreak)
 	}
-	if MaxSameToolNameStreak <= 1 {
-		t.Errorf("MaxSameToolNameStreak = %d, want > 1", MaxSameToolNameStreak)
+	if MaxStaleArgStreak <= 0 {
+		t.Errorf("MaxStaleArgStreak = %d, want > 0", MaxStaleArgStreak)
 	}
 }

@@ -1547,7 +1547,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lastToolCallCount = 1
 			}
 
-			// 工具死循环检测：同名同参连续多轮 / 整轮同名连续多轮即中断任务。
+			// 工具死循环检测：同名同参连续多轮 / 整轮同名且参数不再变化（打转）即中断任务。
 			// 本轮调用不执行（前几轮已执行过同样的调用），标记为跳过并保留
 			// tool_call/tool_result 配对，避免孤儿 tool_call 触发 provider 400。
 			if looping, reason := toolLoopDetector.Observe(readyCalls); looping {
