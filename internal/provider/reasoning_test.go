@@ -20,7 +20,7 @@ func marshalReasoningBody(t *testing.T, presetType, wireType, mode string) map[s
 	return out
 }
 
-// ── MiMo：thinking.type enabled/disabled + budget_tokens ───────────────────
+// ── MiMo：thinking.type enabled/disabled + budget_tokens 分档 ────────────────
 
 func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
 	off := marshalReasoningBody(t, "mimo", "openai_compat", "none")
@@ -32,10 +32,24 @@ func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
 		t.Fatalf("off: should not set reasoning: %#v", off)
 	}
 
-	on := marshalReasoningBody(t, "mimo", "openai_compat", "medium")
-	thinking, ok = on["thinking"].(map[string]any)
-	if !ok || thinking["type"] != "enabled" {
-		t.Fatalf("on: thinking = %#v", on["thinking"])
+	// 低/中/高映射 budget_tokens 2048/8192/32768（JSON 数字解码为 float64）
+	cases := []struct {
+		mode string
+		want float64
+	}{
+		{"low", 2048},
+		{"medium", 8192},
+		{"high", 32768},
+	}
+	for _, tc := range cases {
+		on := marshalReasoningBody(t, "mimo", "openai_compat", tc.mode)
+		thinking, ok = on["thinking"].(map[string]any)
+		if !ok || thinking["type"] != "enabled" {
+			t.Fatalf("%s: thinking = %#v", tc.mode, on["thinking"])
+		}
+		if thinking["budget_tokens"] != tc.want {
+			t.Fatalf("%s: budget_tokens = %#v, want %v", tc.mode, thinking["budget_tokens"], tc.want)
+		}
 	}
 }
 
@@ -344,7 +358,7 @@ func TestApplyOpenAIReasoning_EffortFieldPresets(t *testing.T) {
 
 func TestReasoningUIFor_AllPresets(t *testing.T) {
 	// Toggle 类型厂商
-	toggleVendors := []string{"qwen", "bailian", "minimax", "mimo"}
+	toggleVendors := []string{"qwen", "bailian", "minimax"}
 	for _, v := range toggleVendors {
 		if ui := ReasoningUIFor(v); ui != ReasoningUIToggle {
 			t.Errorf("ReasoningUIFor(%q) = %q, want %q", v, ui, ReasoningUIToggle)
@@ -353,6 +367,7 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 
 	// Effort 类型厂商
 	effortVendors := []string{
+		"mimo",
 		"deepseek", "volcengine", "qianfan", "zhipu", "stepfun",
 		"tencent", "huawei", "sensenova", "iflytek", "ctyun",
 		"chinamobile", "unicom", "datacanvas",

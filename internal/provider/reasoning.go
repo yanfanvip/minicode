@@ -17,8 +17,11 @@ const (
 // Toggle = on/off only; Effort = none/low/medium/high.
 func ReasoningUIFor(providerType string) ReasoningUI {
 	switch providerType {
-	case "qwen", "bailian", "minimax", "mimo":
+	case "qwen", "bailian", "minimax":
 		return ReasoningUIToggle
+	case "mimo":
+		// MiMo v2.6 起支持 budget_tokens 分档（低/中/高），不再是纯开关
+		return ReasoningUIEffort
 	case "deepseek":
 		return ReasoningUIEffort
 	case "volcengine":
@@ -86,8 +89,8 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ volcengine       │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
 // │                  │                                  │ + reasoning_effort           │
 // │ minimax          │ thinking.type:"disabled"         │ thinking.type:"adaptive"     │
-// │ mimo             │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
-// │                  │                                  │ + budget_tokens              │
+	// │ mimo             │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
+	// │                  │                                  │ + budget_tokens(2K/8K/32K)   │
 // │ tencent          │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ huawei           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ qianfan          │ reasoning_effort:"none"          │ reasoning_effort: level      │
@@ -117,7 +120,7 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"volcengine": applyDeepSeekThinking,
 	// MiniMax：thinking.type adaptive / disabled
 	"minimax": applyMiniMaxThinking,
-	// MiMo：thinking.type enabled / disabled + budget_tokens（无 effort 粒度）
+	// MiMo：thinking.type enabled / disabled + budget_tokens（低/中/高 = 2K/8K/32K 分档）
 	"mimo": applyMiMoThinking,
 	// 腾讯混元：reasoning_effort
 	"tencent": applyReasoningEffortField,
@@ -208,14 +211,22 @@ func applyMiniMaxThinking(body *oaiRequest, mode string) {
 	body.Thinking = &oaiThinkingType{Type: "adaptive"}
 }
 
-// MiMo Chat Completions：thinking.type enabled / disabled（无 effort 粒度）
+// MiMo Chat Completions：thinking.type enabled / disabled + budget_tokens 分档。
+// budget_tokens 是思考预算上限，低/中/高映射 2048/8192/32768，用于压住思考长度。
 func applyMiMoThinking(body *oaiRequest, mode string) {
-	if mode == "" || mode == "none" {
+	switch mode {
+	case "low":
+		budget := 2048
+		body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budget}
+	case "high":
+		budget := 32768
+		body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budget}
+	case "medium":
+		budget := ReasoningBudgetTokens
+		body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budget}
+	default: // "" / "none"
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
-		return
 	}
-	budgetTokens := ReasoningBudgetTokens
-	body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budgetTokens}
 }
 
 // 通用 reasoning_effort 字符串字段（腾讯混元/华为云/千帆/智谱等共用）

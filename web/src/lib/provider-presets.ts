@@ -316,10 +316,10 @@ export function reasoningUI(providerType?: string): ReasoningUI | null {
     case 'qwen':
     case 'bailian':
     case 'minimax':
-    case 'mimo':
     case 'anthropic':
     case 'anthropic_compat':
       return 'toggle';
+    case 'mimo':
     case 'volcengine':
     case 'qianfan':
     case 'zhipu':
