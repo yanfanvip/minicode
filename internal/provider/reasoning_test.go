@@ -53,6 +53,75 @@ func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
 	}
 }
 
+// ── llama.cpp：reasoning_effort + reasoning_budget_tokens 分档 ────────────────
+
+func TestApplyOpenAIReasoning_LlamaCpp(t *testing.T) {
+	off := marshalReasoningBody(t, "llamacpp", "openai_compat", "none")
+	if off["reasoning_effort"] != "none" {
+		t.Fatalf("off: reasoning_effort = %#v", off["reasoning_effort"])
+	}
+	kwargs, ok := off["chat_template_kwargs"].(map[string]any)
+	if !ok || kwargs["enable_thinking"] != false {
+		t.Fatalf("off: chat_template_kwargs = %#v", off["chat_template_kwargs"])
+	}
+	if _, has := off["reasoning_budget_tokens"]; has {
+		t.Fatalf("off: should not send reasoning_budget_tokens: %#v", off)
+	}
+	if _, has := off["max_tokens"]; has {
+		t.Fatalf("off: should not override max_tokens: %#v", off)
+	}
+
+	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 2K/8K/32K，
+	// max_tokens / max_completion_tokens = budget + 8192 正文空间
+	cases := []struct {
+		mode   string
+		budget float64
+	}{
+		{"low", 2048},
+		{"medium", 8192},
+		{"high", 32768},
+	}
+	for _, tc := range cases {
+		on := marshalReasoningBody(t, "llamacpp", "openai_compat", tc.mode)
+		if on["reasoning_effort"] != tc.mode {
+			t.Errorf("%s: reasoning_effort = %#v, want %q", tc.mode, on["reasoning_effort"], tc.mode)
+		}
+		if on["reasoning_budget_tokens"] != tc.budget {
+			t.Errorf("%s: reasoning_budget_tokens = %#v, want %v", tc.mode, on["reasoning_budget_tokens"], tc.budget)
+		}
+		wantMax := tc.budget + 8192
+		if on["max_tokens"] != wantMax {
+			t.Errorf("%s: max_tokens = %#v, want %v", tc.mode, on["max_tokens"], wantMax)
+		}
+		if on["max_completion_tokens"] != wantMax {
+			t.Errorf("%s: max_completion_tokens = %#v, want %v", tc.mode, on["max_completion_tokens"], wantMax)
+		}
+		kwargs, ok := on["chat_template_kwargs"].(map[string]any)
+		if !ok || kwargs["enable_thinking"] != true {
+			t.Errorf("%s: chat_template_kwargs = %#v", tc.mode, on["chat_template_kwargs"])
+		}
+	}
+
+	// 档位切换无残留：low → none 后预算字段应被清空
+	body := &oaiRequest{Model: "test"}
+	applyOpenAIReasoning(body, "llamacpp", "openai_compat", "low")
+	applyOpenAIReasoning(body, "llamacpp", "openai_compat", "none")
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := out["reasoning_budget_tokens"]; has {
+		t.Fatalf("switch to none: reasoning_budget_tokens should be cleared: %s", raw)
+	}
+	if out["reasoning_effort"] != "none" {
+		t.Fatalf("switch to none: reasoning_effort = %#v", out["reasoning_effort"])
+	}
+}
+
 // ── Bailian / 百炼：enable_thinking boolean ────────────────────────────────
 
 func TestApplyOpenAIReasoning_Bailian(t *testing.T) {
@@ -367,7 +436,7 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 
 	// Effort 类型厂商
 	effortVendors := []string{
-		"mimo",
+		"mimo", "llamacpp",
 		"deepseek", "volcengine", "qianfan", "zhipu", "stepfun",
 		"tencent", "huawei", "sensenova", "iflytek", "ctyun",
 		"chinamobile", "unicom", "datacanvas",

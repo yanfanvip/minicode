@@ -1131,6 +1131,12 @@ type oaiRequest struct {
 	ReasoningEffort     *string             `json:"reasoning_effort,omitempty"`
 	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
 	Thinking            *oaiThinkingType    `json:"thinking,omitempty"`
+	// ChatTemplateKwargs is passed through to the server-side chat template
+	// (llama.cpp / DashScope-style endpoints), e.g. {"enable_thinking": false}.
+	ChatTemplateKwargs map[string]any `json:"chat_template_kwargs,omitempty"`
+	// ReasoningBudgetTokens caps thinking length on llama.cpp (0 = end thinking
+	// immediately, N > 0 = token budget; only honored for thinking templates).
+	ReasoningBudgetTokens *int `json:"reasoning_budget_tokens,omitempty"`
 	// FrequencyPenalty penalizes tokens based on their frequency in the text so far.
 	// Range: -2.0 to 2.0. Higher values reduce repetition.
 	FrequencyPenalty float64 `json:"frequency_penalty,omitempty"`

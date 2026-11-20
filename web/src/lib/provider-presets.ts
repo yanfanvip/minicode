@@ -259,6 +259,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'perplexity', label: 'Perplexity', baseUrl: perplexityOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: perplexityOptions },
   { id: 'cohere', label: 'Cohere', baseUrl: cohereOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: cohereOptions },
   { id: 'nvidia', label: 'NVIDIA', baseUrl: nvidiaOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: nvidiaOptions },
+  // 本地推理：llama.cpp（llama-server），默认端口 8080，可按实际部署修改 Base URL
+  { id: 'llamacpp', label: 'llama.cpp（本地）', baseUrl: 'http://localhost:8080/v1', wireType: 'openai_compat' },
 ];
 
 export const CUSTOM_WIRE_TYPE = 'openai_compat';
@@ -320,6 +322,7 @@ export function reasoningUI(providerType?: string): ReasoningUI | null {
     case 'anthropic_compat':
       return 'toggle';
     case 'mimo':
+    case 'llamacpp':
     case 'volcengine':
     case 'qianfan':
     case 'zhipu':

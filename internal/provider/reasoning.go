@@ -22,6 +22,9 @@ func ReasoningUIFor(providerType string) ReasoningUI {
 	case "mimo":
 		// MiMo v2.6 起支持 budget_tokens 分档（低/中/高），不再是纯开关
 		return ReasoningUIEffort
+	case "llamacpp":
+		// llama.cpp：reasoning_effort 分档（none/low/medium/high）
+		return ReasoningUIEffort
 	case "deepseek":
 		return ReasoningUIEffort
 	case "volcengine":
@@ -89,8 +92,12 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ volcengine       │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
 // │                  │                                  │ + reasoning_effort           │
 // │ minimax          │ thinking.type:"disabled"         │ thinking.type:"adaptive"     │
-	// │ mimo             │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
-	// │                  │                                  │ + budget_tokens(2K/8K/32K)   │
+// │ mimo             │ thinking.type:"disabled"         │ thinking.type:"enabled"      │
+// │                  │                                  │ + budget_tokens(2K/8K/32K)   │
+// │ llamacpp         │ reasoning_effort:"none"          │ reasoning_effort: level      │
+// │                  │ + chat_template_kwargs           │ + reasoning_budget_tokens    │
+// │                  │   .enable_thinking: false        │   (2K/8K/32K)                │
+// │                  │                                  │ + max_tokens 分档            │
 // │ tencent          │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ huawei           │ reasoning_effort:"none"          │ reasoning_effort: level      │
 // │ qianfan          │ reasoning_effort:"none"          │ reasoning_effort: level      │
@@ -122,6 +129,8 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"minimax": applyMiniMaxThinking,
 	// MiMo：thinking.type enabled / disabled + budget_tokens（低/中/高 = 2K/8K/32K 分档）
 	"mimo": applyMiMoThinking,
+	// llama.cpp（llama-server）：reasoning_effort + reasoning_budget_tokens 分档
+	"llamacpp": applyLlamaCppThinking,
 	// 腾讯混元：reasoning_effort
 	"tencent": applyReasoningEffortField,
 	// 华为云：reasoning_effort
@@ -147,7 +156,7 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	// 美团 LongCat：reasoning_effort
 	"longcat": applyReasoningEffortField,
 	// PPIO 派欧云 / 七牛云：reasoning_effort
-	"ppio": applyReasoningEffortField,
+	"ppio":  applyReasoningEffortField,
 	"qiniu": applyReasoningEffortField,
 	// 海外原厂 / 推理服务：reasoning_effort
 	"gemini":     applyReasoningEffortField,
@@ -180,6 +189,8 @@ func clearOpenAIReasoningFields(body *oaiRequest) {
 	body.ReasoningEffort = nil
 	body.EnableThinking = nil
 	body.Thinking = nil
+	body.ChatTemplateKwargs = nil
+	body.ReasoningBudgetTokens = nil
 }
 
 // 百炼 / 通义：enable_thinking boolean
@@ -226,6 +237,46 @@ func applyMiMoThinking(body *oaiRequest, mode string) {
 		body.Thinking = &oaiThinkingType{Type: "enabled", BudgetTokens: &budget}
 	default: // "" / "none"
 		body.Thinking = &oaiThinkingType{Type: "disabled"}
+	}
+}
+
+// llamaCppAnswerBudget is the completion room (non-thinking output) added on
+// top of the thinking budget when computing max_tokens for llama.cpp.
+const llamaCppAnswerBudget = 8192
+
+// applyLlamaCppThinking 控制 llama.cpp（llama-server）的思考分档。
+// 请求级字段（tools/server/server-schema.cpp、server-common.cpp，2026-02 master）：
+//   - reasoning_effort: "none" 直接关闭思考；其他值透传 chat 模板（模板 caps
+//     会校验取值，个别模板非法值报 400，可按模型在界面调档）
+//   - reasoning_budget_tokens: 思考 token 预算（0=立即结束思考，N>0=预算上限），
+//     仅当模型模板含思考结束标签时生效
+//   - chat_template_kwargs.enable_thinking: 开/关思考的模板级开关（关闭档双保险）
+//   - max_tokens / max_completion_tokens: 思考+正文总预算，按档位收紧，
+//     防止思维链吃满输出预算导致正文被截断
+//
+// 注意：请求体没有 reasoning_budget 字段（那是服务端启动参数 --reasoning-budget），
+// 请求级正确字段名是 reasoning_budget_tokens（别名 thinking_budget_tokens）。
+func applyLlamaCppThinking(body *oaiRequest, mode string) {
+	switch mode {
+	case "low", "medium", "high":
+		var budget int
+		switch mode {
+		case "low":
+			budget = 2048
+		case "medium":
+			budget = ReasoningBudgetTokens
+		case "high":
+			budget = 32768
+		}
+		body.ReasoningEffort = strPtr(mode)
+		body.ReasoningBudgetTokens = &budget
+		body.ChatTemplateKwargs = map[string]any{"enable_thinking": true}
+		max := budget + llamaCppAnswerBudget
+		body.MaxTokens = max
+		body.MaxCompletionTokens = max
+	default: // "" / "none"
+		body.ReasoningEffort = strPtr("none")
+		body.ChatTemplateKwargs = map[string]any{"enable_thinking": false}
 	}
 }
 

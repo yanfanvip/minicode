@@ -167,6 +167,11 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "nvidia", Label: "NVIDIA",
 		BaseURL: "https://integrate.api.nvidia.com/v1", WireType: "openai_compat",
 	},
+	// 本地推理
+	"llamacpp": {
+		ID: "llamacpp", Label: "llama.cpp（本地）",
+		BaseURL: "http://localhost:8080/v1", WireType: "openai_compat",
+	},
 	// 旧版预设（兼容已保存配置）
 	"qwen": {
 		ID: "qwen", Label: "通义千问",
