@@ -32,14 +32,14 @@ func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
 		t.Fatalf("off: should not set reasoning: %#v", off)
 	}
 
-	// 低/中/高映射 budget_tokens 2048/8192/32768（JSON 数字解码为 float64）
+	// 低/中/高映射 budget_tokens 2048/8192/16384（全局档位表，JSON 数字解码为 float64）
 	cases := []struct {
 		mode string
 		want float64
 	}{
 		{"low", 2048},
 		{"medium", 8192},
-		{"high", 32768},
+		{"high", 16384},
 	}
 	for _, tc := range cases {
 		on := marshalReasoningBody(t, "mimo", "openai_compat", tc.mode)
@@ -71,15 +71,16 @@ func TestApplyOpenAIReasoning_LlamaCpp(t *testing.T) {
 		t.Fatalf("off: should not override max_tokens: %#v", off)
 	}
 
-	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 2K/8K/32K，
-	// max_tokens / max_completion_tokens = budget + 8192 正文空间
+	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 2K/8K/16K
+	// （全局档位表）；max_tokens / max_completion_tokens 由 output_limit 层
+	// 统一设置，reasoning 层不覆盖
 	cases := []struct {
 		mode   string
 		budget float64
 	}{
 		{"low", 2048},
 		{"medium", 8192},
-		{"high", 32768},
+		{"high", 16384},
 	}
 	for _, tc := range cases {
 		on := marshalReasoningBody(t, "llamacpp", "openai_compat", tc.mode)
@@ -89,12 +90,11 @@ func TestApplyOpenAIReasoning_LlamaCpp(t *testing.T) {
 		if on["reasoning_budget_tokens"] != tc.budget {
 			t.Errorf("%s: reasoning_budget_tokens = %#v, want %v", tc.mode, on["reasoning_budget_tokens"], tc.budget)
 		}
-		wantMax := tc.budget + 8192
-		if on["max_tokens"] != wantMax {
-			t.Errorf("%s: max_tokens = %#v, want %v", tc.mode, on["max_tokens"], wantMax)
+		if _, has := on["max_tokens"]; has {
+			t.Errorf("%s: should not override max_tokens: %#v", tc.mode, on)
 		}
-		if on["max_completion_tokens"] != wantMax {
-			t.Errorf("%s: max_completion_tokens = %#v, want %v", tc.mode, on["max_completion_tokens"], wantMax)
+		if _, has := on["max_completion_tokens"]; has {
+			t.Errorf("%s: should not override max_completion_tokens: %#v", tc.mode, on)
 		}
 		kwargs, ok := on["chat_template_kwargs"].(map[string]any)
 		if !ok || kwargs["enable_thinking"] != true {

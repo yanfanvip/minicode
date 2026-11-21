@@ -814,7 +814,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				BreakpointMessages: true,
 			},
 			ReasoningMode: effectiveReasoningMode,
-			MaxTokens:     provider.ResolveMaxOutputTokensForAgent(agent.ID, effectiveReasoningMode),
+			MaxTokens:     provider.ResolveMaxOutputTokens(effectiveReasoningMode),
 			RequestParams: lr.modelRequestParams(modelID),
 		}
 

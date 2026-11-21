@@ -20,33 +20,45 @@ func marshalOutputLimitBody(t *testing.T, presetType string, tokens int) map[str
 	return out
 }
 
-func TestResolveMaxOutputTokensForAgent(t *testing.T) {
-	if got := ResolveMaxOutputTokensForAgent("plan", ""); got != 4096 {
-		t.Fatalf("plan off = %d, want 4096", got)
+func TestResolveMaxOutputTokens(t *testing.T) {
+	cases := []struct {
+		mode string
+		want int
+	}{
+		{"", MaxOutputTokensNone},
+		{"none", MaxOutputTokensNone},
+		{"low", MaxOutputTokensLow},
+		{"medium", MaxOutputTokensMedium},
+		{"high", MaxOutputTokensHigh},
 	}
-	if got := ResolveMaxOutputTokensForAgent("build", "high"); got != ReasoningMaxOutputTokens {
-		t.Fatalf("build high = %d, want %d", got, ReasoningMaxOutputTokens)
-	}
-	if got := ResolveMaxOutputTokensForAgent("plan", "high"); got != 12288 {
-		t.Fatalf("plan high = %d, want 12288", got)
+	for _, tc := range cases {
+		if got := ResolveMaxOutputTokens(tc.mode); got != tc.want {
+			t.Fatalf("mode %q = %d, want %d", tc.mode, got, tc.want)
+		}
 	}
 }
 
-func TestResolveMaxOutputTokens(t *testing.T) {
-	if got := ResolveMaxOutputTokens(""); got != DefaultMaxOutputTokens {
-		t.Fatalf("empty = %d, want %d", got, DefaultMaxOutputTokens)
+func TestReasoningBudgetTokensFor(t *testing.T) {
+	cases := []struct {
+		mode string
+		want int
+	}{
+		{"", 0},
+		{"none", 0},
+		{"low", ReasoningBudgetLow},
+		{"medium", ReasoningBudgetMedium},
+		{"high", ReasoningBudgetHigh},
 	}
-	if got := ResolveMaxOutputTokens("none"); got != DefaultMaxOutputTokens {
-		t.Fatalf("off = %d, want %d", got, DefaultMaxOutputTokens)
-	}
-	if got := ResolveMaxOutputTokens("high"); got != ReasoningMaxOutputTokens {
-		t.Fatalf("high = %d, want %d", got, ReasoningMaxOutputTokens)
+	for _, tc := range cases {
+		if got := ReasoningBudgetTokensFor(tc.mode); got != tc.want {
+			t.Fatalf("mode %q = %d, want %d", tc.mode, got, tc.want)
+		}
 	}
 }
 
 func TestApplyOpenAIOutputLimit_MiMoUsesMaxCompletionTokens(t *testing.T) {
-	out := marshalOutputLimitBody(t, "mimo", DefaultMaxOutputTokens)
-	if out["max_completion_tokens"] != float64(DefaultMaxOutputTokens) {
+	out := marshalOutputLimitBody(t, "mimo", MaxOutputTokensNone)
+	if out["max_completion_tokens"] != float64(MaxOutputTokensNone) {
 		t.Fatalf("max_completion_tokens = %#v", out["max_completion_tokens"])
 	}
 	if _, has := out["max_tokens"]; has {
@@ -55,8 +67,8 @@ func TestApplyOpenAIOutputLimit_MiMoUsesMaxCompletionTokens(t *testing.T) {
 }
 
 func TestApplyOpenAIOutputLimit_BailianUsesMaxTokens(t *testing.T) {
-	out := marshalOutputLimitBody(t, "bailian", ReasoningMaxOutputTokens)
-	if out["max_tokens"] != float64(ReasoningMaxOutputTokens) {
+	out := marshalOutputLimitBody(t, "bailian", MaxOutputTokensHigh)
+	if out["max_tokens"] != float64(MaxOutputTokensHigh) {
 		t.Fatalf("max_tokens = %#v", out["max_tokens"])
 	}
 	if _, has := out["max_completion_tokens"]; has {
