@@ -644,6 +644,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// Continue to next iteration to retry
 		}
 
+		// Mid-run prompt injection ("send now" steering): materialize queued user
+		// messages marked for immediate injection at this safe point — the previous
+		// step's tools have finished and the next model call is about to start —
+		// without aborting the current turn.
+		if agentName == "build" {
+			if injected := lr.injectQueuedPrompts(ctx, sessionID); len(injected) > 0 {
+				messages = append(messages, injected...)
+			}
+		}
+
 		// Create new assistant message
 		assistantID := session.MessageID(id.NewMessageID())
 		assistantMsg := &session.MessageInfo{
@@ -669,7 +679,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		system := cachedBaseSystem
 
-		turnStartIdx := findLastTextUserMessageIndex(messages)
+		turnStartIdx := findTurnStartIndex(messages)
 		var modelMessages []provider.ModelMessage
 		if memoryEnabled {
 			// Memory mode: current turn messages only; L1 injected into first user message.
@@ -1937,35 +1947,37 @@ func (lr *LoopRunner) writeMemory(ctx context.Context, sessionID session.Session
 		return
 	}
 
-	// Find the last user message that has a text part (skip tool-result user messages)
-	var userText string
-	var userMsgIdx int
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Info.Role != session.RoleUser || len(messages[i].Parts) == 0 {
+	// The current turn starts at its first text user message (turn boundary
+	// aware). Mid-run injected steering prompts belong to the same turn, so
+	// collect every text user message in the turn — the original task and later
+	// additions — as the question of the memory entry.
+	turnStartIdx := findCompletedTurnStartIndex(messages)
+	if turnStartIdx < 0 {
+		slog.Debug("writeMemory: no user text found, skipping")
+		return
+	}
+	var userTexts []string
+	for i := turnStartIdx; i < len(messages); i++ {
+		if messages[i].Info.Role != session.RoleUser {
 			continue
 		}
-		hasText := false
 		for _, p := range messages[i].Parts {
 			if p.Type == session.PartText {
 				var data session.TextPartData
 				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					userText = data.Text
-					hasText = true
+					userTexts = append(userTexts, data.Text)
 				}
 			}
 		}
-		if hasText {
-			userMsgIdx = i
-			break
-		}
 	}
+	userText := strings.Join(userTexts, "\n\n")
 	if userText == "" {
 		slog.Debug("writeMemory: no user text found, skipping")
 		return
 	}
 
 	// Build response trace from assistant messages after the user message
-	responseText := buildTurnResponse(messages, userMsgIdx)
+	responseText := buildTurnResponse(messages, turnStartIdx)
 	if responseText == "" {
 		slog.Debug("writeMemory: no response text, skipping")
 		return
@@ -2157,6 +2169,46 @@ func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolPr
 		return lr.MCPFor(ctx, workDir)
 	}
 	return lr.MCP
+}
+
+// injectQueuedPrompts converts queued prompts marked for immediate injection
+// (queue "send now") into user messages so the running agent picks them up at
+// the next safe point — Claude-style steering that inserts input into the
+// current turn instead of aborting it. Returns the created messages so the
+// caller can append them to the in-memory history slice.
+func (lr *LoopRunner) injectQueuedPrompts(ctx context.Context, sessionID session.SessionID) []*session.MessageWithParts {
+	store := lr.storeOf(ctx)
+	items, err := store.TakeInjectNowPrompts(sessionID)
+	if err != nil {
+		slog.Warn("take inject-now prompts failed", "session", sessionID, "err", err)
+		return nil
+	}
+	var injected []*session.MessageWithParts
+	for _, item := range items {
+		agentName := item.Agent
+		if agentName == "" {
+			agentName = "build"
+		}
+		msg, err := store.CreateUserMessage(sessionID, agentName, item.Content, item.Files)
+		if err != nil {
+			slog.Error("inject queued prompt: create user message failed", "session", sessionID, "err", err)
+			// Re-enqueue (keeping the mark) so the item is not lost.
+			item.ID = ""
+			item.InjectNow = true
+			if reErr := store.EnqueuePrompt(item); reErr != nil {
+				slog.Error("inject queued prompt: re-enqueue failed", "session", sessionID, "err", reErr)
+			}
+			continue
+		}
+		lr.Bus.Publish("message.updated", &msg.Info)
+		injected = append(injected, msg)
+	}
+	if len(injected) > 0 {
+		lr.Bus.Publish("prompt_queue.updated", map[string]string{
+			"sessionId": string(sessionID),
+		})
+	}
+	return injected
 }
 
 func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
@@ -2700,59 +2752,106 @@ func lastUserMessageID(messages []*session.MessageWithParts) *session.MessageID 
 	return nil
 }
 
-// findLastTextUserMessageIndex scans backwards for the most recent user
-// message that contains at least one text part (not just tool results).
-// It returns the index or -1 when none is found.
-func findLastTextUserMessageIndex(messages []*session.MessageWithParts) int {
+// findTurnStartIndex returns the index of the first text user message of the
+// CURRENT turn, i.e. the first text user message after the last turn-ending
+// assistant message. Mid-run injected steering prompts (queue "send now") are
+// additional text user messages within the same turn and must not reset the
+// turn start — otherwise the model request would drop the original task and
+// the tool trace accumulated before the injection.
+func findTurnStartIndex(messages []*session.MessageWithParts) int {
+	start := 0
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Info.Role != session.RoleUser {
-			continue
+		if isTurnEndAssistantMessage(messages[i]) {
+			start = i + 1
+			break
 		}
-		for _, p := range messages[i].Parts {
-			if p.Type == session.PartText {
-				var data session.TextPartData
-				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					return i
-				}
-			}
+	}
+	for i := start; i < len(messages); i++ {
+		if isTextUserMessage(messages[i]) {
+			return i
 		}
 	}
 	return -1
 }
 
+// findCompletedTurnStartIndex returns the index of the first text user message
+// of the most recent COMPLETED turn — the turn that ended at the last
+// turn-ending assistant message. Used at loop exit where the turn is finished.
+func findCompletedTurnStartIndex(messages []*session.MessageWithParts) int {
+	// Find the last turn-ending assistant message; the turn that ended there
+	// began right after the previous turn-ending assistant message.
+	end := len(messages)
+	for i := len(messages) - 1; i >= 0; i-- {
+		if isTurnEndAssistantMessage(messages[i]) {
+			end = i
+			break
+		}
+	}
+	start := 0
+	for j := end - 1; j >= 0; j-- {
+		if isTurnEndAssistantMessage(messages[j]) {
+			start = j + 1
+			break
+		}
+	}
+	for i := start; i < end; i++ {
+		if isTextUserMessage(messages[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// isTextUserMessage reports whether the message is a user message carrying a
+// non-empty text part (tool-result user messages do not qualify).
+func isTextUserMessage(m *session.MessageWithParts) bool {
+	return m.Info.Role == session.RoleUser && hasTextPart(m)
+}
+
+// isTurnEndAssistantMessage reports whether an assistant message ended the turn.
+// A terminal finish with no tool calls ends the turn ("stop"/"end_turn"/"length"/
+// "max_tokens"); "error"/"aborted" end it regardless. An assistant message with
+// tool calls never ends the turn — tool results continue it — even when the
+// provider reported finish "stop" alongside the calls.
+func isTurnEndAssistantMessage(m *session.MessageWithParts) bool {
+	if m.Info.Role != session.RoleAssistant || m.Info.Finish == nil {
+		return false
+	}
+	f := *m.Info.Finish
+	if f == "error" || f == "aborted" {
+		return true
+	}
+	for _, p := range m.Parts {
+		if p.Type == session.PartTool {
+			return false
+		}
+	}
+	return true
+}
+
 func toProviderMessages(messages []*session.MessageWithParts, memoryMode bool, all []*session.MessageWithParts, sliceStart int, opts messageConvertOpts) []provider.ModelMessage {
-	// Memory mode: filter to the last user turn only. Context is sent via SessionSummary (L1)
-	// so user message text stays stable within a turn for KV cache.
+	// Memory mode: filter to the current turn only. Context is sent via SessionSummary (L1)
+	// so user message text stays stable within a turn for KV cache. sliceStart carries
+	// the turn start (first text user message of the turn) so mid-run injected
+	// steering prompts stay inside the slice instead of truncating the turn.
 	if memoryMode {
-		// Find the last user message index
-		lastUserIdx := -1
-		for i := len(messages) - 1; i >= 0; i-- {
-			if messages[i].Info.Role == session.RoleUser {
-				// Skip tool-result user messages (they have tool parts)
-				hasText := false
-				for _, p := range messages[i].Parts {
-					if p.Type == session.PartText {
-						hasText = true
-					}
-				}
-				if hasText {
-					lastUserIdx = i
+		start := sliceStart
+		if start < 0 || start >= len(messages) {
+			// Fallback: last user message with a text part.
+			start = -1
+			for i := len(messages) - 1; i >= 0; i-- {
+				if isTextUserMessage(messages[i]) {
+					start = i
 					break
 				}
 			}
 		}
 
-		if lastUserIdx >= 0 {
-			// Include everything from the last text-user message onwards
+		if start >= 0 {
+			// Include everything from the turn-start user message onwards
 			// plus any preceding tool-result messages (for ongoing tool chains)
-			filtered := messages[lastUserIdx:]
-			absStart := sliceStart
-			if absStart < 0 {
-				absStart = lastUserIdx
-			}
-
-			result := convertMessages(filtered, opts)
-			return result
+			filtered := messages[start:]
+			return convertMessages(filtered, opts)
 		}
 	}
 

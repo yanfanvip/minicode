@@ -771,19 +771,23 @@ export const SessionProvider: ParentComponent = (props) => {
   async function sendNowQueuedPrompt(itemId: string) {
     const sess = activeSession();
     if (!sess) return;
+    // 不中断运行中的 agent：消息由后端标记，在下一步安全点插入当前任务
+    // （steering）。仅当会话空闲时才立即启动新任务并需要恢复轮询。
+    let started = false;
     try {
-      stopFastPoll();
-      stopBgPoll();
       const result = await sendNowPromptQueueItem(sess.id, itemId);
       if (activeSession()?.id !== sess.id) return;
       setPromptQueue(result.items || []);
-      setLoadingSessionId(sess.id);
-      startBgPoll(sess.id);
-      startPolling(sess.id);
-      await refreshCurrentMessageWindow(sess.id);
+      started = result.started === true;
+      if (started) {
+        setLoadingSessionId(sess.id);
+        startBgPoll(sess.id);
+        startPolling(sess.id);
+        await refreshCurrentMessageWindow(sess.id);
+      }
     } catch (e) {
       console.error('send-now queued prompt failed:', e);
-      setLoadingSessionId('');
+      if (started) setLoadingSessionId('');
     }
   }
 

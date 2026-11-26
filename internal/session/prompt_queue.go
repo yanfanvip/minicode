@@ -25,14 +25,19 @@ type PromptQueueItem struct {
 	// Files carries inline attachments (e.g. images) for the queued prompt so the
 	// file + text are emitted as a single user message when the item is drained.
 	// Stored as a JSON blob in the files column.
-	Files     []FilePartData `json:"files,omitempty"`
-	Position  int            `json:"position"`
-	CreatedAt int64          `json:"createdAt"`
+	Files []FilePartData `json:"files,omitempty"`
+	// InjectNow marks the item for mid-run injection ("send now" steering): the
+	// running agent loop turns it into a user message at the next safe point
+	// instead of aborting the current turn. Items without this flag keep
+	// waiting for the loop to finish.
+	InjectNow bool  `json:"injectNow,omitempty"`
+	Position  int   `json:"position"`
+	CreatedAt int64 `json:"createdAt"`
 }
 
 func (s *Store) ListPromptQueue(sessionID SessionID) ([]*PromptQueueItem, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created
 		 FROM session_prompt_queue WHERE session_id = ? ORDER BY position ASC, time_created ASC`,
 		sessionID,
 	)
@@ -57,7 +62,7 @@ func (s *Store) ListPromptQueue(sessionID SessionID) ([]*PromptQueueItem, error)
 
 func (s *Store) GetPromptQueueItem(sessionID SessionID, itemID PromptQueueID) (*PromptQueueItem, error) {
 	row := s.db.QueryRow(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created
 		 FROM session_prompt_queue WHERE session_id = ? AND id = ?`,
 		sessionID, itemID,
 	)
@@ -96,12 +101,16 @@ func (s *Store) EnqueuePrompt(item *PromptQueueItem) error {
 			filesJSON = string(b)
 		}
 	}
+	injectNow := 0
+	if item.InjectNow {
+		injectNow = 1
+	}
 	_, err = s.db.Exec(
 		`INSERT INTO session_prompt_queue
-		 (id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 (id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.SessionID, item.Content, item.Agent, item.Model, item.ReasoningMode,
-		item.ViewportWidth, item.ViewportHeight, filesJSON, item.Position, item.CreatedAt,
+		item.ViewportWidth, item.ViewportHeight, filesJSON, injectNow, item.Position, item.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("enqueue prompt: %w", err)
@@ -132,11 +141,68 @@ func (s *Store) DeletePromptQueueItem(sessionID SessionID, itemID PromptQueueID)
 	return err
 }
 
-// PeekPromptFIFO returns the earliest queued prompt without removing it.
+// MarkPromptInjectNow marks a queued prompt for mid-run injection so the running
+// agent loop picks it up at the next safe point instead of the current turn
+// being aborted ("send now" steering).
+func (s *Store) MarkPromptInjectNow(sessionID SessionID, itemID PromptQueueID) error {
+	res, err := s.db.Exec(
+		`UPDATE session_prompt_queue SET inject_now = 1 WHERE session_id = ? AND id = ?`,
+		sessionID, itemID,
+	)
+	if err != nil {
+		return fmt.Errorf("mark prompt inject now: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// TakeInjectNowPrompts removes and returns all queued prompts marked for mid-run
+// injection (FIFO among marked items), so the agent loop can turn them into user
+// messages at the next safe point. Unmarked items are left untouched.
+func (s *Store) TakeInjectNowPrompts(sessionID SessionID) ([]*PromptQueueItem, error) {
+	rows, err := s.db.Query(
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created
+		 FROM session_prompt_queue WHERE session_id = ? AND inject_now = 1 ORDER BY position ASC, time_created ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("take inject-now prompts: %w", err)
+	}
+	var items []*PromptQueueItem
+	for rows.Next() {
+		item, err := scanPromptQueueItem(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("take inject-now prompts: %w", err)
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM session_prompt_queue WHERE session_id = ? AND inject_now = 1`,
+		sessionID,
+	); err != nil {
+		return nil, fmt.Errorf("take inject-now prompts: %w", err)
+	}
+	return items, nil
+}
+
+// PeekPromptFIFO returns the next queued prompt without removing it. Items
+// marked for mid-run injection ("send now") jump the line so they run first
+// when the queue is drained; the rest keep FIFO order.
 func (s *Store) PeekPromptFIFO(sessionID SessionID) (*PromptQueueItem, error) {
 	row := s.db.QueryRow(
-		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, position, time_created
-		 FROM session_prompt_queue WHERE session_id = ? ORDER BY position ASC, time_created ASC LIMIT 1`,
+		`SELECT id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created
+		 FROM session_prompt_queue WHERE session_id = ? ORDER BY inject_now DESC, position ASC, time_created ASC LIMIT 1`,
 		sessionID,
 	)
 	item, err := scanPromptQueueItem(row)
@@ -165,13 +231,15 @@ type promptQueueScanner interface {
 func scanPromptQueueItem(row promptQueueScanner) (*PromptQueueItem, error) {
 	var item PromptQueueItem
 	var filesJSON string
+	var injectNow int64
 	err := row.Scan(
 		&item.ID, &item.SessionID, &item.Content, &item.Agent, &item.Model, &item.ReasoningMode,
-		&item.ViewportWidth, &item.ViewportHeight, &filesJSON, &item.Position, &item.CreatedAt,
+		&item.ViewportWidth, &item.ViewportHeight, &filesJSON, &injectNow, &item.Position, &item.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	item.InjectNow = injectNow != 0
 	if filesJSON != "" {
 		if err := json.Unmarshal([]byte(filesJSON), &item.Files); err != nil {
 			// Non-fatal: a corrupt files blob should not break queue listing.

@@ -279,6 +279,8 @@ export interface PromptQueueItem {
   viewportWidth?: number;
   viewportHeight?: number;
   files?: PromptFile[];
+  /** 标记为“立即发送”：运行中的 agent 会在下一步安全点插入该消息，不中断当前任务 */
+  injectNow?: boolean;
   position: number;
   createdAt: number;
 }
@@ -332,6 +334,8 @@ export function deletePromptQueueItem(sessionId: string, itemId: string): Promis
 
 export interface SendNowResult {
   items: PromptQueueItem[];
+  /** true 表示会话空闲，已立即启动新任务；false 表示运行中，消息将在合适时机插入 */
+  started: boolean;
 }
 
 export function sendNowPromptQueueItem(sessionId: string, itemId: string): Promise<SendNowResult> {

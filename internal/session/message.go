@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"time"
@@ -150,4 +151,69 @@ type PartUpdatedEvent struct {
 	// FullPart is set only for tool-part state transitions (pending→running→completed/error).
 	// It carries the complete Part object so the frontend can update immediately.
 	FullPart *Part `json:"part,omitempty"`
+}
+
+// CreateUserMessage creates a user message carrying inline attachments (e.g.
+// images) and/or text as ONE message. File parts come first so the attachment
+// renders above the text; the text part is omitted when the content is empty
+// and the message already carries attachments. Shared by prompt submission and
+// queue mid-run injection so both emit an identical message layout.
+func (s *Store) CreateUserMessage(sessionID SessionID, agentName, content string, files []FilePartData) (*MessageWithParts, error) {
+	msg := &MessageInfo{
+		ID:        NewMessageID(),
+		SessionID: sessionID,
+		Role:      RoleUser,
+		Agent:     agentName,
+		CreatedAt: Now(),
+	}
+	if err := s.CreateMessage(msg); err != nil {
+		return nil, err
+	}
+	now := Now()
+	mwp := &MessageWithParts{Info: *msg}
+	addedFiles := 0
+	for _, f := range files {
+		if strings.TrimSpace(f.Data) == "" {
+			continue
+		}
+		fd := f
+		if fd.Size == 0 {
+			if decoded, err := base64.StdEncoding.DecodeString(fd.Data); err == nil {
+				fd.Size = len(decoded)
+			}
+		}
+		fileData, _ := json.Marshal(fd)
+		filePart := &Part{
+			ID:        NewPartID(),
+			MessageID: msg.ID,
+			SessionID: sessionID,
+			Type:      PartFile,
+			Data:      fileData,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := s.CreatePart(filePart); err != nil {
+			return nil, err
+		}
+		addedFiles++
+		mwp.Parts = append(mwp.Parts, *filePart)
+	}
+	// Text part — omitted when empty and the message already carries attachments.
+	if strings.TrimSpace(content) != "" || addedFiles == 0 {
+		textData, _ := json.Marshal(TextPartData{Text: content})
+		textPart := &Part{
+			ID:        NewPartID(),
+			MessageID: msg.ID,
+			SessionID: sessionID,
+			Type:      PartText,
+			Data:      textData,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := s.CreatePart(textPart); err != nil {
+			return nil, err
+		}
+		mwp.Parts = append(mwp.Parts, *textPart)
+	}
+	return mwp, nil
 }

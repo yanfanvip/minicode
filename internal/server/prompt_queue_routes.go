@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -41,12 +40,12 @@ func (s *Server) handleEnqueuePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var input struct {
-		Content        string                `json:"content"`
-		Agent          string                `json:"agent,omitempty"`
-		Model          string                `json:"model,omitempty"`
-		ViewportWidth  int                   `json:"viewportWidth,omitempty"`
-		ViewportHeight int                   `json:"viewportHeight,omitempty"`
-		ReasoningMode  string                `json:"reasoningMode,omitempty"`
+		Content        string                 `json:"content"`
+		Agent          string                 `json:"agent,omitempty"`
+		Model          string                 `json:"model,omitempty"`
+		ViewportWidth  int                    `json:"viewportWidth,omitempty"`
+		ViewportHeight int                    `json:"viewportHeight,omitempty"`
+		ReasoningMode  string                 `json:"reasoningMode,omitempty"`
 		Files          []session.FilePartData `json:"files,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -191,7 +190,12 @@ func (s *Server) handleDeletePromptQueueItem(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleSendNowPromptQueueItem aborts the current loop and immediately executes the selected queue item.
+// handleSendNowPromptQueueItem sends the selected queue item at the next safe
+// point without stopping the running agent (Claude-style steering). While a loop
+// is running the item is marked for mid-run injection: the agent loop turns it
+// into a user message after the current tool batch and before the next model
+// call, continuing the same turn. When the session is idle the item is executed
+// immediately as a new turn.
 func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Request) {
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	itemID := session.PromptQueueID(chi.URLParam(r, "itemID"))
@@ -200,7 +204,7 @@ func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Fetch the queue item first (before deletion) so we can return a clear error.
+	// Fetch the queue item first so we can return a clear error.
 	item, err := ws.Store.GetPromptQueueItem(sessionID, itemID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -211,85 +215,55 @@ func (s *Server) handleSendNowPromptQueueItem(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// --- Abort the current loop (mirrors handleAbortSession core logic) ---
 	s.mu.Lock()
-	cancel, running := s.running[sessionID]
-	if running {
-		delete(s.running, sessionID)
-		delete(s.runningToken, sessionID)
-		delete(s.runningDir, sessionID)
-	}
+	_, running := s.running[sessionID]
 	s.mu.Unlock()
 
-	if running {
-		cancel()
-		slog.Info("send-now: aborted session", "session", sessionID)
-	}
-	if s.askUser != nil {
-		s.askUser.CancelSession(string(sessionID))
-	}
-
-	// Mark the last unfinished assistant message as aborted and cancel in-progress tools.
-	if messages, err := ws.Store.GetMessages(sessionID, "", 100); err == nil {
-		abortedReason := "aborted"
-		for i := len(messages) - 1; i >= 0; i-- {
-			m := messages[i]
-			if m.Info.Role == session.RoleAssistant && m.Info.Finish == nil && m.Info.Error == nil {
-				m.Info.Finish = &abortedReason
-				_ = ws.Store.UpdateMessage(&m.Info)
-				s.bus.Publish("message.updated", &m.Info)
-			}
-			for pi := range m.Parts {
-				part := &m.Parts[pi]
-				if part.Type == session.PartTool {
-					var toolData session.ToolPartData
-					if err := json.Unmarshal(part.Data, &toolData); err == nil {
-						if toolData.State.Status == session.ToolPending || toolData.State.Status == session.ToolRunning {
-							cancelledErr := "Request cancelled by user"
-							toolData.State.Status = session.ToolError
-							toolData.State.Error = &cancelledErr
-							toolData.State.Time.End = session.Now()
-							updatedData, _ := json.Marshal(toolData)
-							part.Data = updatedData
-							part.UpdatedAt = session.Now()
-							_ = ws.Store.UpdatePart(part)
-							s.bus.Publish("message.part.updated", map[string]string{
-								"sessionId": string(sessionID),
-								"messageId": string(m.Info.ID),
-								"partId":    string(part.ID),
-							})
-						}
-					}
-				}
-			}
+	// Idle: execute immediately (same as drain), the item becomes a new turn.
+	if !running {
+		if err := ws.Store.DeletePromptQueueItem(sessionID, item.ID); err != nil {
+			slog.Error("send-now: delete queue item", "session", sessionID, "err", err)
+			http.Error(w, "failed to remove item from queue", http.StatusInternalServerError)
+			return
 		}
+		s.publishPromptQueueUpdated(sessionID)
+
+		agent := item.Agent
+		if agent == "" {
+			agent = "build"
+		}
+		if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode, item.Files); err != nil {
+			slog.Error("send-now: submit prompt failed", "session", sessionID, "err", err)
+			// Re-enqueue on failure so the item is not lost.
+			item.ID = ""
+			_ = ws.Store.EnqueuePrompt(item)
+			s.publishPromptQueueUpdated(sessionID)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		items, _ := ws.Store.ListPromptQueue(sessionID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":   items,
+			"started": true,
+		})
+		return
 	}
 
-	// --- Remove the selected item from the queue and execute it ---
-	if err := ws.Store.DeletePromptQueueItem(sessionID, item.ID); err != nil {
-		slog.Error("send-now: delete queue item", "session", sessionID, "err", err)
-		http.Error(w, "failed to remove item from queue", http.StatusInternalServerError)
+	// Running: mark for mid-run injection. The agent loop materializes the item
+	// as a user message at the next safe point (after the current tool batch,
+	// before the next model call) — the current turn keeps running untouched.
+	if err := ws.Store.MarkPromptInjectNow(sessionID, item.ID); err != nil {
+		slog.Error("send-now: mark inject-now failed", "session", sessionID, "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.publishPromptQueueUpdated(sessionID)
 
-	agent := item.Agent
-	if agent == "" {
-		agent = "build"
-	}
-	if err := s.submitUserPrompt(ws, sessionID, item.Content, agent, item.Model, item.ViewportWidth, item.ViewportHeight, item.ReasoningMode, item.Files); err != nil {
-		slog.Error("send-now: submit prompt failed", "session", sessionID, "err", err)
-		// Re-enqueue on failure so the item is not lost.
-		item.ID = ""
-		_ = ws.Store.EnqueuePrompt(item)
-		s.publishPromptQueueUpdated(sessionID)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
 	items, _ := ws.Store.ListPromptQueue(sessionID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": items,
+		"items":   items,
+		"started": false,
 	})
 }
 
@@ -365,63 +339,11 @@ func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.Session
 		s.persistInterruptedContextToMemory(ws, sessionID, ctxSummary)
 	}
 
-	userMsg := &session.MessageInfo{
-		ID:        session.NewMessageID(),
-		SessionID: sessionID,
-		Role:      session.RoleUser,
-		Agent:     agentName,
-		CreatedAt: session.Now(),
-	}
-	if err := ws.Store.CreateMessage(userMsg); err != nil {
+	userMWP, err := ws.Store.CreateUserMessage(sessionID, agentName, content, files)
+	if err != nil {
 		return err
 	}
-	now := session.Now()
-	// Emit attachments (e.g. images) and the text as parts of ONE user message.
-	// File parts come first so the attachment renders above the text, matching the
-	// previous visual order while keeping image + text in a single message.
-	addedFiles := 0
-	for _, f := range files {
-		if strings.TrimSpace(f.Data) == "" {
-			continue
-		}
-		fd := f
-		if fd.Size == 0 {
-			if decoded, err := base64.StdEncoding.DecodeString(fd.Data); err == nil {
-				fd.Size = len(decoded)
-			}
-		}
-		fileData, _ := json.Marshal(fd)
-		filePart := &session.Part{
-			ID:        session.NewPartID(),
-			MessageID: userMsg.ID,
-			SessionID: sessionID,
-			Type:      session.PartFile,
-			Data:      fileData,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		if err := ws.Store.CreatePart(filePart); err != nil {
-			return err
-		}
-		addedFiles++
-	}
-	// Text part — omitted when empty and the message already carries attachments.
-	if strings.TrimSpace(content) != "" || addedFiles == 0 {
-		textData, _ := json.Marshal(session.TextPartData{Text: content})
-		userPart := &session.Part{
-			ID:        session.NewPartID(),
-			MessageID: userMsg.ID,
-			SessionID: sessionID,
-			Type:      session.PartText,
-			Data:      textData,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		if err := ws.Store.CreatePart(userPart); err != nil {
-			return err
-		}
-	}
-	s.bus.Publish("message.updated", userMsg)
+	s.bus.Publish("message.updated", &userMWP.Info)
 	s.startSessionLoopWithDebug(ws, sessionID, agentName, viewportWidth, viewportHeight, reasoningMode, nil, dbgLogger)
 	return nil
 }

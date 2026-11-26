@@ -215,6 +215,11 @@ export default function PromptInput() {
                                 {item.files!.length} 个附件
                               </span>
                             </Show>
+                            <Show when={item.injectNow}>
+                              <span class="mt-1 inline-flex items-center gap-1 rounded border border-[color:var(--accent)]/40 bg-[color:var(--accent)]/10 px-1.5 py-0.5 text-[10px] text-[color:var(--accent)]">
+                                即将插入
+                              </span>
+                            </Show>
                           </button>
                         }
                       >
@@ -236,7 +241,7 @@ export default function PromptInput() {
                       <button
                         type="button"
                         class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-zinc-600 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[color:var(--accent)] hover:bg-[color:var(--accent)]/10 transition"
-                        title="立即发送（暂停当前任务）"
+                        title="立即发送（不打断当前任务，在下一步插入）"
                         onClick={() => session.sendNowQueuedPrompt(item.id)}
                       >
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
