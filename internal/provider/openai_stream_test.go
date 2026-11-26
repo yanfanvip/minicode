@@ -138,3 +138,38 @@ func TestStreamEventsAcceptsDataWithoutSpace(t *testing.T) {
 		t.Fatalf("EventFinish count = %d, want 1", finishes)
 	}
 }
+
+// TestStreamEventsNoParseableSSEEmitsError 覆盖"响应不是 SSE（JSON 错误体/HTML
+// 网关页）或全部 data chunk 解析失败"的场景。旧逻辑在流尾无条件 emitFinish("stop")，
+// 把零内容伪装成正常完成，agent 层落库 finish="stop" 零 parts，前端显示「无回复」
+// 且无错误可重试。现在必须上报 EventError。
+func TestStreamEventsNoParseableSSEEmitsError(t *testing.T) {
+	cases := map[string]string{
+		"json_error_body": `{"error":{"message":"upstream unavailable","code":503}}`,
+		"all_chunks_bad":  "data: {not-json\n",
+	}
+	for name, sse := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := &OpenAIProvider{id: "test"}
+			ch := make(chan StreamEvent, 16)
+			go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+			var gotErr string
+			var finishes int
+			for evt := range ch {
+				switch evt.Type {
+				case EventError:
+					gotErr = evt.Error
+				case EventFinish:
+					finishes++
+				}
+			}
+			if gotErr == "" {
+				t.Fatal("expected EventError for a stream with no parseable SSE events, got none (would surface as 无回复)")
+			}
+			if finishes != 0 {
+				t.Fatalf("EventFinish count = %d, want 0 — must not fake a normal completion", finishes)
+			}
+		})
+	}
+}

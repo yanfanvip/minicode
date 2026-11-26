@@ -858,7 +858,8 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		}
 	}
 	finishSent := false
-	sseEvents := 0 // count of successfully parsed SSE data chunks for diagnostics
+	sseEvents := 0        // count of successfully parsed SSE data chunks for diagnostics
+	sseParseFailures := 0 // count of data chunks that failed JSON parsing
 	emitFinish := func(reason string) {
 		if finishSent {
 			return
@@ -884,6 +885,17 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 
 		var evt oaiStreamResponse
 		if err := json.Unmarshal(data, &evt); err != nil {
+			// 记录解析失败（带原始片段）：静默 continue 会让"整流正文丢失"
+			// 无迹可查，界面只剩「无回复」。限首条 + 汇总计数避免刷屏。
+			sseParseFailures++
+			if sseParseFailures == 1 {
+				snippet := string(data)
+				if len(snippet) > 300 {
+					snippet = snippet[:300] + "..."
+				}
+				slog.Warn("failed to parse SSE data chunk",
+					"provider", p.id, "err", err, "snippet", snippet)
+			}
 			continue
 		}
 		sseEvents++
@@ -1083,6 +1095,22 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	if err := scanner.Err(); err != nil {
 		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error after %d sse events: %v", sseEvents, err)}
 		return
+	}
+	// 整条流没有任何可解析的 SSE 事件（响应可能是非 SSE 的 JSON 错误体、
+	// HTML 网关页或全部 chunk 解析失败）。此前这里兜底 emitFinish("stop")，
+	// 会把"零内容"伪装成正常完成，界面只剩「无回复」且无错误可重试。
+	// 改为上报错误：loop 层会按瞬时错误自动重发，持续失败则展示可重试错误。
+	if sseEvents == 0 {
+		msg := "stream error: provider returned no parseable SSE events"
+		if sseParseFailures > 0 {
+			msg = fmt.Sprintf("stream error: all %d SSE chunks failed to parse", sseParseFailures)
+		}
+		ch <- StreamEvent{Type: EventError, Error: msg}
+		return
+	}
+	if sseParseFailures > 0 {
+		slog.Warn("SSE stream completed with parse failures",
+			"provider", p.id, "parsed", sseEvents, "failed", sseParseFailures)
 	}
 	// Some providers close with [DONE] but omit finish_reason.
 	if !finishSent {

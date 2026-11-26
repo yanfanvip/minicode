@@ -873,6 +873,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// midStreamRetries bounds re-issued streams after a transient mid-stream error.
 		// It is declared before the label so it accumulates across goto backjumps.
 		midStreamRetries := 0
+		// zeroContentRetries bounds re-issued streams when the provider reports a
+		// terminal finish (e.g. stop) but sent no text/reasoning/tool calls at all.
+		// Also declared before the label so the counter survives goto backjumps.
+		zeroContentRetries := 0
 	streamRetry:
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
@@ -1387,6 +1391,32 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				errStr := "stream interrupted: no content received"
 				assistantMsg.Error = &errStr
 			}
+		}
+
+		// Zero-content terminal finish: the provider said stop/end_turn but sent
+		// no text, no reasoning and no tool calls. Falling through would persist
+		// finish="stop" with zero parts — the frontend renders that as「无回复」
+		// with no error and no retry button. Re-issue the stream (same safety
+		// conditions as the mid-stream retry: nothing was committed), and after
+		// bounded retries surface it as a real error the user can retry.
+		if assistantMsg.Error == nil && ctx.Err() == nil &&
+			finishReason != "" && finishReason != "aborted" &&
+			currentText.Len() == 0 && currentReasoning.Len() == 0 && len(pendingToolCalls) == 0 {
+			const maxZeroContentRetries = 2
+			if zeroContentRetries < maxZeroContentRetries {
+				zeroContentRetries++
+				slog.Warn("model finished with zero content, re-issuing stream",
+					"session", sessionID, "provider", p.ID(), "model", modelID,
+					"attempt", zeroContentRetries, "max", maxZeroContentRetries,
+					"finish", finishReason)
+				goto streamRetry
+			}
+			slog.Error("model finished with zero content after retries",
+				"session", sessionID, "provider", p.ID(), "model", modelID,
+				"attempts", zeroContentRetries, "finish", finishReason)
+			errStr := "model returned an empty response (no text, no reasoning, no tool calls)"
+			assistantMsg.Error = &errStr
+			finishReason = "error"
 		}
 		assistantMsg.Finish = &finishReason
 		if streamUsage != nil {
