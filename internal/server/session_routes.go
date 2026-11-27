@@ -320,6 +320,27 @@ func (s *Server) handleAbortSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleCancelToolCall cancels a single in-flight tool call (e.g. the bash stop
+// button) without aborting the agent loop. The cancelled call returns a
+// "Request cancelled by user" error to the model and the loop continues.
+func (s *Server) handleCancelToolCall(w http.ResponseWriter, r *http.Request) {
+	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
+	callID := chi.URLParam(r, "callID")
+	if _, ok := s.requestWorkspaceForSession(w, r, sessionID); !ok {
+		return
+	}
+	if callID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "callID 不能为空"})
+		return
+	}
+	if s.toolCalls.Cancel(string(sessionID), callID) {
+		slog.Info("cancelled tool call", "session", sessionID, "callId", callID)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": "工具调用不存在或未在执行"})
+}
+
 func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
 	sessionID := session.SessionID(chi.URLParam(r, "sessionID"))
 	ws, ok := s.requestWorkspaceForSession(w, r, sessionID)

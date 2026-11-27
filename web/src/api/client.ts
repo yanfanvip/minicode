@@ -407,6 +407,11 @@ export function abortSession(sessionId: string): Promise<void> {
   return fetchAPI(`/session/${sessionId}/abort`, { method: 'POST' });
 }
 
+/** 取消单个进行中的工具调用（如 bash 停止按钮），不中断 agent。 */
+export function cancelToolCall(sessionId: string, callId: string): Promise<void> {
+  return fetchAPI(`/session/${sessionId}/tool/${encodeURIComponent(callId)}/cancel`, { method: 'POST' });
+}
+
 export interface SessionStatus {
   sessionId: string;
   running: boolean;

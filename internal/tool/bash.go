@@ -67,6 +67,11 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if err != nil {
 		if cmdCtx.Err() == context.DeadlineExceeded {
 			output += "\n[命令执行超时]"
+		} else if cmdCtx.Err() == context.Canceled {
+			// 用户点了停止（工具级取消）或 agent 被 abort：
+			// 进程树已由 cmd.Cancel 杀掉，返回可识别的取消错误，
+			// 前端据此显示「已取消」状态。
+			return Result{Title: input.Command}, fmt.Errorf("Request cancelled by user")
 		} else if _, isExitErr := err.(*exec.ExitError); !isExitErr {
 			// A non-zero exit status is normal, informative tool output (the
 			// invoked command's own stderr/exit code, already captured above)

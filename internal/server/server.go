@@ -88,6 +88,7 @@ type Server struct {
 
 	terminalMgr *terminal.Manager
 	askUser     *askuser.Manager
+	toolCalls   *tool.CallCanceler
 }
 
 // Options configures a Server instance.
@@ -155,6 +156,7 @@ func (s *Server) Start() error {
 
 	// Initialize global tools (browser family, ask_user) — workspace tools are per-project in the pool.
 	s.askUser = askuser.NewManager()
+	s.toolCalls = tool.NewCallCanceler()
 	toolRegistry := tool.NewRegistry()
 	toolRegistry.Register(tool.BrowserSearchTool{Run: s.runWebSearch})
 	toolRegistry.Register(tool.NewAskUserTool(s.askUser))
@@ -226,6 +228,7 @@ func (s *Server) Start() error {
 		Memory:            mem,
 		GlobalDB:          globalDatabase,
 		AskUser:           s.askUser,
+		ToolCalls:         s.toolCalls,
 		DebugMu:           &sync.Mutex{},
 		StoreFor:          s.storeForDir,
 		NoteStoreFor:      s.noteStoreForDir,

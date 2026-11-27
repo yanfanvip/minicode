@@ -3,8 +3,10 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBashTool_EmptyCommandRejected(t *testing.T) {
@@ -35,5 +37,35 @@ func TestBashTool_SpawnFailureReturnsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "执行命令失败") {
 		t.Fatalf("expected a clear execution-failure error, got %q", err.Error())
+	}
+}
+
+// slowCommand returns a platform-specific command that runs long enough for a
+// cancellation to land mid-execution.
+func slowCommand() string {
+	if runtime.GOOS == "windows" {
+		return "ping -n 30 127.0.0.1 >NUL"
+	}
+	return "sleep 30"
+}
+
+func TestBashTool_CancelReturnsCancelledError(t *testing.T) {
+	// Cancelling the context (tool stop button / session abort) must kill the
+	// command and surface a recognizable "cancelled" error quickly — not wait
+	// for the command to finish or the 120s default timeout.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	args := json.RawMessage(`{"command":"` + slowCommand() + `"}`)
+	_, err := BashTool{}.Execute(ctx, args, Context{SessionDir: t.TempDir()})
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("expected a cancellation error, got %v", err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("cancel should return quickly, took %v", elapsed)
 	}
 }

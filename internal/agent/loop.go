@@ -60,6 +60,9 @@ type LoopRunner struct {
 	GlobalDB *db.DB
 	// AskUser manages mid-loop user decisions for the ask_user tool.
 	AskUser *askuser.Manager
+	// ToolCalls tracks in-flight tool calls (callID -> cancel) so a single call
+	// can be cancelled via the tool-cancel API without aborting the loop. Optional.
+	ToolCalls *tool.CallCanceler
 	// RefreshWorkspace updates the workspace's lastAccess timestamp to prevent
 	// the idle reaper from closing the handle while the loop is running.
 	// Called once per loop iteration; nil means no-op.
@@ -1697,7 +1700,17 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 
 			runOne := func(tc pendingToolCall) (tool.Result, error) {
-				return lr.executeTool(ctx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
+				// Per-call cancel context: the tool-cancel API can stop just this
+				// call (e.g. the bash stop button) without aborting the whole loop.
+				// Parent ctx cancellation (session abort) still propagates and kills
+				// the tool's process tree.
+				toolCtx := ctx
+				if lr.ToolCalls != nil {
+					var cancel context.CancelFunc
+					toolCtx, cancel = context.WithCancel(ctx)
+					defer lr.ToolCalls.Register(string(sessionID), tc.CallID, cancel)()
+				}
+				return lr.executeTool(toolCtx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
 			}
 
 			for _, tc := range serialCalls {

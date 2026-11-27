@@ -87,6 +87,7 @@ func (s *Server) routesHandler() http.Handler {
 				r.Patch("/", s.handleUpdateSession)
 				r.Delete("/", s.handleDeleteSession)
 				r.Post("/abort", s.handleAbortSession)
+				r.Post("/tool/{callID}/cancel", s.handleCancelToolCall)
 				r.Get("/status", s.handleSessionStatus)
 				r.Post("/prompt", s.handlePrompt)
 				r.Post("/retry", s.handleRetryPrompt)

@@ -1,6 +1,6 @@
 import { For, Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData, FilePartData } from '../api/client';
-import { replyAskUser } from '../api/client';
+import { replyAskUser, cancelToolCall } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
 import { useSession } from '../context/session';
@@ -258,6 +258,17 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
     (props.overrideSessionId || '').trim() || (session.activeSession()?.id || '').trim();
 
   const [expanded, setExpanded] = createSignal(props.data.state?.status === 'running');
+  // 停止按钮：running 中的工具调用可单独取消（不中断 agent），bash 等执行型工具适用。
+  const [cancelling, setCancelling] = createSignal(false);
+  const canCancel = () =>
+    !isAskUser() && status() === 'running' && !!props.data.callId && !!replySessionId();
+  const cancelTool = () => {
+    const sid = replySessionId();
+    const callId = props.data.callId;
+    if (!sid || !callId || cancelling()) return;
+    setCancelling(true);
+    cancelToolCall(sid, callId).catch(() => setCancelling(false));
+  };
   const title = () => props.data.state?.title || props.data.tool;
   const summary = () => {
     if (isAskUser()) {
@@ -301,10 +312,11 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
 
   return (
     <div class="my-2 overflow-hidden">
-      <button
-        type="button"
+      <div
+        role="button"
+        tabindex="0"
         onClick={() => setExpanded(!expanded())}
-        class="flex items-center gap-2 w-full text-left text-[12px] px-2.5 py-1.5 rounded-md
+        class="flex items-center gap-2 w-full text-left text-[12px] px-2.5 py-1.5 rounded-md cursor-pointer
                bg-[color:var(--bg-elevated)] hover:bg-[color:var(--bg-hover)]
                border border-[color:var(--border-subtle)]
                transition-colors duration-150 group"
@@ -352,13 +364,26 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
             {outputLineCount()} {outputLineCount() === 1 ? '行' : '行'}
           </span>
         </Show>
+        <Show when={canCancel()}>
+          <button
+            type="button"
+            title="停止此命令（agent 继续运行）"
+            disabled={cancelling()}
+            onClick={(e) => { e.stopPropagation(); cancelTool(); }}
+            class="shrink-0 w-5 h-5 rounded flex items-center justify-center text-zinc-500 hover:text-red-400 hover:bg-red-400/10 disabled:opacity-50 transition-colors"
+          >
+            <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="5" y="5" width="14" height="14" rx="2" />
+            </svg>
+          </button>
+        </Show>
         <svg
           class={`w-3 h-3 text-zinc-600 transition-transform duration-200 shrink-0 ${expanded() ? 'rotate-90' : ''}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"
         >
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
         </svg>
-      </button>
+      </div>
 
       <Show when={waitingChoice() && askMeta() && replySessionId()}>
         <AskUserPanel

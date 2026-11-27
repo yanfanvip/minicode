@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
+	"time"
 )
 
 // getUserShell returns the user's preferred shell.
@@ -64,6 +66,26 @@ func newShellCommand(ctx context.Context, userCmd string, dir string) *exec.Cmd 
 	// Create the command
 	cmd := exec.CommandContext(ctx, shell, shellArgs...)
 	cmd.Dir = dir
+
+	// Put the shell (and all its children) in a new process group so that
+	// cancellation kills the whole tree, not just the direct shell process.
+	// Without this, a stopped bash command would leave its child processes
+	// running as orphans.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		// Negative pid targets the entire process group.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			// Group may already be gone; fall back to killing the direct child.
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	// Don't let Wait hang forever if a grandchild still holds the stdio
+	// buffers after the kill.
+	cmd.WaitDelay = 5 * time.Second
 
 	// Set Args to include shell name as argv[0] (standard practice)
 	cmd.Args = append([]string{shell}, shellArgs...)
