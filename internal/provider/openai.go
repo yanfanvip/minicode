@@ -873,6 +873,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	// 丢弃、流式正文全部丢失（界面表现为"无回复"）。
 	ssePrefix := []byte("data:")
 	sseDone := []byte("[DONE]")
+	sawDone := false // whether the provider sent the [DONE] stream terminator
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if !bytes.HasPrefix(line, ssePrefix) {
@@ -880,6 +881,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		}
 		data := bytes.TrimSpace(bytes.TrimPrefix(line, ssePrefix))
 		if bytes.Equal(data, sseDone) {
+			sawDone = true
 			break
 		}
 
@@ -1112,9 +1114,23 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		slog.Warn("SSE stream completed with parse failures",
 			"provider", p.id, "parsed", sseEvents, "failed", sseParseFailures)
 	}
-	// Some providers close with [DONE] but omit finish_reason.
+	// Some providers close with [DONE] but omit finish_reason — that is still a
+	// clean end of stream, treat it as a normal "stop".
+	// But an EOF without [DONE] AND without finish_reason means the stream was
+	// cut mid-response (gateway timeout, server restart, proxy idle-close):
+	// the reply is incomplete. Previously this fell back to emitFinish("stop"),
+	// disguising the truncation as a normal completion and short-circuiting the
+	// loop layer's "stream interrupted" detection — the UI looked like the model
+	// simply stopped mid-output with no error. Report a retryable error instead:
+	// the loop re-issues the stream when nothing was committed yet, or surfaces
+	// a retryable error for already-partial output.
 	if !finishSent {
-		emitFinish("stop")
+		if sawDone {
+			emitFinish("stop")
+		} else {
+			ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream error: stream truncated after %d sse events before [DONE] or finish_reason (connection closed mid-response)", sseEvents)}
+			return
+		}
 	}
 }
 

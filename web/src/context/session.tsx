@@ -53,11 +53,15 @@ import { FAST_POLL_MS, LOW_FREQ_POLL_MS } from '../lib/polling';
 
 /** Info about an ongoing thinking-overflow retry, shown as a hint in the message area. */
 export interface ThinkingRetryInfo {
+  /** 'thinking' = 思考过长重试；'truncated' = 回复被输出预算截断、放大预算重试。 */
+  kind: 'thinking' | 'truncated';
   attempt: number;
   /** 0 = 不限次数（重试不再中断任务，死循环检测兜底）。 */
   maxRetries: number;
   reasoningMode: string;
   backoffSeconds: number;
+  /** kind='truncated' 时放大后的输出预算（tokens）。 */
+  maxTokens?: number;
 }
 
 function shallowEqualPart(a: any, b: any): boolean {
@@ -1246,6 +1250,7 @@ export const SessionProvider: ParentComponent = (props) => {
       if (evtSessionId && evtSessionId === sess.id) {
         if (thinkingRetryTimer) clearTimeout(thinkingRetryTimer);
         setThinkingRetry({
+          kind: 'thinking',
           attempt: Number(last.properties?.attempt ?? 0),
           maxRetries: Number(last.properties?.maxRetries ?? 0),
           reasoningMode: String(last.properties?.reasoningMode ?? ''),
@@ -1253,6 +1258,25 @@ export const SessionProvider: ParentComponent = (props) => {
         });
         // Keep the hint visible until the next retry or completion.
         thinkingRetryTimer = setTimeout(() => setThinkingRetry(null), 35_000);
+      }
+      return;
+    }
+
+    if (last.type === 'loop.truncated-retry') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === sess.id) {
+        if (thinkingRetryTimer) clearTimeout(thinkingRetryTimer);
+        setThinkingRetry({
+          kind: 'truncated',
+          attempt: Number(last.properties?.attempt ?? 0),
+          maxRetries: Number(last.properties?.maxRetries ?? 0),
+          reasoningMode: String(last.properties?.reasoningMode ?? ''),
+          backoffSeconds: Number(last.properties?.backoffSeconds ?? 0),
+          maxTokens: Number(last.properties?.maxTokens ?? 0),
+        });
+        thinkingRetryTimer = setTimeout(() => setThinkingRetry(null), 35_000);
+        // 截断的 assistant 消息已被后端删除，刷新消息窗口让 UI 同步移除。
+        refreshCurrentMessageWindow(sess.id).catch(() => {});
       }
       return;
     }

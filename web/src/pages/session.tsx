@@ -252,7 +252,9 @@ function ChatContent() {
                 <svg class="w-3.5 h-3.5 shrink-0 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
-                思考内容过长，正在进行第 {info().attempt} 次重试（推理模式: {modeLabel()}，退避 {info().backoffSeconds}秒）…
+                {info().kind === 'truncated'
+                  ? <>回复输出被截断，已放大输出预算{info().maxTokens ? `至 ${info().maxTokens} tokens` : ''}，正在进行第 {info().attempt} 次重试（退避 {info().backoffSeconds}秒）…</>
+                  : <>思考内容过长，正在进行第 {info().attempt} 次重试（推理模式: {modeLabel()}，退避 {info().backoffSeconds}秒）…</>}
               </div>
             );
           }}

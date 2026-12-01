@@ -412,6 +412,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// the thinking-loop detector (ThinkingLoopDetector) is the safety net against
 	// infinite retry cycles.
 	thinkingRetries := 0
+	// truncatedRetries tracks automatic re-issues after a reply was cut mid-output
+	// by the token budget (finish=length/max_tokens with partial output). Each
+	// retry drops the truncated message and raises the output budget so the task
+	// does not die half-finished. Bounded; after exhaustion the truncated reply is
+	// kept and the UI shows the "reply truncated" banner with a manual continue.
+	const maxTruncatedRetries = 2
+	truncatedRetries := 0
+	// maxOutputOverride raises max_completion_tokens above the reasoning-tier
+	// budget for truncated-reply retries (0 = use the tier default). Capped at
+	// MaxOutputTokensHigh — beyond that a re-issue is almost guaranteed to
+	// truncate again, so the manual "continue" path takes over.
+	maxOutputOverride := 0
 	// 死循环检测：思考内容重复（每 1000 字检查一次）与工具重复调用。
 	// 两者命中任一即中断任务，错误消息自带「重试」按钮。
 	thinkingLoopDetector := NewThinkingLoopDetector()
@@ -564,6 +576,57 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		// Check if we should continue: last assistant finished means done
 		breakResult := shouldBreak(messages)
+		// Truncated reply (finish=length/max_tokens with partial output): ending
+		// the loop here kills the task half-finished with no error shown. Drop
+		// the truncated message and re-issue with a larger output budget
+		// (max_completion_tokens doubles, capped at the global maximum; the
+		// reasoning tier is untouched — downgrading it would only shrink the
+		// room left for the actual reply). Only the truncated assistant message
+		// is deleted: tool results live in the user message after it and stay
+		// intact, so no tool ever re-executes. Bounded retries; on exhaustion
+		// the truncated reply is kept and the UI shows its "continue" banner.
+		if breakResult.truncated && truncatedRetries < maxTruncatedRetries {
+			curMax := provider.ResolveMaxOutputTokens(effectiveReasoningMode)
+			if maxOutputOverride > curMax {
+				curMax = maxOutputOverride
+			}
+			if curMax < provider.MaxOutputTokensHigh {
+				truncatedRetries++
+				newMax := curMax * 2
+				if newMax > provider.MaxOutputTokensHigh {
+					newMax = provider.MaxOutputTokensHigh
+				}
+				maxOutputOverride = newMax
+
+				var anchorID session.MessageID
+				if len(messages) > 1 {
+					anchorID = messages[len(messages)-2].Info.ID
+				}
+				if anchorID != "" {
+					if err := lr.storeOf(ctx).DeleteMessagesAfter(sessionID, anchorID); err != nil {
+						slog.Error("failed to delete truncated message for retry", "session", sessionID, "err", err)
+					}
+				}
+				backoff := thinkingRetryBackoff(truncatedRetries)
+				slog.Warn("reply truncated at output token limit, re-issuing with larger budget",
+					"session", sessionID, "finish", breakResult.finish, "attempt", truncatedRetries,
+					"maxOutputTokens", newMax, "backoff", backoff)
+				lr.Bus.Publish("loop.truncated-retry", map[string]any{
+					"sessionId":      string(sessionID),
+					"attempt":        truncatedRetries,
+					"maxRetries":     maxTruncatedRetries,
+					"maxTokens":      newMax,
+					"backoffSeconds": int(backoff.Seconds()),
+				})
+				select {
+				case <-ctx.Done():
+					exitReason = "aborted"
+					return ctx.Err()
+				case <-time.After(backoff):
+				}
+				continue
+			}
+		}
 		if breakResult.shouldBreak {
 			last := messages[len(messages)-1]
 			finish := "stop"
@@ -814,6 +877,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 		}
 
+		maxOutputTokens := provider.ResolveMaxOutputTokens(effectiveReasoningMode)
+		if maxOutputOverride > maxOutputTokens {
+			maxOutputTokens = maxOutputOverride
+		}
 		streamReq := provider.StreamRequest{
 			Model:          modelID,
 			BaseSystem:     system,
@@ -827,7 +894,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				BreakpointMessages: true,
 			},
 			ReasoningMode: effectiveReasoningMode,
-			MaxTokens:     provider.ResolveMaxOutputTokens(effectiveReasoningMode),
+			MaxTokens:     maxOutputTokens,
 			RequestParams: lr.modelRequestParams(modelID),
 		}
 
@@ -1463,6 +1530,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// 思考死循环检测同样只针对连续纯思考阶段：正常输出后清空，
 			// 避免长多步任务中跨步骤思考被误判为重复。
 			thinkingLoopDetector.Reset()
+			// 完整输出（非 length/max_tokens 截断）后同样清零截断重试计数；
+			// 截断输出不清零——否则计数器在每轮流尾被清，自动重试退化为无限循环。
+			if finishReason != "length" && finishReason != "max_tokens" {
+				truncatedRetries = 0
+			}
 		}
 
 		// Execute ready tool calls: side-effect tools (bash/write/edit) run serially;
@@ -2728,6 +2800,7 @@ func formatSources(sources []sourceEntry) string {
 type shouldBreakResult struct {
 	shouldBreak bool
 	retryNeeded bool // true when hit token limit with only thinking content
+	truncated   bool // true when finish=length/max_tokens cut the reply mid-output (partial output exists)
 	finish      string
 }
 
@@ -2759,6 +2832,13 @@ func shouldBreak(messages []*session.MessageWithParts) shouldBreakResult {
 					"finish", f, "parts", len(last.Parts))
 				result.retryNeeded = true
 				return result
+			}
+			// "length"/"max_tokens" with partial output: the reply was cut mid-way
+			// by the output-token budget. Mark it truncated so the main loop can
+			// drop it and re-issue with a larger budget instead of dying silently
+			// half-finished. ("stop"/"end_turn" reached this point normally.)
+			if f == "length" || f == "max_tokens" {
+				result.truncated = true
 			}
 			result.shouldBreak = true
 			return result

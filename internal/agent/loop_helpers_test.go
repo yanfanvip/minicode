@@ -257,3 +257,47 @@ func TestToolCallAdmission_PerResponseCap(t *testing.T) {
 		t.Fatal("4th call should be dropped by per-response cap")
 	}
 }
+
+func TestShouldBreakMarksLengthTruncatedWithPartialOutput(t *testing.T) {
+	finish := "length"
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{
+				Role:   session.RoleAssistant,
+				Finish: &finish,
+			},
+			Parts: []session.Part{
+				{Type: session.PartText, Data: jsonTextPart("写到一半被输出预算截断的回")},
+			},
+		},
+	}
+	got := shouldBreak(msgs)
+	if !got.shouldBreak {
+		t.Fatal("length with partial output should break (the loop layer decides whether to auto-retry)")
+	}
+	if got.retryNeeded {
+		t.Fatal("length with partial output is not a thinking-only overflow, must not use the thinking retry path")
+	}
+	if !got.truncated {
+		t.Fatal("length with partial output must be marked truncated so the loop can re-issue with a larger budget")
+	}
+}
+
+func TestShouldBreakStopWithOutputIsNotTruncated(t *testing.T) {
+	finish := "stop"
+	msgs := []*session.MessageWithParts{
+		{
+			Info: session.MessageInfo{
+				Role:   session.RoleAssistant,
+				Finish: &finish,
+			},
+			Parts: []session.Part{
+				{Type: session.PartText, Data: jsonTextPart("正常完成的回答")},
+			},
+		},
+	}
+	got := shouldBreak(msgs)
+	if !got.shouldBreak || got.retryNeeded || got.truncated {
+		t.Fatalf("stop with text must break cleanly without retry/truncation flags, got %+v", got)
+	}
+}

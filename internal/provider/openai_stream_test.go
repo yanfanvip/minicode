@@ -173,3 +173,78 @@ func TestStreamEventsNoParseableSSEEmitsError(t *testing.T) {
 		})
 	}
 }
+
+// TestStreamEventsTruncatedStreamEmitsError 覆盖"流被中途掐断"的场景：已收到
+// 部分内容，但既没有 [DONE] 终止符也没有 finish_reason 就 EOF（网关超时掐流、
+// 服务端重启等优雅关闭）。旧逻辑在流尾兜底 emitFinish("stop")，把断流伪装成
+// 正常完成，短路 agent 层的 stream-interrupted 检测，界面表现为「输出到一半
+// 就静默停止」。现在必须上报可重试的 EventError。
+func TestStreamEventsTruncatedStreamEmitsError(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"role":"model","content":"Hello"}}]}`,
+		`data: {"choices":[{"index":0,"delta":{"role":"model","content":" world, this reply was cut mid-"}}]}`,
+		``, // no [DONE], no finish_reason — connection closed mid-response
+	}, "\n")
+
+	p := &OpenAIProvider{id: "test"}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var gotErr string
+	var finishes int
+	var text strings.Builder
+	for evt := range ch {
+		switch evt.Type {
+		case EventError:
+			gotErr = evt.Error
+		case EventFinish:
+			finishes++
+		case EventTextDelta:
+			text.WriteString(evt.Text)
+		}
+	}
+	if text.String() == "" {
+		t.Fatal("expected partial text to be delivered before the error")
+	}
+	if gotErr == "" {
+		t.Fatal("expected EventError for a stream truncated before [DONE]/finish_reason, got none (would silently fake a normal stop)")
+	}
+	if !strings.Contains(gotErr, "stream truncated") {
+		t.Fatalf("error = %q, want it to mention stream truncated", gotErr)
+	}
+	if finishes != 0 {
+		t.Fatalf("EventFinish count = %d, want 0 — a truncated stream must not emit a normal finish", finishes)
+	}
+}
+
+// TestStreamEventsDoneWithoutFinishReasonEmitsStop 保留既有兼容行为：部分
+// provider 发送 [DONE] 终止符但省略 finish_reason，这仍是正常结束，应兜底
+// emitFinish("stop") 而不是报错。
+func TestStreamEventsDoneWithoutFinishReasonEmitsStop(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"role":"model","content":"done here"}}]}`,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	p := &OpenAIProvider{id: "test"}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var gotErr string
+	var finishes int
+	for evt := range ch {
+		switch evt.Type {
+		case EventError:
+			gotErr = evt.Error
+		case EventFinish:
+			finishes++
+		}
+	}
+	if gotErr != "" {
+		t.Fatalf("unexpected EventError %q — [DONE] without finish_reason is a clean end of stream", gotErr)
+	}
+	if finishes != 1 {
+		t.Fatalf("EventFinish count = %d, want 1 (fallback emitFinish(\"stop\"))", finishes)
+	}
+}
