@@ -874,6 +874,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	ssePrefix := []byte("data:")
 	sseDone := []byte("[DONE]")
 	sawDone := false // whether the provider sent the [DONE] stream terminator
+	thinkSplit := &thinkSplitter{}
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if !bytes.HasPrefix(line, ssePrefix) {
@@ -934,7 +935,17 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 		}
 
 		if delta.Content != "" {
-			ch <- StreamEvent{Type: EventTextDelta, Text: delta.Content}
+			// 兜底上游 reasoning parser：若 content 残留未剥离的 think 块（思考里含
+			// 代码围栏「```」/空行「\n\n」等字符时网关常剥离失败），按 think 标签边界
+			// 把思考段转为 EventReasoning、其余为正文；无标签时 thinkSplit 原样把文本
+			// 归入 text，行为完全不变。
+			rText, tText := thinkSplit.Push(delta.Content)
+			if rText != "" {
+				ch <- StreamEvent{Type: EventReasoning, Text: rText}
+			}
+			if tText != "" {
+				ch <- StreamEvent{Type: EventTextDelta, Text: tText}
+			}
 		}
 
 		if len(delta.ToolCalls) > 0 {
@@ -1093,6 +1104,13 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	// with whatever name we have (may be empty; the loop layer's
 	// convertMessages will skip empty-name tool_calls on the next request).
 	flushAllPendingNames()
+
+	// 流结束，清出 think 切分器缓冲（未闭合 think 块的尾部归思考）。
+	if rText, tText := thinkSplit.Flush(); rText != "" {
+		ch <- StreamEvent{Type: EventReasoning, Text: rText}
+	} else if tText != "" {
+		ch <- StreamEvent{Type: EventTextDelta, Text: tText}
+	}
 
 	if err := scanner.Err(); err != nil {
 		ch <- StreamEvent{Type: EventError, Error: fmt.Sprintf("stream read error after %d sse events: %v", sseEvents, err)}

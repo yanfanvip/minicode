@@ -248,3 +248,52 @@ func TestStreamEventsDoneWithoutFinishReasonEmitsStop(t *testing.T) {
 		t.Fatalf("EventFinish count = %d, want 1 (fallback emitFinish(\"stop\"))", finishes)
 	}
 }
+
+// TestStreamEventsReasoningWithBlankLinesStaysReasoning 回归：思考内容内部携带空行
+//（\n\n）时，解析层不得把空行之后的思考内容误判为"思考结束"转入正文——分流严格按
+// SSE delta 的 JSON 字段（reasoning_content/reasoning/thinking → 思考，content → 正文），
+// 与文本内容中的换行无关。此前怀疑"思考中出现 \n\n 会被切进正文"，本测试固定该行为。
+func TestStreamEventsReasoningWithBlankLinesStaysReasoning(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"第一段思考"}}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"\n\n第二段思考\n\n第三段思考"}}]}`,
+		`data: {"choices":[{"index":0,"delta":{"content":"正文开始"}}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	p := &OpenAIProvider{}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var reasoning, text, finishes int
+	var reasoningText string
+	for evt := range ch {
+		switch evt.Type {
+		case EventReasoning:
+			reasoning++
+			reasoningText += evt.Text
+		case EventTextDelta:
+			text++
+			if evt.Text != "正文开始" {
+				t.Fatalf("unexpected text delta: %q", evt.Text)
+			}
+		case EventFinish:
+			finishes++
+		}
+	}
+
+	if reasoning != 2 {
+		t.Fatalf("EventReasoning count = %d, want 2", reasoning)
+	}
+	if !strings.Contains(reasoningText, "\n\n第二段思考\n\n第三段思考") {
+		t.Fatalf("reasoning text lost content around blank lines: %q", reasoningText)
+	}
+	if text != 1 {
+		t.Fatalf("EventTextDelta count = %d, want 1", text)
+	}
+	if finishes != 1 {
+		t.Fatalf("EventFinish count = %d, want 1", finishes)
+	}
+}
