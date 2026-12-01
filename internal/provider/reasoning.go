@@ -112,8 +112,13 @@ type openAIReasoningFn func(body *oaiRequest, mode string)
 // │ qiniu/gemini/    │                                  │                              │
 // │ xai/mistral/     │                                  │                              │
 // │ perplexity/      │                                  │                              │
-// │ cohere/nvidia    │                                  │                              │
-// │ moonshot 等新厂商 │ （未注册模板，走 openai_compat 兜底）│ reasoning.effort: mode        │
+// │ cohere/nvidia/   │                                  │                              │
+// │ moonshot/baichuan│                                  │                              │
+// │ agnes/siliconflow│                                  │                              │
+// │ together/fireworks│                                 │                              │
+// │ cerebras 等      │                                  │                              │
+// │ groq/deepinfra   │ reasoning_effort:"none"          │ reasoning_effort: level      │
+// │                  │ + reasoning_format:"parsed"      │ + reasoning_format:"parsed"  │
 // │ openai_compat    │ reasoning.effort: mode           │ reasoning.effort: mode       │
 // └──────────────────┴──────────────────────────────────┴──────────────────────────────┘
 var openAIReasoningTemplates = map[string]openAIReasoningFn{
@@ -169,6 +174,19 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"antling":   applyReasoningEffortField,
 	"ai360":     applyReasoningEffortField,
 	"scnet":     applyReasoningEffortField,
+	// 月之暗面 Kimi / 百川 / Agnes AI / 硅基流动 / 聚合推理服务：
+	// reasoning_effort 扁平字段（OpenAI 标准档位；不识别的端点由 4xx 降级链兜底）
+	"moonshot":    applyReasoningEffortField,
+	"baichuan":    applyReasoningEffortField,
+	"agnes":       applyReasoningEffortField,
+	"siliconflow": applyReasoningEffortField,
+	"together":    applyReasoningEffortField,
+	"fireworks":   applyReasoningEffortField,
+	"cerebras":    applyReasoningEffortField,
+	// Groq / DeepInfra：reasoning_effort 档位 + reasoning_format 强制思考与
+	// 正文分字段返回（parsed；raw 会把思考内联进 content）
+	"groq":      applyReasoningFormatParsed,
+	"deepinfra": applyReasoningFormatParsed,
 }
 
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.
@@ -186,6 +204,7 @@ func applyOpenAIReasoning(body *oaiRequest, presetType, wireType, mode string) {
 func clearOpenAIReasoningFields(body *oaiRequest) {
 	body.Reasoning = nil
 	body.ReasoningEffort = nil
+	body.ReasoningFormat = nil
 	body.EnableThinking = nil
 	body.Thinking = nil
 	body.ChatTemplateKwargs = nil
@@ -267,6 +286,16 @@ func applyReasoningEffortField(body *oaiRequest, mode string) {
 	body.ReasoningEffort = strPtr(mode)
 }
 
+// applyReasoningFormatParsed 适用于支持 reasoning_format 的端点（Groq/DeepInfra）：
+// reasoning_effort 档位照发，另发 reasoning_format:"parsed" 强制思考与正文分字段
+// 返回（parsed = 思考进独立 reasoning 字段；raw = 思考带标签内联进 content；
+// hidden = 丢弃思考）。始终发送该字段——即使当前档位为 none，模型被其他路径
+// 触发思考时也保证分字段。不识别该参数的端点由 4xx 降级链兜底。
+func applyReasoningFormatParsed(body *oaiRequest, mode string) {
+	applyReasoningEffortField(body, mode)
+	body.ReasoningFormat = strPtr("parsed")
+}
+
 // 自定义 OpenAI 兼容：reasoning.effort（关闭时也发送 "none" 以显式禁用）
 func applyOpenAICompatReasoning(body *oaiRequest, mode string) {
 	if mode == "" || mode == "none" {
@@ -302,7 +331,7 @@ func isOfficialOpenAIEndpoint(providerID, baseURL string) bool {
 
 // reasoningParamNames lists request parameters related to thinking/reasoning,
 // most-specific first for the textual fallback matcher.
-var reasoningParamNames = []string{"reasoning_effort", "enable_thinking", "reasoning", "thinking"}
+var reasoningParamNames = []string{"reasoning_format", "reasoning_effort", "enable_thinking", "reasoning", "thinking"}
 
 // matchReasoningParamError reports whether a 4xx response body rejects a
 // thinking/reasoning request parameter (unknown parameter or invalid value).
@@ -318,6 +347,8 @@ func matchReasoningParamError(body []byte) (string, bool) {
 		switch {
 		case parsed.Error.Param == "reasoning_effort":
 			return "reasoning_effort", true
+		case parsed.Error.Param == "reasoning_format":
+			return "reasoning_format", true
 		case strings.HasPrefix(parsed.Error.Param, "reasoning"):
 			return "reasoning", true
 		case parsed.Error.Param == "thinking", parsed.Error.Param == "enable_thinking":

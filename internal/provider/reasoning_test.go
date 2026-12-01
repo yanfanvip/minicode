@@ -401,7 +401,8 @@ func TestApplyOpenAIReasoning_UnknownPresetFallback(t *testing.T) {
 // ── 新增厂商（LongCat/PPIO/七牛云/Gemini/xAI/Mistral/Perplexity/Cohere/NVIDIA）：
 // reasoning_effort 扁平字段，思考强度 low/medium/high 透传 ─────────────────
 func TestApplyOpenAIReasoning_EffortFieldPresets(t *testing.T) {
-	presets := []string{"longcat", "ppio", "qiniu", "gemini", "xai", "mistral", "perplexity", "cohere", "nvidia"}
+	presets := []string{"longcat", "ppio", "qiniu", "gemini", "xai", "mistral", "perplexity", "cohere", "nvidia",
+		"moonshot", "baichuan", "agnes", "siliconflow", "together", "fireworks", "cerebras"}
 	for _, preset := range presets {
 		off := marshalReasoningBody(t, preset, "openai_compat", "none")
 		if off["reasoning_effort"] != "none" {
@@ -422,6 +423,59 @@ func TestApplyOpenAIReasoning_EffortFieldPresets(t *testing.T) {
 				t.Errorf("%s on: should not set enable_thinking: %#v", preset, on)
 			}
 		}
+	}
+}
+
+// ── Groq/DeepInfra：reasoning_effort 档位 + reasoning_format:"parsed" 强制
+// 思考与正文分字段返回（思考进独立字段而非内联进 content）─────────────────
+func TestApplyOpenAIReasoning_ReasoningFormatParsed(t *testing.T) {
+	for _, preset := range []string{"groq", "deepinfra"} {
+		off := marshalReasoningBody(t, preset, "openai_compat", "none")
+		if off["reasoning_effort"] != "none" {
+			t.Errorf("%s off: reasoning_effort = %#v, want \"none\"", preset, off["reasoning_effort"])
+		}
+		if off["reasoning_format"] != "parsed" {
+			t.Errorf("%s off: reasoning_format = %#v, want \"parsed\"", preset, off["reasoning_format"])
+		}
+		for _, level := range []string{"low", "medium", "high"} {
+			on := marshalReasoningBody(t, preset, "openai_compat", level)
+			if on["reasoning_effort"] != level {
+				t.Errorf("%s on(%s): reasoning_effort = %#v, want %q", preset, level, on["reasoning_effort"], level)
+			}
+			if on["reasoning_format"] != "parsed" {
+				t.Errorf("%s on(%s): reasoning_format = %#v, want \"parsed\"", preset, level, on["reasoning_format"])
+			}
+			if _, has := on["reasoning"]; has {
+				t.Errorf("%s on: should not set reasoning object: %#v", preset, on)
+			}
+		}
+	}
+}
+
+// reasoning_format 被端点拒绝时须被识别为思考参数（进入降级链），而非当成
+// 普通 400 直接失败。
+func TestMatchReasoningParamError_ReasoningFormat(t *testing.T) {
+	cases := []string{
+		`{"error":{"message":"Unknown parameter: 'reasoning_format'","param":"reasoning_format","code":"unknown_parameter"}}`,
+		`{"error":{"message":"Unknown parameter: 'reasoning_format'.","code":"unknown_parameter"}}`,
+	}
+	for _, body := range cases {
+		if param, ok := matchReasoningParamError([]byte(body)); !ok {
+			t.Errorf("matchReasoningParamError(%s) = (_, false), want match", body)
+		} else if param != "reasoning_format" {
+			t.Errorf("matchReasoningParamError(%s) = (%q, true), want reasoning_format", body, param)
+		}
+	}
+}
+
+// clearOpenAIReasoningFields 必须连同 reasoning_format 一起清空，降级后
+// 不残留被拒字段。
+func TestClearOpenAIReasoningFields_ClearsReasoningFormat(t *testing.T) {
+	body := &oaiRequest{}
+	applyReasoningFormatParsed(body, "high")
+	clearOpenAIReasoningFields(body)
+	if body.ReasoningFormat != nil {
+		t.Errorf("reasoning_format not cleared: %#v", *body.ReasoningFormat)
 	}
 }
 

@@ -19,9 +19,11 @@ func TestValidateRequestParams_OK(t *testing.T) {
 }
 
 func TestValidateRequestParams_Reserved(t *testing.T) {
-	err := ValidateRequestParams(map[string]any{"messages": "x"})
-	if err == nil {
-		t.Fatal("expected error for reserved key")
+	for _, key := range []string{"messages", "reasoning_format", "reasoning_budget_tokens", "chat_template_kwargs"} {
+		err := ValidateRequestParams(map[string]any{key: "x"})
+		if err == nil {
+			t.Errorf("expected error for reserved key %q", key)
+		}
 	}
 }
 

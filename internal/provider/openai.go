@@ -1191,8 +1191,12 @@ type oaiRequest struct {
 	Metadata            map[string]string   `json:"metadata,omitempty"`
 	Reasoning           *oaiReasoningEffort `json:"reasoning,omitempty"`
 	ReasoningEffort     *string             `json:"reasoning_effort,omitempty"`
-	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
-	Thinking            *oaiThinkingType    `json:"thinking,omitempty"`
+	// ReasoningFormat controls how thinking is returned ("parsed" = structured
+	// reasoning field separate from content; Groq/DeepInfra-style gateways).
+	// Always "parsed" here so thinking never lands inside the content field.
+	ReasoningFormat *string          `json:"reasoning_format,omitempty"`
+	EnableThinking  *bool            `json:"enable_thinking,omitempty"`
+	Thinking        *oaiThinkingType `json:"thinking,omitempty"`
 	// ChatTemplateKwargs is passed through to the server-side chat template
 	// (llama.cpp / DashScope-style endpoints), e.g. {"enable_thinking": false}.
 	ChatTemplateKwargs map[string]any `json:"chat_template_kwargs,omitempty"`
