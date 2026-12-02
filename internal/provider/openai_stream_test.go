@@ -297,3 +297,74 @@ func TestStreamEventsReasoningWithBlankLinesStaysReasoning(t *testing.T) {
 		t.Fatalf("EventFinish count = %d, want 1", finishes)
 	}
 }
+
+// TestStreamEventsJoinsSplitDataLine 覆盖网关把一条 data 行按固定字节长度切成
+// 多行的场景：单行 JSON 无法解析，跨行拼接后应恢复出完整内容。
+func TestStreamEventsJoinsSplitDataLine(t *testing.T) {
+	full := `{"choices":[{"index":0,"delta":{"content":"Hello world"}}]}`
+	mid := len(full) / 2
+	sse := strings.Join([]string{
+		"data: " + full[:mid],
+		"data: " + full[mid:],
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	p := &OpenAIProvider{}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var text strings.Builder
+	var finishes int
+	for evt := range ch {
+		switch evt.Type {
+		case EventTextDelta:
+			text.WriteString(evt.Text)
+		case EventFinish:
+			finishes++
+		}
+	}
+	if got := text.String(); got != "Hello world" {
+		t.Fatalf("text = %q, want %q", got, "Hello world")
+	}
+	if finishes != 1 {
+		t.Fatalf("EventFinish count = %d, want 1", finishes)
+	}
+}
+
+// TestStreamEventsSkipsHeartbeatComments 覆盖心跳/注释行：`: ping`、`event: ping`
+// 必须被跳过且不影响后续事件解析，也不清掉跨行拼接缓存（心跳可能插在拆散的
+// data 半行中间——虽然罕见，但语义上只有空行才结束一条 SSE 事件）。
+func TestStreamEventsSkipsHeartbeatComments(t *testing.T) {
+	sse := strings.Join([]string{
+		`: ping`,
+		`event: ping`,
+		`data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}`,
+		`: keepalive`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	p := &OpenAIProvider{}
+	ch := make(chan StreamEvent, 16)
+	go p.streamEvents(io.NopCloser(strings.NewReader(sse)), ch)
+
+	var text strings.Builder
+	var finishes int
+	for evt := range ch {
+		switch evt.Type {
+		case EventTextDelta:
+			text.WriteString(evt.Text)
+		case EventFinish:
+			finishes++
+		}
+	}
+	if got := text.String(); got != "Hi" {
+		t.Fatalf("text = %q, want %q", got, "Hi")
+	}
+	if finishes != 1 {
+		t.Fatalf("EventFinish count = %d, want 1", finishes)
+	}
+}

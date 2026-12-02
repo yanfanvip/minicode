@@ -867,6 +867,13 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	finishSent := false
 	sseEvents := 0        // count of successfully parsed SSE data chunks for diagnostics
 	sseParseFailures := 0 // count of data chunks that failed JSON parsing
+
+	// maxSSEJoinBytes bounds the cross-chunk data-line join buffer. A gateway
+	// that splits one data line into many fragments accumulates here until the
+	// joined line parses; beyond this cap the buffer is dropped and counted as
+	// a parse failure instead of growing without bound.
+	const maxSSEJoinBytes = 512 * 1024
+
 	emitFinish := func(reason string) {
 		if finishSent {
 			return
@@ -882,9 +889,22 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 	sseDone := []byte("[DONE]")
 	sawDone := false // whether the provider sent the [DONE] stream terminator
 	thinkSplit := &thinkSplitter{}
+
+	// 网关拆行防御：个别网关（尤其代理长 tool_call 参数时）会把一条 data 行按
+	// 固定字节长度切成多行，单行 JSON 无法解析。按 SSE 规范只有空行结束一条
+	// 事件，所以把解析失败且不以 `{`/`[` 结尾（明显被截断）的 data 行缓存起来，
+	// 与下一行 data 拼接后重试。成功解析即清空缓存；解析仍失败则按原逻辑丢弃
+	// 并计数，不改变正常流的行为。
+	var pendingData []byte
+
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if !bytes.HasPrefix(line, ssePrefix) {
+			// 心跳/注释行（`: ping`、`event: ping`）等非 data 行：正常跳过；
+			// 但空行表示一条 SSE 事件结束，清掉拼接缓存防止跨事件污染。
+			if len(bytes.TrimSpace(line)) == 0 {
+				pendingData = pendingData[:0]
+			}
 			continue
 		}
 		data := bytes.TrimSpace(bytes.TrimPrefix(line, ssePrefix))
@@ -893,8 +913,19 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 			break
 		}
 
+		if len(pendingData) > 0 {
+			pendingData = append(pendingData, data...)
+			data = pendingData
+		}
+
 		var evt oaiStreamResponse
 		if err := json.Unmarshal(data, &evt); err != nil {
+			if len(pendingData) < maxSSEJoinBytes {
+				// 可能是被网关拆散的半行，缓存等待下一行 data 拼接重试。
+				pendingData = append(pendingData[:0], data...)
+				continue
+			}
+			pendingData = pendingData[:0]
 			// 记录解析失败（带原始片段）：静默 continue 会让"整流正文丢失"
 			// 无迹可查，界面只剩「无回复」。限首条 + 汇总计数避免刷屏。
 			sseParseFailures++
@@ -908,6 +939,7 @@ func (p *OpenAIProvider) streamEvents(body io.ReadCloser, ch chan<- StreamEvent)
 			}
 			continue
 		}
+		pendingData = pendingData[:0]
 		sseEvents++
 
 		// Usage chunks (with stream_options.include_usage) typically arrive

@@ -132,6 +132,25 @@ export interface MessageInfo {
   cost?: number;
   tokens?: TokenCounts;
   createdAt: number;
+  metadata?: { stream?: StreamDiagnostics };
+}
+
+/** 后端流式响应诊断（落库于 message.metadata.stream），用于排查「无回复/断流」。 */
+export interface StreamDiagnostics {
+  events?: number;
+  textChars?: number;
+  reasonChars?: number;
+  toolCalls?: number;
+  errors?: number;
+  finish?: string;
+  durationMs?: number;
+}
+
+/** 网关/网络层错误特征：与模型侧报错区分，可安全重试。 */
+export function isNetworkishError(err: string | undefined | null): boolean {
+  if (!err) return false;
+  const lower = err.toLowerCase();
+  return /stream (read error|error|interrupted)|connection|timeout|deadline|refused|eof|internal_error|received from peer|overloaded|\b(429|5\d{2})\b/.test(lower);
 }
 
 export interface FilePartData {

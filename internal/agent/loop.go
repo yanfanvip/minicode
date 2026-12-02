@@ -1103,6 +1103,13 @@ outerLoop:
 		// terminal finish (e.g. stop) but sent no text/reasoning/tool calls at all.
 		// Also declared before the label so the counter survives goto backjumps.
 		zeroContentRetries := 0
+		// turnRetryBudget bounds the TOTAL stream re-issues for one model response
+		// (mid-stream transient + zero-content combined). Without it, a broken
+		// gateway that alternates between cutting the stream and returning empty
+		// completions could burn up to midStream+zeroContent retries back-to-back
+		// before either counter notices — each retry costing a full model call.
+		turnRetryBudget := 0
+		const maxTurnRetryBudget = 4
 	streamRetry:
 		var streamCh <-chan provider.StreamEvent
 		var streamErr error
@@ -1178,6 +1185,10 @@ outerLoop:
 		var finishReason string
 		var streamUsage *provider.TokenUsage
 		var streamResponseEvents []provider.StreamEvent
+		// 流诊断：记录流开始时间与各事件计数，流结束时写入消息 Metadata，
+		// 事后排查「无回复/断流」无需抓包。
+		streamStartTime := time.Now()
+		var streamErrCount int
 
 		// Streaming text part: created on first delta and flushed to DB periodically
 		// so the UI shows live output instead of waiting for the full response.
@@ -1500,14 +1511,17 @@ outerLoop:
 				}
 
 			case provider.EventError:
+				streamErrCount++
 				errStr := evt.Error
 				// A transient transport-level stream error (e.g. HTTP/2 INTERNAL_ERROR from the
 				// provider) that occurs before ANY content was committed is safe to retry: no
 				// text/reasoning/tool part reached the DB or UI, so re-streaming produces no dupes.
 				if midStreamRetries < maxMidStreamRetries &&
+					turnRetryBudget < maxTurnRetryBudget &&
 					isTransientError(fmt.Errorf("%s", errStr)) &&
 					streamTextPart == nil && streamReasoningPart == nil && len(pendingToolCalls) == 0 {
 					midStreamRetries++
+					turnRetryBudget++
 					backoff := loopRetryBackoff(midStreamRetries)
 					slog.Warn("mid-stream transient error, restarting stream",
 						"session", sessionID, "provider", p.ID(), "model", modelID,
@@ -1671,12 +1685,23 @@ outerLoop:
 			finishReason != "" && finishReason != "aborted" &&
 			currentText.Len() == 0 && currentReasoning.Len() == 0 && len(pendingToolCalls) == 0 {
 			const maxZeroContentRetries = 2
-			if zeroContentRetries < maxZeroContentRetries {
+			if zeroContentRetries < maxZeroContentRetries && turnRetryBudget < maxTurnRetryBudget {
 				zeroContentRetries++
+				turnRetryBudget++
+				// Exponential backoff so a gateway that repeatedly returns empty
+				// completions doesn't burn retries in a tight loop.
+				backoff := loopRetryBackoff(zeroContentRetries)
 				slog.Warn("model finished with zero content, re-issuing stream",
 					"session", sessionID, "provider", p.ID(), "model", modelID,
 					"attempt", zeroContentRetries, "max", maxZeroContentRetries,
+					"turnBudget", turnRetryBudget, "backoff", backoff.String(),
 					"finish", finishReason)
+				select {
+				case <-ctx.Done():
+					exitReason = "aborted"
+					return ctx.Err()
+				case <-time.After(backoff):
+				}
 				goto streamRetry
 			}
 			slog.Error("model finished with zero content after retries",
@@ -1685,6 +1710,18 @@ outerLoop:
 			errStr := "model returned an empty response (no text, no reasoning, no tool calls)"
 			assistantMsg.Error = &errStr
 			finishReason = "error"
+		}
+		// 流诊断落盘：写入消息 Metadata，事后排查「无回复/断流」无需抓包。
+		assistantMsg.Metadata = &session.MessageMetadata{
+			Stream: &session.StreamDiagnostics{
+				Events:     len(streamResponseEvents),
+				TextChars:  currentText.Len(),
+				ReasonChar: currentReasoning.Len(),
+				ToolCalls:  len(pendingToolCalls),
+				Errors:     streamErrCount,
+				Finish:     finishReason,
+				DurationMs: time.Since(streamStartTime).Milliseconds(),
+			},
 		}
 		assistantMsg.Finish = &finishReason
 		if streamUsage != nil {

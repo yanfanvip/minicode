@@ -45,6 +45,29 @@ type MessageInfo struct {
 	Tokens    *TokenCounts `json:"tokens,omitempty"`
 	Error     *string      `json:"error,omitempty"`
 	CreatedAt int64        `json:"createdAt"`
+	// Metadata 保存流式响应的诊断信息（StreamDiagnostics），便于事后排查
+	// 「无回复/断流」类问题而无需抓包。普通消息可为空。
+	Metadata *MessageMetadata `json:"metadata,omitempty"`
+}
+
+// MessageMetadata 是消息级诊断信息，与工具 part 的 metadata 无关。
+type MessageMetadata struct {
+	// StreamDiagnostics：本次模型响应的流统计，由 agent loop 从收到的
+	// StreamEvent 计数得出。零值字段省略。
+	Stream *StreamDiagnostics `json:"stream,omitempty"`
+}
+
+// StreamDiagnostics 描述一次流式响应的事件分布，用于事后定位网关缺陷：
+// finish 有值 + error 空 + text/reasoning 为 0 即「无回复」特征；
+// sawDone=false 且 finish 缺失即「断流伪 stop」特征。
+type StreamDiagnostics struct {
+	Events     int    `json:"events,omitempty"`      // 收到的流事件总数
+	TextChars  int    `json:"textChars,omitempty"`   // 正文累计字符数
+	ReasonChar int    `json:"reasonChars,omitempty"` // 思考累计字符数
+	ToolCalls  int    `json:"toolCalls,omitempty"`   // 工具调用数
+	Errors     int    `json:"errors,omitempty"`      // EventError 数（重试前）
+	Finish     string `json:"finish,omitempty"`      // 最终 finish_reason
+	DurationMs int64  `json:"durationMs,omitempty"`  // 流耗时（毫秒）
 }
 
 type TokenCounts struct {

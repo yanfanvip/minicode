@@ -1,6 +1,6 @@
 import { For, Index, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ReasoningPartData, FilePartData } from '../api/client';
-import { replyAskUser, cancelToolCall } from '../api/client';
+import { replyAskUser, cancelToolCall, isNetworkishError } from '../api/client';
 import MarkdownContent from './markdown-content';
 import { useNote } from '../context/note';
 import { useSession } from '../context/session';
@@ -805,6 +805,9 @@ function AssistantMessage(props: {
     (props.msg.info.finish === 'length' || props.msg.info.finish === 'max_tokens');
   const [retrying, setRetrying] = createSignal(false);
 
+  // 流诊断（后端落库的 metadata.stream）：用于区分网络中断与模型报错。
+  const streamDiag = () => props.msg.info.metadata?.stream;
+
   const handleRetry = async (e: MouseEvent) => {
     e.stopPropagation();
     if (!props.onRetry || retrying() || props.retryDisabled?.()) return;
@@ -854,7 +857,26 @@ function AssistantMessage(props: {
           <div class="mt-2 text-[12px] text-red-300 bg-red-950/30 border border-red-800/40 rounded-md px-3 py-2">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0 break-words">
-                <span class="font-medium">错误：</span> {props.msg.info.error}
+                <span class="font-medium">
+                  {isNetworkishError(props.msg.info.error) ? '网络/网关错误：' : '错误：'}
+                </span>
+                {props.msg.info.error}
+                <Show when={streamDiag()}>
+                  <div class="mt-1 text-[10px] text-zinc-500 font-mono">
+                    {(() => {
+                      const d = streamDiag()!;
+                      const parts = [
+                        `事件 ${d.events ?? 0}`,
+                        `正文 ${d.textChars ?? 0} 字`,
+                        d.reasonChars ? `思考 ${d.reasonChars} 字` : '',
+                        d.toolCalls ? `工具 ${d.toolCalls}` : '',
+                        `finish=${d.finish || '(无)'}`,
+                        `耗时 ${(d.durationMs ?? 0) / 1000}s`,
+                      ].filter(Boolean);
+                      return `流诊断：${parts.join(' · ')}`;
+                    })()}
+                  </div>
+                </Show>
               </div>
               <Show when={props.onRetry}>
                 <button
