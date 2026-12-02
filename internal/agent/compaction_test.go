@@ -1304,3 +1304,22 @@ func TestStablePrefixHashStableAcrossAppendOnlyTurns(t *testing.T) {
 		t.Fatal("summary epoch change must flip prefix hash")
 	}
 }
+
+func TestStablePrefixHashIgnoresVolatileMemoryBlock(t *testing.T) {
+	tools := []provider.ToolDefinition{{Name: "read", Description: "read a file"}}
+	// Only the per-turn volatile memory block (Last Question / Last Response)
+	// differs — the compaction checkpoint is identical.
+	l1a := composeL1Summary("graph facts\n\n### Last Response\nprev answer\n\n### Last Question\nq1", "checkpoint")
+	l1b := composeL1Summary("graph facts\n\n### Last Response\nprev answer\n\n### Last Question\nq2", "checkpoint")
+	sa := ComputeStablePrefixSnapshot("L0", l1a, tools, 1, "")
+	sb := ComputeStablePrefixSnapshot("L0", l1b, tools, 1, sa.Hash)
+	if sa.Hash != sb.Hash || sb.PrefixHashChanged {
+		t.Fatalf("volatile memory churn must not flip the prefix hash: %s vs %s", sa.Hash, sb.Hash)
+	}
+	// The immutable compaction checkpoint must flip it.
+	l1c := composeL1Summary("graph facts\n\n### Last Question\nq2", "checkpoint-B")
+	sc := ComputeStablePrefixSnapshot("L0", l1c, tools, 1, sb.Hash)
+	if !sc.PrefixHashChanged {
+		t.Fatal("compaction checkpoint change must flip the prefix hash")
+	}
+}

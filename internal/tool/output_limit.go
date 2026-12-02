@@ -3,6 +3,7 @@ package tool
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -27,12 +28,38 @@ const (
 )
 
 // TruncateToolOutput shortens large tool output with a continuation hint.
+// Head and tail are both preserved (head-heavy split) so the crucial long-tail
+// content of the output — final matches, closing errors/summaries — survives
+// truncation instead of being silently dropped.
 func TruncateToolOutput(s string, maxBytes int) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	trimmed := strings.TrimRight(s[:maxBytes], " \t\n\r")
-	return trimmed + fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on project_context, or a narrower query]", maxBytes)
+	head := maxBytes * 3 / 4
+	tail := maxBytes - head
+	headEnd := trimToRuneStart(s, head)
+	tailStart := trimToRuneEnd(s, len(s)-tail)
+	headText := strings.TrimRight(s[:headEnd], " \t\n\r")
+	tailText := strings.TrimLeft(s[tailStart:], " \t\n\r")
+	return headText +
+		fmt.Sprintf("\n\n[中间省略 %d 字节]\n\n", len(s)-maxBytes) + tailText +
+		fmt.Sprintf("\n\n[output truncated at %d bytes — use read with offset/limit, subdir on project_context, or a narrower query]", maxBytes)
+}
+
+// trimToRuneStart moves i backwards so s[:i] ends on a rune boundary.
+func trimToRuneStart(s string, i int) int {
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
+}
+
+// trimToRuneEnd moves i forwards so s[i:] starts on a rune boundary.
+func trimToRuneEnd(s string, i int) int {
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return i
 }
 
 // LimitToolOutput applies the default MaxToolOutputBytes cap.
@@ -64,8 +91,10 @@ func truncateHeadTail(s string, maxBytes int) string {
 	}
 	head := maxBytes * 2 / 3
 	tail := maxBytes - head
-	headText := strings.TrimRight(s[:head], " \t\n\r")
-	tailText := strings.TrimLeft(s[len(s)-tail:], " \t\n\r")
+	headEnd := trimToRuneStart(s, head)
+	tailStart := trimToRuneEnd(s, len(s)-tail)
+	headText := strings.TrimRight(s[:headEnd], " \t\n\r")
+	tailText := strings.TrimLeft(s[tailStart:], " \t\n\r")
 	return headText +
 		fmt.Sprintf("\n\n[中间省略 %d 字节]\n\n", len(s)-maxBytes) +
 		tailText

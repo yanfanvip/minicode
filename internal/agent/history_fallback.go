@@ -1,8 +1,12 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
@@ -10,6 +14,111 @@ import (
 // when memory is disabled and L1 compaction summary is empty. This prevents
 // the model from losing all context about prior conversation.
 const fallbackHistoryTurns = 3
+
+// fallbackSummaryThresholdTokens gates the hybrid fallback summarization:
+// fallback history below this estimate is still sent verbatim (no extra LLM
+// call, no added latency); only larger history is summarized into L1.
+const fallbackSummaryThresholdTokens = 2000
+
+// isTurnStartUserMessage reports whether the message is a real user input that
+// can begin a turn: a user message with text or attached files (tool-result
+// user messages never qualify). File-only prompts (attachments without text)
+// must still be recognized — otherwise no turn start is found and the request
+// falls back to a degraded path.
+func isTurnStartUserMessage(m *session.MessageWithParts) bool {
+	if m.Info.Role != session.RoleUser {
+		return false
+	}
+	return hasTextPart(m) || hasFilePart(m)
+}
+
+func hasFilePart(m *session.MessageWithParts) bool {
+	for _, p := range m.Parts {
+		if p.Type == session.PartFile {
+			return true
+		}
+	}
+	return false
+}
+
+// fallbackTailTurns returns the index where the most recent maxTurns user turns
+// begin — the degraded-path replacement for sending the full history when the
+// current turn start cannot be determined (findTurnStartIndex returned -1).
+// Returns 0 only when no user turn exists at all (a session that short has no
+// history to blow up).
+func fallbackTailTurns(messages []*session.MessageWithParts, maxTurns int) int {
+	if maxTurns <= 0 {
+		return 0
+	}
+	found := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if isTurnStartUserMessage(messages[i]) {
+			found++
+			if found >= maxTurns {
+				return i
+			}
+		}
+	}
+	for i := 0; i < len(messages); i++ {
+		if isTurnStartUserMessage(messages[i]) {
+			return i
+		}
+	}
+	return 0
+}
+
+// estimateHistoryTokens gives a rough token estimate (≈4 chars per token) of
+// the raw payload of the given messages, used to gate fallback summarization.
+func estimateHistoryTokens(messages []*session.MessageWithParts) int {
+	var chars int
+	for _, msg := range messages {
+		for _, p := range msg.Parts {
+			chars += len(p.Data)
+		}
+	}
+	return chars / 4
+}
+
+// summarizeFallbackHistory implements the hybrid fallback: when the fallback
+// history (the turns prependFallbackHistory would carry verbatim) is small it
+// is left as-is ("" , false); when it exceeds the token threshold it is
+// summarized with the regular compaction summarizer so the request stays
+// smooth instead of jumping from "current turn only" to "three full turns".
+// Any failure falls back to verbatim history.
+func (lr *LoopRunner) summarizeFallbackHistory(
+	ctx context.Context,
+	p provider.Provider,
+	chatModelID string,
+	profile *ModelContextProfile,
+	baseSystem string,
+	tools []provider.ToolDefinition,
+	messages []*session.MessageWithParts,
+	turnStartIdx int,
+) (string, bool) {
+	if p == nil || turnStartIdx <= 0 {
+		return "", false
+	}
+	starts := findPreviousTurnStarts(messages, turnStartIdx, fallbackHistoryTurns)
+	if len(starts) == 0 {
+		return "", false
+	}
+	history := messages[starts[0]:turnStartIdx]
+	if estimateHistoryTokens(history) <= fallbackSummaryThresholdTokens {
+		return "", false
+	}
+	strategy := adjustCompactionStrategy(profile, baseSystem, "", tools)
+	strategy.UseLLMSummary = true
+	summary, err := lr.llmSummarizeMessages(ctx, p, chatModelID, convertMessages(history, messageConvertOpts{}), strategy, "")
+	if err != nil {
+		slog.Warn("fallback history summarize failed, keeping verbatim history", "err", err)
+		return "", false
+	}
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return "", false
+	}
+	return summary, true
+}
 
 // findPreviousTurnStarts finds indices of previous user turns (with text parts)
 // before turnStartIdx. Returns indices in descending order (most recent first),
@@ -19,10 +128,10 @@ func findPreviousTurnStarts(messages []*session.MessageWithParts, turnStartIdx i
 		return nil
 	}
 	var starts []int
-	// Scan backwards from turnStartIdx - 1 looking for user messages with text.
+	// Scan backwards from turnStartIdx - 1 looking for real user inputs.
 	i := turnStartIdx - 1
 	for i >= 0 && len(starts) < maxTurns {
-		if messages[i].Info.Role == session.RoleUser && hasTextPart(messages[i]) {
+		if isTurnStartUserMessage(messages[i]) {
 			starts = append(starts, i)
 			i--
 		} else {

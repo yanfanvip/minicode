@@ -392,14 +392,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 	// Inject recent task summaries from previous sessions into L1 context.
 	// Reads session.task_summary written by agents via the task_summary tool
-	// so the model knows what was accomplished in recent sessions.
+	// so the model knows what was accomplished in recent sessions. Summaries
+	// are relevance-ranked against the current question — unrelated task
+	// context is dropped instead of being injected as noise.
 	var recentTaskSummariesText string
 	{
 		st := lr.storeOf(ctx)
 		if st != nil {
-			if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, 3); err == nil && len(recents) > 0 {
+			if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, taskSummaryCandidates); err == nil && len(recents) > 0 {
+				query := ""
+				if msgs, merr := st.GetMessages(sessionID, "", 1000); merr == nil {
+					query = currentTaskSummaryQuery(msgs)
+				}
+				selected := selectRelevantTaskSummaries(ctx, taskSummaryEmbedder(), query, recents)
 				var sb strings.Builder
-				for _, r := range recents {
+				for _, r := range selected {
 					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
 				}
 				recentTaskSummariesText = truncateText(strings.TrimSpace(sb.String()), 1500)
@@ -747,23 +754,36 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		turnStartIdx := findTurnStartIndex(messages)
 		var modelMessages []provider.ModelMessage
+		// fallbackHistorySummary carries a hybrid on-the-fly summary of earlier
+		// turns; empty when history is sent verbatim (or absent).
+		var fallbackHistorySummary string
 		if memoryEnabled {
 			// Memory mode: current turn messages only; L1 injected into first user message.
 			memOpts := convertOptsForMemoryTurn(messages, turnStartIdx)
 			modelMessages = toProviderMessages(messages, true, messages, turnStartIdx, memOpts)
 		} else {
-			opts := convertOptsForTurn(messages, turnStartIdx)
 			// Current user turn messages; earlier turns live in L1 (injected into user, not system).
 			// When L1 is empty (no compaction summary and no memory), fall back to including
-			// a few previous user turns so the model retains conversation context.
+			// a few previous user turns so the model retains conversation context —
+			// summarized into L1 first when they are too large to send verbatim.
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
+				opts := convertOptsForTurn(messages, turnStartIdx)
 				currentTurn := messages[turnStartIdx:]
 				if compactionSummary == "" && recentTaskSummariesText == "" {
-					currentTurn = prependFallbackHistory(messages, turnStartIdx, "")
+					if sum, ok := lr.summarizeFallbackHistory(ctx, p, modelID, profile, system, providerTools, messages, turnStartIdx); ok {
+						fallbackHistorySummary = sum
+					} else {
+						currentTurn = prependFallbackHistory(messages, turnStartIdx, "")
+					}
 				}
 				modelMessages = toProviderMessages(currentTurn, false, messages, turnStartIdx, opts)
 			} else {
-				modelMessages = toProviderMessages(messages, false, messages, 0, opts)
+				// Turn start unknown — never send the full history: long sessions
+				// would blow past the context window and bypass every truncation
+				// design. Degrade to the most recent turns instead.
+				degradedStart := fallbackTailTurns(messages, fallbackHistoryTurns)
+				opts := convertOptsForTurn(messages, degradedStart)
+				modelMessages = toProviderMessages(messages[degradedStart:], false, messages, degradedStart, opts)
 			}
 		}
 
@@ -778,6 +798,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				l1Summary = recentBlock
 			} else {
 				l1Summary = recentBlock + "\n\n---\n\n" + l1Summary
+			}
+		}
+		// Hybrid fallback: summarized earlier turns ride in L1 instead of the
+		// message stream when they were too large to send verbatim.
+		if fallbackHistorySummary != "" {
+			fbBlock := "## 历史对话摘要\n\n" + fallbackHistorySummary
+			if l1Summary == "" {
+				l1Summary = fbBlock
+			} else {
+				l1Summary = fbBlock + "\n\n---\n\n" + l1Summary
 			}
 		}
 
@@ -2883,14 +2913,30 @@ func lastUserMessageID(messages []*session.MessageWithParts) *session.MessageID 
 // the tool trace accumulated before the injection.
 func findTurnStartIndex(messages []*session.MessageWithParts) int {
 	start := 0
+	checkedDangling := false
 	for i := len(messages) - 1; i >= 0; i-- {
 		if isTurnEndAssistantMessage(messages[i]) {
 			start = i + 1
 			break
 		}
+		// A tool-call assistant whose results never arrived AND that was
+		// abandoned by a later user input (cancelled/lost chain) is never
+		// completed by later messages — treat the chain break as a turn
+		// boundary so the next user input starts a turn instead of swallowing
+		// the abandoned task. A tool-call assistant at the tail with no later
+		// user input is merely in-flight and belongs to the current turn.
+		// Only the newest tool-call assistant can dangle; older ones are
+		// followed by results.
+		if !checkedDangling && isAssistantWithToolCalls(messages[i]) {
+			checkedDangling = true
+			if danglingToolChainEnd(messages, i) {
+				start = i + 1
+				break
+			}
+		}
 	}
 	for i := start; i < len(messages); i++ {
-		if isTextUserMessage(messages[i]) {
+		if isTurnStartUserMessage(messages[i]) {
 			return i
 		}
 	}
@@ -2918,11 +2964,60 @@ func findCompletedTurnStartIndex(messages []*session.MessageWithParts) int {
 		}
 	}
 	for i := start; i < end; i++ {
-		if isTextUserMessage(messages[i]) {
+		if isTurnStartUserMessage(messages[i]) {
 			return i
 		}
 	}
 	return -1
+}
+
+// isAssistantWithToolCalls reports whether the message is an assistant message
+// carrying tool calls (stored as tool parts on the assistant message).
+func isAssistantWithToolCalls(m *session.MessageWithParts) bool {
+	if m.Info.Role != session.RoleAssistant {
+		return false
+	}
+	for _, p := range m.Parts {
+		if p.Type == session.PartTool {
+			return true
+		}
+	}
+	return false
+}
+
+// hasToolResultAfter reports whether the tool results of the assistant message
+// at index i arrive (a user message carrying tool parts) before the next
+// assistant message. When they don't, the tool chain is dangling.
+func hasToolResultAfter(messages []*session.MessageWithParts, i int) bool {
+	for j := i + 1; j < len(messages); j++ {
+		if messages[j].Info.Role == session.RoleAssistant {
+			return false
+		}
+		if messages[j].Info.Role == session.RoleUser {
+			for _, p := range messages[j].Parts {
+				if p.Type == session.PartTool {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// danglingToolChainEnd reports whether the tool-call assistant at index i heads
+// an abandoned chain: its tool results never arrived and a later real user
+// input started something new. An assistant still waiting for its results at
+// the tail of the message list is in-flight, not dangling.
+func danglingToolChainEnd(messages []*session.MessageWithParts, i int) bool {
+	if hasToolResultAfter(messages, i) {
+		return false
+	}
+	for j := i + 1; j < len(messages); j++ {
+		if isTurnStartUserMessage(messages[j]) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTextUserMessage reports whether the message is a user message carrying a
@@ -2960,10 +3055,10 @@ func toProviderMessages(messages []*session.MessageWithParts, memoryMode bool, a
 	if memoryMode {
 		start := sliceStart
 		if start < 0 || start >= len(messages) {
-			// Fallback: last user message with a text part.
+			// Fallback: last real user input (text or attached files).
 			start = -1
 			for i := len(messages) - 1; i >= 0; i-- {
-				if isTextUserMessage(messages[i]) {
+				if isTurnStartUserMessage(messages[i]) {
 					start = i
 					break
 				}

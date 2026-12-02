@@ -162,3 +162,54 @@ func textJSON(text string) json.RawMessage {
 	b, _ := json.Marshal(session.TextPartData{Text: text})
 	return b
 }
+
+// toolPartJSON marshals a tool part payload for test fixtures.
+func toolPartJSON(callID, toolName string) json.RawMessage {
+	b, _ := json.Marshal(session.ToolPartData{Tool: toolName, CallID: callID, State: session.ToolState{Status: session.ToolCompleted}})
+	return b
+}
+
+func TestFindTurnStartIndex_AttachmentOnlyPromptWithInFlightTool(t *testing.T) {
+	// A file-only user prompt (no text part) must still be recognized as a
+	// turn start, and the in-flight tool call at the tail must not be treated
+	// as an abandoned chain.
+	stop := "stop"
+	toolCalls := "tool_calls"
+	fileData, _ := json.Marshal(session.FilePartData{})
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{ID: "m0", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q1")}}},
+		{Info: session.MessageInfo{ID: "m1", Role: session.RoleAssistant, Finish: &stop}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("a1")}}},
+		{Info: session.MessageInfo{ID: "m2", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartFile, Data: fileData}}},
+		{Info: session.MessageInfo{ID: "m3", Role: session.RoleAssistant, Finish: &toolCalls}, Parts: []session.Part{{Type: session.PartTool, Data: toolPartJSON("t1", "read")}}},
+	}
+	if got := findTurnStartIndex(msgs); got != 2 {
+		t.Fatalf("expected turn start 2 (attachment prompt), got %d", got)
+	}
+}
+
+func TestFindTurnStartIndex_AbandonedToolChainResetsTurn(t *testing.T) {
+	// q2's tool chain was abandoned (no tool result ever arrived) and the user
+	// asked q3 afterwards. The new question starts the turn instead of dragging
+	// the dead task along.
+	stop := "stop"
+	toolCalls := "tool_calls"
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{ID: "m0", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q1")}}},
+		{Info: session.MessageInfo{ID: "m1", Role: session.RoleAssistant, Finish: &stop}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("a1")}}},
+		{Info: session.MessageInfo{ID: "m2", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q2")}}},
+		{Info: session.MessageInfo{ID: "m3", Role: session.RoleAssistant, Finish: &toolCalls}, Parts: []session.Part{{Type: session.PartTool, Data: toolPartJSON("t1", "read")}}},
+		// tool result for t1 is missing — chain abandoned
+		{Info: session.MessageInfo{ID: "m4", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q3")}}},
+	}
+	if got := findTurnStartIndex(msgs); got != 4 {
+		t.Fatalf("expected turn start 4 (new question), got %d", got)
+	}
+}
+
+func TestFindTurnStartIndex_CompletedToolChainNotDangling(t *testing.T) {
+	// A completed tool chain mid-turn must not reset the turn start.
+	msgs := makeSteeringHistory()
+	if got := findTurnStartIndex(msgs); got != 0 {
+		t.Fatalf("expected turn start 0, got %d", got)
+	}
+}
