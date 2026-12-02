@@ -2353,8 +2353,9 @@ const probeImageTimeout = 15 * time.Second
 // a system hint telling the model to summarize and stop, preventing infinite tool loops.
 // Lowered from 1000 to 150 to catch runaway loops earlier, especially for models
 // with thinking disabled (e.g. mimo-v2.6-flash) where long tool chains cause context
-// loss and repeated identical calls.
-const MaxConsecutiveToolCalls = 150
+// loss and repeated identical calls. Raised to 300 to allow longer legitimate tool
+// chains while still bounding runaway loops.
+const MaxConsecutiveToolCalls = 300
 
 // MaxToolConsecutiveFailures (P2) is the per-tool consecutive failure threshold.
 // After this many failures in a row for the same tool, the loop injects a hint
