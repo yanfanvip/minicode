@@ -25,14 +25,11 @@ func NewTaskSummaryTool(store *session.Store) TaskSummaryTool {
 func (TaskSummaryTool) ID() string { return "task_summary" }
 
 func (TaskSummaryTool) Description() string {
-	return `会话总结/进度/遗留事项工具：跟踪任务进度、记录遗留事项并在会话结束时写入最终总结。
-action=progress（默认）：更新当前任务进度（topic+content），重复调用覆盖上一次进度；
-action=create：写入最终会话总结（仅 content），会话结束前必须调用；
-action=record：记录一条遗留事项（kind=issue|todo|info，content 自包含），返回 id；
-action=done：把遗留事项标记完成（id=record 返回的 id）；
-action=list：查询本会话遗留事项（可选 kind/status 过滤，默认只列 open）。
-总结内容会在后续新会话中作为历史任务摘要注入上下文；open 的遗留事项会自动注入为「遗留事项（未完成）」清单（跨会话、跨轮），供后续会话续做或由 action=done 勾销。
-参数: action(progress|create|record|done|list), topic(progress时标题), content(进度/总结/事项内容), kind(record时 issue|todo|info，默认 todo；list时可选过滤), id(done时事项id), status(list时可选过滤 open|done)`
+	return `会话进度/总结/遗留事项工具。action=progress 更新任务进度（topic+content，覆盖上一次）；
+create 写最终总结（会话结束且有可复用结果时）；record 记遗留事项（kind=issue|todo|info，content 自包含，返回 id）；
+done 勾销事项（id）；list 查询事项（可选 kind/status 过滤，默认 open）。
+调用时机与示例见「任务进度与会话总结」章节；open 事项会自动注入后续轮次/新会话。
+参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`
 }
 
 func (TaskSummaryTool) Parameters() json.RawMessage {

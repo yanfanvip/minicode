@@ -36,14 +36,10 @@ func NewNotebookTool(store *note.Store, embedder DocEmbedder) NotebookTool {
 func (NotebookTool) ID() string { return "notebook" }
 
 func (NotebookTool) Description() string {
-	return `笔记工具：沉淀精简任务笔记（整体框架、流程设计、约定/意图），支持完整 CRUD 与混合检索。
-action 省略或 create 时为写入/更新（同 category+topic 并非重复创建）；
-update 按 id 更新已有笔记内容；
-delete 按 id 删除；
-list 列出当前项目下所有笔记；
-search 支持向量语义 + FTS5 关键词混合检索。
-已沉淀的笔记会自动在 doc_retrieve 搜索时内联展示。
-参数: action(create|update|delete|list|search), category, topic, content(写入时), title(update时新标题), id(update/delete时), keyword(search时), max(search/list时)`
+	return `笔记工具：沉淀精简任务笔记（architecture=整体框架、flow=流程设计、convention=约定/意图）。
+action=create（默认，同 category+topic 覆盖更新）、update（按 id 改内容/标题）、delete、list、search（向量+FTS5 混合检索，keyword 传查询词）。
+笔记会在 doc_retrieve 搜索时自动内联展示。
+参数: action(create|update|delete|list|search), category, topic, content(写入), title(update), id(update/delete), keyword(search), max(search/list)`
 }
 
 func (NotebookTool) Parameters() json.RawMessage {
