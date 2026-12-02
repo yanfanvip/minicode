@@ -6,10 +6,11 @@ import (
 	"strings"
 )
 
-// xmlTagRe 匹配「XML 样标签」：开/闭/自闭合标签（形如 tool_call 开闭标签、
-// fn:x 自闭合标签）。限定标签名以字母开头，避免把 "a < b"、"i < 3" 这类比较
-// 表达式误判成标签。仅用于定位标签外形，是否转义由 dangerousTagName 决定。
-var xmlTagRe = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9_.:-]*(?:[^>\n]*)?>`)
+// xmlTagRe 只匹配「标签头」："<" 可选 "/" + 标签名（形如 <tool_call、</invoke、
+// <fn:x）。限定标签名以字母开头，避免把 "a < b"、"i < 3" 这类比较表达式误判成
+// 标签。标签头之后是否闭合（有无 ">"）在 escapeXMLTags 里逐个判定：完整标签与
+// 未闭合残片（文本末尾/跨 chunk 的 "<tool_use"）都属于危险外形，都需要破坏。
+var xmlTagRe = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9_.:-]*`)
 
 // dangerousTagNames 是「工具调用形态」标签名集合（小写）。只有这些标签会被
 // 上游网关（vLLM、llama.cpp server 等的 XML tool-call parser）误解析成真实
@@ -60,20 +61,30 @@ func escapeXMLTags(s string) (string, int) {
 	total := 0
 	last := 0
 	for _, loc := range matches {
+		if loc[0] < last {
+			// 落在已消费标签内部的标签头（属性值里的 "<" 等），跳过以保持
+			// 与整标签匹配一致的非重叠语义。
+			continue
+		}
+		// 标签头之后遇到 ">" 即完整标签；直到文本末尾都没有 ">" 则为未闭合
+		// 残片（文本截断/跨 chunk 拼接可被后续文本补齐成完整标签），同样处理。
+		end := loc[1]
+		if i := strings.IndexByte(s[end:], '>'); i >= 0 {
+			end += i + 1
+		}
 		b.WriteString(s[last:loc[0]])
-		tag := s[loc[0]:loc[1]]
+		tag := s[loc[0]:end]
 		if dangerousTagName(tagNameOf(tag)) {
 			b.WriteString(strings.Replace(tag, "<", "&lt;", 1))
 			total++
 		} else {
 			b.WriteString(tag)
 		}
-		last = loc[1]
+		last = end
 	}
 	b.WriteString(s[last:])
 	return b.String(), total
 }
-
 // tagNameOf 从标签外形（如 tool_call 闭标签、带属性的 invoke 开标签、
 // fn:x 自闭合标签）提取标签名（不含 "<"、可选的 "/" 与属性部分）。
 func tagNameOf(tag string) string {
@@ -81,7 +92,7 @@ func tagNameOf(tag string) string {
 	if strings.HasPrefix(name, "/") {
 		name = name[1:]
 	}
-	if i := strings.IndexAny(name, " \t>/"); i >= 0 {
+	if i := strings.IndexAny(name, " \t\r\n>/"); i >= 0 {
 		name = name[:i]
 	}
 	return name
