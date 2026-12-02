@@ -61,6 +61,9 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/memory/config", s.handleGetMemoryConfig)
 		r.Post("/memory/config", s.handleSetMemoryConfig)
 
+		r.Get("/summarizer/config", s.handleGetSummarizerConfig)
+		r.Post("/summarizer/config", s.handleSetSummarizerConfig)
+
 		r.Get("/history/config", s.handleGetHistoryConfig)
 		r.Post("/history/config", s.handleSetHistoryConfig)
 

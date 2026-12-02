@@ -3,9 +3,9 @@ import { useNavigate } from '@solidjs/router';
 import { useServer } from '../../context/server';
 import { useSession } from '../../context/session';
 import { useTheme } from '../../context/theme';
-import { getSearchConfig, setSearchConfig, getMemoryConfig, setMemoryConfig, getProviderConfigs, type MemoryConfig } from '../../api/client';
+import { getSearchConfig, setSearchConfig, getMemoryConfig, setMemoryConfig, getSummarizerConfig, setSummarizerConfig, getProviderConfigs, type MemoryConfig } from '../../api/client';
 import { EMBED_PROVIDERS, providerDefsFromConfigs } from '../../lib/providers';
-import { enabledSelectableModels, PROVIDER_LABELS } from '../../lib/models';
+import { enabledSelectableModels, providerLabel, PROVIDER_LABELS } from '../../lib/models';
 
 export default function GeneralSettings() {
   const server = useServer();
@@ -89,6 +89,14 @@ export default function GeneralSettings() {
           description="配置用于语义召回的 embedding 模型。默认使用内置本地模型（bge-small-zh-v1.5），无需网络调用（初次下载后）。"
         >
           <MemoryConfigForm />
+        </Card>
+
+        {/* Summarizer model */}
+        <Card
+          title="总结模型"
+          description="指定用于上下文压缩摘要、历史摘要与长思考摘要的模型。默认自动选择（优先轻量模型）。"
+        >
+          <SummarizerModelForm />
         </Card>
 
 
@@ -253,6 +261,7 @@ const DEFAULT_EMBED_MODEL_HINTS: Record<string, string> = {
 };
 
 function MemoryConfigForm() {
+  const navigate = useNavigate();
   const [providerId, setProviderId] = createSignal('local');
   const [embedModel, setEmbedModel] = createSignal('');
   const [embedProviders, setEmbedProviders] = createSignal(EMBED_PROVIDERS);
@@ -387,6 +396,84 @@ function MemoryConfigForm() {
           </Show>
         </div>
 
+        <Show when={error()}>
+          <p class="text-[11.5px] text-red-400">{error()}</p>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+function SummarizerModelForm() {
+  const session = useSession();
+  const [modelId, setModelId] = createSignal('');
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal('');
+
+  const modelOptions = createMemo(() => {
+    const enabled = enabledSelectableModels(session.models());
+    const current = modelId();
+    if (current && !enabled.some((m) => m.id === current)) {
+      const found = session.models().find((m) => m.id === current);
+      return found ? [found, ...enabled] : enabled;
+    }
+    return enabled;
+  });
+
+  onMount(async () => {
+    try {
+      const cfg = await getSummarizerConfig();
+      setModelId(cfg.modelId || '');
+    } catch {
+      // keep default (automatic)
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  const handleChange = async (value: string) => {
+    if (value === modelId()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const cfg = await setSummarizerConfig({ modelId: value });
+      setModelId(cfg.modelId || '');
+    } catch {
+      setError('保存失败，请稍后重试。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Show when={!loading()} fallback={
+      <div class="py-4 flex items-center gap-2 text-[12px] text-zinc-500">
+        <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v4m0 8v4m8-8h-4M8 12H4" />
+        </svg>
+        加载中…
+      </div>
+    }>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-[11px] text-zinc-500 mb-1.5">总结模型</label>
+          <select
+            value={modelId()}
+            disabled={saving()}
+            onChange={(e) => handleChange(e.currentTarget.value)}
+            class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)]
+                   text-[12.5px] text-zinc-100 focus:outline-none focus:border-[color:var(--border-strong)]"
+          >
+            <option value="">自动（按会话模型智能选择）</option>
+            <For each={modelOptions()}>
+              {(m) => <option value={m.id}>{m.name}（{providerLabel(m.providerId)}）</option>}
+            </For>
+          </select>
+          <p class="text-[11px] text-zinc-500 mt-1.5">
+            仅列出已启用且提供商可用的模型；选择后对上下文压缩摘要、历史摘要与长思考摘要生效。
+          </p>
+        </div>
         <Show when={error()}>
           <p class="text-[11.5px] text-red-400">{error()}</p>
         </Show>

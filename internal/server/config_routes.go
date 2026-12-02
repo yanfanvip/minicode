@@ -251,6 +251,28 @@ func (s *Server) handleSetHistoryConfig(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, &incoming)
 }
 
+func (s *Server) handleGetSummarizerConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := session.GetSummarizerConfig(s.globalDB)
+	if err != nil {
+		http.Error(w, "failed to read summarizer config", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleSetSummarizerConfig(w http.ResponseWriter, r *http.Request) {
+	var incoming session.SummarizerConfig
+	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if err := session.SetSummarizerConfig(s.globalDB, &incoming); err != nil {
+		http.Error(w, "failed to save summarizer config", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, &incoming)
+}
+
 func (s *Server) handleGetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err != nil {

@@ -470,6 +470,24 @@ export function setMemoryConfig(cfg: Omit<MemoryConfig, 'updatedAt'>): Promise<M
   });
 }
 
+// Summarizer config API
+export interface SummarizerConfig {
+  /** Model ID chosen for summarization work; empty = automatic. */
+  modelId: string;
+  updatedAt: number;
+}
+
+export function getSummarizerConfig(): Promise<SummarizerConfig> {
+  return fetchAPI('/summarizer/config');
+}
+
+export function setSummarizerConfig(cfg: Omit<SummarizerConfig, 'updatedAt'>): Promise<SummarizerConfig> {
+  return fetchAPI('/summarizer/config', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  });
+}
+
 // Provider config API
 /** Per-provider request body parameter policy: drop or override wire params. */
 export interface ParamPolicy {

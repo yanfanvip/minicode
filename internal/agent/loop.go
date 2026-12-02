@@ -640,6 +640,10 @@ outerLoop:
 			overrideTokens = learned
 		}
 		profile := ResolveContextProfileWithOverride(lr.Registry, modelID, p, overrideTokens)
+		if id := lr.summarizerModelOverride(); id != "" {
+			// User-chosen summarizer model (settings) beats the heuristic pick.
+			profile.SummarizerModelID = id
+		}
 
 		// Check if we should continue: last assistant finished means done
 		breakResult := shouldBreak(messages)

@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // ModelContextProfile describes context limits for the active chat model.
@@ -410,6 +411,28 @@ func selectSummarizerModel(providerID, chatModelID string) string {
 		}
 		return chatModelID
 	}
+}
+
+// summarizerModelOverride returns the summarizer model explicitly chosen in
+// settings (empty string = automatic). The chosen model must be resolvable by
+// the registry; otherwise it is ignored and callers fall back to the heuristic
+// selectSummarizerModel.
+func (lr *LoopRunner) summarizerModelOverride() string {
+	if lr.GlobalDB == nil {
+		return ""
+	}
+	cfg, err := session.GetSummarizerConfig(lr.GlobalDB)
+	if err != nil || cfg == nil {
+		return ""
+	}
+	id := strings.TrimSpace(cfg.ModelID)
+	if id == "" {
+		return ""
+	}
+	if lr.Registry == nil || lr.Registry.ResolveProvider(id) == nil {
+		return ""
+	}
+	return id
 }
 
 // estimateTextTokens approximates input tokens for a string. Prefers the

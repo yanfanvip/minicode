@@ -209,10 +209,13 @@ func (lr *LoopRunner) scheduleReasoningSummary(ctx context.Context, p provider.P
 	}()
 }
 
-// summarizeReasoning 用摘要模型（selectSummarizerModel 优先，失败回退会话模型）
-// 把长思考压缩为要点摘要。
+// summarizeReasoning 用摘要模型（设置指定优先，否则 selectSummarizerModel 启发式，
+// 失败回退会话模型）把长思考压缩为要点摘要。
 func (lr *LoopRunner) summarizeReasoning(ctx context.Context, p provider.Provider, chatModelID, text string) (string, error) {
-	summaryModel := selectSummarizerModel(p.ID(), chatModelID)
+	summaryModel := lr.summarizerModelOverride()
+	if summaryModel == "" {
+		summaryModel = selectSummarizerModel(p.ID(), chatModelID)
+	}
 	summaryProvider := p
 	if summaryModel != chatModelID {
 		if lr.Registry == nil {
