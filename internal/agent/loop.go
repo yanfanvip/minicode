@@ -1362,6 +1362,22 @@ outerLoop:
 					callID = "call_" + string(id.NewPartID())
 				}
 				startName := tool.CanonicalName(evt.ToolName)
+				// 入口防御：空名 tool call 直接丢弃。名字为空的调用既无法解析到
+				// 工具（executeTool 必然 unknown tool），又会在 tool-result 配对中
+				// 留下空名 part；它来自上游把文本（如思考里的字面工具标签）误解析
+				// 成凭空调用、或流尾强制 flush 名字未到达的 pending 调用。
+				// 丢弃后模型本轮拿不到结果，会自行发起正常调用。
+				if startName == "" {
+					slog.Warn("dropping tool call with empty name",
+						"session", sessionID, "callId", callID, "inputLen", len(evt.ToolInput))
+					lr.Bus.Publish("loop.tool-guard", map[string]any{
+						"sessionId": string(sessionID),
+						"guard":     "empty_tool_name",
+						"callId":    callID,
+						"reason":    "tool call 无工具名（疑似上游误解析），已丢弃",
+					})
+					break
+				}
 				// P3: per-response admission control — drop only once the
 				// per-response flood cap is exceeded, at receive time, before
 				// any part is created or executed. Dropped calls are absent

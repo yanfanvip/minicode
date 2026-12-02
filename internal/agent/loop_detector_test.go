@@ -195,6 +195,40 @@ func TestToolLoopDetector_EmptyReset(t *testing.T) {
 	}
 }
 
+// 回归：空名工具调用（上游误解析产物，工具名为空串）曾因 name=="" 哨兵
+// 冲突跳过 seenArgs 初始化，Observe 内向 nil map 赋值 panic（「会话异常中断:
+// assignment to entry in nil map」）。空名单工具轮、空名与正常名混轮、
+// 混合轮后紧接空名轮，均不得 panic 且跟踪状态保持一致。
+func TestToolLoopDetector_EmptyToolNameNoPanic(t *testing.T) {
+	d := NewToolLoopDetector()
+	// 单个空名调用一轮：旧代码在第一轮就 panic。
+	if looping, _ := d.Observe(pendingCalls("", `{}`, 1)); looping {
+		t.Fatal("empty-name round 1 must not loop")
+	}
+	// 连续空名轮同样不应 panic（同参连续达阈值时应能正常报循环）。
+	for i := 0; i < MaxIdenticalToolCallStreak+2; i++ {
+		d.Observe(pendingCalls("", `{}`, 1))
+	}
+
+	// 空名 + 正常名混轮：走 sameName=false 分支清空状态。
+	d = NewToolLoopDetector()
+	mixed := append(pendingCalls("", `{}`, 1), pendingCalls("read", `{"path":"a"}`, 1)...)
+	if looping, _ := d.Observe(mixed); looping {
+		t.Fatal("mixed empty-name round must not loop")
+	}
+	// 混合轮把 seenArgs 清成 nil，紧接空名单工具轮：曾是 nil map 赋值点。
+	if looping, _ := d.Observe(pendingCalls("", `{}`, 1)); looping {
+		t.Fatal("empty-name round after mixed round must not loop")
+	}
+
+	// Reset 后空名轮（seenArgs==nil + name 与零值相等）同样安全。
+	d = NewToolLoopDetector()
+	d.Reset()
+	if looping, _ := d.Observe(pendingCalls("", `{}`, 1)); looping {
+		t.Fatal("empty-name round after reset must not loop")
+	}
+}
+
 func TestLoopDetectorConstants(t *testing.T) {
 	if ThinkingLoopCheckInterval != 1000 {
 		t.Errorf("ThinkingLoopCheckInterval = %d, want 1000", ThinkingLoopCheckInterval)

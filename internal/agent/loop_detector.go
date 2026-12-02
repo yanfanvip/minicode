@@ -204,6 +204,7 @@ func (d *ToolLoopDetector) Observe(calls []pendingToolCall) (bool, string) {
 	}
 	next := make(map[string]int, len(calls))
 	name := ""
+	nameSet := false // 不能用 name=="" 做哨兵：上游误解析可产生空名工具调用（真实值恰为空串）
 	sameName := true
 	for _, tc := range calls {
 		fp := tc.Name + ":" + strings.TrimSpace(string(tc.Input))
@@ -211,8 +212,8 @@ func (d *ToolLoopDetector) Observe(calls []pendingToolCall) (bool, string) {
 		if next[fp] >= MaxIdenticalToolCallStreak {
 			return true, fmt.Sprintf("工具 %s 以相同参数连续调用 %d 轮", tc.Name, next[fp])
 		}
-		if name == "" {
-			name = tc.Name
+		if !nameSet {
+			name, nameSet = tc.Name, true
 		} else if name != tc.Name {
 			sameName = false
 		}
@@ -223,7 +224,10 @@ func (d *ToolLoopDetector) Observe(calls []pendingToolCall) (bool, string) {
 		d.name, d.seenArgs, d.staleStreak = "", nil, 0
 		return false, ""
 	}
-	if name != d.name {
+	// seenArgs 为 nil 时必须重建：混合轮/Reset 会把它清成 nil，而空名工具
+	// （name 恰为 ""，与零值 d.name 相等）不会触发下面的换名重建分支，
+	// 此前直接 seenArgs[fp]=true 会向 nil map 赋值 panic（会话异常中断）。
+	if name != d.name || d.seenArgs == nil {
 		d.name, d.seenArgs, d.staleStreak = name, make(map[string]bool, len(next)), 0
 	}
 	stale := true
