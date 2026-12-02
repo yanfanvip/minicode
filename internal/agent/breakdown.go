@@ -117,17 +117,16 @@ func extractJSONArray(s string) string {
 func ParseTasks(text string) ([]TaskDefinition, error) {
 	cleaned := strings.TrimSpace(text)
 
-	// Remove ```json ... ``` wrapping
+	// Remove ```json ... ``` wrapping. 闭合围栏只在末尾剥离：用 LastIndex 找闭合
+	// 时，若 JSON 字符串内容里含 ```（如任务描述里的代码示例），会把 JSON 截断。
 	if strings.HasPrefix(cleaned, "```") {
 		idx := strings.Index(cleaned[3:], "\n")
 		if idx >= 0 {
 			cleaned = cleaned[3+idx+1:]
 		}
-		closingIdx := strings.LastIndex(cleaned, "```")
-		if closingIdx >= 0 {
-			cleaned = cleaned[:closingIdx]
+		if trimmed := strings.TrimRight(cleaned, " \t\r\n"); strings.HasSuffix(trimmed, "```") {
+			cleaned = strings.TrimRight(trimmed[:len(trimmed)-3], " \t\r\n")
 		}
-		cleaned = strings.TrimSpace(cleaned)
 	}
 
 	// Find the JSON array in the text
