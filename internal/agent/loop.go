@@ -3419,7 +3419,10 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				ToolCalls: toolCallsJSON,
 			}
 			if len(textParts) > 0 {
-				msg.Content, _ = json.Marshal(strings.Join(textParts, ""))
+				// 带 tool_calls 的助手正文同样是回传文本，同样需要危险标签转义，
+				// 否则正文里的工具调用样标签会被上游网关误解析（与纯文本分支一致）。
+				content := escapeHistoryText("assistant", strings.Join(textParts, ""))
+				msg.Content, _ = json.Marshal(content)
 			}
 			if len(reasoningParts) > 0 {
 				msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
@@ -3445,7 +3448,8 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				// 解析只对「工具调用形态」标签（tool_call、function_calls、invoke 等）
 				// 误认成 tool_calls，普通标签（div、泛型 T 等）无关；故只转义危险
 				// 标签的外形，源码内容保持不失真（见 xml_escape.go）。
-				// 落库原文不变（KV cache 稳定性说明同见 xml_escape.go）。				output = escapeHistoryText("tool:"+tr.Tool, output)
+				// 落库原文不变（KV cache 稳定性说明同见 xml_escape.go）。
+				output = escapeHistoryText("tool:"+tr.Tool, output)
 				content, _ := json.Marshal(output)
 				msg := provider.ModelMessage{
 					Role:       "tool",
