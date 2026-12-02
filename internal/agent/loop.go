@@ -58,6 +58,9 @@ type LoopRunner struct {
 	CallGraphEnabled  bool
 	// GlobalDB is the process-wide DB (model preferences, provider config). Optional.
 	GlobalDB *db.DB
+	// compositions caches the last per-session context composition snapshot
+	// (process-local debug aid for the disclosure panel).
+	compositions sync.Map
 	// AskUser manages mid-loop user decisions for the ask_user tool.
 	AskUser *askuser.Manager
 	// ToolCalls tracks in-flight tool calls (callID -> cancel) so a single call
@@ -991,6 +994,35 @@ outerLoop:
 					lastStablePrefixHash = prefixSnap.Hash
 				}
 			}
+		}
+
+		// Publish the per-block context composition so the UI can show what
+		// the latest request carried (disclosure panel). Estimates only.
+		{
+			msgTokens := 0
+			for _, m := range streamMessages {
+				msgTokens += estimateMessageTokens(m)
+			}
+			blocks := []ContextBlock{
+				{Name: "L0（system+工具 schema）", Tokens: EstimateCacheablePrefixTokens(system) + estimateToolTokens(providerTools)},
+				{Name: "遗留事项", Tokens: estimateTextTokens(openItemsText)},
+				{Name: "历史任务摘要", Tokens: estimateTextTokens(recentTaskSummariesText)},
+				{Name: "MEMORY.md/定向块", Tokens: estimateTextTokens(dynamicText)},
+				{Name: "Agentic Memory", Tokens: estimateTextTokens(memoryText)},
+				{Name: "压缩摘要", Tokens: estimateTextTokens(compactionSummary)},
+				{Name: "当前轮消息", Tokens: msgTokens},
+			}
+			total := 0
+			for _, b := range blocks {
+				total += b.Tokens
+			}
+			lr.recordComposition(ContextComposition{
+				SessionID: string(sessionID),
+				Window:    profile.ContextWindowTokens,
+				Total:     total,
+				Blocks:    blocks,
+				At:        session.Now(),
+			})
 		}
 
 		maxOutputTokens := provider.ResolveMaxOutputTokens(effectiveReasoningMode)

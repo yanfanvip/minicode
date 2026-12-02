@@ -125,6 +125,21 @@ type SessionCompactionUsage struct {
 	RecentEvents     []CompactionEventRecord `json:"recentEvents"`
 }
 
+// handleGetContextComposition returns the per-block context composition of the
+// session's latest request (process-local snapshot for the disclosure panel).
+func (s *Server) handleGetContextComposition(w http.ResponseWriter, r *http.Request) {
+	sessionID := chi.URLParam(r, "sessionID")
+	if _, ok := s.requestWorkspaceForSession(w, r, session.SessionID(sessionID)); !ok {
+		return
+	}
+	comp := s.loopRunner.LastContextComposition(sessionID)
+	if comp == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"sessionId": sessionID, "blocks": nil, "totalTokens": 0})
+		return
+	}
+	writeJSON(w, http.StatusOK, comp)
+}
+
 // handleGetSessionCacheStats 获取单个会话的缓存统计
 func (s *Server) handleGetSessionCacheStats(w http.ResponseWriter, r *http.Request) {
 	sessionID := chi.URLParam(r, "sessionID")

@@ -1596,6 +1596,23 @@ export interface OverallCacheStats {
   compactionSessions: SessionCompactionUsage[];
 }
 
+export interface ContextBlock {
+  name: string;
+  tokens: number;
+}
+
+export interface ContextComposition {
+  sessionId: string;
+  windowTokens: number;
+  totalTokens: number;
+  blocks: ContextBlock[];
+  at: number;
+}
+
+export function getContextComposition(sessionId: string): Promise<ContextComposition> {
+  return fetchAPI(`/session/${sessionId}/context-composition`);
+}
+
 export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {
   return fetchAPI(`/session/${sessionId}/cache-stats`);
 }

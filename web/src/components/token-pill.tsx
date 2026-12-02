@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { useSession } from '../context/session';
-import { getSessionCacheSummary, type SessionCacheSummary, type MessageWithParts } from '../api/client';
+import { getContextComposition, getSessionCacheSummary, type ContextComposition, type SessionCacheSummary, type MessageWithParts } from '../api/client';
 
 interface Totals {
   input: number;
@@ -60,11 +60,23 @@ async function fetchCachedSummary(sessionId: string, force = false): Promise<Ses
 export default function TokenPill(props: { messages?: () => MessageWithParts[]; compact?: boolean } = {}) {
   const session = useSession();
   const [summary, setSummary] = createSignal<SessionCacheSummary | null>(null);
+  const [composition, setComposition] = createSignal<ContextComposition | null>(null);
+
+  const refreshComposition = async (sessionId: string) => {
+    try {
+      const comp = await getContextComposition(sessionId);
+      if (session.activeSession()?.id !== sessionId) return;
+      setComposition(comp?.blocks?.length ? comp : null);
+    } catch {
+      // Disclosure data is optional; keep whatever we had.
+    }
+  };
 
   const refreshSummary = async (sessionId: string, force = false) => {
     const next = await fetchCachedSummary(sessionId, force);
     if (!next || session.activeSession()?.id !== sessionId) return;
     setSummary(next);
+    void refreshComposition(sessionId);
   };
 
   createEffect(on(
@@ -72,6 +84,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[]; 
     (id) => {
       if (!id) {
         setSummary(null);
+        setComposition(null);
         return;
       }
       const cached = summaryCache.get(id);
@@ -130,7 +143,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[]; 
 
         {/* Hover breakdown — pt bridge keeps hover alive while moving into the panel */}
         <div
-          class="absolute top-full right-0 pt-1.5 w-56 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity"
+          class="absolute top-full right-0 pt-1.5 w-64 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity"
           style={{ 'z-index': 9999 }}
         >
           <div class="p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl">
@@ -146,6 +159,36 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[]; 
                 {totals().total.toLocaleString()}
               </span>
             </div>
+
+            {/* Context disclosure — per-block composition of the latest request */}
+            <Show when={composition()}>
+              <div class="mt-2 pt-2 border-t border-[color:var(--border-subtle)]">
+                <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1.5">上次请求构成</div>
+                <For each={composition()!.blocks}>
+                  {(b) => {
+                    const pct = () => {
+                      const w = composition()!.windowTokens;
+                      return w > 0 ? Math.min(100, (b.tokens / w) * 100) : 0;
+                    };
+                    return (
+                      <div class="py-0.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[11px] text-zinc-400 truncate">{b.name}</span>
+                          <span class="text-[11px] font-mono tabular-nums text-zinc-200 shrink-0">{b.tokens.toLocaleString()}</span>
+                        </div>
+                        <div class="mt-0.5 h-1 rounded-full bg-[color:var(--border-subtle)] overflow-hidden">
+                          <div class="h-full rounded-full bg-[color:var(--accent)] opacity-80" style={{ width: `${pct()}%` }} />
+                        </div>
+                      </div>
+                    );
+                  }}
+                </For>
+                <div class="mt-1.5 flex items-center justify-between text-[10px] text-zinc-500">
+                  <span>合计 {composition()!.totalTokens.toLocaleString()}</span>
+                  <span>窗口 {formatTokens(composition()!.windowTokens)}</span>
+                </div>
+              </div>
+            </Show>
           </div>
         </div>
       </div>
