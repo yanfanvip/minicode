@@ -1621,6 +1621,8 @@ outerLoop:
 					slog.Error("create reasoning part", "err", err)
 				}
 			}
+			// 长思考 LLM 摘要异步预热（一次性定稿进压缩缓存，供后续轮回传复用）。
+			lr.scheduleReasoningSummary(ctx, p, modelID, currentReasoning.String())
 		}
 
 		// Mark all pending tool calls as ready when the stream is done.
@@ -3351,7 +3353,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				msg := provider.ModelMessage{Role: "assistant"}
 				msg.Content, _ = json.Marshal(content)
 				if len(reasoningParts) > 0 {
-					msg.Reasoning = strings.Join(reasoningParts, "")
+					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 				}
 				result = append(result, msg)
 				continue
@@ -3366,7 +3368,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				msg.Content, _ = json.Marshal(strings.Join(textParts, ""))
 			}
 			if len(reasoningParts) > 0 {
-				msg.Reasoning = strings.Join(reasoningParts, "")
+				msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 			}
 			result = append(result, msg)
 		} else if m.Info.Role == session.RoleUser && len(toolResultParts) > 0 {
@@ -3441,7 +3443,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					Content: contentJSON,
 				}
 				if m.Info.Role == session.RoleAssistant && len(reasoningParts) > 0 {
-					msg.Reasoning = strings.Join(reasoningParts, "")
+					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 				}
 				result = append(result, msg)
 			}

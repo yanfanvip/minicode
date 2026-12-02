@@ -451,6 +451,9 @@ func estimateMessageTokens(m provider.ModelMessage) int {
 	if m.ToolCalls != nil {
 		tokens += estimateTextTokens(string(m.ToolCalls))
 	}
+	if m.Reasoning != "" {
+		tokens += estimateTextTokens(m.Reasoning)
+	}
 	for _, img := range m.Images {
 		tokens += len(img.Data)/4 + 85
 	}
