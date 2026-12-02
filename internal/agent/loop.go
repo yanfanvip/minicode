@@ -3354,6 +3354,8 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				if content == "" {
 					continue
 				}
+				// 见 xml_escape.go：网关可能把正文里的 XML 样标签误解析成工具调用。
+				content = escapeHistoryText("assistant", content)
 				msg := provider.ModelMessage{Role: "assistant"}
 				msg.Content, _ = json.Marshal(content)
 				if len(reasoningParts) > 0 {
@@ -3391,6 +3393,11 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				} else if tr.State.Error != nil {
 					output = "Error: " + *tr.State.Error
 				}
+				// 工具结果常含源码/文档里的 XML 样标签（<tag>、</tag> 等）。部分
+				// OpenAI 兼容网关对消息文本做 XML 工具调用解析，会把它们误认成
+				// tool_calls，导致内容截断/凭空工具调用。发送前转义标签外形，
+				// 落库原文不变（见 xml_escape.go 的 KV cache 稳定性说明）。
+				output = escapeHistoryText("tool:"+tr.Tool, output)
 				content, _ := json.Marshal(output)
 				msg := provider.ModelMessage{
 					Role:       "tool",
@@ -3406,9 +3413,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				}
 				result = append(result, msg)
 			}
-		} else {
-			// Plain text message (possibly with image/file attachments)
-			content := strings.Join(textParts, "")
+					} else {
+				// Plain text message (possibly with image/file attachments)
+				content := strings.Join(textParts, "")
+				// 历史助手正文里可能含模型自己输出的 XML 样标签（如演示用
+				// <tool_call> 示例），回传时同样转义，防止网关误解析。
+				content = escapeHistoryText(string(m.Info.Role), content)
 
 			if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
 				// Freeze to the message's CreatedAt so re-converts (and midnight

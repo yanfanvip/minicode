@@ -27,6 +27,7 @@ var (
 // content 不含标签时，Push 原样把文本归入 text、不产生 reasoning，行为完全不变。
 type thinkSplitter struct {
 	inThink bool
+	openTag string // 当前打开的开标签（"" = 未在思考块内），闭标签按对匹配
 	pending string // 可能是标签前缀的尾部，等下个 chunk 确认
 }
 
@@ -38,9 +39,14 @@ func (t *thinkSplitter) Push(content string) (string, string) {
 	t.pending = ""
 	for len(s) > 0 {
 		if t.inThink {
-			pos, n := indexThinkTag(s, thinkCloseTags)
+			// 闭标签必须与打开它的开标签配对：<think> 只被 </think> 闭合，
+			// <thinking> 只被 </thinking> 闭合。若混用匹配（如用 </thinking>
+			// 闭合 <think>），思考中含字面标签或另一变体标签时会被提前闭
+			// 合，导致「思考中断、后半段被误归正文」。
+			closeTags := []string{pairedCloseTag(t.openTag)}
+			pos, n := indexThinkTag(s, closeTags)
 			if pos < 0 {
-				head, tail := splitThinkTailPrefix(s, thinkCloseTags)
+				head, tail := splitThinkTailPrefix(s, closeTags)
 				rb.WriteString(head)
 				t.pending = tail
 				return rb.String(), tb.String()
@@ -50,12 +56,20 @@ func (t *thinkSplitter) Push(content string) (string, string) {
 			t.inThink = false
 			continue
 		}
-		pos, n := indexThinkTag(s, thinkOpenTags)
+		pos2, n := indexThinkTag(s, thinkOpenTags)
+		pos := pos2
 		if pos < 0 {
 			head, tail := splitThinkTailPrefix(s, thinkOpenTags)
 			tb.WriteString(head)
 			t.pending = tail
 			return rb.String(), tb.String()
+		}
+		// n 即标签长度：think 开标签 7 字节、thinking 开标签 11 字节，
+		// 由此还原实际打开的标签，闭标签按对匹配。
+		if n == len(thinkTagOpenAlt) {
+			t.openTag = thinkTagOpenAlt
+		} else {
+			t.openTag = thinkTagOpen
 		}
 		tb.WriteString(s[:pos])
 		s = s[pos+n:]
@@ -74,6 +88,15 @@ func (t *thinkSplitter) Flush() (string, string) {
 	x := t.pending
 	t.pending = ""
 	return "", x
+}
+
+// pairedCloseTag 返回与开标签配对的闭标签：<think>→</think>、<thinking>→</thinking>。
+// 未知/空开标签兜底 </think>。
+func pairedCloseTag(open string) string {
+	if open == thinkTagOpenAlt {
+		return thinkTagCloseAlt
+	}
+	return thinkTagClose
 }
 
 // indexThinkTag 返回 s 中最早出现的任一标签的位置与该标签长度；无匹配返回 (-1, 0)。

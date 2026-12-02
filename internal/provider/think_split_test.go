@@ -146,3 +146,16 @@ func TestThinkSplit_PartialTagLikeTextNotSplit(t *testing.T) {
 		t.Fatalf("text = %q, want unchanged %q", x, in)
 	}
 }
+
+// 思考内容里出现另一变体的闭标签时，不得提前闭合当前思考块：
+// <think>...</thinking> 不是合法配对，思考应延续到真正的 </think>。
+func TestThinkSplit_MismatchedCloseTagDoesNotClose(t *testing.T) {
+	s := &thinkSplitter{}
+	r, x := pushAll(s, thinkTagOpen+"思考A"+thinkTagCloseAlt+"仍在思考"+thinkTagClose+"正文")
+	if r != "思考A"+thinkTagCloseAlt+"仍在思考" {
+		t.Fatalf("reasoning = %q", r)
+	}
+	if x != "正文" {
+		t.Fatalf("text = %q", x)
+	}
+}
