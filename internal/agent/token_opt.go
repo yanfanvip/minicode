@@ -125,27 +125,38 @@ func formatMemorySessionSummary(memoryText string) string {
 
 const memoryL1Header = "## Agentic Memory Context"
 
+// dynamicL0MaxChars caps the MEMORY.md body moved out of the system prompt
+// into L1's per-turn memory block.
+const dynamicL0MaxChars = 24_000
+
 // stripMemoryFromL1 splits composed L1 into memory (static per loop) and compaction parts.
+// The memory block may sit anywhere among "---"-separated sections (task
+// summaries and open-items blocks are prepended ahead of it), so scanning
+// every section is required for correct prefix-hash attribution.
 func stripMemoryFromL1(l1 string) (memoryPart, compactionPart string) {
 	l1 = strings.TrimSpace(l1)
 	if l1 == "" {
 		return "", ""
 	}
-	if !strings.HasPrefix(l1, memoryL1Header) {
+	sections := strings.Split(l1, "\n\n---\n\n")
+	memIdx := -1
+	for i, s := range sections {
+		if strings.HasPrefix(strings.TrimSpace(s), memoryL1Header) {
+			memIdx = i
+			break
+		}
+	}
+	if memIdx < 0 {
 		return "", l1
 	}
-	rest := strings.TrimSpace(l1[len(memoryL1Header):])
-	rest = strings.TrimPrefix(rest, "\n\n")
-	if rest == "" {
-		return l1, ""
+	memBlock := strings.TrimSpace(sections[memIdx])
+	if memBlock == memoryL1Header {
+		memBlock = ""
 	}
-	sections := strings.SplitN(rest, "\n\n---\n\n", 2)
-	if len(sections) == 1 {
-		return memoryL1Header + "\n\n" + strings.TrimSpace(sections[0]), ""
-	}
-	memBody := strings.TrimSpace(sections[0])
-	memBlock := memoryL1Header + "\n\n" + memBody
-	return memBlock, strings.TrimSpace(sections[1])
+	rest := make([]string, 0, len(sections)-1)
+	rest = append(rest, sections[:memIdx]...)
+	rest = append(rest, sections[memIdx+1:]...)
+	return memBlock, strings.TrimSpace(strings.Join(rest, "\n\n---\n\n"))
 }
 
 // composeL1Summary merges memory context and compaction summary into L1 payload.

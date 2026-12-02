@@ -71,3 +71,21 @@ func TestStripRedundantExplorationPrompts(t *testing.T) {
 		t.Fatal("should not strip without AGENT.md")
 	}
 }
+
+func TestBuildSystemPrompt_MemoryMDBodyStaysOutOfSystem(t *testing.T) {
+	// MEMORY.md body is injected via L1's dynamic block; the system prompt
+	// must keep only the hint line so BaseSystem stays stable across turns.
+	agent := Agent{ID: "build", Name: "Build", System: "sys body", Tools: []string{"write"}}
+	prompt := buildSystemPrompt(agent, "/w", "/w", true, "", true, nil, 0, 0)
+	if strings.Contains(prompt, "MEMORY.md（项目长期记忆）") {
+		t.Fatal("MEMORY.md body must not be part of the system prompt")
+	}
+	missing := buildSystemPrompt(agent, "/w", "/w", true, "", false, nil, 0, 0)
+	if !strings.Contains(missing, "未找到 MEMORY.md") {
+		t.Fatal("missing-MEMORY.md hint expected when file absent")
+	}
+	present := buildSystemPrompt(agent, "/w", "/w", true, "", true, nil, 0, 0)
+	if strings.Contains(present, "未找到 MEMORY.md") {
+		t.Fatal("missing-MEMORY.md hint must not appear when file present")
+	}
+}

@@ -492,11 +492,25 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	if activeMCP != nil && agent.AllowMCP {
 		cachedMCP = activeMCP.Tools()
 	}
-	vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
-	cachedBaseSystem := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, agentMDContent, memoryMDContent, cachedMCP, vpW, vpH)
-	if orientLite != "" {
-		cachedBaseSystem += "\n\n" + orientLite
+	// Dynamic L0 content (MEMORY.md body + orientation block) is injected via
+	// L1's per-turn memory block instead of the system prompt: it changes as
+	// memory grows and indexes update, and keeping it out of BaseSystem keeps
+	// the system-prefix KV cache valid across turns.
+	var dynamicL0 strings.Builder
+	if memoryMDContent != "" {
+		dynamicL0.WriteString("## MEMORY.md（项目长期记忆）\n\n")
+		dynamicL0.WriteString(truncateText(memoryMDContent, dynamicL0MaxChars))
 	}
+	if orientLite != "" {
+		if dynamicL0.Len() > 0 {
+			dynamicL0.WriteString("\n\n---\n\n")
+		}
+		dynamicL0.WriteString(orientLite)
+	}
+	dynamicText := strings.TrimSpace(dynamicL0.String())
+
+	vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
+	cachedBaseSystem := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, agentMDContent, memoryMDContent != "", cachedMCP, vpW, vpH)
 
 	// Resolve tools once per loop for L0 schema + stable tools[] (KV cache).
 	var toolsRegBoot *tool.Registry
@@ -832,7 +846,10 @@ outerLoop:
 
 		l1Summary := compactionSummary
 		if memoryEnabled {
-			l1Summary = composeL1Summary(memoryText, compactionSummary)
+			memBlock := strings.TrimSpace(dynamicText + "\n\n" + memoryText)
+			l1Summary = composeL1Summary(memBlock, compactionSummary)
+		} else if dynamicText != "" {
+			l1Summary = composeL1Summary(dynamicText, compactionSummary)
 		}
 		// Prepend recent task summaries to L1 so the model knows what was done before.
 		if recentTaskSummariesText != "" {
@@ -3454,7 +3471,7 @@ func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified st
 	return "", false
 }
 
-func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, memoryMDContent string, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
+func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
 	if stateDir == "" {
 		stateDir = workDir
 	}
@@ -3476,15 +3493,15 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 		prompt += filterAgentMDForRole(agentMDContent, a.ID)
 	}
 
-	if memoryMDContent != "" {
-		prompt += memoryMDContent
-	}
+	// MEMORY.md body is injected via L1's per-turn memory block (dynamicL0),
+	// not here — keeping BaseSystem stable preserves the system-prefix KV
+	// cache when memory grows.
 
 	canWriteFiles := a.HasTool("write") || a.HasTool("edit")
-	prompt += "\n\n" + memoryMDPrompt(canWriteFiles, memoryMDContent != "")
+	prompt += "\n\n" + memoryMDPrompt(canWriteFiles, hasMemoryMD)
 
 	// When no MEMORY.md exists and the agent can create one, prompt it to do so.
-	if memoryMDContent == "" && canWriteFiles {
+	if !hasMemoryMD && canWriteFiles {
 		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在 .minicode/MEMORY.md 创建一个。"
 	}
 

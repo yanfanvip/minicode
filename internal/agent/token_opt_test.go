@@ -123,6 +123,32 @@ func TestStripMemoryFromL1(t *testing.T) {
 	}
 }
 
+func TestStripMemoryFromL1_MemoryBlockNotFirst(t *testing.T) {
+	// Task summaries / open-items blocks are prepended ahead of the memory
+	// block; the memory section must still be recognized and stripped.
+	memBlock := composeL1Summary("动态内容", "")
+	l1 := "## 遗留事项（未完成）\n\n- [todo][itm_a] x\n\n---\n\n" + memBlock + "\n\n---\n\ncompaction text"
+	mem, comp := stripMemoryFromL1(l1)
+	if !strings.Contains(mem, "动态内容") {
+		t.Fatalf("memory block not extracted: %q", mem)
+	}
+	if strings.Contains(comp, memoryL1Header) || !strings.Contains(comp, "遗留事项") || !strings.Contains(comp, "compaction text") {
+		t.Fatalf("compaction part wrong: %q", comp)
+	}
+}
+
+func TestStripMemoryFromL1_MemoryBlockLast(t *testing.T) {
+	memBlock := composeL1Summary("尾部记忆", "")
+	l1 := "## 历史任务摘要\n\nabc\n\n---\n\n" + memBlock
+	mem, comp := stripMemoryFromL1(l1)
+	if !strings.Contains(mem, "尾部记忆") {
+		t.Fatalf("memory block not extracted: %q", mem)
+	}
+	if !strings.Contains(comp, "历史任务摘要") {
+		t.Fatalf("compaction part wrong: %q", comp)
+	}
+}
+
 func TestExcerptPlanDraft(t *testing.T) {
 	short := "## 目标\n实现 X"
 	if got := excerptPlanDraft(short); got != short {
