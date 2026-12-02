@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"math"
 	"strings"
 	"unicode"
 
@@ -42,28 +41,13 @@ type ModelContextProfile struct {
 }
 
 // ensureTierDefaults derives tier thresholds from the declared model window.
-// Windows below MinManagedContextWindow keep proactive compaction disabled.
+// Small windows below MinManagedContextWindow use a tighter ratio ladder so
+// proactive compaction still acts as a safety net (tool pruning + hard floor)
+// instead of being disabled entirely.
 func (p *ModelContextProfile) ensureTierDefaults() {
 	window := p.ContextWindowTokens
 	if window <= 0 {
 		window = provider.DefaultContextWindowTokens
-	}
-	if window < provider.MinManagedContextWindow {
-		disabled := math.MaxInt
-		if p.TierToolCompressTokens == 0 {
-			p.TierToolCompressTokens = disabled
-		}
-		if p.TierSummaryTokens == 0 {
-			p.TierSummaryTokens = disabled
-		}
-		if p.TierForceCompressTokens == 0 {
-			p.TierForceCompressTokens = disabled
-		}
-		if p.ForceCompressTargetTokens == 0 {
-			p.ForceCompressTargetTokens = window
-		}
-		applyCapacityDefaults(p, window)
-		return
 	}
 	toolR, summaryR, forceR, targetR := tierRatiosForWindow(window)
 	if p.TierToolCompressTokens == 0 {
@@ -263,12 +247,24 @@ const (
 	tierSummaryRatioMid         = 0.60
 	tierForceCompressRatioMid   = 0.80
 	forceCompressTargetRatioMid = 0.25
+
+	// Small-window ladder (< MinManagedContextWindow): pruning starts early
+	// and the hard floor sits close to the window so long turns degrade
+	// gracefully (tool pruning, then hard truncation) instead of hitting a
+	// wall with no proactive compaction at all.
+	tierToolCompressRatioSmall    = 0.55
+	tierSummaryRatioSmall         = 0.80
+	tierForceCompressRatioSmall   = 0.92
+	forceCompressTargetRatioSmall = 0.50
 )
 
 // tierRatiosForWindow returns tool/summary/force/target ratios for W.
-// 128K–511K use elevated mid-window ratios; ≥512K (and 64K–127K) use defaults.
+// 128K–511K use elevated mid-window ratios; ≥512K (and 64K–127K) use defaults;
+// below MinManagedContextWindow the small-window ladder applies.
 func tierRatiosForWindow(window int) (tool, summary, force, target float64) {
 	switch {
+	case window < provider.MinManagedContextWindow:
+		return tierToolCompressRatioSmall, tierSummaryRatioSmall, tierForceCompressRatioSmall, forceCompressTargetRatioSmall
 	case window >= 128_000 && window < 512_000:
 		return tierToolCompressRatioMid, tierSummaryRatioMid, tierForceCompressRatioMid, forceCompressTargetRatioMid
 	default:

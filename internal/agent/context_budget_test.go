@@ -75,11 +75,24 @@ func TestTierThresholdsScaleWithContextWindow(t *testing.T) {
 	}
 }
 
-func TestTierThresholdsDisabledBelow64K(t *testing.T) {
+func TestTierThresholdsSmallWindowLadder(t *testing.T) {
 	p := &ModelContextProfile{ContextWindowTokens: 32_000}
 	p.ensureTierDefaults()
-	if p.TierToolCompressTokens <= p.ContextWindowTokens {
-		t.Fatalf("proactive compaction should be disabled below 64K: tier=%d", p.TierToolCompressTokens)
+	// Small windows keep proactive compaction enabled as a safety net:
+	// 55% tool prune / 80% summary / 92% force → 50% target.
+	for _, tt := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"tool", p.TierToolCompressTokens, 17_600},
+		{"summary", p.TierSummaryTokens, 25_600},
+		{"force", p.TierForceCompressTokens, 29_440},
+		{"target", p.ForceCompressTargetTokens, 16_000},
+	} {
+		if diff := tt.got - tt.want; diff > 1 || diff < -1 {
+			t.Fatalf("%s = %d, want ~%d", tt.name, tt.got, tt.want)
+		}
 	}
 }
 

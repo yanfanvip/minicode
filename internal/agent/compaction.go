@@ -43,6 +43,11 @@ type PlanContextParams struct {
 	Messages       []provider.ModelMessage
 	Tools          []provider.ToolDefinition
 	Force          bool // force compaction even below soft limit
+	// SummaryCooldown is set by the loop when an LLM summary ran recently.
+	// Tier 2 then defers to tool-only pruning so the threshold is not
+	// summarized repeatedly in quick succession. Tier 3 (last-resort floor)
+	// and manual Force are unaffected.
+	SummaryCooldown bool
 }
 
 // PlanContextResult is the planned request payload after optional compaction.
@@ -85,19 +90,42 @@ func formatSummaryAddendum(summary string) string {
 }
 
 func renderMessagesForSummary(messages []provider.ModelMessage) string {
+	// Per-message preview budgets: the newest exchanges use larger budgets.
+	type budgets struct{ text, toolPreview int }
+	perIdx := make(map[int]budgets)
+	seenText, seenTool := 0, 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		switch {
+		case m.Role == "tool":
+			if seenTool < recentSummaryKeep {
+				perIdx[i] = budgets{maxSummaryTextCharsRecent, maxSummaryToolPreviewRecent}
+				seenTool++
+			}
+		case modelMessageHasText(m):
+			if seenText < recentSummaryKeep {
+				perIdx[i] = budgets{maxSummaryTextCharsRecent, maxSummaryToolPreview}
+				seenText++
+			}
+		}
+	}
 	var history strings.Builder
-	for _, m := range messages {
+	for i, m := range messages {
+		b := budgets{maxSummaryTextChars, maxSummaryToolPreview}
+		if v, ok := perIdx[i]; ok {
+			b = v
+		}
 		var content string
 		if m.Content != nil {
 			_ = json.Unmarshal(m.Content, &content)
 		}
 		switch {
 		case m.Role == "tool":
-			fmt.Fprintf(&history, "%s\n\n", compactToolResultForSummary(m.Name, content))
+			fmt.Fprintf(&history, "%s\n\n", compactToolResultForSummary(m.Name, content, b.toolPreview))
 		case m.ToolCalls != nil:
 			fmt.Fprintf(&history, "%s\n\n", compactToolCallsForSummary(m.ToolCalls))
 		case content != "":
-			fmt.Fprintf(&history, "[%s]: %s\n\n", m.Role, compactTextForSummary(content))
+			fmt.Fprintf(&history, "[%s]: %s\n\n", m.Role, compactTextForSummary(content, b.text))
 		}
 	}
 	return history.String()
@@ -106,15 +134,28 @@ func renderMessagesForSummary(messages []provider.ModelMessage) string {
 const maxSummaryTextChars = 500
 const maxSummaryToolPreview = 100
 
-func compactTextForSummary(text string) string {
+// Recent exchanges get a larger preview budget so decisions, file paths and
+// errors from the latest turns survive summarization; older history stays at
+// the compact budget.
+const recentSummaryKeep = 3
+const maxSummaryTextCharsRecent = 2000
+const maxSummaryToolPreviewRecent = 400
+
+func compactTextForSummary(text string, budget int) string {
+	if budget <= 0 {
+		budget = maxSummaryTextChars
+	}
 	text = strings.TrimSpace(text)
-	if len(text) <= maxSummaryTextChars {
+	if len(text) <= budget {
 		return text
 	}
-	return text[:maxSummaryTextChars] + "...(truncated)"
+	return text[:budget] + "...(truncated)"
 }
 
-func compactToolResultForSummary(toolName, content string) string {
+func compactToolResultForSummary(toolName, content string, previewBudget int) string {
+	if previewBudget <= 0 {
+		previewBudget = maxSummaryToolPreview
+	}
 	name := strings.TrimSpace(toolName)
 	if name == "" {
 		name = "tool"
@@ -141,8 +182,8 @@ func compactToolResultForSummary(toolName, content string) string {
 	if preview == "" && len(lines) > 1 {
 		preview = strings.TrimSpace(lines[1])
 	}
-	if len(preview) > maxSummaryToolPreview {
-		preview = preview[:maxSummaryToolPreview] + "..."
+	if len(preview) > previewBudget {
+		preview = preview[:previewBudget] + "..."
 	}
 	return fmt.Sprintf("[tool result %s]: ok (%d bytes) %s", name, len(content), preview)
 }
@@ -647,14 +688,18 @@ func (lr *LoopRunner) runSummaryCompaction(
 		result.Reason = compactionReasonTruncate
 	}
 
-	target := forceTarget
-	if target <= 0 {
-		target = strategy.ForceCompressTargetTokens
-	}
 	// BaseSystem/SessionSummary/Tools are invariant across passes (only
 	// result.Messages shrinks each iteration), so compute their token cost
 	// once instead of re-estimating it on every one of the up to 8 passes.
 	overhead := estimateFixedOverhead(params.BaseSystem, result.SessionSummary, params.Tools)
+	target := forceTarget
+	if target <= 0 {
+		// Tier 2 soft path: compactMessages already split the history at
+		// RecentBudgetTokens. Only converge further on split-boundary slack —
+		// never force down to the Tier-3 target here, which would over-compress
+		// ordinary tier-2 compaction to ~20% of the window.
+		target = overhead + strategy.RecentBudgetTokens
+	}
 	for pass := 0; pass < 8 && result.TokensAfter > target && len(result.Messages) > 2; pass++ {
 		messageBudget := target - overhead
 		if messageBudget < 1024 {
@@ -756,14 +801,63 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 			}
 			return result
 		}
+		if params.SummaryCooldown {
+			// Cooldown: an LLM summary ran a few steps ago. Make do with
+			// tool-only pruning and defer the next summary — summarizing at
+			// the threshold in quick succession burns summarizer tokens and
+			// discards context that was just distilled. The tier-3 force
+			// floor below remains available if usage keeps climbing.
+			result.Messages = pre
+			result.TokensAfter = afterSmall
+			result.DidCompact = afterSmall+MinCompactionTokenSavings <= tokensBefore ||
+				len(result.Messages)+MinCompactionMessageDrop <= len(params.Messages)
+			if result.DidCompact {
+				result.Reason = compactionReasonToolCompress
+			} else {
+				result.Messages = params.Messages
+				result.TokensAfter = tokensBefore
+			}
+			return result
+		}
 		out := lr.runSummaryCompaction(params, strategy, pre, 0)
 		out.Tier = 2
 		return out
 
 	default:
-		// Tier 3 / Force: same summary path, converge toward 20% W.
+		// Tier 3 / Force: same summary path, converge toward the force target.
 		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
-		out := lr.runSummaryCompaction(params, strategy, pre, strategy.ForceCompressTargetTokens)
+		forceTarget := strategy.ForceCompressTargetTokens
+		if !params.Force {
+			// Auto tier 3 soft landing: if tool pruning alone already reached
+			// the force target, skip the LLM summary entirely. Manual Force
+			// keeps the full summary path — the user asked for a cleanup.
+			afterPre := estimateRequestTokens(buildStreamRequestForEstimate(
+				params.BaseSystem, params.SessionSummary, pre, params.Tools))
+			if afterPre <= forceTarget {
+				res := PlanContextResult{
+					SessionSummary: params.SessionSummary,
+					Messages:       pre,
+					TokensBefore:   tokensBefore,
+					TokensAfter:    afterPre,
+					Tier:           3,
+				}
+				res.DidCompact = res.TokensAfter+MinCompactionTokenSavings <= tokensBefore ||
+					len(res.Messages)+MinCompactionMessageDrop <= len(params.Messages)
+				if res.DidCompact {
+					res.Reason = compactionReasonToolCompress
+				} else {
+					res.Messages = params.Messages
+					res.TokensAfter = tokensBefore
+				}
+				return res
+			}
+			if afterPre < strategy.TierForceCompressTokens {
+				// Pruning dropped us back below the force line: summarize
+				// without the hard convergence target (same as tier 2).
+				forceTarget = 0
+			}
+		}
+		out := lr.runSummaryCompaction(params, strategy, pre, forceTarget)
 		out.Tier = 3
 		return out
 	}
@@ -916,6 +1010,7 @@ func (lr *LoopRunner) llmSummarizeMessages(
 	strategy CompactionStrategy,
 	priorSummary string,
 ) (string, error) {
+	start := time.Now()
 	historyText := renderMessagesForSummary(oldMessages)
 	if historyText == "" {
 		return "", nil
@@ -980,6 +1075,9 @@ func (lr *LoopRunner) llmSummarizeMessages(
 	if summary.Len() == 0 {
 		return "", fmt.Errorf("empty summary")
 	}
+	slog.Debug("llm summarize completed",
+		"model", summaryModel, "duration", time.Since(start),
+		"history_chars", len(historyText), "summary_chars", summary.Len())
 	return summary.String(), nil
 }
 
