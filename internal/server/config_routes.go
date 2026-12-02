@@ -229,6 +229,28 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+func (s *Server) handleGetHistoryConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := session.GetHistoryConfig(s.globalDB)
+	if err != nil {
+		http.Error(w, "failed to read history config", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleSetHistoryConfig(w http.ResponseWriter, r *http.Request) {
+	var incoming session.HistoryConfig
+	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if err := session.SetHistoryConfig(s.globalDB, &incoming); err != nil {
+		http.Error(w, "failed to save history config", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, &incoming)
+}
+
 func (s *Server) handleGetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := session.GetMemoryConfig(s.globalDB)
 	if err != nil {

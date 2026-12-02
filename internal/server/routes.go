@@ -61,6 +61,9 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/memory/config", s.handleGetMemoryConfig)
 		r.Post("/memory/config", s.handleSetMemoryConfig)
 
+		r.Get("/history/config", s.handleGetHistoryConfig)
+		r.Post("/history/config", s.handleSetHistoryConfig)
+
 		r.Get("/callgraph/agent-config", s.handleGetCallGraphAgentConfig)
 		r.Post("/callgraph/agent-config", s.handleSetCallGraphAgentConfig)
 

@@ -55,9 +55,13 @@ func currentTaskSummaryQuery(messages []*session.MessageWithParts) string {
 
 // selectRelevantTaskSummaries ranks candidate task summaries by cosine
 // similarity to the current question and keeps the top-K above a relevance
-// floor. When no embedder is available (or embedding fails) it falls back to
-// the old behavior: the most recent summaries in recency order.
-func selectRelevantTaskSummaries(ctx context.Context, emb textEmbedder, query string, recents []*session.Session) []*session.Session {
+// floor (minScore; <=0 falls back to taskSummaryMinScore). When no embedder
+// is available (or embedding fails) it falls back to the old behavior: the
+// most recent summaries in recency order.
+func selectRelevantTaskSummaries(ctx context.Context, emb textEmbedder, query string, recents []*session.Session, minScore float64) []*session.Session {
+	if minScore <= 0 || minScore > 1 {
+		minScore = taskSummaryMinScore
+	}
 	if len(recents) == 0 {
 		return nil
 	}
@@ -90,7 +94,7 @@ func selectRelevantTaskSummaries(ctx context.Context, emb textEmbedder, query st
 	var ranked []scored
 	for i, r := range recents {
 		score := cosineSimilarity(vecs[0], vecs[i+1])
-		if score >= taskSummaryMinScore {
+		if score >= minScore {
 			ranked = append(ranked, scored{r, score})
 		}
 	}

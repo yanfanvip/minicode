@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
+	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
@@ -51,6 +52,10 @@ type PlanContextParams struct {
 	// TokenScale converts estimator output to provider tokens
 	// (GlobalTokenCalibrator.Scale). Zero means 1.
 	TokenScale float64
+	// SessionID/WorkDir locate the session store for summary item extraction
+	// (side-band issue/todo/info capture). Empty disables extraction.
+	SessionID session.SessionID
+	WorkDir   string
 }
 
 // PlanContextResult is the planned request payload after optional compaction.
@@ -675,6 +680,7 @@ func (lr *LoopRunner) runSummaryCompaction(
 		forceStrategy,
 		sessionSummary,
 		true,
+		summaryItemRef{SessionID: params.SessionID, WorkDir: params.WorkDir},
 	)
 	if !ok {
 		compacted = compactMessagesTruncate(messages, forceStrategy, true)
@@ -1019,12 +1025,13 @@ func (lr *LoopRunner) summarizeDroppedMessages(
 	oldMessages []provider.ModelMessage,
 	strategy CompactionStrategy,
 	existingSummary string,
+	itemRef summaryItemRef,
 ) (string, bool) {
 	if len(oldMessages) == 0 || p == nil || !strategy.UseLLMSummary {
 		return existingSummary, false
 	}
 	memPart, compPart := stripMemoryFromL1(existingSummary)
-	summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, compPart)
+	summaryText, err := lr.llmSummarizeMessages(ctx, p, chatModelID, oldMessages, strategy, compPart, itemRef)
 	if err != nil || strings.TrimSpace(summaryText) == "" {
 		return existingSummary, false
 	}
@@ -1042,6 +1049,7 @@ func (lr *LoopRunner) llmSummarizeMessages(
 	oldMessages []provider.ModelMessage,
 	strategy CompactionStrategy,
 	priorSummary string,
+	itemRef summaryItemRef,
 ) (string, error) {
 	start := time.Now()
 	historyText := renderMessagesForSummary(oldMessages)
@@ -1062,8 +1070,25 @@ func (lr *LoopRunner) llmSummarizeMessages(
 		"\n\n另外，判断是否有需要传递给下一个任务的关键信息——" +
 		"包括待选方案、遗留问题、优化提示、未完成的工作等。" +
 		"如果有，请额外输出一个 `## Task Context` 段落，包含这些信息。" +
-		"如果没有需要传递的信息，则不输出该段落。" +
-		"\n\n" + historyText
+		"如果没有需要传递的信息，则不输出该段落。"
+
+	// Item extraction side band: capture unfinished work structurally so it
+	// survives compaction even if the model never recorded it as an item.
+	var openSnapshot map[string]struct{}
+	if itemRef.SessionID != "" {
+		var open []*session.OpenItem
+		if st := lr.storeOf(ctx); st != nil && itemRef.WorkDir != "" {
+			if items, err := st.ListOpenItems(itemRef.WorkDir, itemExtractMaxItems); err == nil {
+				open = items
+			}
+		}
+		openSnapshot = make(map[string]struct{}, len(open))
+		for _, it := range open {
+			openSnapshot[it.ID] = struct{}{}
+		}
+		summarizerPrompt += itemExtractionPromptSection(open)
+	}
+	summarizerPrompt += "\n\n" + historyText
 
 	summarizerContent, _ := json.Marshal(summarizerPrompt)
 	summaryModel := strategy.SummarizerModelID
@@ -1111,7 +1136,11 @@ func (lr *LoopRunner) llmSummarizeMessages(
 	slog.Debug("llm summarize completed",
 		"model", summaryModel, "duration", time.Since(start),
 		"history_chars", len(historyText), "summary_chars", summary.Len())
-	return summary.String(), nil
+	cleaned, updates := parseItemUpdates(summary.String())
+	if itemRef.SessionID != "" {
+		lr.applyItemUpdates(ctx, itemRef, updates, openSnapshot)
+	}
+	return cleaned, nil
 }
 
 func (lr *LoopRunner) compactMessages(
@@ -1122,6 +1151,7 @@ func (lr *LoopRunner) compactMessages(
 	strategy CompactionStrategy,
 	existingSummary string,
 	forceSplit bool,
+	itemRef summaryItemRef,
 ) (mergedSummary string, compacted []provider.ModelMessage, ok bool, method string) {
 	oldMessages, recent := splitMessagesByTokenBudget(messages, strategy.RecentBudgetTokens)
 	// Fold whatever gets trimmed off recent's leading edge back into
@@ -1145,7 +1175,7 @@ func (lr *LoopRunner) compactMessages(
 		return existingSummary, messages, false, ""
 	}
 
-	if merged, summarized := lr.summarizeDroppedMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary); summarized {
+	if merged, summarized := lr.summarizeDroppedMessages(ctx, p, chatModelID, oldMessages, strategy, existingSummary, itemRef); summarized {
 		return merged, recent, true, compactionReasonLLM
 	}
 	if strategy.UseLLMSummary && p != nil {

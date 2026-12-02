@@ -9,8 +9,44 @@ import (
 
 func openItem(kind, id, content, title string) *session.OpenItem {
 	return &session.OpenItem{
-		SessionItem:  session.SessionItem{ID: id, Kind: kind, Content: content, Status: session.ItemStatusOpen},
+		SessionItem:  session.SessionItem{ID: id, Kind: kind, Content: content, Status: session.ItemStatusOpen, UpdatedAt: session.Now()},
 		SessionTitle: title,
+	}
+}
+
+func openItemAged(kind, id, content, title string, ageDays int64) *session.OpenItem {
+	it := openItem(kind, id, content, title)
+	it.UpdatedAt = session.Now() - ageDays*24*60*60*1000
+	return it
+}
+
+func TestOpenItemsBlock_Aging(t *testing.T) {
+	got := openItemsBlock([]*session.OpenItem{
+		openItemAged(session.ItemKindTodo, "itm_fresh", "新鲜事项", "", 1),
+		openItemAged(session.ItemKindTodo, "itm_stale", "旧事项", "", 10),
+		openItemAged(session.ItemKindTodo, "itm_fold1", "被折叠1", "", 45),
+		openItemAged(session.ItemKindTodo, "itm_fold2", "被折叠2", "", 60),
+	})
+	if !strings.Contains(got, "- [todo][itm_fresh] 新鲜事项") {
+		t.Fatalf("fresh item missing or mis-aged:\n%s", got)
+	}
+	if strings.Contains(got, "[10天未动]") == false {
+		t.Fatalf("stale marker missing:\n%s", got)
+	}
+	if strings.Contains(got, "itm_fold1") || strings.Contains(got, "被折叠") {
+		t.Fatalf("old items must be folded:\n%s", got)
+	}
+	if !strings.Contains(got, "另有 2 条超过 30 天未动的旧事项") {
+		t.Fatalf("fold line missing:\n%s", got)
+	}
+}
+
+func TestOpenItemsBlock_LegacyTimestampStaysFresh(t *testing.T) {
+	it := openItem(session.ItemKindTodo, "itm_legacy", "无时间戳", "")
+	it.UpdatedAt = 0
+	got := openItemsBlock([]*session.OpenItem{it})
+	if !strings.Contains(got, "itm_legacy") || strings.Contains(got, "天未动") {
+		t.Fatalf("legacy item must stay fresh:\n%s", got)
 	}
 }
 

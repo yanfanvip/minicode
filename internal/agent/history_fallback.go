@@ -94,6 +94,7 @@ func (lr *LoopRunner) summarizeFallbackHistory(
 	tools []provider.ToolDefinition,
 	messages []*session.MessageWithParts,
 	turnStartIdx int,
+	itemRef summaryItemRef,
 ) (string, bool) {
 	if p == nil || turnStartIdx <= 0 {
 		return "", false
@@ -108,7 +109,7 @@ func (lr *LoopRunner) summarizeFallbackHistory(
 	}
 	strategy := adjustCompactionStrategy(profile, baseSystem, "", tools)
 	strategy.UseLLMSummary = true
-	summary, err := lr.llmSummarizeMessages(ctx, p, chatModelID, convertMessages(history, messageConvertOpts{}), strategy, "")
+	summary, err := lr.llmSummarizeMessages(ctx, p, chatModelID, convertMessages(history, messageConvertOpts{}), strategy, "", itemRef)
 	if err != nil {
 		slog.Warn("fallback history summarize failed, keeping verbatim history", "err", err)
 		return "", false

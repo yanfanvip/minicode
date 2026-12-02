@@ -177,7 +177,7 @@ func TestSummarizeFallbackHistory_SmallHistoryStaysVerbatim(t *testing.T) {
 	msgs := makeHistoryMessages()
 	p := &fakeStreamProvider{response: "摘要"}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 6)
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 6, summaryItemRef{})
 	if ok || sum != "" {
 		t.Fatalf("small history must stay verbatim, got ok=%v sum=%q", ok, sum)
 	}
@@ -195,7 +195,7 @@ func TestSummarizeFallbackHistory_LargeHistorySummarized(t *testing.T) {
 	}
 	p := &fakeStreamProvider{response: "## 历史摘要内容"}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2)
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{})
 	if !ok || sum != "## 历史摘要内容" {
 		t.Fatalf("large history must be summarized, got ok=%v sum=%q", ok, sum)
 	}
@@ -213,7 +213,7 @@ func TestSummarizeFallbackHistory_LLMFailureFallsBack(t *testing.T) {
 	}
 	p := &fakeStreamProvider{err: errors.New("provider down")}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2)
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{})
 	if ok || sum != "" {
 		t.Fatalf("summarizer failure must fall back to verbatim history, got ok=%v sum=%q", ok, sum)
 	}

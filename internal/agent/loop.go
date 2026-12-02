@@ -390,13 +390,23 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// History disclosure settings (global): carryHistory gates all
+	// cross-session/cross-turn historical injection (task summaries, open
+	// items, fallback history); the threshold tunes task-summary relevance.
+	historyCfg := session.DefaultHistoryConfig()
+	if lr.GlobalDB != nil {
+		if cfg, err := session.GetHistoryConfig(lr.GlobalDB); err == nil && cfg != nil {
+			historyCfg = cfg
+		}
+	}
+
 	// Inject recent task summaries from previous sessions into L1 context.
 	// Reads session.task_summary written by agents via the task_summary tool
 	// so the model knows what was accomplished in recent sessions. Summaries
 	// are relevance-ranked against the current question — unrelated task
 	// context is dropped instead of being injected as noise.
 	var recentTaskSummariesText string
-	{
+	if historyCfg.CarryHistory {
 		st := lr.storeOf(ctx)
 		if st != nil {
 			if recents, err := st.GetRecentTaskSummaries(dataDir, sessionID, taskSummaryCandidates); err == nil && len(recents) > 0 {
@@ -404,7 +414,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if msgs, merr := st.GetMessages(sessionID, "", 1000); merr == nil {
 					query = currentTaskSummaryQuery(msgs)
 				}
-				selected := selectRelevantTaskSummaries(ctx, taskSummaryEmbedder(), query, recents)
+				selected := selectRelevantTaskSummaries(ctx, taskSummaryEmbedder(), query, recents, historyCfg.TaskSummaryThreshold)
 				var sb strings.Builder
 				for _, r := range selected {
 					sb.WriteString(fmt.Sprintf("### %s\n%s\n\n", r.Title, r.TaskSummary))
@@ -421,7 +431,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// turn starts a new turn slice, so previous tool results are otherwise
 	// gone from the model's view.
 	var openItemsText string
-	{
+	if historyCfg.CarryHistory {
 		st := lr.storeOf(ctx)
 		if st != nil {
 			if items, err := st.ListOpenItems(dataDir, openItemsLimit); err == nil {
@@ -802,8 +812,8 @@ outerLoop:
 			if turnStartIdx >= 0 && turnStartIdx < len(messages) {
 				opts := convertOptsForTurn(messages, turnStartIdx)
 				currentTurn := messages[turnStartIdx:]
-				if compactionSummary == "" && recentTaskSummariesText == "" {
-					if sum, ok := lr.summarizeFallbackHistory(ctx, p, modelID, profile, system, providerTools, messages, turnStartIdx); ok {
+				if historyCfg.CarryHistory && compactionSummary == "" && recentTaskSummariesText == "" {
+					if sum, ok := lr.summarizeFallbackHistory(ctx, p, modelID, profile, system, providerTools, messages, turnStartIdx, summaryItemRef{SessionID: sessionID, WorkDir: dataDir}); ok {
 						fallbackHistorySummary = sum
 					} else {
 						currentTurn = prependFallbackHistory(messages, turnStartIdx, "")
@@ -865,6 +875,8 @@ outerLoop:
 			Tools:           providerTools,
 			SummaryCooldown: summaryCooldownSteps > 0,
 			TokenScale:      GlobalTokenCalibrator.Scale(modelID),
+			SessionID:       sessionID,
+			WorkDir:         dataDir,
 		})
 		if planResult.DidCompact && planResult.CacheReset {
 			summaryCooldownSteps = summaryCooldownStepsAfterSummary
