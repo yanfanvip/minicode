@@ -66,6 +66,7 @@ func TestSplitMessagesByTokenBudget_ZeroBudget(t *testing.T) {
 }
 
 func TestSplitMessagesByTokenBudget_SingleMessage(t *testing.T) {
+	useHeuristicEstimator(t)
 	msgs := makeTestMessages(1, 500)
 	old, recent := splitMessagesByTokenBudget(msgs, 100)
 	// Single message exceeds budget → cut=1, old=msgs[:1], recent=nil
@@ -406,6 +407,7 @@ func TestPruneStaleToolExchangesPreservesUnsafeChains(t *testing.T) {
 }
 
 func TestPlanContext_TierOnePreservesMessageStructure(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens:       64_000,
@@ -562,6 +564,7 @@ func TestCollapseStaleToolCallArguments_WriteBodyOmitted(t *testing.T) {
 }
 
 func TestPlanContext_TierThreeConvergesToScaledTarget(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens: 64_000,
@@ -585,6 +588,7 @@ func TestPlanContext_TierThreeConvergesToScaledTarget(t *testing.T) {
 }
 
 func TestPlanContext_TierThreeReportsUnreachableFixedOverhead(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens: 64_000,
@@ -607,6 +611,7 @@ func TestPlanContext_TierThreeReportsUnreachableFixedOverhead(t *testing.T) {
 }
 
 func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens: 128000,
@@ -640,6 +645,7 @@ func TestPlanContext_TriggersCompactionAboveSoftLimit(t *testing.T) {
 }
 
 func TestPlanContext_HardLimitFallback(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := &ModelContextProfile{
 		ContextWindowTokens: 128000,
@@ -977,6 +983,7 @@ func TestShouldSkipTurnSummary_SmallTurn(t *testing.T) {
 }
 
 func TestShouldSkipTurnSummary_LargeTurn(t *testing.T) {
+	useHeuristicEstimator(t)
 	msgs := makeTestMessages(10, 700)
 	if shouldSkipTurnSummary(msgs) {
 		t.Fatal("large turn should NOT be skipped")

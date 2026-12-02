@@ -51,6 +51,7 @@ func textMessages(n, charsPerMsg int) []provider.ModelMessage {
 // tier-3 force target (~20% of the window) — over-compressing ordinary tier-2
 // compaction discards history that still fits.
 func TestTier2DoesNotConvergeToForceTarget(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := tierProfile(64_000)
 	// ~35K estimator tokens lands in tier 2 (32K..44.8K for a 64K window).
@@ -77,6 +78,7 @@ func TestTier2DoesNotConvergeToForceTarget(t *testing.T) {
 // With SummaryCooldown set, tier 2 must defer the summary path and fall back
 // to tool-only pruning instead of summarizing at the threshold again.
 func TestTier2SummaryCooldownDefersSummary(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := tierProfile(64_000)
 	// All-text history: tool pruning shrinks nothing, so the ladder must
@@ -106,6 +108,7 @@ func TestTier2SummaryCooldownDefersSummary(t *testing.T) {
 // Auto tier 3 must soft-land: when tool pruning alone reaches the force
 // target, the LLM summary is skipped entirely.
 func TestTier3SoftLandingSkipsSummary(t *testing.T) {
+	useHeuristicEstimator(t)
 	lr := &LoopRunner{}
 	profile := tierProfile(32_000) // small-window ladder: force ~29.4K → target 16K
 	msgs := []provider.ModelMessage{{Role: "user", Content: mustJSON("go")}}

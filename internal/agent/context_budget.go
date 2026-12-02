@@ -412,9 +412,17 @@ func selectSummarizerModel(providerID, chatModelID string) string {
 	}
 }
 
+// estimateTextTokens approximates input tokens for a string. Prefers the
+// shared BPE codec (cl100k_base) for accuracy; falls back to a per-script
+// character heuristic when the codec is unavailable or rejects the input.
 func estimateTextTokens(s string) int {
 	if s == "" {
 		return 0
+	}
+	if c := bpeTokenizer(); c != nil {
+		if n, err := c.Count(s); err == nil && n > 0 {
+			return n + 1
+		}
 	}
 	ascii := 0
 	cjk := 0
