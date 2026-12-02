@@ -20,6 +20,10 @@ type Session struct {
 	MemoryTokensSaved int       `json:"memoryTokensSaved,omitempty"`
 	CreatedAt         int64     `json:"createdAt"`
 	UpdatedAt         int64     `json:"updatedAt"`
+	// LastActivity 是会话最近活动时间（毫秒）：会话自身更新、最近消息创建
+	// 与最近部件更新三者的最大值。非落库字段，由查询计算填充，用于会话列表
+	// 按最近活动排序与历史归档判定。
+	LastActivity int64 `json:"lastActivity,omitempty"`
 }
 
 type MessageRole string

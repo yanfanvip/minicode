@@ -75,6 +75,8 @@ export interface Session {
   memoryTokensSaved?: number;
   createdAt: number;
   updatedAt: number;
+  /** 最近活动时间（毫秒）：会话更新/最近消息创建/最近部件更新的最大值 */
+  lastActivity?: number;
 }
 
 export function listSessions(directory?: string): Promise<Session[]> {

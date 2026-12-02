@@ -1,5 +1,6 @@
 import { createSignal, createEffect, Show, For, onCleanup, onMount } from 'solid-js';
 import { useSession } from '../context/session';
+import { isArchivedSession } from '../lib/session-archive';
 import ModelSelector from './model-selector';
 import ModeSelector from './mode-selector';
 import ReasoningModeSelector from './reasoning-mode-selector';
@@ -82,8 +83,13 @@ export default function PromptInput() {
 
   const isRunning = () => session.loading() || session.hasRunningTools();
   const isAgentMode = () => session.sessionMode() === 'build';
+  // 历史会话（归档）只读，不允许追加回复。
+  const isArchived = () => {
+    const s = session.activeSession();
+    return !!s && isArchivedSession(s);
+  };
   // Agent mode allows typing while running (queues); Chat still disables.
-  const isDisabled = () => isRunning() && !isAgentMode();
+  const isDisabled = () => isArchived() || (isRunning() && !isAgentMode());
   const queue = () => session.promptQueue();
   const showQueue = () => isAgentMode() && queue().length > 0;
   const visibleQueue = () => queue().slice(0, QUEUE_VISIBLE);
@@ -94,6 +100,7 @@ export default function PromptInput() {
     const content = text().trim();
     const files = pendingFiles();
     if (!content && files.length === 0) return;
+    if (isArchived()) return;
     if (isRunning() && !isAgentMode()) return;
     setText('');
     setPendingFiles([]);
@@ -115,6 +122,7 @@ export default function PromptInput() {
 
   const canSend = () => {
     if (!text().trim() && pendingFiles().length === 0) return false;
+    if (isArchived()) return false;
     if (isRunning() && !isAgentMode()) return false;
     return true;
   };
@@ -323,11 +331,13 @@ export default function PromptInput() {
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             placeholder={
-              isRunning() && isAgentMode()
-                ? '输入下一条需求，将加入队列…'
-                : isRunning()
-                  ? 'Agent 正在运行…'
-                  : '随便问、粘贴错误信息，或描述任务…'
+              isArchived()
+                ? '历史会话不允许追加回复'
+                : isRunning() && isAgentMode()
+                  ? '输入下一条需求，将加入队列…'
+                  : isRunning()
+                    ? 'Agent 正在运行…'
+                    : '随便问、粘贴错误信息，或描述任务…'
             }
             disabled={isDisabled()}
             rows={1}

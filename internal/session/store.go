@@ -48,17 +48,21 @@ func (s *Store) Get(id SessionID) (*Session, error) {
 
 func (s *Store) List(directory string) ([]*Session, error) {
 	// Coding sidebar: exclude internal/agent session types and plan-linked sessions.
+	// Ordered by last activity (session update / newest message / newest part update).
 	rows, err := s.db.Query(
-		`SELECT id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, memory_tokens_saved, time_created, time_updated
-		 FROM session
-		 WHERE directory = ?
-		   AND session_type NOT IN ('note', 'index', 'search', 'plan', 'breakdown', 'callgraph')
-		   AND id NOT IN (
+		`SELECT s.id, s.project_id, s.directory, s.title, s.model, s.session_type, s.permission, s.compaction_summary, s.task_summary, s.memory_tokens_saved, s.time_created, s.time_updated,
+		        MAX(s.time_updated,
+		            COALESCE((SELECT MAX(m.time_created) FROM message m WHERE m.session_id = s.id), 0),
+		            COALESCE((SELECT MAX(p.time_updated) FROM part p WHERE p.session_id = s.id), 0)) AS last_activity
+		 FROM session s
+		 WHERE s.directory = ?
+		   AND s.session_type NOT IN ('note', 'index', 'search', 'plan', 'breakdown', 'callgraph')
+		   AND s.id NOT IN (
 		     SELECT session_id FROM plan WHERE session_id IS NOT NULL AND session_id != ''
 		     UNION
 		     SELECT session_id FROM task WHERE session_id IS NOT NULL AND session_id != ''
 		   )
-		 ORDER BY time_updated DESC`, directory,
+		 ORDER BY last_activity DESC`, directory,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -68,12 +72,29 @@ func (s *Store) List(directory string) ([]*Session, error) {
 	var sessions []*Session
 	for rows.Next() {
 		var sess Session
-		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.TaskSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.SessionType, &sess.Permission, &sess.CompactionSummary, &sess.TaskSummary, &sess.MemoryTokensSaved, &sess.CreatedAt, &sess.UpdatedAt, &sess.LastActivity); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, &sess)
 	}
 	return sessions, nil
+}
+
+// SessionLastActivity returns the most recent activity timestamp (ms) for a
+// session: max of the session's own time_updated, the newest message creation
+// and the newest part update. Used by the archived-session guard.
+func (s *Store) SessionLastActivity(sessionID SessionID) (int64, error) {
+	row := s.db.QueryRow(
+		`SELECT MAX(s.time_updated,
+		            COALESCE((SELECT MAX(m.time_created) FROM message m WHERE m.session_id = s.id), 0),
+		            COALESCE((SELECT MAX(p.time_updated) FROM part p WHERE p.session_id = s.id), 0))
+		 FROM session s WHERE s.id = ?`, sessionID,
+	)
+	var last sql.NullInt64
+	if err := row.Scan(&last); err != nil {
+		return 0, fmt.Errorf("session last activity: %w", err)
+	}
+	return last.Int64, nil
 }
 
 // ListAll returns all sessions for a directory regardless of session_type,

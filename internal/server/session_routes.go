@@ -445,6 +445,11 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 历史会话（最近 7 天无活动）只读，不允许追加回复。
+	if s.rejectIfSessionArchived(w, ws, sessionID) {
+		return
+	}
+
 	sess, err := ws.Store.Get(sessionID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -531,6 +536,10 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg == nil || msg.Info.SessionID != sessionID {
 		http.Error(w, "message not found", http.StatusNotFound)
+		return
+	}
+	// 历史会话（最近 7 天无活动）只读，不允许追加回复。
+	if s.rejectIfSessionArchived(w, ws, sessionID) {
 		return
 	}
 	switch msg.Info.Role {
