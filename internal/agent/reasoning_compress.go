@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -145,6 +146,8 @@ var (
 	reasoningFencedBlock = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*?(?:\\n|^)[ \\t]*```")
 	// 文本末尾未闭合的 ``` 块：同样限定行首围栏起点。
 	reasoningOpenFence = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*\\z")
+	// CJK 字符（中日韩表意文字/假名），用于区分「代码块残骸」与「自然语言续文」。
+	cjkRuneRe = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}]`)
 	// 连续 300+ 可打印 ASCII（base64/URL/hash 等 dump 串），中文不受影响。
 	reasoningLongDump = regexp.MustCompile("[\\x21-\\x7e]{300,}")
 	// 3 个以上连续换行。
@@ -156,11 +159,48 @@ var (
 // stripReasoningNoise 删除思考中的代码块与 dump 串、折叠空白，保留推理文字。
 func stripReasoningNoise(text string) string {
 	out := reasoningFencedBlock.ReplaceAllString(text, "\n[代码块已省略]\n")
-	out = reasoningOpenFence.ReplaceAllString(out, "\n[代码块已省略]\n")
+	out = reasoningOpenFence.ReplaceAllStringFunc(out, func(match string) string {
+		// 未闭合围栏不能无条件吞到文末：思考里行首的孤立 ```（如「用 ``` 包住」
+		// 换行书写）其后往往还有大量推理文字，整段删掉会让思考在 ``` 处「戛然而止」。
+		// 仅当围栏起点之后的内容像代码/数据（CJK 占比低）时才按未闭合代码块删除；
+		// 中文占主体说明是自然语言续文，保留原样（宁可少删，不可吞掉推理文字）。
+		rest := match
+		if i := strings.IndexByte(match, '`'); i >= 0 {
+			rest = match[i:]
+		}
+		// 跳过围栏行本体（``` 及可选语言标记），只看其后内容。
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = rest[nl+1:]
+		} else {
+			rest = ""
+		}
+		if looksLikeProse(rest) {
+			return match
+		}
+		return "\n[代码块已省略]\n"
+	})
 	out = reasoningLongDump.ReplaceAllString(out, "[长串已省略]")
 	out = reasoningTrailingSpace.ReplaceAllString(out, "")
 	out = reasoningBlankRuns.ReplaceAllString(out, "\n\n")
 	return strings.TrimSpace(out)
+}
+
+// looksLikeProse 判断文本是否以自然语言为主：CJK 字符占非空白字符 10% 以上
+// 视为推理文字（应保留），否则视为代码/数据残骸（可删）。中文推理即使混有少量
+// 标识符/英文术语也远超阈值；纯代码（含少量中文注释）通常低于阈值——但注释
+// 密集的代码块被保留也无害（多占一点上下文，不丢推理语义）。
+func looksLikeProse(s string) bool {
+	nonSpace := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			nonSpace++
+		}
+	}
+	if nonSpace == 0 {
+		return false
+	}
+	cjk := len(cjkRuneRe.FindAllString(s, -1))
+	return cjk*10 >= nonSpace // cjk/nonSpace >= 0.1
 }
 
 // truncateReasoningDualEnded 双端保留截断：保留开头推理起点与尾部结论，

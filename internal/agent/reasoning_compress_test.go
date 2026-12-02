@@ -76,6 +76,33 @@ func TestCompressReasoning_OpenFenceRemoved(t *testing.T) {
 	}
 }
 
+// 行首孤立 ```（无闭合）其后是自然语言续文时不得吞尾：思考里模型写
+// 「用 ``` 包住代码」换行书写后继续推理，其后推理文字必须保留，
+// 否则回传思考会在 ``` 处戛然而止。
+func TestCompressReasoning_OpenFenceProseTailKept(t *testing.T) {
+	resetReasoningCache()
+	text := strings.Repeat("先分析这个函数的行为。", 30) +
+		"\n```\n注意：输出时用三个反引号包裹代码块。\n继续推理第二段。\n结论是按预期工作。\n" +
+		strings.Repeat("还有补充验证。", 30)
+	got := compressReasoningForReplay(text)
+	if !strings.Contains(got, "注意：输出时用三个反引号包裹代码块") {
+		t.Fatalf("孤立 ``` 后的自然语言续文应保留，got: %q", got)
+	}
+	if !strings.Contains(got, "结论是按预期工作") {
+		t.Fatalf("续文尾部推理文字应保留，got: %q", got)
+	}
+}
+
+// 裸 ```（无语言标记）未闭合、其后是纯代码/数据残骸时仍按未闭合块删除。
+func TestCompressReasoning_OpenFenceBareCodeTailRemoved(t *testing.T) {
+	resetReasoningCache()
+	text := strings.Repeat("推理中。", 150) + "\n```\nvar x = compute(a1, b2, c3);\nresult = x + 42;\n"
+	got := compressReasoningForReplay(text)
+	if strings.Contains(got, "compute") || strings.Contains(got, "result") {
+		t.Fatalf("裸 ``` 未闭合代码残骸应被删除，got: %q", got)
+	}
+}
+
 func TestCompressReasoning_LongDumpRemoved(t *testing.T) {
 	resetReasoningCache()
 	dump := strings.Repeat("A1b2", 100) // 400 可打印 ASCII
