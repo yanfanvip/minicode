@@ -212,7 +212,15 @@ func sessionSummaryPrompt() string {
 ` + "```" + `
 - content ≤500 字：做了什么、改了哪些文件/模块、关键决策、最终结果
 - 不复述对话，只提炼关键信息
-- 简单闲聊（单条短消息、问候）不需要调用`
+- 简单闲聊（单条短消息、问候）不需要调用
+
+**执行中发现问题、遗留未完成任务或值得跨会话携带的关键信息时**，随手 record 一条遗留事项（content 自包含）。open 事项会自动注入后续轮次/新会话的「遗留事项（未完成）」清单；完成后用 done 勾销：
+` + "```" + `json
+{"action":"record", "kind":"issue|todo|info", "content":"<自包含描述>"}
+{"action":"done", "id":"<record 返回的 id>"}
+` + "```" + `
+- kind：issue=发现的问题/风险，todo=未完成任务，info=关键信息
+- 会话结束写总结时，把仍未勾销的事项一并 record，避免丢失`
 }
 
 // planStructureHint is a one-line plan template for Plan agent.

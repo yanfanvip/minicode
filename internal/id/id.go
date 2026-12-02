@@ -59,6 +59,10 @@ func NewPromptQueueID() PromptQueueID {
 	return PromptQueueID("pqi_" + newULID())
 }
 
+func NewSessionItemID() string {
+	return "itm_" + newULID()
+}
+
 func NewNoteID() string {
 	return "nte_" + newULID()
 }

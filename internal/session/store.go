@@ -178,6 +178,9 @@ func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n 
 }
 
 func (s *Store) Delete(id SessionID) error {
+	if _, err := s.db.Exec(`DELETE FROM session_item WHERE session_id = ?`, id); err != nil {
+		return fmt.Errorf("delete session items: %w", err)
+	}
 	_, err := s.db.Exec(`DELETE FROM session WHERE id = ?`, id)
 	return err
 }

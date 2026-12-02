@@ -414,6 +414,22 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// Inject open session items recorded via the task_summary tool
+	// (action=record: problems found, unfinished todos, key info) into L1 so
+	// unfinished work survives turn boundaries, compaction and session
+	// restarts. The current session's own open items are included — a new user
+	// turn starts a new turn slice, so previous tool results are otherwise
+	// gone from the model's view.
+	var openItemsText string
+	{
+		st := lr.storeOf(ctx)
+		if st != nil {
+			if items, err := st.ListOpenItems(dataDir, openItemsLimit); err == nil {
+				openItemsText = openItemsBlock(items)
+			}
+		}
+	}
+
 	// thinkingRetries tracks consecutive retries when the model produces only
 	// thinking content that hits the token limit. Retries never abort the task;
 	// the thinking-loop detector (ThinkingLoopDetector) is the safety net against
@@ -815,6 +831,16 @@ outerLoop:
 				l1Summary = recentBlock
 			} else {
 				l1Summary = recentBlock + "\n\n---\n\n" + l1Summary
+			}
+		}
+		// Open findings (issues/todos/info) go first in L1 — the most actionable
+		// carry-over context: what is broken and what is still unfinished.
+		if openItemsText != "" {
+			itemsBlock := "## 遗留事项（未完成）\n\n" + openItemsText
+			if l1Summary == "" {
+				l1Summary = itemsBlock
+			} else {
+				l1Summary = itemsBlock + "\n\n---\n\n" + l1Summary
 			}
 		}
 		// Hybrid fallback: summarized earlier turns ride in L1 instead of the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -184,5 +185,146 @@ func TestTaskSummary_InvalidAction(t *testing.T) {
 	}
 	if !contains(res.Output, "须为") {
 		t.Fatalf("expected action error: %s", res.Output)
+	}
+}
+
+func setupItems(t *testing.T) (TaskSummaryTool, *session.Store, Context) {
+	t.Helper()
+	tool, store := setupTaskSummaryTest(t)
+	tctx := Context{SessionDir: "/tmp", SessionID: "ses_items"}
+	if err := store.Create(&session.Session{ID: session.SessionID("ses_items"), Directory: "/tmp", Title: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	return tool, store, tctx
+}
+
+func TestTaskSummary_Record(t *testing.T) {
+	tool, store, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{
+		"action":  "record",
+		"kind":    "issue",
+		"content": "SSE 解析偶发断流",
+	})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已记录") || !contains(res.Output, "itm_") {
+		t.Fatalf("expected record output with id: %s", res.Output)
+	}
+
+	items, err := store.ListSessionItems(session.SessionID("ses_items"), "issue", "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Content != "SSE 解析偶发断流" {
+		t.Fatalf("expected 1 open issue, got %+v", items)
+	}
+}
+
+func TestTaskSummary_RecordDefaultKindAndInvalid(t *testing.T) {
+	tool, store, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{"action": "record", "content": "补回归测试"})
+	if _, err := tool.Execute(context.Background(), args, tctx); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.ListSessionItems(session.SessionID("ses_items"), "todo", "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected default kind todo, got %+v", items)
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "record", "kind": "bug", "content": "x"})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "kind 须为") {
+		t.Fatalf("expected kind error: %s", res.Output)
+	}
+}
+
+func TestTaskSummary_DoneAndList(t *testing.T) {
+	tool, _, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{"action": "record", "kind": "todo", "content": "补文档"})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Extract the item id from the record output.
+	out := res.Output
+	start := strings.Index(out, "itm_")
+	if start < 0 {
+		t.Fatalf("no item id in output: %s", out)
+	}
+	itemID := out[start:]
+	for i, r := range itemID {
+		if r == ' ' || r == '（' {
+			itemID = itemID[:i]
+			break
+		}
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "list"})
+	res, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "补文档") {
+		t.Fatalf("expected open item in list: %s", res.Output)
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "done", "id": itemID})
+	res, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "已标记完成") {
+		t.Fatalf("expected done output: %s", res.Output)
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "list"})
+	res, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "没有 open 状态") {
+		t.Fatalf("expected empty open list: %s", res.Output)
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "list", "status": "done"})
+	res, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "补文档") {
+		t.Fatalf("expected done item in list: %s", res.Output)
+	}
+}
+
+func TestTaskSummary_DoneMissingID(t *testing.T) {
+	tool, _, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{"action": "done"})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "id 不能为空") {
+		t.Fatalf("expected id error: %s", res.Output)
+	}
+
+	args, _ = json.Marshal(map[string]string{"action": "done", "id": "itm_nope"})
+	res, err = tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "not found") {
+		t.Fatalf("expected not-found error: %s", res.Output)
 	}
 }
