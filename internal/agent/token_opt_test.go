@@ -548,3 +548,39 @@ func TestMergeConsecutiveAssistantMessages_MergesReasoning(t *testing.T) {
 		t.Fatalf("merged reasoning = %q", merged[0].Reasoning)
 	}
 }
+
+// TestConvertMessages_ReasoningEscapesToolTags 回归：思考文本里出现工具调用样
+// 标签（模型推理中讨论/演示工具调用）时，reasoning 回传必须转义危险标签外形，
+// 否则上游网关的 XML 工具调用 parser 会把思考内容误解析成工具调用（内容截断/
+// 凭空调用/思考归属错乱）。普通标签与反引号保持原样。
+func TestConvertMessages_ReasoningEscapesToolTags(t *testing.T) {
+	lt := string(rune(60))                       // "<"，用码点拼接避免源码字面标签头
+	fence := strings.Repeat(string(rune(96)), 3) // 三反引号
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{Role: session.RoleUser}, Parts: []session.Part{
+			{Type: session.PartText, Data: jsonTextPart("问题")},
+		}},
+		{Info: session.MessageInfo{Role: session.RoleAssistant}, Parts: []session.Part{
+			{Type: session.PartReasoning, Data: jsonReasoningPart("先想 " + lt + "tool_call 形态结束，还有 " + lt + "div> 与 " + fence)},
+			{Type: session.PartText, Data: jsonTextPart("答案")},
+		}},
+	}
+	out := convertMessages(msgs, messageConvertOpts{})
+	if len(out) != 2 {
+		t.Fatalf("got %d messages, want 2", len(out))
+	}
+	r := out[1].Reasoning
+	if strings.Contains(r, lt+"tool_call") {
+		t.Fatalf("reasoning 中危险标签未转义: %q", r)
+	}
+	want := string(rune(38)) + "lt;tool_call" // "&lt;tool_call"
+	if !strings.Contains(r, want) {
+		t.Fatalf("缺少转义形态 %q: %q", want, r)
+	}
+	if !strings.Contains(r, lt+"div>") {
+		t.Fatalf("普通标签不应被转义: %q", r)
+	}
+	if !strings.Contains(r, fence) {
+		t.Fatalf("反引号不应被改动: %q", r)
+	}
+}

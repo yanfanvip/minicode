@@ -3423,7 +3423,10 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				msg := provider.ModelMessage{Role: "assistant"}
 				msg.Content, _ = json.Marshal(content)
 				if len(reasoningParts) > 0 {
-					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
+					// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
+					// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
+					// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
+					msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
 				}
 				result = append(result, msg)
 				continue
@@ -3441,7 +3444,10 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				msg.Content, _ = json.Marshal(content)
 			}
 			if len(reasoningParts) > 0 {
-				msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
+				// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
+				// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
+				// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
+				msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
 			}
 			result = append(result, msg)
 		} else if m.Info.Role == session.RoleUser && len(toolResultParts) > 0 {
@@ -3481,12 +3487,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				}
 				result = append(result, msg)
 			}
-					} else {
-				// Plain text message (possibly with image/file attachments)
-				content := strings.Join(textParts, "")
-				// 历史助手正文里可能含模型自己输出的 XML 样标签（如演示用
-				// <tool_call> 示例），回传时同样转义，防止网关误解析。
-				content = escapeHistoryText(string(m.Info.Role), content)
+		} else {
+			// Plain text message (possibly with image/file attachments)
+			content := strings.Join(textParts, "")
+			// 历史助手正文里可能含模型自己输出的 XML 样标签（如演示用
+			// <tool_call> 示例），回传时同样转义，防止网关误解析。
+			content = escapeHistoryText(string(m.Info.Role), content)
 
 			if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
 				// Freeze to the message's CreatedAt so re-converts (and midnight
@@ -3525,7 +3531,10 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					Content: contentJSON,
 				}
 				if m.Info.Role == session.RoleAssistant && len(reasoningParts) > 0 {
-					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
+					// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
+					// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
+					// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
+					msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
 				}
 				result = append(result, msg)
 			}

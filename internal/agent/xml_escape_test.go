@@ -10,8 +10,8 @@ import (
 const lt = "<"
 const gt = ">"
 
-func openTag(name string) string  { return lt + name + gt }
-func closeTag(name string) string { return lt + "/" + name + gt }
+func openTag(name string) string   { return lt + name + gt }
+func closeTag(name string) string  { return lt + "/" + name + gt }
 func selfClose(name string) string { return lt + name + "/" + gt }
 
 func TestEscapeXMLTags_Basic(t *testing.T) {

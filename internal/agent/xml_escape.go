@@ -85,6 +85,7 @@ func escapeXMLTags(s string) (string, int) {
 	b.WriteString(s[last:])
 	return b.String(), total
 }
+
 // tagNameOf 从标签外形（如 tool_call 闭标签、带属性的 invoke 开标签、
 // fn:x 自闭合标签）提取标签名（不含 "<"、可选的 "/" 与属性部分）。
 func tagNameOf(tag string) string {
@@ -98,7 +99,6 @@ func tagNameOf(tag string) string {
 	return name
 }
 
-//
 // 设计约束（KV cache 安全）：转义是确定性的纯函数 —— 相同输入永远得到相同输出，
 // 历史回传时每轮转义结果一致，不会破坏 provider 前缀缓存的字节稳定性。
 //

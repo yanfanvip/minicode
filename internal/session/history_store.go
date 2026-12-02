@@ -16,9 +16,9 @@ const DefaultTaskSummaryRelevance = 0.25
 // summaries, open items, fallback history) and the task-summary relevance
 // threshold.
 type HistoryConfig struct {
-	CarryHistory          bool    `json:"carryHistory"`
-	TaskSummaryThreshold  float64 `json:"taskSummaryThreshold"`
-	UpdatedAt             int64   `json:"updatedAt"`
+	CarryHistory         bool    `json:"carryHistory"`
+	TaskSummaryThreshold float64 `json:"taskSummaryThreshold"`
+	UpdatedAt            int64   `json:"updatedAt"`
 }
 
 // DefaultHistoryConfig returns the disclosure defaults (everything on).

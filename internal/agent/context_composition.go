@@ -11,11 +11,11 @@ type ContextBlock struct {
 // It exists so "why is context full / where did this text come from" is
 // answerable from the UI instead of by reading loop.go.
 type ContextComposition struct {
-	SessionID string        `json:"sessionId"`
-	Window    int           `json:"windowTokens"`
-	Total     int           `json:"totalTokens"`
+	SessionID string         `json:"sessionId"`
+	Window    int            `json:"windowTokens"`
+	Total     int            `json:"totalTokens"`
 	Blocks    []ContextBlock `json:"blocks"`
-	At        int64         `json:"at"`
+	At        int64          `json:"at"`
 }
 
 // LastContextComposition returns the most recent composition for a session

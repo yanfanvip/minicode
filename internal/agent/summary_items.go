@@ -73,7 +73,10 @@ func parseItemUpdates(summary string) (string, summaryItemUpdates) {
 	rest := summary[idx+len(itemUpdatesHeader):]
 	if jsonStart := strings.Index(rest, "```json"); jsonStart >= 0 {
 		after := rest[jsonStart+7:]
-		if jsonEnd := strings.Index(after, "```"); jsonEnd >= 0 {
+		// 闭合围栏取「最后一个」三反引号：JSON 字符串 content 里可能内嵌 ```
+		//（如代码示例），用 Index 找第一个会在内容处截断 JSON 导致条目丢失
+		//（与 ParseTasks 的末尾剥离语义同类，见 breakdown.go）。
+		if jsonEnd := strings.LastIndex(after, "```"); jsonEnd >= 0 {
 			payload := strings.TrimSpace(after[:jsonEnd])
 			if err := json.Unmarshal([]byte(payload), &updates); err != nil {
 				slog.Warn("summary item updates parse failed", "err", err)

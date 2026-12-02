@@ -250,7 +250,7 @@ func TestStreamEventsDoneWithoutFinishReasonEmitsStop(t *testing.T) {
 }
 
 // TestStreamEventsReasoningWithBlankLinesStaysReasoning 回归：思考内容内部携带空行
-//（\n\n）时，解析层不得把空行之后的思考内容误判为"思考结束"转入正文——分流严格按
+// （\n\n）时，解析层不得把空行之后的思考内容误判为"思考结束"转入正文——分流严格按
 // SSE delta 的 JSON 字段（reasoning_content/reasoning/thinking → 思考，content → 正文），
 // 与文本内容中的换行无关。此前怀疑"思考中出现 \n\n 会被切进正文"，本测试固定该行为。
 func TestStreamEventsReasoningWithBlankLinesStaysReasoning(t *testing.T) {

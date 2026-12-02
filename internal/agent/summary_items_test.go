@@ -145,3 +145,19 @@ func TestApplyItemUpdates_EmptyRefNoop(t *testing.T) {
 		summaryItemUpdates{NewItems: []summaryNewItem{{Kind: session.ItemKindTodo, Content: "x"}}},
 		nil)
 }
+
+// TestParseItemUpdates_BacktickInContent 回归：Item Updates JSON 的 content 内
+// 嵌三反引号（如代码示例）时，闭合围栏必须取最后一个三反引号——取第一个会把
+// JSON 截断、条目静默丢失（与 ParseTasks 末尾剥离语义同类，见 breakdown.go）。
+func TestParseItemUpdates_BacktickInContent(t *testing.T) {
+	fence := strings.Repeat(string(rune(96)), 3) // 三反引号，避免源码字面围栏
+	payload := `{"new_items":[{"kind":"info","content":"示例 ` + fence + `go\ncode\n` + fence + ` 结尾"}],"resolved_ids":[]}`
+	summary := "## 摘要\n正文。\n\n## Item Updates\n" + fence + "json\n" + payload + "\n" + fence + "\n"
+	_, updates := parseItemUpdates(summary)
+	if len(updates.NewItems) != 1 {
+		t.Fatalf("content 内嵌三反引号导致条目丢失: %+v", updates)
+	}
+	if !strings.Contains(updates.NewItems[0].Content, "code") {
+		t.Fatalf("content 被截断: %q", updates.NewItems[0].Content)
+	}
+}
