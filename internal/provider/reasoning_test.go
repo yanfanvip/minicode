@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -32,12 +33,12 @@ func TestApplyOpenAIReasoning_MiMo(t *testing.T) {
 		t.Fatalf("off: should not set reasoning: %#v", off)
 	}
 
-	// 低/中/高映射 budget_tokens 2048/8192/16384（全局档位表，JSON 数字解码为 float64）
+	// 低/中/高映射 budget_tokens 4096/8192/16384（全局档位表，JSON 数字解码为 float64）
 	cases := []struct {
 		mode string
 		want float64
 	}{
-		{"low", 2048},
+		{"low", 4096},
 		{"medium", 8192},
 		{"high", 16384},
 	}
@@ -71,14 +72,14 @@ func TestApplyOpenAIReasoning_LlamaCpp(t *testing.T) {
 		t.Fatalf("off: should not override max_tokens: %#v", off)
 	}
 
-	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 2K/8K/16K
+	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 4K/8K/16K
 	// （全局档位表）；max_tokens / max_completion_tokens 由 output_limit 层
 	// 统一设置，reasoning 层不覆盖
 	cases := []struct {
 		mode   string
 		budget float64
 	}{
-		{"low", 2048},
+		{"low", 4096},
 		{"medium", 8192},
 		{"high", 16384},
 	}
@@ -687,5 +688,42 @@ func TestApplyReasoningCompat_FallbackLevels(t *testing.T) {
 	}
 	if _, has := out["reasoning"]; has {
 		t.Fatalf("level2: reasoning should be omitted: %#v", out)
+	}
+}
+
+// ── reasoning_content 历史回传 ────────────────────────────────────────────────
+
+// TestReasoningHistoryReplay 回归：assistant 消息的思考以 reasoning_content
+// 字段回传（MiMo/DeepSeek 系多轮重放强制要求），空值必须省略——严格校验的
+// 端点对 message 未知字段直接 400；名单仅含明确支持的 preset。
+func TestReasoningHistoryReplay(t *testing.T) {
+	raw, err := json.Marshal(oaiMessage{Role: "assistant", ReasoningContent: "思考内容"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["reasoning_content"] != "思考内容" {
+		t.Fatalf("reasoning_content = %#v", out["reasoning_content"])
+	}
+
+	// omitempty：未回传思考时不得出现该字段
+	raw, _ = json.Marshal(oaiMessage{Role: "assistant", Content: "答案"})
+	if strings.Contains(string(raw), "reasoning_content") {
+		t.Fatalf("empty reasoning must be omitted: %s", raw)
+	}
+
+	// 名单：MiMo/DeepSeek 系必须回传；其余 preset 默认不回传
+	for _, preset := range []string{"mimo", "deepseek", "volcengine"} {
+		if !reasoningHistoryPresets[preset] {
+			t.Fatalf("preset %q must replay reasoning_content", preset)
+		}
+	}
+	for _, preset := range []string{"openai", "qwen", "llamacpp", "minimax", "groq", ""} {
+		if reasoningHistoryPresets[preset] {
+			t.Fatalf("preset %q must not send reasoning_content (strict endpoints 400)", preset)
+		}
 	}
 }

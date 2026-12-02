@@ -479,3 +479,46 @@ func TestFormatToolSchemaForL0(t *testing.T) {
 		t.Fatalf("unexpected schema block: %q", s)
 	}
 }
+
+// ── reasoning_content 历史回传 ────────────────────────────────────────────────
+
+// TestConvertMessages_ReasoningReplay 回归：assistant 消息的思考内容必须随历史
+// 回传（MiMo/DeepSeek 系多轮重放要求 reasoning_content，缺失会 400 或推理被
+// 重写进正文）；user 消息不回填。
+func TestConvertMessages_ReasoningReplay(t *testing.T) {
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{Role: session.RoleUser}, Parts: []session.Part{
+			{Type: session.PartText, Data: jsonTextPart("问题")},
+		}},
+		{Info: session.MessageInfo{Role: session.RoleAssistant}, Parts: []session.Part{
+			{Type: session.PartReasoning, Data: jsonReasoningPart("先想想步骤")},
+			{Type: session.PartText, Data: jsonTextPart("答案")},
+		}},
+	}
+	out := convertMessages(msgs, messageConvertOpts{})
+	if len(out) != 2 {
+		t.Fatalf("got %d messages, want 2", len(out))
+	}
+	if out[0].Reasoning != "" {
+		t.Fatalf("user message must not carry reasoning: %q", out[0].Reasoning)
+	}
+	if out[1].Reasoning != "先想想步骤" {
+		t.Fatalf("assistant reasoning = %q, want %q", out[1].Reasoning, "先想想步骤")
+	}
+}
+
+// TestMergeConsecutiveAssistantMessages_MergesReasoning：合并相邻 assistant
+// 消息时思考内容一并拼接，不得丢失（reasoning_content 回传链路依赖）。
+func TestMergeConsecutiveAssistantMessages_MergesReasoning(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "assistant", Reasoning: "思考一"},
+		{Role: "assistant", Reasoning: "思考二"},
+	}
+	merged := mergeConsecutiveAssistantMessages(msgs)
+	if len(merged) != 1 {
+		t.Fatalf("got %d merged messages, want 1", len(merged))
+	}
+	if merged[0].Reasoning != "思考一\n思考二" {
+		t.Fatalf("merged reasoning = %q", merged[0].Reasoning)
+	}
+}

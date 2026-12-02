@@ -62,6 +62,12 @@ type ModelMessage struct {
 	// Images carries image attachments for a tool-result message. Providers
 	// render these per their API.
 	Images []MessageImage `json:"images,omitempty"`
+	// Reasoning carries the assistant turn's thinking content for history
+	// replay. MiMo/DeepSeek-family APIs require reasoning_content to be sent
+	// back on assistant messages (mandatory with tool_calls) or they 400 / fold
+	// the thought back into the reply text. Providers decide whether to wire
+	// it (OpenAI-compatible sends reasoning_content on allow-listed presets).
+	Reasoning string `json:"reasoning_content,omitempty"`
 }
 
 type ToolDefinition struct {

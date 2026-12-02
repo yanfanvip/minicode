@@ -619,6 +619,13 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			}
 			msg.Content = content
 		}
+		// reasoning_content 历史回传：MiMo/DeepSeek 系要求 assistant 消息
+		// （带 tool_calls 时强制）重发上一轮思考，否则 400 或推理被重写进正文。
+		// 仅对明确支持的 preset 发送——严格校验的端点（OpenAI 官方等）对
+		// message 未知字段直接 400。
+		if m.Role == "assistant" && m.Reasoning != "" && reasoningHistoryPresets[p.presetType] {
+			msg.ReasoningContent = m.Reasoning
+		}
 		messages = append(messages, msg)
 	}
 	// Flush any images from a trailing run of tool results (e.g. the current turn).
@@ -1221,6 +1228,9 @@ type oaiMessage struct {
 	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
+	// ReasoningContent is the assistant turn's thinking replayed on history
+	// (MiMo/DeepSeek-family require it back; see reasoningHistoryPresets).
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 	// ✅ P1新增: CacheControl支持KV Cache
 	CacheControl *oaiCacheControl `json:"cache_control,omitempty"`
 }

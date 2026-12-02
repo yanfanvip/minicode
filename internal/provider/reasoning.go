@@ -189,6 +189,16 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"deepinfra": applyReasoningFormatParsed,
 }
 
+// reasoningHistoryPresets lists preset types whose APIs accept — and for the
+// MiMo/DeepSeek family require — reasoning_content echoed back on assistant
+// history messages (mandatory with tool_calls). Everything else stays off:
+// strict endpoints 400 on unknown message fields.
+var reasoningHistoryPresets = map[string]bool{
+	"mimo":       true,
+	"deepseek":   true,
+	"volcengine": true,
+}
+
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.
 func applyOpenAIReasoning(body *oaiRequest, presetType, wireType, mode string) {
 	clearOpenAIReasoningFields(body)

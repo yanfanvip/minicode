@@ -3009,6 +3009,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	for _, m := range messages {
 		// Collect text, tool, and file parts
 		var textParts []string
+		var reasoningParts []string
 		var toolCallParts []session.ToolPartData
 		var toolResultParts []session.ToolPartData
 		var imageParts []provider.MessageImage
@@ -3021,6 +3022,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				json.Unmarshal(p.Data, &data)
 				if data.Text != "" {
 					textParts = append(textParts, data.Text)
+				}
+			case session.PartReasoning:
+				var data session.ReasoningPartData
+				json.Unmarshal(p.Data, &data)
+				if data.Text != "" {
+					reasoningParts = append(reasoningParts, data.Text)
 				}
 			case session.PartTool:
 				var data session.ToolPartData
@@ -3085,6 +3092,9 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				}
 				msg := provider.ModelMessage{Role: "assistant"}
 				msg.Content, _ = json.Marshal(content)
+				if len(reasoningParts) > 0 {
+					msg.Reasoning = strings.Join(reasoningParts, "")
+				}
 				result = append(result, msg)
 				continue
 			}
@@ -3096,6 +3106,9 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 			}
 			if len(textParts) > 0 {
 				msg.Content, _ = json.Marshal(strings.Join(textParts, ""))
+			}
+			if len(reasoningParts) > 0 {
+				msg.Reasoning = strings.Join(reasoningParts, "")
 			}
 			result = append(result, msg)
 		} else if m.Info.Role == session.RoleUser && len(toolResultParts) > 0 {
@@ -3165,10 +3178,14 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				result = append(result, msg)
 			} else if content != "" {
 				contentJSON, _ := json.Marshal(content)
-				result = append(result, provider.ModelMessage{
+				msg := provider.ModelMessage{
 					Role:    string(m.Info.Role),
 					Content: contentJSON,
-				})
+				}
+				if m.Info.Role == session.RoleAssistant && len(reasoningParts) > 0 {
+					msg.Reasoning = strings.Join(reasoningParts, "")
+				}
+				result = append(result, msg)
 			}
 		}
 	}
@@ -3197,6 +3214,13 @@ func mergeConsecutiveAssistantMessages(msgs []provider.ModelMessage) []provider.
 				var a, b string
 				_ = json.Unmarshal(prev.Content, &a)
 				_ = json.Unmarshal(msg.Content, &b)
+				// 思考内容随消息合并一并拼接（MiMo/DeepSeek 系回传依赖）。
+				if msg.Reasoning != "" {
+					if prev.Reasoning != "" {
+						prev.Reasoning += "\n"
+					}
+					prev.Reasoning += msg.Reasoning
+				}
 				if a == "" && b == "" {
 					continue
 				}

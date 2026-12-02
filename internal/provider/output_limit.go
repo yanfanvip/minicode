@@ -4,14 +4,16 @@ package provider
 //
 //	档位          budget_tokens   max_completion_tokens
 //	关 (none)    0               6144
-//	低 (low)     2048            8192
+//	低 (low)     4096            8192
 //	中 (medium)  8192            16384
 //	高 (high)    16384           32768
 //
 // max_completion_tokens 是思考+正文总预算（budget 为其中的思考部分）。
 const (
 	// 思考预算（thinking budget_tokens）分档，关档为 0（不下发 budget 字段）。
-	ReasoningBudgetLow    = 2048
+	// 低档 4096：过小（如 2048）会把思考掐断，未完成的推理随正文续写输出，
+	// 造成「思考混进正文」。
+	ReasoningBudgetLow    = 4096
 	ReasoningBudgetMedium = 8192
 	ReasoningBudgetHigh   = 16384
 
