@@ -138,10 +138,13 @@ func compressReasoningHeuristic(text string) string {
 }
 
 var (
-	// 成对的 fenced code block（含语言标记），贪婪外的内容保留。
-	reasoningFencedBlock = regexp.MustCompile("(?s)```.*?```")
-	// 文本末尾未闭合的 ``` 块。
-	reasoningOpenFence = regexp.MustCompile("(?s)```.*\\z")
+	// 成对的 fenced code block：仅识别行首（允许缩进）的 ``` 围栏行，非贪婪
+	// 配对。避免把行中出现的三反引号（如「用 ``` 包住」）误当围栏起点吞掉
+	// 大段思考内容。(?:\A|\n) 保证起点前是文本边界或换行（Go 的 (?m)^ 在
+	// 无前导换行的字符串开头也会成立，但中间的非行首 ``` 不会命中）。
+	reasoningFencedBlock = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*?(?:\\n|^)[ \\t]*```")
+	// 文本末尾未闭合的 ``` 块：同样限定行首围栏起点。
+	reasoningOpenFence = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*\\z")
 	// 连续 300+ 可打印 ASCII（base64/URL/hash 等 dump 串），中文不受影响。
 	reasoningLongDump = regexp.MustCompile("[\\x21-\\x7e]{300,}")
 	// 3 个以上连续换行。

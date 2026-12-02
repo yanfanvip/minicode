@@ -46,7 +46,7 @@ func TestCompressReasoning_ShortPassthrough(t *testing.T) {
 
 func TestCompressReasoning_StripsCodeBlocks(t *testing.T) {
 	resetReasoningCache()
-	code := "```go\nfunc main() {\n\tprintln(strings.Repeat(\"x\", 1000))\n}\n```\n"
+	code := "\n```go\nfunc main() {\n\tprintln(strings.Repeat(\"x\", 1000))\n}\n```\n"
 	text := strings.Repeat("先分析这个函数的行为。", 30) + code + strings.Repeat("结论是按预期工作。", 30)
 	got := compressReasoningForReplay(text)
 	if strings.Contains(got, "println") || strings.Contains(got, "```") {
@@ -54,6 +54,16 @@ func TestCompressReasoning_StripsCodeBlocks(t *testing.T) {
 	}
 	if !strings.Contains(got, "[代码块已省略]") {
 		t.Fatalf("应有代码块占位标记，got: %q", got)
+	}
+}
+
+// 行中（非行首）出现的 ``` 不是围栏，不应把其后内容吞成占位符。
+func TestCompressReasoning_InlineTripleBacktickNotFence(t *testing.T) {
+	resetReasoningCache()
+	text := strings.Repeat("说明内容。", 100) + "用 ``` 包住代码" + strings.Repeat("继续说明。", 100)
+	got := compressReasoningForReplay(text)
+	if !strings.Contains(got, "包住代码") {
+		t.Fatalf("行中 ``` 不应触发围栏删除，got: %q", got)
 	}
 }
 
