@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -546,4 +549,82 @@ func DetectCompactionTier(tokens int, strategy CompactionStrategy) int {
 	default:
 		return 3
 	}
+}
+
+// Context-length overflow error markers seen across OpenAI-compatible
+// gateways (OpenAI, Anthropic-style, vLLM, llama.cpp, …).
+var ctxLenErrMarkers = []string{
+	"context_length_exceeded",
+	"maximum context length",
+	"context length exceeded",
+	"context window",
+	"prompt is too long",
+	"input is too long",
+	"request too large",
+	"too many tokens",
+	"please reduce the length",
+}
+
+// ctxLenLimitRe pulls the provider-declared window limit out of the error
+// text (e.g. "maximum context length is 32768 tokens"). It only matches
+// numbers near "context"/"maximum" so the "your messages resulted in N
+// tokens" figure is never mistaken for the limit.
+var ctxLenLimitRe = regexp.MustCompile(`(?:maximum|context)[^\d]{0,40}?(\d{4,9})`)
+
+// MatchContextLengthError reports whether errText indicates the request
+// exceeded the model's context window. When the provider states its limit it
+// is returned as well; limit == 0 means the overflow is known but the limit
+// was not parseable (or looked implausible).
+func MatchContextLengthError(errText string) (limit int, ok bool) {
+	lower := strings.ToLower(errText)
+	matched := false
+	for _, m := range ctxLenErrMarkers {
+		if strings.Contains(lower, m) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return 0, false
+	}
+	if loc := ctxLenLimitRe.FindStringSubmatch(lower); len(loc) == 2 {
+		if n, err := strconv.Atoi(loc[1]); err == nil && n >= 4096 && n <= 10_000_000 {
+			return n, true
+		}
+	}
+	return 0, true
+}
+
+// learnedWindowStore remembers provider-reported context-window limits
+// observed from 400 overflow errors so later loops shrink before sending.
+// The smallest observed limit wins; callers still honor smaller user
+// preference overrides.
+type learnedWindowStore struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+// LearnedContextLimits is the process-wide store of observed hard limits.
+var LearnedContextLimits = &learnedWindowStore{m: map[string]int{}}
+
+// Observe records a hard upper bound for modelID (ignores non-positive).
+func (s *learnedWindowStore) Observe(modelID string, limit int) {
+	if s == nil || modelID == "" || limit <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old, ok := s.m[modelID]; !ok || limit < old {
+		s.m[modelID] = limit
+	}
+}
+
+// Get returns the smallest observed limit for modelID, or 0 when none.
+func (s *learnedWindowStore) Get(modelID string) int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.m[modelID]
 }

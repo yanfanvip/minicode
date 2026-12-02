@@ -48,6 +48,9 @@ type PlanContextParams struct {
 	// summarized repeatedly in quick succession. Tier 3 (last-resort floor)
 	// and manual Force are unaffected.
 	SummaryCooldown bool
+	// TokenScale converts estimator output to provider tokens
+	// (GlobalTokenCalibrator.Scale). Zero means 1.
+	TokenScale float64
 }
 
 // PlanContextResult is the planned request payload after optional compaction.
@@ -739,7 +742,27 @@ func (lr *LoopRunner) runSummaryCompaction(
 }
 
 // PlanContext compacts messages when over the model-aware token budget.
+// TokenScale is the estimate→provider multiplier learned from real usage
+// (GlobalTokenCalibrator). Tier thresholds are declared in provider tokens
+// (derived from the real context window), so they are converted onto the
+// estimator's scale before comparison; reported token counts are converted
+// back to the provider scale.
 func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
+	scale := params.TokenScale
+	if scale <= 0 {
+		scale = 1
+	}
+	result := lr.planContext(params, scale)
+	if scale != 1 {
+		result.TokensBefore = int(float64(result.TokensBefore) * scale)
+		result.TokensAfter = int(float64(result.TokensAfter) * scale)
+	}
+	return result
+}
+
+// planContext runs the tier ladder with strategy thresholds converted to the
+// estimator's token scale via scale (see PlanContext).
+func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanContextResult {
 	req := buildStreamRequestForEstimate(params.BaseSystem, params.SessionSummary, params.Messages, params.Tools)
 	tokensBefore := estimateRequestTokens(req)
 	result := PlanContextResult{
@@ -754,6 +777,16 @@ func (lr *LoopRunner) PlanContext(params PlanContextParams) PlanContextResult {
 	}
 
 	strategy := adjustCompactionStrategy(params.Profile, params.BaseSystem, params.SessionSummary, params.Tools)
+	if scale != 1 {
+		// provider tokens → estimator tokens for every budget/threshold that
+		// is compared against estimateRequestTokens/estimateMessageTokens
+		// output inside the tier ladder.
+		strategy.RecentBudgetTokens = int(float64(strategy.RecentBudgetTokens) / scale)
+		strategy.TierToolCompressTokens = int(float64(strategy.TierToolCompressTokens) / scale)
+		strategy.TierSummaryTokens = int(float64(strategy.TierSummaryTokens) / scale)
+		strategy.TierForceCompressTokens = int(float64(strategy.TierForceCompressTokens) / scale)
+		strategy.ForceCompressTargetTokens = int(float64(strategy.ForceCompressTargetTokens) / scale)
+	}
 	tier := DetectCompactionTier(tokensBefore, strategy)
 	if params.Force {
 		tier = 3
