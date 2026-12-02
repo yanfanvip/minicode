@@ -426,6 +426,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// kept and the UI shows the "reply truncated" banner with a manual continue.
 	const maxTruncatedRetries = 2
 	truncatedRetries := 0
+	// windowFixRetries bounds automatic re-issues after a 400 "context length
+	// exceeded" response: the learned real limit shrinks the context profile
+	// and the request goes back through the outer loop so PlanContext compacts
+	// before the next send.
+	const maxWindowFixRetries = 2
+	windowFixRetries := 0
 	// maxOutputOverride raises max_completion_tokens above the reasoning-tier
 	// budget for truncated-reply retries (0 = use the tier default). Capped at
 	// MaxOutputTokensHigh — beyond that a re-issue is almost guaranteed to
@@ -448,6 +454,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	toolConsecutiveFailures := make(map[string]int)
 	compactionEpoch := 0
 	lastStablePrefixHash := ""
+	// summaryCooldownSteps defers tier-2 LLM summaries for a few model calls
+	// after one ran (PlanContextParams.SummaryCooldown), so the threshold is
+	// not summarized repeatedly in quick succession. Reset on every summary.
+	const summaryCooldownStepsAfterSummary = 4
+	summaryCooldownSteps := 0
 
 	// Cache L0 system prompt once per loop for KV cache stability (avoid per-step rebuild).
 	// MCP tools are only offered when the agent explicitly allows them.
@@ -539,6 +550,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+outerLoop:
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
 			slog.Warn("agent loop reached MaxSteps limit", "session", sessionID, "maxSteps", maxSteps)
@@ -578,6 +590,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if pref, ok, err := session.GetModelPreference(lr.GlobalDB, modelID); err == nil && ok {
 				overrideTokens = pref.ContextWindowTokens
 			}
+		}
+		if learned := LearnedContextLimits.Get(modelID); learned > 0 && (overrideTokens == 0 || learned < overrideTokens) {
+			// A provider-reported hard limit (learned from a 400 overflow)
+			// wins over a larger preference; a smaller user override stays.
+			overrideTokens = learned
 		}
 		profile := ResolveContextProfileWithOverride(lr.Registry, modelID, p, overrideTokens)
 
@@ -812,15 +829,22 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 
 		planResult := lr.PlanContext(PlanContextParams{
-			Ctx:            ctx,
-			Provider:       p,
-			ChatModelID:    modelID,
-			Profile:        profile,
-			BaseSystem:     system,
-			SessionSummary: l1Summary,
-			Messages:       modelMessages,
-			Tools:          providerTools,
+			Ctx:             ctx,
+			Provider:        p,
+			ChatModelID:     modelID,
+			Profile:         profile,
+			BaseSystem:      system,
+			SessionSummary:  l1Summary,
+			Messages:        modelMessages,
+			Tools:           providerTools,
+			SummaryCooldown: summaryCooldownSteps > 0,
+			TokenScale:      GlobalTokenCalibrator.Scale(modelID),
 		})
+		if planResult.DidCompact && planResult.CacheReset {
+			summaryCooldownSteps = summaryCooldownStepsAfterSummary
+		} else if summaryCooldownSteps > 0 {
+			summaryCooldownSteps--
+		}
 		if planResult.DidCompact {
 			persistSummary := planResult.SessionSummary
 			if memoryEnabled {
@@ -876,9 +900,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				"msg_reduction", fmt.Sprintf("%.1f%%", msgReduction),
 				"token_reduction", fmt.Sprintf("%.1f%%", EstimateCompactionRatio(planResult.TokensBefore, planResult.TokensAfter)*100),
 			)
-			lr.Bus.Publish("loop.compacted", map[string]string{
-				"sessionId": string(sessionID),
-				"reason":    planResult.Reason,
+			lr.Bus.Publish("loop.compacted", map[string]any{
+				"sessionId":      string(sessionID),
+				"reason":         planResult.Reason,
+				"tier":           planResult.Tier,
+				"tokensBefore":   planResult.TokensBefore,
+				"tokensAfter":    planResult.TokensAfter,
+				"messagesBefore": len(modelMessages),
+				"messagesAfter":  len(planResult.Messages),
+				"cacheReset":     planResult.CacheReset,
+				"window":         profile.ContextWindowTokens,
 			})
 		}
 
@@ -927,6 +958,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			MaxTokens:     maxOutputTokens,
 			RequestParams: lr.modelRequestParams(modelID),
 		}
+
+		// Estimated input size of the request actually sent — compared with
+		// the provider's usage.prompt_tokens to calibrate the estimator.
+		estimatedInputTokens := estimateRequestTokens(streamReq)
 
 		if planResult.DidCompact {
 			slog.Info("✅ 上下文压缩已执行",
@@ -1215,6 +1250,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if evt.Usage != nil {
 					u := *evt.Usage
 					streamUsage = &u
+					GlobalTokenCalibrator.Observe(modelID, estimatedInputTokens, u.InputTokens)
 				}
 
 			case provider.EventToolCallStart:
@@ -1394,6 +1430,45 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					case <-time.After(backoff):
 					}
 					goto streamRetry
+				}
+				// Context-window overflow: the request does not fit the model.
+				// Learn the real limit when the provider states one, shrink the
+				// profile and re-issue through the outer loop so the next
+				// PlanContext compacts before sending. Only safe when nothing
+				// has streamed yet — same admission rule as the transient path.
+				if windowFixRetries < maxWindowFixRetries &&
+					streamTextPart == nil && streamReasoningPart == nil && len(pendingToolCalls) == 0 {
+					if limit, ok := MatchContextLengthError(errStr); ok {
+						windowFixRetries++
+						if limit > 0 {
+							LearnedContextLimits.Observe(modelID, limit)
+						} else {
+							LearnedContextLimits.Observe(modelID, int(float64(profile.ContextWindowTokens)*0.8))
+						}
+						slog.Warn("context window overflow, shrinking and re-issuing",
+							"session", sessionID, "provider", p.ID(), "model", modelID,
+							"attempt", windowFixRetries, "max", maxWindowFixRetries,
+							"limit", limit, "learned", LearnedContextLimits.Get(modelID), "err", errStr,
+						)
+						lr.Bus.Publish("loop.window-fix", map[string]any{
+							"sessionId": string(sessionID),
+							"model":     modelID,
+							"attempt":   windowFixRetries,
+							"limit":     limit,
+						})
+						// Drop the empty assistant placeholder (plus anything
+						// after it) so the retry starts from a clean tail.
+						var anchorID session.MessageID
+						if len(messages) > 1 {
+							anchorID = messages[len(messages)-2].Info.ID
+						}
+						if anchorID != "" {
+							if err := lr.storeOf(ctx).DeleteMessagesAfter(sessionID, anchorID); err != nil {
+								slog.Error("delete empty assistant for window-fix retry", "err", err)
+							}
+						}
+						continue outerLoop
+					}
 				}
 				// Non-transient or retries exhausted: surface the error with full context.
 				slog.Error("stream ended with error",
