@@ -2563,6 +2563,17 @@ func (lr *LoopRunner) injectQueuedPrompts(ctx context.Context, sessionID session
 }
 
 func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
+	// 入口防御（与发送侧危险标签转义成双保险）：工具参数必须是合法 JSON。
+	// 上游 XML tool-call parser 把文本误解析成的凭空调用，其参数几乎必然是
+	// 文本碎片而非合法 JSON，流式拼接损坏同理。此前 safeToolInput 会把非法
+	// 参数降级为 {} 继续执行，等于以空参数莫名执行工具；这里改为拒绝执行并
+	// 回传错误，让模型重新发起参数正确的调用。
+	if len(tc.Input) > 0 && !json.Valid(tc.Input) {
+		slog.Warn("rejecting tool call with invalid JSON input",
+			"tool", tc.Name, "session", sessionID, "inputLen", len(tc.Input))
+		return tool.Result{}, fmt.Errorf("tool %s 的参数不是合法 JSON，已拒绝执行（疑似上游误解析或流式拼接损坏），请重新发起参数正确的调用", tc.Name)
+	}
+
 	toolName := tc.Name
 	isMCPTool := false
 	if activeMCP != nil {
@@ -3430,11 +3441,11 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				} else if tr.State.Error != nil {
 					output = "Error: " + *tr.State.Error
 				}
-				// 工具结果常含源码/文档里的 XML 样标签（<tag>、</tag> 等）。部分
-				// OpenAI 兼容网关对消息文本做 XML 工具调用解析，会把它们误认成
-				// tool_calls，导致内容截断/凭空工具调用。发送前转义标签外形，
-				// 落库原文不变（见 xml_escape.go 的 KV cache 稳定性说明）。
-				output = escapeHistoryText("tool:"+tr.Tool, output)
+				// 工具结果常含源码/文档里的 XML 样标签。上游网关的 XML 工具调用
+				// 解析只对「工具调用形态」标签（tool_call、function_calls、invoke 等）
+				// 误认成 tool_calls，普通标签（div、泛型 T 等）无关；故只转义危险
+				// 标签的外形，源码内容保持不失真（见 xml_escape.go）。
+				// 落库原文不变（KV cache 稳定性说明同见 xml_escape.go）。				output = escapeHistoryText("tool:"+tr.Tool, output)
 				content, _ := json.Marshal(output)
 				msg := provider.ModelMessage{
 					Role:       "tool",

@@ -66,3 +66,35 @@ func TestPreviewToolInput_UnrepairableFallsBack(t *testing.T) {
 		}
 	}
 }
+
+// TestExecuteTool_RejectsInvalidJSONInput 验证入口防御：工具参数不是合法 JSON 时
+// 拒绝执行并回传错误（此前 safeToolInput 会把非法参数降级为 {} 继续执行，
+// 等于以空参数莫名执行工具——上游 XML tool-call parser 误解析产生的凭空调用
+// 几乎必然是非法 JSON 参数，此校验把它们拦在执行之前）。
+func TestExecuteTool_RejectsInvalidJSONInput(t *testing.T) {
+	lr := &LoopRunner{}
+	ctx := t.Context()
+
+	cases := []struct {
+		name    string
+		input   json.RawMessage
+		wantErr bool
+	}{
+		{"非法 JSON 拒绝", json.RawMessage(`{"cmd": "ls"`), true},
+		{"文本碎片拒绝", json.RawMessage(`random text fragment`), true},
+		{"截断 JSON 拒绝", json.RawMessage(`{"path":`), true},
+		{"合法 JSON 通过", json.RawMessage(`{"path": "a.go"}`), false},
+		{"空参数通过", nil, false},
+	}
+	for _, c := range cases {
+		tc := pendingToolCall{CallID: "call_1", Name: "read", Input: c.input}
+		_, err := lr.executeTool(ctx, "", "", tc, Agent{}, "", "", false, "", nil)
+		if c.wantErr {
+			if err == nil {
+				t.Errorf("%s: expect error, got nil", c.name)
+			}
+		} else if err != nil {
+			t.Errorf("%s: expect pass-through (no input-validity error), got %v", c.name, err)
+		}
+	}
+}
