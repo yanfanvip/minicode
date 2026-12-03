@@ -95,8 +95,8 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 		Topic    string `json:"topic"`
 		Content  string `json:"content"`
 		Title    string `json:"title"`
-		ID       string `json:"id"`
-		Keyword  string  `json:"keyword"`
+		ID       flexString `json:"id"`
+		Keyword  flexString `json:"keyword"`
 		Max      flexInt `json:"max"`
 	}
 	if args != nil {
@@ -115,13 +115,13 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 	case "create":
 		return t.executeCreate(params.Category, params.Topic, params.Content, tctx)
 	case "update":
-		return t.executeUpdate(params.ID, params.Title, params.Content, tctx)
+		return t.executeUpdate(string(params.ID), params.Title, params.Content, tctx)
 	case "delete":
-		return t.executeDelete(params.ID, tctx)
+		return t.executeDelete(string(params.ID), tctx)
 	case "list":
 		return t.executeList(int(params.Max), tctx)
 	case "search":
-		return t.executeSearch(params.Keyword, int(params.Max), tctx)
+		return t.executeSearch(string(params.Keyword), int(params.Max), tctx)
 	default:
 		return Result{Title: "笔记", Output: "action 须为 create、update、delete、list 或 search。"}, nil
 	}

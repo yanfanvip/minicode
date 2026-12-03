@@ -89,7 +89,7 @@ type askUserArgs struct {
 	Question       string        `json:"question"`
 	Options        optionStrings `json:"options"`
 	Recommended    flexInt       `json:"recommended"`
-	AllowCustom    *bool         `json:"allow_custom"`
+	AllowCustom    *flexBool     `json:"allow_custom"`
 	TimeoutSeconds flexInt       `json:"timeout_seconds"`
 }
 
@@ -346,7 +346,7 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 	recommended := opts[input.Recommended].ID
 	allowCustom := true
 	if input.AllowCustom != nil {
-		allowCustom = *input.AllowCustom
+		allowCustom = bool(*input.AllowCustom)
 	}
 	timeout := askuser.DefaultTimeout
 	if input.TimeoutSeconds > 0 {

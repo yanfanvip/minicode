@@ -86,7 +86,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 		NewString  string `json:"new_string"`
 		StartLine  flexInt `json:"start_line"`
 		EndLine    flexInt `json:"end_line"`
-		ReplaceAll bool   `json:"replace_all"`
+		ReplaceAll flexBool `json:"replace_all"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse edit input: %w", err)
@@ -193,7 +193,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 			if ok {
 				matchedText := narrowed[match.Start:match.End]
 				count := strings.Count(narrowed, matchedText)
-				if count == 1 || input.ReplaceAll {
+				if count == 1 || bool(input.ReplaceAll) {
 					editStart = editStart + match.Start
 					editEnd = editStart + (match.End - match.Start)
 				}
@@ -208,7 +208,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 			matchedText := content[match.Start:match.End]
 			count := strings.Count(content, matchedText)
 
-			if input.ReplaceAll {
+			if bool(input.ReplaceAll) {
 				// Replace all occurrences of the matched text
 				newContent := strings.ReplaceAll(content, matchedText, input.NewString)
 				if newContent == content {

@@ -78,7 +78,7 @@ func (t TaskSummaryTool) Execute(ctx context.Context, args json.RawMessage, tctx
 		Topic   string `json:"topic"`
 		Content string `json:"content"`
 		Kind    string `json:"kind"`
-		ID      string `json:"id"`
+		ID      flexString `json:"id"`
 		Status  string `json:"status"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
@@ -107,7 +107,7 @@ func (t TaskSummaryTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	case "record":
 		return t.executeRecord(params.Kind, content, tctx)
 	case "done":
-		return t.executeDone(params.ID)
+		return t.executeDone(string(params.ID))
 	case "list":
 		return t.executeList(params.Kind, params.Status, tctx)
 	default:

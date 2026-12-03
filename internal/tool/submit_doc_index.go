@@ -72,7 +72,7 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 		DocPath string `json:"doc_path"`
 		Pages   []struct {
 			PageNum flexInt  `json:"page_num"`
-			Labels  []string `json:"labels"`
+			Labels  flexStringList `json:"labels"`
 		} `json:"pages"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
@@ -88,7 +88,7 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 	var updated int
 	now := time.Now().UnixMilli()
 	for _, p := range params.Pages {
-		labels := p.Labels
+		labels := []string(p.Labels)
 		if labels == nil {
 			labels = []string{}
 		}
