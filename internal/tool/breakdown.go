@@ -68,10 +68,10 @@ type BreakdownInput struct {
 	Tasks []struct {
 		Title        string `json:"title"`
 		Description  string `json:"description"`
-		Dependencies []int  `json:"dependencies"`
-		Effort       string `json:"effort"`
-		Complexity   string `json:"complexity"`
-		OrderIndex   int    `json:"orderIndex"`
+		Dependencies []flexInt `json:"dependencies"`
+		Effort       string    `json:"effort"`
+		Complexity   string    `json:"complexity"`
+		OrderIndex   flexInt   `json:"orderIndex"`
 	} `json:"tasks"`
 }
 

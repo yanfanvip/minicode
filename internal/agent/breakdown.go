@@ -18,6 +18,45 @@ type TaskDefinition struct {
 	OrderIndex   int    `json:"orderIndex"`
 }
 
+// UnmarshalJSON accepts numeric fields in either JSON number or quoted-string
+// form: models frequently quote numbers ("1") despite the schema, and plain
+// int fields reject those payloads outright.
+func (t *TaskDefinition) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Title        string        `json:"title"`
+		Description  string        `json:"description"`
+		Dependencies []json.Number `json:"dependencies"`
+		Effort       string        `json:"effort"`
+		Complexity   string        `json:"complexity"`
+		OrderIndex   json.Number   `json:"orderIndex"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	t.Title = raw.Title
+	t.Description = raw.Description
+	t.Effort = raw.Effort
+	t.Complexity = raw.Complexity
+	t.OrderIndex = jsonNumberToInt(raw.OrderIndex)
+	if raw.Dependencies != nil {
+		t.Dependencies = make([]int, len(raw.Dependencies))
+		for i, d := range raw.Dependencies {
+			t.Dependencies[i] = jsonNumberToInt(d)
+		}
+	}
+	return nil
+}
+
+func jsonNumberToInt(n json.Number) int {
+	if v, err := n.Int64(); err == nil {
+		return int(v)
+	}
+	if v, err := n.Float64(); err == nil {
+		return int(v)
+	}
+	return 0
+}
+
 // BreakdownPrompt constructs the user message for the breakdown agent.
 func BreakdownPrompt(draftContent string, messages []*session.MessageWithParts, archivePaths []string) string {
 	var b strings.Builder

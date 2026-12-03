@@ -84,6 +84,24 @@ func TestReadPlanTool_TruncatesLargeDraft(t *testing.T) {
 	}
 }
 
+func TestReadPlanTool_StringLineNumbers(t *testing.T) {
+	database, store := setupPlanStore(t)
+	sessionID := "sess-str"
+	seedPlan(t, database, store, sessionID, "alpha\nbeta\ngamma\n")
+
+	rt := NewReadPlanTool(store)
+	res, err := rt.Execute(nil, json.RawMessage(`{"offset":"1","limit":"1"}`), Context{SessionID: session.SessionID(sessionID)})
+	if err != nil {
+		t.Fatalf("string offset/limit should be accepted: %v", err)
+	}
+	if !strings.Contains(res.Output, "beta") {
+		t.Fatalf("expected beta in output, got %q", res.Output)
+	}
+	if strings.Contains(res.Output, "alpha") {
+		t.Fatalf("offset=1 should skip alpha, got %q", res.Output)
+	}
+}
+
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s

@@ -73,10 +73,12 @@ func (t ProjectContextTool) Execute(ctx context.Context, args json.RawMessage, t
 		Action   *string `json:"action"`
 		Subdir   string  `json:"subdir"`
 		Path     string  `json:"path"`
-		MaxDepth *int    `json:"max_depth"`
+		MaxDepth *flexInt `json:"max_depth"`
 	}
-	if args != nil {
-		_ = json.Unmarshal(args, &params)
+	if len(strings.TrimSpace(string(args))) > 0 {
+		if err := json.Unmarshal(args, &params); err != nil {
+			return Result{}, fmt.Errorf("parse args: %w", err)
+		}
 	}
 
 	action := "overview"
@@ -132,10 +134,10 @@ func (t ProjectContextTool) executeOverview(_ context.Context, tctx Context) (Re
 // ---------------------------------------------------------------------------
 
 func (t ProjectContextTool) executeDocTree(params struct {
-	Action   *string `json:"action"`
-	Subdir   string  `json:"subdir"`
-	Path     string  `json:"path"`
-	MaxDepth *int    `json:"max_depth"`
+	Action   *string  `json:"action"`
+	Subdir   string   `json:"subdir"`
+	Path     string   `json:"path"`
+	MaxDepth *flexInt `json:"max_depth"`
 }, tctx Context) (Result, error) {
 	if t.DocStore == nil {
 		return Result{Title: "项目索引", Output: "文档索引存储不可用——请先运行「索引文档」来构建项目索引"}, nil
@@ -143,7 +145,7 @@ func (t ProjectContextTool) executeDocTree(params struct {
 	if params.Subdir == "" && params.Path != "" {
 		params.Subdir = subdirFromPath(params.Path, tctx.SessionDir)
 	}
-	maxDepth := resolveProjectTreeMaxDepth(params.MaxDepth)
+	maxDepth := resolveProjectTreeMaxDepth((*int)(params.MaxDepth))
 
 	prefix := tctx.SessionDir
 	title := "项目索引"

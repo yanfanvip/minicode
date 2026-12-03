@@ -29,8 +29,8 @@ func (BashTool) Parameters() json.RawMessage {
 
 func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Command string `json:"command"`
-		Timeout int    `json:"timeout"`
+		Command string  `json:"command"`
+		Timeout flexInt `json:"timeout"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse args: %w", err)

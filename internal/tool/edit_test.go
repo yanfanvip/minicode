@@ -493,6 +493,23 @@ func TestEditTool_LineRangeMode(t *testing.T) {
 	}
 }
 
+func TestEditTool_StringLineNumbers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.txt")
+	os.WriteFile(path, []byte("line1\nline2\nline3\nline4\n"), 0o644)
+	args, _ := json.Marshal(map[string]interface{}{
+		"path": "test.txt", "new_string": "REPLACED\n", "start_line": "2", "end_line": "3",
+	})
+	_, err := EditTool{}.Execute(context.Background(), args, editToolContext(dir))
+	if err != nil {
+		t.Fatalf("string start_line/end_line should be accepted: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := "line1\nREPLACED\nline4\n"; string(data) != want {
+		t.Errorf("got %q, want %q", string(data), want)
+	}
+}
+
 func TestEditTool_OldStringPreferredOverLineRange(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.txt")

@@ -81,10 +81,10 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	var params struct {
-		Query      string `json:"query"`
-		Subdir     string `json:"subdir"`
-		TopK       int    `json:"top_k"`
-		MaxExcerpt int    `json:"max_excerpt"`
+		Query      string  `json:"query"`
+		Subdir     string  `json:"subdir"`
+		TopK       flexInt `json:"top_k"`
+		MaxExcerpt flexInt `json:"max_excerpt"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return Result{}, fmt.Errorf("parse doc_retrieve args: %w", err)
@@ -93,14 +93,14 @@ func (t DocRetrieveTool) Execute(ctx context.Context, args json.RawMessage, tctx
 		return Result{Title: "文档检索", Output: "query 参数是必需的"}, nil
 	}
 
-	topK := params.TopK
+	topK := int(params.TopK)
 	if topK <= 0 {
 		topK = 5
 	}
 	if topK > 10 {
 		topK = 10
 	}
-	maxExcerpt := params.MaxExcerpt
+	maxExcerpt := int(params.MaxExcerpt)
 	if maxExcerpt <= 0 {
 		maxExcerpt = 2000
 	}

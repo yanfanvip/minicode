@@ -48,14 +48,18 @@ func (ReadPlanTool) Parameters() json.RawMessage {
 
 func (t ReadPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Offset int `json:"offset"`
-		Limit  int `json:"limit"`
+		Offset flexInt `json:"offset"`
+		Limit  flexInt `json:"limit"`
 	}
-	if args != nil {
-		_ = json.Unmarshal(args, &input)
+	if len(strings.TrimSpace(string(args))) > 0 {
+		if err := json.Unmarshal(args, &input); err != nil {
+			return Result{}, fmt.Errorf("parse args: %w", err)
+		}
 	}
-	if input.Offset < 0 {
-		input.Offset = 0
+	offset := int(input.Offset)
+	limit := int(input.Limit)
+	if offset < 0 {
+		offset = 0
 	}
 
 	p, err := loadEditablePlan(t.PlanStore, string(tctx.SessionID))
@@ -71,14 +75,14 @@ func (t ReadPlanTool) Execute(_ context.Context, args json.RawMessage, tctx Cont
 		}, nil
 	}
 
-	output, totalLines := formatNumberedPlanLines(p.DraftContent, input.Offset, input.Limit)
+	output, totalLines := formatNumberedPlanLines(p.DraftContent, offset, limit)
 	title := fmt.Sprintf("%s（%d 行）", planDisplayTitle(p), totalLines)
-	if input.Limit > 0 || input.Offset > 0 {
+	if limit > 0 || offset > 0 {
 		shown := strings.Count(output, "\n") + 1
 		if output == "" {
 			shown = 0
 		}
-		title = fmt.Sprintf("%s（第 %d–%d 行，共 %d 行）", planDisplayTitle(p), input.Offset+1, input.Offset+shown, totalLines)
+		title = fmt.Sprintf("%s（第 %d–%d 行，共 %d 行）", planDisplayTitle(p), offset+1, offset+shown, totalLines)
 	}
 
 	return Result{

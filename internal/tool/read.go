@@ -33,10 +33,10 @@ func (ReadTool) Parameters() json.RawMessage {
 
 func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Path     string `json:"path"`
-		MaxDepth *int   `json:"max_depth"`
-		Offset   int    `json:"offset"`
-		Limit    int    `json:"limit"`
+		Path     string   `json:"path"`
+		MaxDepth *flexInt `json:"max_depth"`
+		Offset   flexInt  `json:"offset"`
+		Limit    flexInt  `json:"limit"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return Result{}, fmt.Errorf("parse args: %w", err)
@@ -52,7 +52,7 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if info.IsDir() {
 		maxDepth := defaultFilesystemTreeMaxDepth
 		if input.MaxDepth != nil {
-			maxDepth = resolveProjectTreeMaxDepth(input.MaxDepth)
+			maxDepth = resolveProjectTreeMaxDepth((*int)(input.MaxDepth))
 		}
 		out, err := formatFilesystemTree(path, maxDepth)
 		if err != nil {
@@ -70,14 +70,14 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	}
 
 	lines := strings.Split(string(data), "\n")
-	start := input.Offset
+	start := int(input.Offset)
 	if start < 0 {
 		start = 0
 	}
 	if start > len(lines) {
 		start = len(lines)
 	}
-	limit := input.Limit
+	limit := int(input.Limit)
 	if limit <= 0 {
 		limit = DefaultReadFileLineLimit
 	}

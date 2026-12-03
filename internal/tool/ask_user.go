@@ -88,9 +88,9 @@ func (AskUserTool) Parameters() json.RawMessage {
 type askUserArgs struct {
 	Question       string        `json:"question"`
 	Options        optionStrings `json:"options"`
-	Recommended    int           `json:"recommended"`
+	Recommended    flexInt       `json:"recommended"`
 	AllowCustom    *bool         `json:"allow_custom"`
-	TimeoutSeconds int           `json:"timeout_seconds"`
+	TimeoutSeconds flexInt       `json:"timeout_seconds"`
 }
 
 // optionStrings unmarshals the "options" field from either a string array
@@ -321,7 +321,7 @@ func (t AskUserTool) Execute(ctx context.Context, args json.RawMessage, tctx Con
 	}
 
 	// Convert recommended index to id
-	if input.Recommended < 0 || input.Recommended >= len(opts) {
+	if input.Recommended < 0 || int(input.Recommended) >= len(opts) {
 		ids := make([]string, 0, len(opts))
 		for i, o := range opts {
 			ids = append(ids, fmt.Sprintf("%d:%s", i, o.ID))

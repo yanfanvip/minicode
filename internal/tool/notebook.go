@@ -96,8 +96,8 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 		Content  string `json:"content"`
 		Title    string `json:"title"`
 		ID       string `json:"id"`
-		Keyword  string `json:"keyword"`
-		Max      int    `json:"max"`
+		Keyword  string  `json:"keyword"`
+		Max      flexInt `json:"max"`
 	}
 	if args != nil {
 		if err := json.Unmarshal(args, &params); err != nil {
@@ -119,9 +119,9 @@ func (t NotebookTool) Execute(ctx context.Context, args json.RawMessage, tctx Co
 	case "delete":
 		return t.executeDelete(params.ID, tctx)
 	case "list":
-		return t.executeList(params.Max, tctx)
+		return t.executeList(int(params.Max), tctx)
 	case "search":
-		return t.executeSearch(params.Keyword, params.Max, tctx)
+		return t.executeSearch(params.Keyword, int(params.Max), tctx)
 	default:
 		return Result{Title: "笔记", Output: "action 须为 create、update、delete、list 或 search。"}, nil
 	}

@@ -71,7 +71,7 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 	var params struct {
 		DocPath string `json:"doc_path"`
 		Pages   []struct {
-			PageNum int      `json:"page_num"`
+			PageNum flexInt  `json:"page_num"`
 			Labels  []string `json:"labels"`
 		} `json:"pages"`
 	}
@@ -95,7 +95,7 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 		// Upsert so labels are saved even if the row was never pre-registered.
 		if err := t.Store.Upsert(&docindex.PageEntry{
 			DocPath:   params.DocPath,
-			PageNum:   p.PageNum,
+			PageNum:   int(p.PageNum),
 			Keywords:  []string{},
 			Labels:    labels,
 			IndexedAt: now,

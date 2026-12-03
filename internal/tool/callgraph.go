@@ -145,44 +145,44 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 	}
 
 	var params struct {
-		Action    string `json:"action"`
-		Directory string `json:"directory"`
-		FilePath  string `json:"file_path"`
-		File      string `json:"file"`
-		NodeID    int64  `json:"node_id"`
-		Package   string `json:"package"`
-		Kind      string `json:"kind"`
-		Query     string `json:"query"`
-		Limit     int    `json:"limit"`
-		Depth     int    `json:"depth"`
-		MaxDepth  int    `json:"max_depth"`
+		Action    string    `json:"action"`
+		Directory string    `json:"directory"`
+		FilePath  string    `json:"file_path"`
+		File      string    `json:"file"`
+		NodeID    flexInt64 `json:"node_id"`
+		Package   string    `json:"package"`
+		Kind      string    `json:"kind"`
+		Query     string    `json:"query"`
+		Limit     flexInt   `json:"limit"`
+		Depth     flexInt   `json:"depth"`
+		MaxDepth  flexInt   `json:"max_depth"`
 		Node      *struct {
-			Package   string `json:"package"`
-			Symbol    string `json:"symbol"`
-			FilePath  string `json:"filePath"`
-			Line      int    `json:"line"`
-			Kind      string `json:"kind"`
-			Signature string `json:"signature"`
-			Doc       string `json:"doc"`
+			Package   string  `json:"package"`
+			Symbol    string  `json:"symbol"`
+			FilePath  string  `json:"filePath"`
+			Line      flexInt `json:"line"`
+			Kind      string  `json:"kind"`
+			Signature string  `json:"signature"`
+			Doc       string  `json:"doc"`
 		} `json:"node"`
 		Edge *struct {
-			CallerID int64  `json:"callerId"`
-			CalleeID int64  `json:"calleeId"`
-			CallType string `json:"callType"`
+			CallerID flexInt64 `json:"callerId"`
+			CalleeID flexInt64 `json:"calleeId"`
+			CallType string    `json:"callType"`
 		} `json:"edge"`
 		Nodes []struct {
-			Package   string `json:"package"`
-			Symbol    string `json:"symbol"`
-			FilePath  string `json:"filePath"`
-			Line      int    `json:"line"`
-			Kind      string `json:"kind"`
-			Signature string `json:"signature"`
-			Doc       string `json:"doc"`
+			Package   string  `json:"package"`
+			Symbol    string  `json:"symbol"`
+			FilePath  string  `json:"filePath"`
+			Line      flexInt `json:"line"`
+			Kind      string  `json:"kind"`
+			Signature string  `json:"signature"`
+			Doc       string  `json:"doc"`
 		} `json:"nodes"`
 		Edges []struct {
-			CallerID int64  `json:"callerId"`
-			CalleeID int64  `json:"calleeId"`
-			CallType string `json:"callType"`
+			CallerID flexInt64 `json:"callerId"`
+			CalleeID flexInt64 `json:"calleeId"`
+			CallType string    `json:"callType"`
 		} `json:"edges"`
 	}
 
@@ -197,45 +197,50 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 
 	slog.Debug("callgraph tool invoked", "action", params.Action, "directory", dir)
 
+	limit := int(params.Limit)
+	depth := int(params.Depth)
+	maxDepth := int(params.MaxDepth)
+	nodeID := int64(params.NodeID)
+
 	switch params.Action {
 	case "stats":
 		return t.stats(ctx, dir)
 	case "lookup":
-		return t.lookup(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind)
+		return t.lookup(ctx, dir, params.Query, limit, params.File, params.Package, params.Kind)
 	case "search":
-		return t.search(ctx, dir, params.Query, params.Limit, params.File, params.Package, params.Kind, false)
+		return t.search(ctx, dir, params.Query, limit, params.File, params.Package, params.Kind, false)
 	case "explore":
-		return t.explore(ctx, dir, params.Query, params.Limit, params.Depth)
+		return t.explore(ctx, dir, params.Query, limit, depth)
 	case "module":
-		return t.module(ctx, dir, params.Query, params.Limit)
+		return t.module(ctx, dir, params.Query, limit)
 	case "refs":
-		return t.refs(ctx, dir, params.NodeID, params.Limit)
+		return t.refs(ctx, dir, nodeID, limit)
 	case "accesses":
-		return t.accesses(ctx, dir, params.NodeID, params.Limit)
+		return t.accesses(ctx, dir, nodeID, limit)
 	case "architecture":
 		return t.architecture(ctx, dir)
 	case "api_misuse":
-		return t.apiMisuse(ctx, dir, params.Limit)
+		return t.apiMisuse(ctx, dir, limit)
 	case "unused_deps":
 		return t.unusedDeps(ctx, dir)
 	case "go_diagnostics":
-		return t.goDiagnostics(ctx, dir, params.Limit)
+		return t.goDiagnostics(ctx, dir, limit)
 	case "implementations":
-		return t.implementations(ctx, dir, params.NodeID, params.Query)
+		return t.implementations(ctx, dir, nodeID, params.Query)
 	case "unreferenced":
-		return t.unreferenced(ctx, dir, params.Kind, params.Limit)
+		return t.unreferenced(ctx, dir, params.Kind, limit)
 	case "neighbors":
-		return t.neighbors(ctx, dir, params.Query, params.Limit, params.Depth)
+		return t.neighbors(ctx, dir, params.Query, limit, depth)
 	case "nodes":
 		return t.nodes(ctx, dir, params.Package, params.Kind)
 	case "edges":
-		return t.edges(ctx, dir, params.NodeID, params.Package)
+		return t.edges(ctx, dir, nodeID, params.Package)
 	case "callees":
-		return t.callees(ctx, dir, params.NodeID)
+		return t.callees(ctx, dir, nodeID)
 	case "callers":
-		return t.callers(ctx, dir, params.NodeID)
+		return t.callers(ctx, dir, nodeID)
 	case "reachable":
-		return t.reachable(ctx, dir, params.NodeID, params.MaxDepth)
+		return t.reachable(ctx, dir, nodeID, maxDepth)
 	case "sync_file":
 		return t.syncFile(ctx, dir, params.FilePath, tctx)
 	case "sync_changed":
@@ -807,13 +812,13 @@ func (t CallGraphTool) explore(ctx context.Context, dir, query string, limit, de
 }
 
 func (t CallGraphTool) upsertNode(dir string, node *struct {
-	Package   string `json:"package"`
-	Symbol    string `json:"symbol"`
-	FilePath  string `json:"filePath"`
-	Line      int    `json:"line"`
-	Kind      string `json:"kind"`
-	Signature string `json:"signature"`
-	Doc       string `json:"doc"`
+	Package   string  `json:"package"`
+	Symbol    string  `json:"symbol"`
+	FilePath  string  `json:"filePath"`
+	Line      flexInt `json:"line"`
+	Kind      string  `json:"kind"`
+	Signature string  `json:"signature"`
+	Doc       string  `json:"doc"`
 }) (Result, error) {
 	if node == nil {
 		return Result{Title: "CallGraph", Output: "upsert_node 操作需要 node 数据。"}, nil
@@ -831,7 +836,7 @@ func (t CallGraphTool) upsertNode(dir string, node *struct {
 		Package:   node.Package,
 		Symbol:    node.Symbol,
 		FilePath:  node.FilePath,
-		Line:      node.Line,
+		Line:      int(node.Line),
 		Kind:      kind,
 		Signature: node.Signature,
 		Doc:       node.Doc,
@@ -850,9 +855,9 @@ func (t CallGraphTool) upsertNode(dir string, node *struct {
 }
 
 func (t CallGraphTool) addEdge(dir string, edge *struct {
-	CallerID int64  `json:"callerId"`
-	CalleeID int64  `json:"calleeId"`
-	CallType string `json:"callType"`
+	CallerID flexInt64 `json:"callerId"`
+	CalleeID flexInt64 `json:"calleeId"`
+	CallType string    `json:"callType"`
 }) (Result, error) {
 	if edge == nil {
 		return Result{Title: "CallGraph", Output: "add_edge 操作需要 edge 数据。"}, nil
@@ -867,8 +872,8 @@ func (t CallGraphTool) addEdge(dir string, edge *struct {
 	}
 	e := callgraph.CallEdge{
 		Directory: dir,
-		CallerID:  edge.CallerID,
-		CalleeID:  edge.CalleeID,
+		CallerID:  int64(edge.CallerID),
+		CalleeID:  int64(edge.CalleeID),
 		CallType:  ct,
 	}
 	result, err := store.AddEdge(e)
@@ -879,13 +884,13 @@ func (t CallGraphTool) addEdge(dir string, edge *struct {
 }
 
 func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
-	Package   string `json:"package"`
-	Symbol    string `json:"symbol"`
-	FilePath  string `json:"filePath"`
-	Line      int    `json:"line"`
-	Kind      string `json:"kind"`
-	Signature string `json:"signature"`
-	Doc       string `json:"doc"`
+	Package   string  `json:"package"`
+	Symbol    string  `json:"symbol"`
+	FilePath  string  `json:"filePath"`
+	Line      flexInt `json:"line"`
+	Kind      string  `json:"kind"`
+	Signature string  `json:"signature"`
+	Doc       string  `json:"doc"`
 }) (Result, error) {
 	if len(nodes) == 0 {
 		return Result{Title: "CallGraph", Output: "未提供节点。"}, nil
@@ -908,7 +913,7 @@ func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
 			Package:   node.Package,
 			Symbol:    node.Symbol,
 			FilePath:  node.FilePath,
-			Line:      node.Line,
+			Line:      int(node.Line),
 			Kind:      kind,
 			Signature: node.Signature,
 			Doc:       node.Doc,
@@ -931,9 +936,9 @@ func (t CallGraphTool) addNodesBatch(dir string, nodes []struct {
 }
 
 func (t CallGraphTool) addEdgesBatch(dir string, edges []struct {
-	CallerID int64  `json:"callerId"`
-	CalleeID int64  `json:"calleeId"`
-	CallType string `json:"callType"`
+	CallerID flexInt64 `json:"callerId"`
+	CalleeID flexInt64 `json:"calleeId"`
+	CallType string    `json:"callType"`
 }) (Result, error) {
 	if len(edges) == 0 {
 		return Result{Title: "CallGraph", Output: "未提供边。"}, nil
@@ -950,8 +955,8 @@ func (t CallGraphTool) addEdgesBatch(dir string, edges []struct {
 		}
 		cgEdges = append(cgEdges, callgraph.CallEdge{
 			Directory: dir,
-			CallerID:  e.CallerID,
-			CalleeID:  e.CalleeID,
+			CallerID:  int64(e.CallerID),
+			CalleeID:  int64(e.CalleeID),
 			CallType:  ct,
 		})
 	}

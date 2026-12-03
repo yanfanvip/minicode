@@ -84,8 +84,8 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 		Symbol     string `json:"symbol"`
 		OldString  string `json:"old_string"`
 		NewString  string `json:"new_string"`
-		StartLine  int    `json:"start_line"`
-		EndLine    int    `json:"end_line"`
+		StartLine  flexInt `json:"start_line"`
+		EndLine    flexInt `json:"end_line"`
 		ReplaceAll bool   `json:"replace_all"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
@@ -269,13 +269,13 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 
 	// --- Line range fallback (no symbol, no old_string match) ---
 	if !hasRegion && hasLR {
-		newContent, err := replaceByLineRange(content, input.StartLine, input.EndLine, input.NewString)
+		newContent, err := replaceByLineRange(content, int(input.StartLine), int(input.EndLine), input.NewString)
 		if err != nil {
 			return Result{}, err
 		}
-		output := fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
+		output := fmt.Sprintf("已替换第 %d-%d 行。", input.StartLine, maxLine(int(input.StartLine), int(input.EndLine)))
 		if input.OldString != "" {
-			output = fmt.Sprintf("old_string 未唯一匹配，已回退并替换第 %d-%d 行。", input.StartLine, maxLine(input.StartLine, input.EndLine))
+			output = fmt.Sprintf("old_string 未唯一匹配，已回退并替换第 %d-%d 行。", input.StartLine, maxLine(int(input.StartLine), int(input.EndLine)))
 		}
 		if err := writeFile(path, newContent); err != nil {
 			return Result{}, err
