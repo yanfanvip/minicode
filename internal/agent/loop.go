@@ -2579,11 +2579,12 @@ func (lr *LoopRunner) injectQueuedPrompts(ctx context.Context, sessionID session
 }
 
 func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
-	// 入口防御（与发送侧危险标签转义成双保险）：工具参数必须是合法 JSON。
-	// 上游 XML tool-call parser 把文本误解析成的凭空调用，其参数几乎必然是
-	// 文本碎片而非合法 JSON，流式拼接损坏同理。此前 safeToolInput 会把非法
-	// 参数降级为 {} 继续执行，等于以空参数莫名执行工具；这里改为拒绝执行并
-	// 回传错误，让模型重新发起参数正确的调用。
+	// 入口防御：工具参数必须是合法 JSON。上游（vLLM、llama.cpp server 等）的
+	// XML tool-call parser 误解析出的凭空调用、或流式拼接损坏，其参数几乎必然
+	// 是文本碎片而非合法 JSON。此前 safeToolInput 会把非法参数降级为 {} 继续
+	// 执行，等于以空参数莫名执行工具；这里拒绝执行并回传错误，让模型重新发起
+	// 参数正确的调用。（历史回传的危险标签转义已移除：转义/实体在管道中会被
+	// 解码回原形不可靠，且工具参数路径无法覆盖，本防御是唯一可靠拦截点。）
 	if len(tc.Input) > 0 && !json.Valid(tc.Input) {
 		slog.Warn("rejecting tool call with invalid JSON input",
 			"tool", tc.Name, "session", sessionID, "inputLen", len(tc.Input))
@@ -3418,15 +3419,12 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				if content == "" {
 					continue
 				}
-				// 见 xml_escape.go：网关可能把正文里的 XML 样标签误解析成工具调用。
-				content = escapeHistoryText("assistant", content)
+				// 历史回传不做任何转义改写：内容字节保真（KV cache 前缀稳定），
+				// 上游误解析/损坏由 executeTool 入口防御与重试链路兜底。
 				msg := provider.ModelMessage{Role: "assistant"}
 				msg.Content, _ = json.Marshal(content)
 				if len(reasoningParts) > 0 {
-					// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
-					// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
-					// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
-					msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
+					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 				}
 				result = append(result, msg)
 				continue
@@ -3438,16 +3436,11 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				ToolCalls: toolCallsJSON,
 			}
 			if len(textParts) > 0 {
-				// 带 tool_calls 的助手正文同样是回传文本，同样需要危险标签转义，
-				// 否则正文里的工具调用样标签会被上游网关误解析（与纯文本分支一致）。
-				content := escapeHistoryText("assistant", strings.Join(textParts, ""))
+				content := strings.Join(textParts, "")
 				msg.Content, _ = json.Marshal(content)
 			}
 			if len(reasoningParts) > 0 {
-				// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
-				// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
-				// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
-				msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
+				msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 			}
 			result = append(result, msg)
 		} else if m.Info.Role == session.RoleUser && len(toolResultParts) > 0 {
@@ -3466,12 +3459,8 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 				} else if tr.State.Error != nil {
 					output = "Error: " + *tr.State.Error
 				}
-				// 工具结果常含源码/文档里的 XML 样标签。上游网关的 XML 工具调用
-				// 解析只对「工具调用形态」标签（tool_call、function_calls、invoke 等）
-				// 误认成 tool_calls，普通标签（div、泛型 T 等）无关；故只转义危险
-				// 标签的外形，源码内容保持不失真（见 xml_escape.go）。
-				// 落库原文不变（KV cache 稳定性说明同见 xml_escape.go）。
-				output = escapeHistoryText("tool:"+tr.Tool, output)
+				// 工具结果原文回传、不做转义改写：落库与回传字节一致（KV cache
+				// 前缀稳定），上游误解析/损坏由 executeTool 入口防御兜底。
 				content, _ := json.Marshal(output)
 				msg := provider.ModelMessage{
 					Role:       "tool",
@@ -3490,9 +3479,6 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 		} else {
 			// Plain text message (possibly with image/file attachments)
 			content := strings.Join(textParts, "")
-			// 历史助手正文里可能含模型自己输出的 XML 样标签（如演示用
-			// <tool_call> 示例），回传时同样转义，防止网关误解析。
-			content = escapeHistoryText(string(m.Info.Role), content)
 
 			if opts.injectDate && !dateInjected && m.Info.Role == session.RoleUser {
 				// Freeze to the message's CreatedAt so re-converts (and midnight
@@ -3531,10 +3517,7 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 					Content: contentJSON,
 				}
 				if m.Info.Role == session.RoleAssistant && len(reasoningParts) > 0 {
-					// 思考文本同样可能含工具调用样标签（模型在推理里讨论/演示工具调用样标签等），
-					// 回传前转义危险标签外形，防止上游网关 XML 工具调用 parser 误解析
-					// （与正文/工具结果回传的转义策略一致，见 xml_escape.go）。
-					msg.Reasoning = compressReasoningForReplay(escapeHistoryText("reasoning", strings.Join(reasoningParts, "")))
+					msg.Reasoning = compressReasoningForReplay(strings.Join(reasoningParts, ""))
 				}
 				result = append(result, msg)
 			}
