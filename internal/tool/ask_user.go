@@ -97,11 +97,26 @@ type askUserArgs struct {
 // ("id: label - desc") or an object array ({"id":..., "title":..., "description":...}),
 // including mixed arrays. Object entries are normalized to the canonical string
 // form so the downstream parseStringValues pipeline keeps working unchanged.
+// A whole-array JSON string ("[\"选1\",\"选2\"]") is unwrapped one level: some
+// models encode the entire options list as a single string.
 type optionStrings []string
 
 func (o *optionStrings) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return fmt.Errorf("options 应为数组: %w", err)
+		}
+		trimmed = bytes.TrimSpace([]byte(s))
+		// The inner array may itself have been cut off mid-stream when the
+		// outer repair closed the wrapping string first.
+		if fixed, ok := repairTruncatedJSON(trimmed); ok {
+			trimmed = fixed
+		}
+	}
 	var items []json.RawMessage
-	if err := json.Unmarshal(data, &items); err != nil {
+	if err := json.Unmarshal(trimmed, &items); err != nil {
 		return fmt.Errorf("options 应为数组: %w", err)
 	}
 	out, err := flattenOptionItems(nil, items)

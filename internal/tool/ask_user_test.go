@@ -265,6 +265,62 @@ func TestDecodeAskUserArgs_MixedOptions(t *testing.T) {
 	}
 }
 
+func TestDecodeAskUserArgs_JSONStringArray(t *testing.T) {
+	// Regression: some models encode the whole options list as one JSON string
+	// ("[\"选1\",\"选2\"]"); this used to fail with "options 应为数组:
+	// json: cannot unmarshal string into Go value of type []json.RawMessage".
+	raw := `{"question":"q","options":"[\"选1\",\"选2\",\"选3\"]","recommended":1}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 3 {
+		t.Fatalf("want 3 options, got %d: %+v", len(opts), opts)
+	}
+	if opts[0].Label != "选1" || opts[1].Label != "选2" || opts[2].Label != "选3" {
+		t.Errorf("labels = %+v", opts)
+	}
+}
+
+func TestDecodeAskUserArgs_StringWrappedObjectArray(t *testing.T) {
+	// String-wrapped JSON also carries object/nested entries: same flattening.
+	raw := `{"question":"q","options":"[{\"id\":\"redis\",\"title\":\"Redis\"},{\"title\":\"Batch 优先\"}]","recommended":0}`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	opts, err := parseStringValues(args.Options)
+	if err != nil {
+		t.Fatalf("parse options: %v", err)
+	}
+	if len(opts) != 2 {
+		t.Fatalf("want 2 options, got %d", len(opts))
+	}
+	if opts[0].ID != "redis" || opts[0].Label != "Redis" {
+		t.Errorf("opts[0] = %+v", opts[0])
+	}
+	if opts[1].ID != "batch" || opts[1].Label != "Batch 优先" {
+		t.Errorf("opts[1] = %+v", opts[1])
+	}
+}
+
+func TestDecodeAskUserArgs_TruncatedStringWrapped(t *testing.T) {
+	// Outer string closed first, inner array left unclosed: the inner repair
+	// closes the bracket so the options still decode.
+	raw := `{"question":"q","options":"[\"a: A\",\"b: B"`
+	args, err := decodeAskUserArgs([]byte(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(args.Options) != 2 {
+		t.Fatalf("want 2 options, got %d: %+v", len(args.Options), args.Options)
+	}
+}
+
 func TestDecodeAskUserArgs_TruncatedStream(t *testing.T) {
 	// A stream cut off mid-payload (server closed before the arguments finished)
 	// is repaired by closing the open string/brackets.
