@@ -43,9 +43,9 @@ func (m *e2eMockProvider) StreamChat(ctx context.Context, req provider.StreamReq
 				Type:       provider.EventToolCallStart,
 				ToolCallID: "call_abc",
 				ToolName:   "read",
-				ToolInput:  json.RawMessage(`{"x":1}`),
+				ToolInput:  json.RawMessage(`{"x"`),
 			}
-			ch <- provider.StreamEvent{Type: provider.EventToolCallDelta, ToolCallID: "call_abc", ToolInput: json.RawMessage(`{}`)}
+			ch <- provider.StreamEvent{Type: provider.EventToolCallDelta, ToolCallID: "call_abc", ToolInput: json.RawMessage(`:1}`)}
 			ch <- provider.StreamEvent{Type: provider.EventToolCallEnd, ToolCallID: "call_abc"}
 			f := "tool_calls"
 			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &f}

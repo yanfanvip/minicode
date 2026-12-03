@@ -67,6 +67,36 @@ func TestPreviewToolInput_UnrepairableFallsBack(t *testing.T) {
 	}
 }
 
+// TestHasInvalidJSONToolArgs 验证坏参数检测：识别流拼接损坏的非法 JSON 参数，
+// 合法 JSON 与空参数（无参工具）不误报。
+func TestHasInvalidJSONToolArgs(t *testing.T) {
+	cases := []struct {
+		name     string
+		calls    []pendingToolCall
+		wantBad  bool
+		wantTool string
+	}{
+		{"全部合法", []pendingToolCall{
+			{CallID: "c1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)},
+			{CallID: "c2", Name: "ls", Input: nil},
+		}, false, ""},
+		{"单个损坏", []pendingToolCall{
+			{CallID: "c1", Name: "write", Input: json.RawMessage(`{"content":"line1\nline2`)},
+		}, true, "write"},
+		{"第二个损坏", []pendingToolCall{
+			{CallID: "c1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)},
+			{CallID: "c2", Name: "bash", Input: json.RawMessage(`random fragment`)},
+		}, true, "bash"},
+		{"空列表", nil, false, ""},
+	}
+	for _, c := range cases {
+		bad, toolName := hasInvalidJSONToolArgs(c.calls)
+		if bad != c.wantBad || toolName != c.wantTool {
+			t.Errorf("%s: got (%v, %q), want (%v, %q)", c.name, bad, toolName, c.wantBad, c.wantTool)
+		}
+	}
+}
+
 // TestExecuteTool_RejectsInvalidJSONInput 验证入口防御：工具参数不是合法 JSON 时
 // 拒绝执行并回传错误（此前 safeToolInput 会把非法参数降级为 {} 继续执行，
 // 等于以空参数莫名执行工具——上游 XML tool-call parser 误解析产生的凭空调用

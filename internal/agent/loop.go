@@ -455,6 +455,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// kept and the UI shows the "reply truncated" banner with a manual continue.
 	const maxTruncatedRetries = 2
 	truncatedRetries := 0
+	// badArgsRetries tracks transparent re-issues of the whole model call when
+	// a tool call arrives with arguments that are not valid JSON (upstream
+	// stream-assembly corruption). The corrupted response is dropped before
+	// any tool runs and the request is re-issued through a fresh step so the
+	// repair is invisible to the user. Bounded; after exhaustion the
+	// executeTool entry guard rejects the bad call and reports it back to the
+	// model as before. Declared at loop scope because the re-issue crosses
+	// outer-loop steps (the in-step retry counters reset there).
+	const maxBadArgsRetries = 2
+	badArgsRetries := 0
 	// windowFixRetries bounds automatic re-issues after a 400 "context length
 	// exceeded" response: the learned real limit shrinks the context profile
 	// and the request goes back through the outer loop so PlanContext compacts
@@ -1659,6 +1669,49 @@ outerLoop:
 			lr.scheduleReasoningSummary(ctx, p, modelID, currentReasoning.String())
 		}
 
+		// Transparent re-issue for corrupted tool-call arguments: a broken
+		// upstream stream (gateway/parser mis-assembly around sensitive
+		// literals like '<' or backticks) can deliver tool call arguments that
+		// are not valid JSON. Nothing has executed yet — tools run after this
+		// point — so drop the whole response (text/reasoning/tool parts
+		// included; any tool results would otherwise be re-executed) and
+		// re-issue the request through a fresh step. The user never sees the
+		// rejected call; after bounded retries the executeTool entry guard
+		// takes over and reports the bad call back to the model as before.
+		if corrupted, badTool := hasInvalidJSONToolArgs(pendingToolCalls); corrupted && ctx.Err() == nil {
+			if badArgsRetries < maxBadArgsRetries {
+				badArgsRetries++
+				backoff := loopRetryBackoff(badArgsRetries)
+				slog.Warn("tool call with corrupted JSON arguments, dropping response and re-issuing",
+					"session", sessionID, "provider", p.ID(), "model", modelID,
+					"tool", badTool, "attempt", badArgsRetries, "max", maxBadArgsRetries,
+					"backoff", backoff.String())
+				lr.Bus.Publish("loop.bad-args-retry", map[string]any{
+					"sessionId":      string(sessionID),
+					"tool":           badTool,
+					"attempt":        badArgsRetries,
+					"maxRetries":     maxBadArgsRetries,
+					"backoffSeconds": int(backoff.Seconds()),
+				})
+				// Drop the corrupted response entirely (message + all parts via
+				// CASCADE) so the re-issue starts from a clean tail. Injected
+				// steering prompts and earlier history stay untouched.
+				if err := lr.storeOf(ctx).DeleteMessagesFrom(sessionID, assistantID); err != nil {
+					slog.Error("delete corrupted assistant response for retry",
+						"session", sessionID, "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					exitReason = "aborted"
+					return ctx.Err()
+				case <-time.After(backoff):
+				}
+				continue outerLoop
+			}
+			slog.Warn("corrupted JSON tool arguments persist after retries, falling back to entry guard",
+				"session", sessionID, "tool", badTool, "attempts", badArgsRetries)
+		}
+
 		// Mark all pending tool calls as ready when the stream is done.
 		// Some providers send finish_reason "stop" alongside tool calls, so we
 		// must mark them ready regardless of the reason — otherwise they stay in
@@ -2779,6 +2832,19 @@ type pendingToolCall struct {
 	Input  json.RawMessage
 	Ready  bool
 	PartID session.PartID
+}
+
+// hasInvalidJSONToolArgs reports whether any pending tool call carries
+// arguments that are not valid JSON (stream-assembly corruption), returning
+// the first offending tool name for logging. Empty arguments are allowed —
+// some tools legitimately take no input.
+func hasInvalidJSONToolArgs(calls []pendingToolCall) (bool, string) {
+	for _, tc := range calls {
+		if len(tc.Input) > 0 && !json.Valid(tc.Input) {
+			return true, tc.Name
+		}
+	}
+	return false, ""
 }
 
 // toolNames returns the names of all tool calls for logging.
