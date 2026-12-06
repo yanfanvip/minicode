@@ -27,11 +27,9 @@ func (TaskSummaryTool) ID() string { return "task_summary" }
 func (TaskSummaryTool) Description() string {
 	return `会话进度/总结/遗留事项工具。action=progress 更新任务进度（topic+content，覆盖上一次）；
 create 写最终总结（会话结束且有可复用结果时）；record 记遗留事项（kind=issue|todo|info，content 自包含，返回 id）；
-done 勾销事项（id）；list 查询事项（可选 kind/status 过滤，默认 open）；
-finish 写任务结束标记（任务真正完成时必须调用一次，用于判定任务是否中途中断）。
+done 勾销事项（id）；list 查询遗留事项（可选 kind/status 过滤，默认 open）。
 调用时机与示例见「任务进度与会话总结」章节；open 事项会自动注入后续轮次/新会话。
-参数: action(progress|create|record|done|list|finish), topic, content, kind, id(done), status(list)`
-}
+参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`}
 
 func (TaskSummaryTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -39,8 +37,8 @@ func (TaskSummaryTool) Parameters() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["progress", "create", "record", "done", "list", "finish"],
-				"description": "progress=更新当前任务进度(默认), create=写入最终会话总结, record=记录遗留事项, done=标记事项完成, list=查询遗留事项, finish=写任务结束标记(任务完成时必须调用)"
+				"enum": ["progress", "create", "record", "done", "list"],
+				"description": "progress=更新当前任务进度(默认), create=写入最终会话总结, record=记录遗留事项, done=标记事项完成, list=查询遗留事项"
 			},
 			"topic": {
 				"type": "string",
@@ -111,29 +109,9 @@ func (t TaskSummaryTool) Execute(ctx context.Context, args json.RawMessage, tctx
 		return t.executeDone(string(params.ID))
 	case "list":
 		return t.executeList(params.Kind, params.Status, tctx)
-	case "finish":
-		return t.executeFinish(tctx)
 	default:
-		return Result{Title: "会话总结", Output: "action 须为 progress/create/record/done/list/finish。"}, nil
+		return Result{Title: "会话总结", Output: "action 须为 progress/create/record/done/list。"}, nil
 	}
-}
-
-// executeFinish writes the task end marker: the run currently in flight for
-// this session is marked done. The agent must call this once when the task is
-// actually finished — a run that ends without it is treated as interrupted and
-// its context is summarized into the next run to continue the work.
-func (t TaskSummaryTool) executeFinish(tctx Context) (Result, error) {
-	if t.SessionStore == nil {
-		return Result{Title: "任务结束标记", Output: "session store 不可用。"}, nil
-	}
-	ok, err := t.SessionStore.FinishLatestTaskRun(tctx.SessionID, string(tctx.MessageID))
-	if err != nil {
-		return Result{Title: "任务结束标记", Output: fmt.Sprintf("写入失败: %v", err)}, nil
-	}
-	if !ok {
-		return Result{Title: "任务结束标记", Output: "⚠️ 没有进行中的任务运行记录可标记（可能已结束）。"}, nil
-	}
-	return Result{Title: "任务结束标记", Output: "✅ 任务结束标记已写入。"}, nil
 }
 
 func (t TaskSummaryTool) executeRecord(kind, content string, tctx Context) (Result, error) {

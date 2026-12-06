@@ -1,11 +1,9 @@
 -- +goose Up
--- Per-turn task run markers. One row per agent loop run (one turn of work).
--- The agent must end every run by calling task_summary(action=finish), which
--- marks the row done. A run that ends without the marker (the model emitted an
--- early stop token mid-task, the process died, the user aborted) is left
--- non-done; the next run detects it and resumes the work via an LLM summary of
--- the interrupted run's message range (skipped when the run is older than the
--- resume window).
+-- Per-turn task run markers. One row per agent loop run (one turn of work),
+-- created when the run starts and closed when the loop exits — no completion
+-- marker is required. The row count tells a conversation's first turn apart
+-- from later ones: the first turn summarizes the previous session in the same
+-- directory (3-day window) into L1 so a new conversation picks up the thread.
 CREATE TABLE IF NOT EXISTS task_run (
     id               TEXT PRIMARY KEY,
     session_id       TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,

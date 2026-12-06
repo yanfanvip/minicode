@@ -24,8 +24,9 @@ const fallbackSummaryThresholdTokens = 2000
 // can begin a turn: a user message with text or attached files (tool-result
 // user messages never qualify). File-only prompts (attachments without text)
 // must still be recognized — otherwise no turn start is found and the request
-// falls back to a degraded path. Loop-injected internal messages (the finish
-// marker nudge) are not user input — they continue the current turn.
+// falls back to a degraded path. Loop-injected internal messages (older
+// builds' finish-marker nudges) are not user input — they continue the
+// current turn.
 func isTurnStartUserMessage(m *session.MessageWithParts) bool {
 	if m.Info.Role != session.RoleUser {
 		return false
