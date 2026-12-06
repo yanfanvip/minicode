@@ -3509,15 +3509,6 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 
 		if m.Info.Role == session.RoleAssistant && len(toolCallParts) > 0 {
 			// Assistant message with tool calls: emit as a single message with tool_calls array
-			type oaiToolCall struct {
-				ID       string `json:"id"`
-				Type     string `json:"type"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			}
-
 			var calls []oaiToolCall
 			for _, tc := range toolCallParts {
 				// Skip tool calls with empty name — some providers emit a
@@ -3652,7 +3643,135 @@ func convertMessages(messages []*session.MessageWithParts, opts messageConvertOp
 	}
 	// Do not ephemerally rewrite tool results here — history must stay byte-stable
 	// for KV cache. Compression is persisted at turn end / compaction instead.
-	return mergeConsecutiveAssistantMessages(result)
+	return mergeConsecutiveAssistantMessages(sanitizeToolPairing(result))
+}
+
+// oaiToolCall is the OpenAI chat-format tool call entry used in assistant
+// tool_calls arrays.
+type oaiToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// missingToolResultText fills in for tool results that never arrived (cancelled
+// or lost tool chains). DeepSeek and other strict endpoints 400 with
+// "An assistant message with 'tool_calls' must be followed by tool messages
+// responding to each 'tool_call_id'", so the call must be answered with a
+// placeholder instead of being left dangling.
+const missingToolResultText = "Error: tool result missing (the call was interrupted before completing). Ignore this tool call and continue."
+
+// sanitizeToolPairing enforces OpenAI/DeepSeek tool-call pairing invariants on
+// the converted message list:
+//
+//  1. every tool_call_id declared on an assistant message must be answered by a
+//     role=tool message — interrupted chains get a placeholder result inserted
+//     right after that assistant's result block;
+//  2. role=tool messages whose tool_call_id was never declared (empty CallID
+//     results, calls dropped for empty names) are dropped.
+//
+// The transform is deterministic and no-ops on well-paired history, so the
+// KV cache prefix of a healthy conversation never changes.
+func sanitizeToolPairing(msgs []provider.ModelMessage) []provider.ModelMessage {
+	declared := make(map[string]bool)
+	for _, m := range msgs {
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		var calls []oaiToolCall
+		if err := json.Unmarshal(m.ToolCalls, &calls); err != nil {
+			continue
+		}
+		for _, c := range calls {
+			if strings.TrimSpace(c.ID) != "" {
+				declared[c.ID] = true
+			}
+		}
+	}
+	if len(declared) == 0 {
+		// No tool calls anywhere: keep the list as-is unless orphan tool
+		// messages (results without declarations) need dropping.
+		hasTool := false
+		for _, m := range msgs {
+			if m.Role == "tool" {
+				hasTool = true
+				break
+			}
+		}
+		if !hasTool {
+			return msgs
+		}
+	}
+
+	out := make([]provider.ModelMessage, 0, len(msgs))
+	// pending tracks the declared-but-unanswered ids of the most recent tool_calls
+	// message; tool results must answer the open block they belong to.
+	var pending []string
+	answerPending := func(id string) bool {
+		for i, p := range pending {
+			if p == id {
+				pending = append(pending[:i], pending[i+1:]...)
+				return true
+			}
+		}
+		return false
+	}
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		out = append(out, placeholderToolMessages(pending)...)
+		pending = nil
+	}
+
+	for _, m := range msgs {
+		switch {
+		case m.Role == "assistant" && len(m.ToolCalls) > 0:
+			flush()
+			var calls []oaiToolCall
+			if err := json.Unmarshal(m.ToolCalls, &calls); err == nil {
+				for _, c := range calls {
+					if strings.TrimSpace(c.ID) != "" {
+						pending = append(pending, c.ID)
+					}
+				}
+			}
+			out = append(out, m)
+		case m.Role == "tool":
+			id := strings.TrimSpace(m.ToolCallID)
+			if !declared[id] || !answerPending(id) {
+				// Orphan result (id never declared on an assistant) or duplicate
+				// answer for an already-answered call — strict endpoints 400 on both.
+				continue
+			}
+			out = append(out, m)
+		default:
+			// A non-tool message closes the current result block; unanswered
+			// calls in it can no longer be answered naturally.
+			flush()
+			out = append(out, m)
+		}
+	}
+	flush()
+	return out
+}
+
+// placeholderToolMessages emits one placeholder role=tool message per missing
+// tool_call_id, in declaration order.
+func placeholderToolMessages(ids []string) []provider.ModelMessage {
+	content, _ := json.Marshal(missingToolResultText)
+	out := make([]provider.ModelMessage, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, provider.ModelMessage{
+			Role:       "tool",
+			Content:    content,
+			ToolCallID: id,
+		})
+	}
+	return out
 }
 
 // mergeConsecutiveAssistantMessages folds adjacent plain assistant messages into

@@ -231,6 +231,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'zhipu', label: '智谱', baseUrl: zhipuOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: zhipuOptions },
   { id: 'mimo', label: '小米 MiMo', baseUrl: mimoOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: mimoOptions },
   { id: 'stepfun', label: '阶跃星辰', baseUrl: stepfunOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: stepfunOptions },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    wireType: 'openai_compat',
+    urlOptions: [{ id: 'openai', label: 'OpenAI 兼容', baseUrl: 'https://api.deepseek.com' }],
+  },
   { id: 'moonshot', label: '月之暗面 Kimi', baseUrl: moonshotOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: moonshotOptions },
   { id: 'baichuan', label: '百川智能', baseUrl: baichuanOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: baichuanOptions },
   { id: 'agnes', label: 'Agnes AI', baseUrl: agnesOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: agnesOptions },
@@ -273,13 +280,6 @@ const LEGACY_PRESETS: ProviderPreset[] = [
     baseUrl: DASHSCOPE_PAYG,
     wireType: 'openai_compat',
     urlOptions: bailianOptions,
-  },
-  {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com',
-    wireType: 'openai_compat',
-    urlOptions: [{ id: 'openai', label: 'OpenAI 兼容', baseUrl: 'https://api.deepseek.com' }],
   },
   {
     id: 'anthropic',

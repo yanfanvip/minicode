@@ -49,6 +49,10 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "stepfun", Label: "阶跃星辰",
 		BaseURL: "https://api.stepfun.com/v1", WireType: "openai_compat",
 	},
+	"deepseek": {
+		ID: "deepseek", Label: "DeepSeek",
+		BaseURL: "https://api.deepseek.com", WireType: "openai_compat",
+	},
 	"moonshot": {
 		ID: "moonshot", Label: "月之暗面 Kimi",
 		BaseURL: "https://api.moonshot.cn/v1", WireType: "openai_compat",
@@ -176,10 +180,6 @@ var providerPresets = map[string]ProviderPreset{
 	"qwen": {
 		ID: "qwen", Label: "通义千问",
 		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", WireType: "openai_compat",
-	},
-	"deepseek": {
-		ID: "deepseek", Label: "DeepSeek",
-		BaseURL: "https://api.deepseek.com", WireType: "openai_compat",
 	},
 }
 
