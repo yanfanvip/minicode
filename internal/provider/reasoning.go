@@ -199,6 +199,30 @@ var reasoningHistoryPresets = map[string]bool{
 	"volcengine": true,
 }
 
+// Per-provider tri-state control for echoing thinking content back into the
+// request context (mirrors session.ReasoningContext values).
+const (
+	ReasoningContextAuto = "auto"
+	ReasoningContextOn   = "on"
+	ReasoningContextOff  = "off"
+)
+
+// shouldReplayReasoning reports whether assistant thinking content is echoed
+// back into the request context for this provider configuration:
+//   - ReasoningContextOff: never
+//   - ReasoningContextOn: always (user opted in for a tolerant endpoint)
+//   - auto/empty: by endpoint compatibility (reasoningHistoryPresets)
+func shouldReplayReasoning(presetType, reasoningContext string) bool {
+	switch reasoningContext {
+	case ReasoningContextOff:
+		return false
+	case ReasoningContextOn:
+		return true
+	default:
+		return reasoningHistoryPresets[presetType]
+	}
+}
+
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.
 func applyOpenAIReasoning(body *oaiRequest, presetType, wireType, mode string) {
 	clearOpenAIReasoningFields(body)

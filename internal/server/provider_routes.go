@@ -15,17 +15,18 @@ import (
 
 // providerConfigResponse extends ProviderConfig with env-sourced status flags.
 type providerConfigResponse struct {
-	ProviderID    string          `json:"providerId"`
-	DisplayName   string          `json:"displayName,omitempty"`
-	ProviderType  string          `json:"providerType,omitempty"`
-	APIKey        string          `json:"apiKey"` // "__SET__" if stored in DB, "" otherwise
-	BaseURL       string          `json:"baseUrl"`
-	ParamPolicy   json.RawMessage `json:"paramPolicy,omitempty"`
-	UpdatedAt     int64           `json:"updatedAt"`
-	EnvKeySet     bool            `json:"envKeySet"`
-	EnvBaseURLSet bool            `json:"envBaseURLSet"`
-	IsCustom      bool            `json:"isCustom"`
-	OpenAICompat  bool            `json:"openaiCompat"`
+	ProviderID       string          `json:"providerId"`
+	DisplayName      string          `json:"displayName,omitempty"`
+	ProviderType     string          `json:"providerType,omitempty"`
+	APIKey           string          `json:"apiKey"` // "__SET__" if stored in DB, "" otherwise
+	BaseURL          string          `json:"baseUrl"`
+	ParamPolicy      json.RawMessage `json:"paramPolicy,omitempty"`
+	ReasoningContext string          `json:"reasoningContext,omitempty"` // auto|on|off
+	UpdatedAt        int64           `json:"updatedAt"`
+	EnvKeySet        bool            `json:"envKeySet"`
+	EnvBaseURLSet    bool            `json:"envBaseURLSet"`
+	IsCustom         bool            `json:"isCustom"`
+	OpenAICompat     bool            `json:"openaiCompat"`
 }
 
 func providerDisplayName(id, stored string) string {
@@ -115,15 +116,16 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 		masked := session.MaskedProviderConfig(cfg)
 
 		resp := providerConfigResponse{
-			ProviderID:   masked.ProviderID,
-			DisplayName:  providerDisplayName(id, masked.DisplayName),
-			ProviderType: providerTypeForResponse(id, masked.ProviderType),
-			APIKey:       masked.APIKey,
-			BaseURL:      masked.BaseURL,
-			ParamPolicy:  masked.ParamPolicy,
-			UpdatedAt:    masked.UpdatedAt,
-			IsCustom:     true,
-			OpenAICompat: true,
+			ProviderID:       masked.ProviderID,
+			DisplayName:      providerDisplayName(id, masked.DisplayName),
+			ProviderType:     providerTypeForResponse(id, masked.ProviderType),
+			APIKey:           masked.APIKey,
+			BaseURL:          masked.BaseURL,
+			ParamPolicy:      masked.ParamPolicy,
+			ReasoningContext: masked.ReasoningContext,
+			UpdatedAt:        masked.UpdatedAt,
+			IsCustom:         true,
+			OpenAICompat:     true,
 		}
 		out = append(out, resp)
 	}
@@ -190,6 +192,19 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 		} else {
 			incoming.ParamPolicy = json.RawMessage(raw)
 		}
+	}
+	// Preserve the existing reasoning context when omitted; an explicit
+	// "auto"/"on"/"off" replaces it.
+	if strings.TrimSpace(incoming.ReasoningContext) == "" {
+		incoming.ReasoningContext = existing.ReasoningContext
+	} else if mode, ok := session.NormalizeReasoningContext(strings.TrimSpace(incoming.ReasoningContext)); ok {
+		incoming.ReasoningContext = mode
+	} else {
+		http.Error(w, "invalid reasoningContext", http.StatusBadRequest)
+		return
+	}
+	if incoming.ReasoningContext == "" {
+		incoming.ReasoningContext = session.ReasoningContextAuto
 	}
 	if resolvedName == "" {
 		resolvedName = existing.DisplayName

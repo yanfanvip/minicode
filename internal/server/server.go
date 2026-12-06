@@ -423,11 +423,12 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 			continue
 		}
 		customCfgs = append(customCfgs, provider.CustomConfig{
-			ID:           cfg.ProviderID,
-			ProviderType: cfg.ProviderType,
-			APIKey:       cfg.APIKey,
-			BaseURL:      cfg.BaseURL,
-			ParamPolicy:  parseParamPolicy(cfg.ParamPolicy),
+			ID:               cfg.ProviderID,
+			ProviderType:     cfg.ProviderType,
+			APIKey:           cfg.APIKey,
+			BaseURL:          cfg.BaseURL,
+			ParamPolicy:      parseParamPolicy(cfg.ParamPolicy),
+			ReasoningContext: cfg.ReasoningContext,
 		})
 	}
 	providers := provider.BuildCustomProviders(customCfgs)

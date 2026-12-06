@@ -727,3 +727,59 @@ func TestReasoningHistoryReplay(t *testing.T) {
 		}
 	}
 }
+
+// TestShouldReplayReasoning 三态开关：off 强制不装入思考内容，on 强制装入，
+// auto/空按端点兼容名单（reasoningHistoryPresets）判断。
+func TestShouldReplayReasoning(t *testing.T) {
+	cases := []struct {
+		preset, mode string
+		want         bool
+	}{
+		{"deepseek", "", true},
+		{"deepseek", ReasoningContextAuto, true},
+		{"qwen", "", false},
+		{"qwen", ReasoningContextAuto, false},
+		{"qwen", ReasoningContextOn, true},
+		{"deepseek", ReasoningContextOff, false},
+		{"", ReasoningContextOn, true},
+		{"", ReasoningContextOff, false},
+		{"mimo", ReasoningContextOff, false},
+	}
+	for _, c := range cases {
+		if got := shouldReplayReasoning(c.preset, c.mode); got != c.want {
+			t.Fatalf("shouldReplayReasoning(%q, %q) = %v, want %v", c.preset, c.mode, got, c.want)
+		}
+	}
+}
+
+// TestReasoningContextSetter 装配链路：BuildCustomProviders 将配置的三态值
+// 装入 provider，消息序列化据此决定 reasoning_content 是否进上下文。
+func TestReasoningContextSetter(t *testing.T) {
+	providers := BuildCustomProviders([]CustomConfig{{
+		ID:               "custom/qwen",
+		ProviderType:     WireOpenAICompat,
+		BaseURL:          "http://192.168.0.100:20100/v1",
+		ReasoningContext: ReasoningContextOn,
+	}})
+	p, ok := providers["custom/qwen"].(*OpenAIProvider)
+	if !ok {
+		t.Fatalf("expected *OpenAIProvider, got %#v", providers["custom/qwen"])
+	}
+	if !shouldReplayReasoning(p.presetType, p.reasoningContext) {
+		t.Fatal("reasoningContext=on must replay reasoning for openai_compat endpoints")
+	}
+
+	providers = BuildCustomProviders([]CustomConfig{{
+		ID:               "custom/deepseek",
+		ProviderType:     "deepseek",
+		BaseURL:          "https://api.deepseek.com",
+		ReasoningContext: ReasoningContextOff,
+	}})
+	p, ok = providers["custom/deepseek"].(*OpenAIProvider)
+	if !ok {
+		t.Fatalf("expected *OpenAIProvider, got %#v", providers["custom/deepseek"])
+	}
+	if shouldReplayReasoning(p.presetType, p.reasoningContext) {
+		t.Fatal("reasoningContext=off must suppress reasoning replay")
+	}
+}

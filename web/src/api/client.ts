@@ -525,6 +525,8 @@ export interface ProviderConfig {
   apiKey: string;
   baseUrl: string;
   paramPolicy?: ParamPolicy;
+  /** 是否将思考内容提交到上下文：auto（按端点兼容性）/ on / off */
+  reasoningContext?: 'auto' | 'on' | 'off';
   updatedAt: number;
   envKeySet: boolean;
   envBaseURLSet: boolean;
@@ -548,6 +550,8 @@ export function setProviderConfig(id: string, cfg: {
   providerType?: string;
   /** Omit to preserve existing; `{}` clears the policy. */
   paramPolicy?: ParamPolicy;
+  /** Omit to preserve existing; 'auto' | 'on' | 'off'. */
+  reasoningContext?: string;
 }): Promise<ProviderConfig> {
   return fetchAPI(providerConfigPath(id), {
     method: 'POST',

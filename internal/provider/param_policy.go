@@ -27,6 +27,12 @@ type ParamPolicySetter interface {
 	SetParamPolicy(policy *ParamPolicy)
 }
 
+// ReasoningContextSetter is implemented by providers that accept the tri-state
+// thinking-content replay control ("auto" | "on" | "off").
+type ReasoningContextSetter interface {
+	SetReasoningContext(mode string)
+}
+
 // HasParamPolicy reports whether the policy has any effect.
 func (p *ParamPolicy) HasParamPolicy() bool {
 	return p != nil && (len(p.Drop) > 0 || len(p.Set) > 0)

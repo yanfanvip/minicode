@@ -44,11 +44,21 @@ type OpenAIProvider struct {
 	// (drop/override wire fields for endpoints that reject them). Applied
 	// after RequestParams so it always has the final say.
 	paramPolicy *ParamPolicy
+
+	// reasoningContext is the tri-state "echo thinking content into request
+	// context" control (ReasoningContextAuto/On/Off). Empty means auto.
+	reasoningContext string
 }
 
 // SetParamPolicy installs the provider-level request body parameter policy.
 func (p *OpenAIProvider) SetParamPolicy(policy *ParamPolicy) {
 	p.paramPolicy = policy
+}
+
+// SetReasoningContext installs the provider-level thinking-content replay
+// control ("auto" | "on" | "off"; empty resets to auto).
+func (p *OpenAIProvider) SetReasoningContext(mode string) {
+	p.reasoningContext = mode
 }
 
 // finalizeBody merges model-level RequestParams and then applies the
@@ -622,8 +632,9 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		// reasoning_content 历史回传：MiMo/DeepSeek 系要求 assistant 消息
 		// （带 tool_calls 时强制）重发上一轮思考，否则 400 或推理被重写进正文。
 		// 仅对明确支持的 preset 发送——严格校验的端点（OpenAI 官方等）对
-		// message 未知字段直接 400。
-		if m.Role == "assistant" && m.Reasoning != "" && reasoningHistoryPresets[p.presetType] {
+		// message 未知字段直接 400。提供商可配置「提交思考内容到上下文」
+		// （auto/on/off）强制开启或关闭该回传。
+		if m.Role == "assistant" && m.Reasoning != "" && shouldReplayReasoning(p.presetType, p.reasoningContext) {
 			msg.ReasoningContent = m.Reasoning
 		}
 		messages = append(messages, msg)

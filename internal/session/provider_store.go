@@ -19,7 +19,31 @@ type ProviderConfig struct {
 	// JSON (validated by the provider package at the API boundary). Nil means
 	// none configured.
 	ParamPolicy json.RawMessage `json:"paramPolicy,omitempty"`
-	UpdatedAt   int64           `json:"updatedAt"`
+	// ReasoningContext controls whether assistant thinking content is echoed
+	// back into the request context: "auto" (default, decide by endpoint
+	// compatibility), "on" (always include), "off" (never include).
+	ReasoningContext string `json:"reasoningContext,omitempty"`
+	UpdatedAt        int64  `json:"updatedAt"`
+}
+
+// Reasoning context tri-state values (see ReasoningContext field).
+const (
+	ReasoningContextAuto = "auto"
+	ReasoningContextOn   = "on"
+	ReasoningContextOff  = "off"
+)
+
+// NormalizeReasoningContext maps empty/unknown values to "auto" and validates
+// the rest. ok is false when the value is non-empty and not a valid mode.
+func NormalizeReasoningContext(v string) (string, bool) {
+	switch v {
+	case "":
+		return ReasoningContextAuto, true
+	case ReasoningContextAuto, ReasoningContextOn, ReasoningContextOff:
+		return v, true
+	default:
+		return "", false
+	}
 }
 
 // GetProviderConfig returns the stored config for a provider. Returns a zero-value
@@ -29,9 +53,9 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 	var updated int64
 	var policyRaw string
 	err := database.QueryRow(
-		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), time_updated FROM provider_config WHERE provider_id = ?`,
+		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), time_updated FROM provider_config WHERE provider_id = ?`,
 		providerID,
-	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &updated)
+	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &updated)
 	if err == sql.ErrNoRows {
 		return &ProviderConfig{ProviderID: providerID}, nil
 	}
@@ -39,13 +63,14 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 		return nil, fmt.Errorf("get provider config: %w", err)
 	}
 	c.ParamPolicy = rawParamPolicy(policyRaw)
+	c.ReasoningContext, _ = NormalizeReasoningContext(c.ReasoningContext)
 	c.UpdatedAt = updated
 	return &c, nil
 }
 
 // GetAllProviderConfigs returns stored configs for all providers.
 func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
-	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), time_updated FROM provider_config`)
+	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), time_updated FROM provider_config`)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -54,10 +79,11 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 	for rows.Next() {
 		var c ProviderConfig
 		var policyRaw string
-		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.ParamPolicy = rawParamPolicy(policyRaw)
+		c.ReasoningContext, _ = NormalizeReasoningContext(c.ReasoningContext)
 		out = append(out, &c)
 	}
 	return out, rows.Err()
@@ -77,21 +103,27 @@ func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
 	if c.ProviderType == "" {
 		c.ProviderType = "openai_compat"
 	}
+	if mode, ok := NormalizeReasoningContext(c.ReasoningContext); ok {
+		c.ReasoningContext = mode
+	} else {
+		c.ReasoningContext = ReasoningContextAuto
+	}
 	policyRaw := string(c.ParamPolicy)
 	if policyRaw == "null" {
 		policyRaw = ""
 	}
 	_, err := database.Exec(`
-		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, param_policy, time_updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, param_policy, reasoning_context, time_updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider_id) DO UPDATE SET
-			display_name  = excluded.display_name,
-			provider_type = excluded.provider_type,
-			api_key       = excluded.api_key,
-			base_url      = excluded.base_url,
-			param_policy  = excluded.param_policy,
-			time_updated  = excluded.time_updated
-	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, policyRaw, Now())
+			display_name      = excluded.display_name,
+			provider_type     = excluded.provider_type,
+			api_key           = excluded.api_key,
+			base_url          = excluded.base_url,
+			param_policy      = excluded.param_policy,
+			reasoning_context = excluded.reasoning_context,
+			time_updated      = excluded.time_updated
+	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, policyRaw, c.ReasoningContext, Now())
 	if err != nil {
 		return fmt.Errorf("set provider config: %w", err)
 	}

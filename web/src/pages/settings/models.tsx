@@ -696,6 +696,7 @@ function ProviderCredForm(props: {
   const [saved, setSaved] = createSignal(false);
   const [dropKeys, setDropKeys] = createSignal<string[]>([]);
   const [policySetRows, setPolicySetRows] = createSignal<PolicySetRow[]>([]);
+  const [reasoningCtx, setReasoningCtx] = createSignal<string>('auto');
 
   const providerType = () => props.config?.providerType || 'openai_compat';
   const isPreset = () => isPresetType(providerType());
@@ -717,6 +718,7 @@ function ProviderCredForm(props: {
         ? Object.entries(pp.set).map(([key, value]) => ({ key, value: JSON.stringify(value) }))
         : [],
     );
+    setReasoningCtx(cfg?.reasoningContext || 'auto');
   });
 
   const buildParamPolicy = (): { policy?: ParamPolicy; error: string } => {
@@ -774,6 +776,7 @@ function ProviderCredForm(props: {
         displayName: isPreset() ? props.config?.displayName : displayName().trim(),
         providerType: providerType(),
         paramPolicy: policy,
+        reasoningContext: reasoningCtx(),
       });
       props.onSaved(savedCfg);
       setSaved(true);
@@ -823,6 +826,18 @@ function ProviderCredForm(props: {
         }
         envKeySet={envKeySet()}
       />
+
+      <FormField label="提交思考内容到上下文" hint="控制 assistant 历史是否携带思考内容">
+        <select
+          value={reasoningCtx()}
+          onChange={(e) => setReasoningCtx(e.currentTarget.value)}
+          class="w-full h-9 px-3 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[12.5px] text-zinc-100"
+        >
+          <option value="auto">自动（按端点兼容性）</option>
+          <option value="on">开启（思考内容装入上下文）</option>
+          <option value="off">关闭（不装入思考内容）</option>
+        </select>
+      </FormField>
 
       <ParamPolicyEditor
         dropKeys={dropKeys()}
