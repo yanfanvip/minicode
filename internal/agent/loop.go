@@ -393,6 +393,30 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// Task-run tracking: one run row per loop run (turn). The agent marks it
+	// done via task_summary(action=finish); a run left open when the loop
+	// exits is treated as interrupted — the next run summarizes it and chains
+	// the work together.
+	var currentTaskRun *session.TaskRun
+	if isTaskSessionType(sess.SessionType) {
+		startMsgID := ""
+		if msgs, merr := lr.storeOf(ctx).GetMessages(sessionID, "", 1000); merr == nil {
+			if idx := findTurnStartIndex(msgs); idx >= 0 {
+				startMsgID = string(msgs[idx].Info.ID)
+			}
+		}
+		if run, rerr := lr.storeOf(ctx).CreateTaskRun(sessionID, startMsgID); rerr == nil {
+			currentTaskRun = run
+			defer func() {
+				if _, cerr := lr.storeOf(ctx).CloseTaskRun(run.ID, ""); cerr != nil {
+					slog.Warn("close task run failed", "session", string(sessionID), "err", cerr)
+				}
+			}()
+		} else {
+			slog.Warn("create task run failed", "session", string(sessionID), "err", rerr)
+		}
+	}
+
 	// History disclosure settings (global): carryHistory gates all
 	// cross-session/cross-turn historical injection (task summaries, open
 	// items, fallback history); the threshold tunes task-summary relevance.
@@ -443,11 +467,26 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
+	// Interrupted-run resume: when the previous turn (or a prior session in the
+	// same directory) ended without its task finish marker, summarize that run's
+	// context and chain it into this turn so the work continues from the cut
+	// point. Runs older than the 3-day resume window are skipped (store layer).
+	var taskResumeText string
+	if historyCfg.CarryHistory && currentTaskRun != nil {
+		taskResumeText = lr.resumeInterruptedRuns(ctx, p, modelID, sessionID, dataDir, currentTaskRun.ID)
+	}
+
 	// thinkingRetries tracks consecutive retries when the model produces only
 	// thinking content that hits the token limit. Retries never abort the task;
 	// the thinking-loop detector (ThinkingLoopDetector) is the safety net against
 	// infinite retry cycles.
 	thinkingRetries := 0
+	// finishNudges counts end-marker nudges injected this run. The loop refuses
+	// to end a task turn whose run has no task_summary(action=finish) marker:
+	// an early stop mid-task is exactly what leaves the marker missing. Bounded
+	// so a model that never writes the marker still exits (the run stays
+	// unfinished and the next run resumes the work).
+	finishNudges := 0
 	// truncatedRetries tracks automatic re-issues after a reply was cut mid-output
 	// by the token budget (finish=length/max_tokens with partial output). Each
 	// retry drops the truncated message and raises the output budget so the task
@@ -709,6 +748,12 @@ outerLoop:
 			}
 		}
 		if breakResult.shouldBreak {
+			// The turn wants to end but the task run carries no end marker —
+			// the model stopped early (the failure mode this marker exists for).
+			// Nudge it to write task_summary(action=finish) or continue working.
+			if lr.maybeNudgeFinishMarker(ctx, sessionID, currentTaskRun, &finishNudges) {
+				continue
+			}
 			last := messages[len(messages)-1]
 			finish := "stop"
 			if last.Info.Finish != nil {
@@ -875,6 +920,16 @@ outerLoop:
 				l1Summary = recentBlock
 			} else {
 				l1Summary = recentBlock + "\n\n---\n\n" + l1Summary
+			}
+		}
+		// Interrupted-run resume context goes first — the most actionable
+		// carry-over: what was left unfinished and where to continue.
+		if taskResumeText != "" {
+			resumeBlock := taskResumeBlockTitle + "\n\n" + taskResumeText
+			if l1Summary == "" {
+				l1Summary = resumeBlock
+			} else {
+				l1Summary = resumeBlock + "\n\n---\n\n" + l1Summary
 			}
 		}
 		// Open findings (issues/todos/info) go first in L1 — the most actionable
@@ -2284,6 +2339,12 @@ outerLoop:
 		// in the DB and must be paired with a tool-result message below, or the
 		// next request's history contains an orphaned tool_call.
 		if !hasReadyCalls {
+			// Model finished its reply with no tool calls. Same end-marker rule
+			// as the shouldBreak path: a task turn may not end without its
+			// task_summary(action=finish) marker while the run budget allows.
+			if lr.maybeNudgeFinishMarker(ctx, sessionID, currentTaskRun, &finishNudges) {
+				continue
+			}
 			slog.Debug("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
 			exitReason = finishReason
 			flushMemory(true)
@@ -3215,7 +3276,7 @@ func findTurnStartIndex(messages []*session.MessageWithParts) int {
 	start := 0
 	checkedDangling := false
 	for i := len(messages) - 1; i >= 0; i-- {
-		if isTurnEndAssistantMessage(messages[i]) {
+		if isTurnEndAt(messages, i) {
 			start = i + 1
 			break
 		}
@@ -3251,14 +3312,14 @@ func findCompletedTurnStartIndex(messages []*session.MessageWithParts) int {
 	// began right after the previous turn-ending assistant message.
 	end := len(messages)
 	for i := len(messages) - 1; i >= 0; i-- {
-		if isTurnEndAssistantMessage(messages[i]) {
+		if isTurnEndAt(messages, i) {
 			end = i
 			break
 		}
 	}
 	start := 0
 	for j := end - 1; j >= 0; j-- {
-		if isTurnEndAssistantMessage(messages[j]) {
+		if isTurnEndAt(messages, j) {
 			start = j + 1
 			break
 		}

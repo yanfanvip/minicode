@@ -63,6 +63,10 @@ func NewSessionItemID() string {
 	return "itm_" + newULID()
 }
 
+func NewTaskRunID() string {
+	return "trn_" + newULID()
+}
+
 func NewNoteID() string {
 	return "nte_" + newULID()
 }

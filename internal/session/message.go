@@ -55,6 +55,10 @@ type MessageMetadata struct {
 	// StreamDiagnostics：本次模型响应的流统计，由 agent loop 从收到的
 	// StreamEvent 计数得出。零值字段省略。
 	Stream *StreamDiagnostics `json:"stream,omitempty"`
+	// Internal 标记 loop 自己注入的消息（如任务结束标记补写提醒）。模型可见，
+	// 但不作为用户输入开新 turn——它延续当前 turn，避免 turn 起点被重置后
+	// 丢失整个任务上下文。
+	Internal bool `json:"internal,omitempty"`
 }
 
 // StreamDiagnostics 描述一次流式响应的事件分布，用于事后定位网关缺陷：
