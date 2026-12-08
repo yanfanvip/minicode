@@ -48,6 +48,25 @@ type OpenAIProvider struct {
 	// reasoningContext is the tri-state "echo thinking content into request
 	// context" control (ReasoningContextAuto/On/Off). Empty means auto.
 	reasoningContext string
+
+	// reasoningContentSuppressed 记录端点已明确拒绝 message 级
+	// reasoning_content 字段（严格校验/passthrough 网关），置位后不再回传，
+	// 避免每个请求都先撞一次 400。
+	reasoningContentSuppressed atomic.Bool
+}
+
+// suppressReasoningContent 在端点拒绝该 message 字段后停止回传思考内容。
+// 返回 true 表示本次是第一次置位（调用方据此重建请求体重发一次）。
+func (p *OpenAIProvider) suppressReasoningContent() bool {
+	return p.reasoningContentSuppressed.CompareAndSwap(false, true)
+}
+
+// stripReasoningContent 清掉已组装消息里的 reasoning_content 字段（严格端点
+// 报「未知字段」后必须连同本次请求一起修正，否则第一次重发还会被拒）。
+func stripReasoningContent(messages []oaiMessage) {
+	for i := range messages {
+		messages[i].ReasoningContent = nil
+	}
 }
 
 // SetParamPolicy installs the provider-level request body parameter policy.
@@ -524,6 +543,22 @@ func (p *OpenAIProvider) downgradeReasoning(param string) bool {
 	return true
 }
 
+// atReasoningFloor reports whether the reasoning fallback already sits at the
+// lowest level (all thinking/reasoning request fields omitted). At the floor a
+// repeated rejection cannot be fixed by touching those fields, so the retry
+// chain stops instead of looping.
+func atReasoningFloor(level int32) bool {
+	return level >= 2
+}
+
+// logSnippet 截断日志里的响应体，避免把整段上游报文写进日志。
+func logSnippet(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "…"
+}
+
 func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-chan StreamEvent, error) {
 	model := req.Model
 	if model == "" {
@@ -632,11 +667,12 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		// reasoning_content 历史回传：MiMo/DeepSeek/llama.cpp(Qwen 系模板) 要求
 		// assistant 消息（带 tool_calls 时强制）重发思考，否则 400 或推理被
 		// 重写进正文（表现为正文重复）。白名单内的 assistant 消息即使本轮
-		// 没有思考也显式发送空串——缺字段同样被判违规。仅对明确支持的
-		// preset 发送：严格校验的端点（OpenAI 官方等）对 message 未知字段
-		// 直接 400。提供商可配置「提交思考内容到上下文」（auto/on/off）
+		// 没有思考也显式发送空串——缺字段同样被判违规。严格校验的端点
+		// （OpenAI 官方等）对 message 未知字段直接 400，由运行时回撤兜底：
+		// 报错点名该字段后置位 reasoningContentSuppressed、剥字段重发，
+		// 之后不再回传。提供商可配置「提交思考内容到上下文」（auto/on/off）
 		// 强制开启或关闭该回传。
-		if rc := reasoningContentFor(m.Role, m.Reasoning, p.presetType, p.reasoningContext); rc != nil {
+		if rc := reasoningContentFor(m.Role, m.Reasoning, p.presetType, p.reasoningContext, p.reasoningContentSuppressed.Load()); rc != nil {
 			msg.ReasoningContent = rc
 		}
 		messages = append(messages, msg)
@@ -728,6 +764,25 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	var resp *http.Response
 	const maxHTTPRetries = 10
+	// rebuildBody 重新序列化请求体（含 RequestParams 与 provider 参数策略），
+	// 供降级重试用。
+	rebuildBody := func() error {
+		raw, buildErr := json.Marshal(body)
+		if buildErr != nil {
+			return buildErr
+		}
+		raw, buildErr = p.finalizeBody(raw, req.RequestParams)
+		if buildErr != nil {
+			return buildErr
+		}
+		jsonBody = raw
+		return nil
+	}
+	// sniffRetryUsed：5xx 且错误体看不出原因时的一次「原样重发」。推理参数
+	// 非法/上游瞬时故障在部分网关上都表现为裸 5xx，裸重发一次既能自愈瞬时
+	// 故障，也能通过第二次失败把降级链推进到「不带思考参数」，避免同一种
+	// 500 反复打到用户面前。只做一次，防止重试风暴。
+	sniffRetryUsed := false
 	for attempt := 0; ; attempt++ {
 		var reqErr error
 		resp, reqErr = client.Do(httpReq)
@@ -742,37 +797,66 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		shouldRetry := false
 		if attempt < maxHTTPRetries {
-			if resp.StatusCode == http.StatusTooManyRequests {
+			switch {
+			case resp.StatusCode == http.StatusTooManyRequests:
 				shouldRetry = true
-			} else if resp.StatusCode == http.StatusBadRequest {
+			case reasoningRejectRelevantStatus(resp.StatusCode):
 				// Read body once so we can decide whether to retry.
 				bodyBytes, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
+				rebuildNeeded := false
 				if strings.Contains(string(bodyBytes), "failed to read request body") {
 					slog.Warn("transient request body error, retrying", "provider", p.id, "attempt", attempt+1)
 					shouldRetry = true
 				} else if req.ReasoningMode != "" {
 					// The endpoint rejected a thinking/reasoning parameter
 					// (e.g. OpenAI official API rejecting the `reasoning`
-					// object). Retry with the downgraded format; the level is
-					// remembered on the provider so later requests skip the
-					// rejected format entirely.
-					if param, ok := matchReasoningParamError(bodyBytes); ok && p.downgradeReasoning(param) {
+					// object, or a llama.cpp/Qwen4 chat template refusing the
+					// effort value with 500). Retry with the downgraded format;
+					// the level is remembered on the provider so later requests
+					// skip the rejected format entirely.
+					if param, ok := matchReasoningParamErrorForStatus(resp.StatusCode, bodyBytes); ok && p.downgradeReasoning(param) {
 						slog.Warn("reasoning parameter rejected, downgrading request format",
-							"provider", p.id, "model", model,
+							"provider", p.id, "model", model, "status", resp.StatusCode,
 							"param", param, "level", p.reasoningFallback.Load())
-						clearOpenAIReasoningFields(&body)
-						p.applyReasoningCompat(&body, req.ReasoningMode)
-						var buildErr error
-						jsonBody, buildErr = json.Marshal(body)
-						if buildErr == nil {
-							jsonBody, buildErr = p.finalizeBody(jsonBody, req.RequestParams)
+						rebuildNeeded = true
+					} else if resp.StatusCode >= 500 && !atReasoningFloor(p.reasoningFallback.Load()) {
+						if sniffRetryUsed {
+							// 第一次原样重发仍失败且错误体没点名原因：把思考参数
+							// 整体剥离再试一次（档位取值被上游以不透明 5xx 拒绝时
+							// 这是唯一可行的收敛方式）。降级级别记住在 provider 上。
+							p.downgradeReasoning("reasoning_effort")
+							slog.Warn("endpoint still failing without reason, omitting reasoning params",
+								"provider", p.id, "model", model, "status", resp.StatusCode,
+								"level", p.reasoningFallback.Load(), "body", logSnippet(string(bodyBytes), 300))
+							rebuildNeeded = true
+						} else {
+							// 错误体看不出原因：可能是上游瞬时故障，也可能是端点用
+							// 不透明 5xx 拒绝档位。先原样重发一次（自愈瞬时故障），
+							// 只允许一次，避免重试风暴。
+							sniffRetryUsed = true
+							shouldRetry = true
 						}
-						if buildErr != nil {
-							return nil, fmt.Errorf("rebuild request body after reasoning downgrade: %w", buildErr)
-						}
-						shouldRetry = true
 					}
+				}
+				// Message 级字段被拒（严格端点不认 reasoning_content）：
+				// 剥掉历史里的该字段并记住不再回传，然后重发。
+				if !rebuildNeeded && matchReasoningContentFieldError(bodyBytes) {
+					if p.suppressReasoningContent() {
+						slog.Warn("endpoint rejected reasoning_content message field, disabling replay",
+							"provider", p.id, "model", model, "status", resp.StatusCode,
+							"body", logSnippet(string(bodyBytes), 300))
+						stripReasoningContent(messages)
+						rebuildNeeded = true
+					}
+				}
+				if rebuildNeeded {
+					clearOpenAIReasoningFields(&body)
+					p.applyReasoningCompat(&body, req.ReasoningMode)
+					if buildErr := rebuildBody(); buildErr != nil {
+						return nil, fmt.Errorf("rebuild request body after reasoning downgrade: %w", buildErr)
+					}
+					shouldRetry = true
 				}
 				// Always reconstruct resp.Body so the generic error path can log it.
 				resp = &http.Response{StatusCode: resp.StatusCode, Body: io.NopCloser(bytes.NewReader(bodyBytes))}
@@ -783,8 +867,10 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		// Exponential backoff 5s → … → 30s (capped at 30s).
-		delay := httpBackoff(attempt + 1)
+		// Exponential backoff 5s → … → 30s (capped at 30s). 思考参数降级重发
+		// 只是「换一种写法重发同一个请求」（不涉及限流），用 1s 短退避，避免
+		// 用户为一次格式修正白等 5 秒以上；真正的限流（429）仍走长退避。
+		delay := retryBackoff(attempt+1, resp.StatusCode)
 		slog.Debug("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
 		select {
 		case <-ctx.Done():
@@ -1357,4 +1443,14 @@ func httpBackoff(attempt int) time.Duration {
 		d = maxDur
 	}
 	return d
+}
+
+// retryBackoff 按失败原因选择退避：限流（429）与瞬时故障沿用 5s 起的指数退避；
+// 4xx/5xx 里「换了 payload 重发」的降级重试只需 1s 间隔——它不是在等对方恢复，
+// 而是纠正自己的请求格式，长退避只会让用户干等。
+func retryBackoff(attempt, status int) time.Duration {
+	if status >= 400 && status != http.StatusTooManyRequests {
+		return time.Second
+	}
+	return httpBackoff(attempt)
 }

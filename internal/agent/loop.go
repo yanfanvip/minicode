@@ -693,14 +693,16 @@ outerLoop:
 		// Check if we should continue: last assistant finished means done
 		breakResult := shouldBreak(messages)
 		// Truncated reply (finish=length/max_tokens with partial output): ending
-		// the loop here kills the task half-finished with no error shown. Drop
-		// the truncated message and re-issue with a larger output budget
-		// (max_completion_tokens doubles, capped at the global maximum; the
-		// reasoning tier is untouched — downgrading it would only shrink the
-		// room left for the actual reply). Only the truncated assistant message
-		// is deleted: tool results live in the user message after it and stay
-		// intact, so no tool ever re-executes. Bounded retries; on exhaustion
-		// the truncated reply is kept and the UI shows its "continue" banner.
+		// the loop here kills the task half-finished with no error shown. Seal the
+		// truncated reply and append a continuation prompt, then re-issue with a
+		// larger output budget (max_completion_tokens doubles, capped at the global
+		// maximum; the reasoning tier is untouched — downgrading it would only
+		// shrink the room left for the actual reply). The partial reply is kept:
+		// deleting it (the old behaviour) threw away content the user had already
+		// seen and made the model rewrite it from scratch. Sealing + appending
+		// happens in one transaction, so a failing retry can no longer destroy the
+		// available answer. Bounded retries; on exhaustion the truncated reply is
+		// kept and the UI shows its "continue" banner.
 		if breakResult.truncated && truncatedRetries < maxTruncatedRetries {
 			curMax := provider.ResolveMaxOutputTokens(effectiveReasoningMode)
 			if maxOutputOverride > curMax {
@@ -714,15 +716,8 @@ outerLoop:
 				}
 				maxOutputOverride = newMax
 
-				var anchorID session.MessageID
-				if len(messages) > 1 {
-					anchorID = messages[len(messages)-2].Info.ID
-				}
-				if anchorID != "" {
-					if err := lr.storeOf(ctx).DeleteMessagesAfter(sessionID, anchorID); err != nil {
-						slog.Error("failed to delete truncated message for retry", "session", sessionID, "err", err)
-					}
-				}
+				truncatedMsg := messages[len(messages)-1]
+				lr.appendTruncationContinuation(ctx, sessionID, truncatedMsg, agentName)
 				backoff := thinkingRetryBackoff(truncatedRetries)
 				slog.Warn("reply truncated at output token limit, re-issuing with larger budget",
 					"session", sessionID, "finish", breakResult.finish, "attempt", truncatedRetries,
@@ -3272,6 +3267,43 @@ func lastUserMessageID(messages []*session.MessageWithParts) *session.MessageID 
 		}
 	}
 	return nil
+}
+
+// truncationContinuePrompt 是 loop 内截断自动重试时追加的续写指令：截断回复
+// 保留在上下文里，只要求模型从断点接着写，不重写已有内容。
+const truncationContinuePrompt = "继续（上一轮回复被输出长度限制截断，请从中断处接着写，不要重复已输出的内容）"
+
+// appendTruncationContinuation 把一个被输出预算截断的 assistant 回复封存为
+// finish=stop 并在其后追加续写 user 消息（同一事务），随后广播两条 message
+// 更新事件（截断横幅消失、续写指令出现）。
+//
+// 为什么不再「先删后重发」：删除会让用户已经看到的正文彻底消失，且重发失败
+// （DB 争用、请求失败）时连恢复的余地都没有。与路由层「继续」按钮
+// （handleRetryPrompt → Store.AppendContinuation）保持同一语义：内容保住、
+// 模型从断点续写。
+func (lr *LoopRunner) appendTruncationContinuation(ctx context.Context, sessionID session.SessionID, truncated *session.MessageWithParts, agentName string) {
+	userMsg := &session.MessageInfo{
+		ID:        session.NewMessageID(),
+		SessionID: sessionID,
+		Role:      session.RoleUser,
+		Agent:     agentName,
+		ParentID:  &truncated.Info.ID,
+		CreatedAt: session.Now(),
+		// Internal：这是 loop 自己注入的续写指令，不是用户输入。它延续当前
+		// turn（不重置 turn 起点），否则 memory 模式下请求只剩这句指令，
+		// 截断前后的工具结果与半截正文都会被切掉。
+		Metadata: &session.MessageMetadata{Internal: true},
+	}
+	if err := lr.storeOf(ctx).AppendContinuation(sessionID, truncated.Info.ID, "stop", userMsg, truncationContinuePrompt); err != nil {
+		slog.Error("failed to append continuation for truncated reply", "session", sessionID, "err", err)
+		return
+	}
+	// 同步内存副本并广播：截断横幅消失，续写指令立刻出现在会话里。
+	sealed := "stop"
+	truncated.Info.Finish = &sealed
+	truncated.Info.Error = nil
+	lr.Bus.Publish("message.updated", &truncated.Info)
+	lr.Bus.Publish("message.updated", userMsg)
 }
 
 // findTurnStartIndex returns the index of the first text user message of the

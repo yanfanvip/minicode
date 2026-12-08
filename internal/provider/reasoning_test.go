@@ -727,7 +727,7 @@ func TestReasoningHistoryReplay(t *testing.T) {
 	}
 
 	// 名单：MiMo/DeepSeek/llama.cpp 系必须回传；其余 preset 默认不回传
-	for _, preset := range []string{"mimo", "deepseek", "volcengine", "llamacpp"} {
+	for _, preset := range []string{"mimo", "deepseek", "volcengine", "llamacpp", WireOpenAICompat} {
 		if !reasoningHistoryPresets[preset] {
 			t.Fatalf("preset %q must replay reasoning_content", preset)
 		}
@@ -744,23 +744,27 @@ func TestReasoningHistoryReplay(t *testing.T) {
 // 或未启用回传时返回 nil（整字段省略）。
 func TestReasoningContentFor(t *testing.T) {
 	cases := []struct {
-		name         string
-		role         string
-		reasoning    string
-		preset, mode string
-		wantNil      bool
-		want         string
+		name       string
+		role       string
+		reasoning  string
+		preset     string
+		mode       string
+		suppressed bool
+		wantNil    bool
+		want       string
 	}{
-		{"assistant 有思考", "assistant", "想法", "deepseek", ReasoningContextAuto, false, "想法"},
-		{"assistant 无思考仍发空串", "assistant", "", "deepseek", ReasoningContextAuto, false, ""},
-		{"llamacpp 无思考仍发空串", "assistant", "", "llamacpp", ReasoningContextAuto, false, ""},
-		{"user 消息不回传", "user", "想法", "deepseek", ReasoningContextAuto, true, ""},
-		{"off 强制不回传", "assistant", "想法", "deepseek", ReasoningContextOff, true, ""},
-		{"名单外不回传", "assistant", "想法", "openai", ReasoningContextAuto, true, ""},
-		{"on 强制回传", "assistant", "", "openai", ReasoningContextOn, false, ""},
+		{"assistant 有思考", "assistant", "想法", "deepseek", ReasoningContextAuto, false, false, "想法"},
+		{"assistant 无思考仍发空串", "assistant", "", "deepseek", ReasoningContextAuto, false, false, ""},
+		{"llamacpp 无思考仍发空串", "assistant", "", "llamacpp", ReasoningContextAuto, false, false, ""},
+		{"openai_compat 回传（Qwen 系模板防重复输出）", "assistant", "想法", WireOpenAICompat, ReasoningContextAuto, false, false, "想法"},
+		{"user 消息不回传", "user", "想法", "deepseek", ReasoningContextAuto, false, true, ""},
+		{"off 强制不回传", "assistant", "想法", "deepseek", ReasoningContextOff, false, true, ""},
+		{"名单外不回传", "assistant", "想法", "openai", ReasoningContextAuto, false, true, ""},
+		{"on 强制回传", "assistant", "", "openai", ReasoningContextOn, false, false, ""},
+		{"端点拒绝过该字段后不再回传（即使 on）", "assistant", "想法", "deepseek", ReasoningContextOn, true, true, ""},
 	}
 	for _, c := range cases {
-		got := reasoningContentFor(c.role, c.reasoning, c.preset, c.mode)
+		got := reasoningContentFor(c.role, c.reasoning, c.preset, c.mode, c.suppressed)
 		if c.wantNil {
 			if got != nil {
 				t.Fatalf("%s: want nil, got %q", c.name, *got)

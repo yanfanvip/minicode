@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 )
 
@@ -193,11 +194,21 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 // MiMo/DeepSeek/llama.cpp(Qwen3/Qwen4 模板) family require — reasoning_content
 // echoed back on assistant history messages (mandatory with tool_calls).
 // Everything else stays off: strict endpoints 400 on unknown message fields.
+//
+// openai_compat 也在名单内：自建/第三方 OpenAI 兼容端点（llama.cpp、
+// llamaswap、vLLM、LM Studio 等）多数跑 Qwen3/Qwen4 系 chat 模板，历史 assistant
+// 消息缺 reasoning_content 时模板按「无思考」渲染，模型会在下一轮把缺失的推理
+// 重写进正文——表现为同一段内容重复输出（用户实测 Qwen4）。名单只按「端点大概
+// 能接受该 message 字段」判断；真正的严格端点（OpenAI 官方等）由运行时回撤
+// 兜底（OpenAIProvider.reasoningContentSuppressed，见
+// matchReasoningContentFieldError）：一旦报错说该字段不识别，就剥掉字段并停止
+// 回传重发，不会让请求永久卡死。
 var reasoningHistoryPresets = map[string]bool{
-	"mimo":       true,
-	"deepseek":   true,
-	"volcengine": true,
-	"llamacpp":   true,
+	"mimo":           true,
+	"deepseek":       true,
+	"volcengine":     true,
+	"llamacpp":       true,
+	WireOpenAICompat: true,
 }
 
 // Per-provider tri-state control for echoing thinking content back into the
@@ -224,6 +235,17 @@ func shouldReplayReasoning(presetType, reasoningContext string) bool {
 	}
 }
 
+// shouldReplayReasoningWithSuppression 在 shouldReplayReasoning 之上叠加运行时
+// 回撤：端点已经明确拒绝过 message 级 reasoning_content 之后不再回传（见
+// OpenAIProvider.reasoningContentSuppressed）。用户显式选 on 也不绕过该回撤——
+// 否则每个请求都要先撞一次错再重发。
+func shouldReplayReasoningWithSuppression(presetType, reasoningContext string, suppressed bool) bool {
+	if suppressed {
+		return false
+	}
+	return shouldReplayReasoning(presetType, reasoningContext)
+}
+
 // reasoningContentFor 返回要写入 oaiMessage.reasoning_content 的值。
 // nil = 不发送该字段（端点不认识它）；非 nil = 发送（可为空串）。
 //
@@ -232,8 +254,8 @@ func shouldReplayReasoning(presetType, reasoningContext string) bool {
 // thinking mode must be passed back to the API」——模型某一轮没产出思考
 // （如思考被禁用/预算耗尽）时该字段缺失也会被判违规，所以白名单内的
 // assistant 消息即使没有思考内容也要显式发送空串。
-func reasoningContentFor(role, reasoning, presetType, reasoningContext string) *string {
-	if role != "assistant" || !shouldReplayReasoning(presetType, reasoningContext) {
+func reasoningContentFor(role, reasoning, presetType, reasoningContext string, suppressed bool) *string {
+	if role != "assistant" || !shouldReplayReasoningWithSuppression(presetType, reasoningContext, suppressed) {
 		return nil
 	}
 	return &reasoning
@@ -416,6 +438,10 @@ func matchReasoningParamError(body []byte) (string, bool) {
 			return "reasoning_effort", true
 		case parsed.Error.Param == "reasoning_format":
 			return "reasoning_format", true
+		case parsed.Error.Param == "reasoning_content":
+			// message 级字段（不是请求参数）：交给
+			// matchReasoningContentFieldError 处理——剥字段，而不是降级档位。
+			return "", false
 		case strings.HasPrefix(parsed.Error.Param, "reasoning"):
 			return "reasoning", true
 		case parsed.Error.Param == "thinking", parsed.Error.Param == "enable_thinking":
@@ -427,17 +453,100 @@ func matchReasoningParamError(body []byte) (string, bool) {
 	if !strings.Contains(s, "reasoning") && !strings.Contains(s, "thinking") {
 		return "", false
 	}
-	if !strings.Contains(s, "unknown_parameter") && !strings.Contains(s, "Unknown parameter") &&
-		!strings.Contains(s, "invalid_value") && !strings.Contains(s, "Invalid value") &&
-		!strings.Contains(s, "unrecognized request argument") {
+	if strings.Contains(s, "reasoning_content") {
+		// 同一句话里出现 reasoning_content 说明是 message 字段问题。
+		return "", false
+	}
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "unknown_parameter") && !strings.Contains(lower, "unknown parameter") &&
+		!strings.Contains(lower, "invalid_value") && !strings.Contains(lower, "invalid value") &&
+		!strings.Contains(lower, "unrecognized request argument") {
 		return "", false
 	}
 	for _, p := range reasoningParamNames {
-		if strings.Contains(s, "'"+p+"'") || strings.Contains(s, `"`+p+`"`) {
+		if strings.Contains(s, "'"+p+"'") || strings.Contains(s, `"`+p+`"`) ||
+			strings.Contains(s, "supplied: "+p) || strings.Contains(s, "supplied:"+p) {
 			return p, true
 		}
 	}
 	return "", false
+}
+
+// reasoningRejectRelevantStatus reports whether a response status can plausibly
+// carry a "your reasoning parameters are wrong" rejection. 400 is the honest
+// case; llama.cpp/llamaswap chat-template validation and several gateways
+// answer 422/500/502/503 instead. 429 (rate limit), 401/403/404/408 are
+// excluded — retrying those with a different payload buys nothing.
+func reasoningRejectRelevantStatus(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity,
+		http.StatusInternalServerError, http.StatusNotImplemented,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// matchReasoningParamErrorForStatus 在 matchReasoningParamError 之上放宽 5xx：
+// 部分端点（llama.cpp chat 模板校验、llamaswap 等）遇到非法档位直接 500，
+// 错误体只有模板报错原文（如 `Failed to apply chat template: ... 'medium'`
+// 或 `reasoning_effort` 取值不在允许集合），不带 error.param / unknown_parameter
+// 之类的标准标记。此时仅在 body 明确点名某个思考参数时才认定命中，避免把
+// 普通 5xx（"Internal Server Error"）误判成参数问题而反复降级重试。
+func matchReasoningParamErrorForStatus(status int, body []byte) (string, bool) {
+	if param, ok := matchReasoningParamError(body); ok {
+		return param, true
+	}
+	if status < 500 {
+		return "", false
+	}
+	s := string(body)
+	if !strings.Contains(s, "reasoning") && !strings.Contains(s, "thinking") {
+		return "", false
+	}
+	if strings.Contains(s, "reasoning_content") {
+		// message 级字段问题，交给 matchReasoningContentFieldError。
+		return "", false
+	}
+	lower := strings.ToLower(s)
+	// 5xx 兜底要求：「思考参数名 + 模板/取值类字样」同时出现。
+	hint := false
+	for _, marker := range []string{"template", "allowed", "unsupported", "not supported", "must be one of", "expected one of", "out of range", "not in"} {
+		if strings.Contains(lower, marker) {
+			hint = true
+			break
+		}
+	}
+	if !hint {
+		return "", false
+	}
+	for _, p := range reasoningParamNames {
+		if strings.Contains(s, "'"+p+"'") || strings.Contains(s, `"`+p+`"`) || strings.Contains(s, p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// matchReasoningContentFieldError 判断错误体是否在拒绝 message 级
+// reasoning_content 字段（严格端点/passthrough 网关报「未知字段/不允许多余字段」）。
+// 命中后 provider 会剥掉历史里的 reasoning_content 并停止回传后重发——这是
+// openai_compat 端点的安全阀：Qwen 系模板需要回传，严格端点则 400。
+func matchReasoningContentFieldError(body []byte) bool {
+	s := string(body)
+	if !strings.Contains(s, "reasoning_content") {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, marker := range []string{
+		"unknown", "unrecognized", "not permitted", "not allowed", "unsupported",
+		"not supported", "extra", "unexpected", "invalid", "additional propert",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func strPtr(s string) *string { return &s }

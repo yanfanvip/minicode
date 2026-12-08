@@ -582,6 +582,10 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 				Agent:     msg.Info.Agent,
 				ParentID:  &msg.Info.ID,
 				CreatedAt: session.Now(),
+				// Internal：续写指令是系统注入的，不算用户新输入——它延续当前
+				// turn，否则 memory 模式下 turn 起点会移到这句指令，截断前的
+				// 半截正文与工具结果被切掉，「继续」反而丢上下文。
+				Metadata: &session.MessageMetadata{Internal: true},
 			}
 			if err := ws.Store.AppendContinuation(sessionID, messageID, "stop", userMsg, continuePrompt); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
