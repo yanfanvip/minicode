@@ -72,21 +72,23 @@ func TestApplyOpenAIReasoning_LlamaCpp(t *testing.T) {
 		t.Fatalf("off: should not override max_tokens: %#v", off)
 	}
 
-	// 低/中/高：reasoning_effort 透传 + reasoning_budget_tokens 4K/8K/16K
-	// （全局档位表）；max_tokens / max_completion_tokens 由 output_limit 层
-	// 统一设置，reasoning 层不覆盖
+	// 低/中/高：reasoning_effort 收敛到模板普遍接受的 low/high（中档上抬为
+	// high——Qwen 系模板 caps 不认 medium，下发会 400/500）+ reasoning_budget_tokens
+	// 4K/8K/16K（全局档位表）；max_tokens / max_completion_tokens 由
+	// output_limit 层统一设置，reasoning 层不覆盖
 	cases := []struct {
 		mode   string
+		effort string
 		budget float64
 	}{
-		{"low", 4096},
-		{"medium", 8192},
-		{"high", 16384},
+		{"low", "low", 4096},
+		{"medium", "high", 8192},
+		{"high", "high", 16384},
 	}
 	for _, tc := range cases {
 		on := marshalReasoningBody(t, "llamacpp", "openai_compat", tc.mode)
-		if on["reasoning_effort"] != tc.mode {
-			t.Errorf("%s: reasoning_effort = %#v, want %q", tc.mode, on["reasoning_effort"], tc.mode)
+		if on["reasoning_effort"] != tc.effort {
+			t.Errorf("%s: reasoning_effort = %#v, want %q", tc.mode, on["reasoning_effort"], tc.effort)
 		}
 		if on["reasoning_budget_tokens"] != tc.budget {
 			t.Errorf("%s: reasoning_budget_tokens = %#v, want %v", tc.mode, on["reasoning_budget_tokens"], tc.budget)
@@ -694,10 +696,12 @@ func TestApplyReasoningCompat_FallbackLevels(t *testing.T) {
 // ── reasoning_content 历史回传 ────────────────────────────────────────────────
 
 // TestReasoningHistoryReplay 回归：assistant 消息的思考以 reasoning_content
-// 字段回传（MiMo/DeepSeek 系多轮重放强制要求），空值必须省略——严格校验的
-// 端点对 message 未知字段直接 400；名单仅含明确支持的 preset。
+// 字段回传（MiMo/DeepSeek/llama.cpp-Qwen 系多轮重放强制要求）。nil 表示端点
+// 不认识该字段、整字段省略（严格校验的端点对未知字段直接 400）；指针非 nil
+// 时空串也会序列化出来——DeepSeek thinking 模式缺字段即 400。
 func TestReasoningHistoryReplay(t *testing.T) {
-	raw, err := json.Marshal(oaiMessage{Role: "assistant", ReasoningContent: "思考内容"})
+	thinking := "思考内容"
+	raw, err := json.Marshal(oaiMessage{Role: "assistant", ReasoningContent: &thinking})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,21 +713,65 @@ func TestReasoningHistoryReplay(t *testing.T) {
 		t.Fatalf("reasoning_content = %#v", out["reasoning_content"])
 	}
 
-	// omitempty：未回传思考时不得出现该字段
+	// nil：不回传时整字段缺席
 	raw, _ = json.Marshal(oaiMessage{Role: "assistant", Content: "答案"})
 	if strings.Contains(string(raw), "reasoning_content") {
-		t.Fatalf("empty reasoning must be omitted: %s", raw)
+		t.Fatalf("nil reasoning must be omitted: %s", raw)
 	}
 
-	// 名单：MiMo/DeepSeek 系必须回传；其余 preset 默认不回传
-	for _, preset := range []string{"mimo", "deepseek", "volcengine"} {
+	// 空串：显式发送（DeepSeek thinking 模式缺字段 400）
+	empty := ""
+	raw, _ = json.Marshal(oaiMessage{Role: "assistant", Content: "答案", ReasoningContent: &empty})
+	if !strings.Contains(string(raw), `"reasoning_content":""`) {
+		t.Fatalf("empty reasoning must be sent explicitly: %s", raw)
+	}
+
+	// 名单：MiMo/DeepSeek/llama.cpp 系必须回传；其余 preset 默认不回传
+	for _, preset := range []string{"mimo", "deepseek", "volcengine", "llamacpp"} {
 		if !reasoningHistoryPresets[preset] {
 			t.Fatalf("preset %q must replay reasoning_content", preset)
 		}
 	}
-	for _, preset := range []string{"openai", "qwen", "llamacpp", "minimax", "groq", ""} {
+	for _, preset := range []string{"openai", "qwen", "minimax", "groq", ""} {
 		if reasoningHistoryPresets[preset] {
 			t.Fatalf("preset %q must not send reasoning_content (strict endpoints 400)", preset)
+		}
+	}
+}
+
+// TestReasoningContentFor 回传字段取值：白名单内的 assistant 消息即使没有
+// 思考内容也返回空串指针（DeepSeek thinking 模式缺字段即 400）；非 assistant
+// 或未启用回传时返回 nil（整字段省略）。
+func TestReasoningContentFor(t *testing.T) {
+	cases := []struct {
+		name         string
+		role         string
+		reasoning    string
+		preset, mode string
+		wantNil      bool
+		want         string
+	}{
+		{"assistant 有思考", "assistant", "想法", "deepseek", ReasoningContextAuto, false, "想法"},
+		{"assistant 无思考仍发空串", "assistant", "", "deepseek", ReasoningContextAuto, false, ""},
+		{"llamacpp 无思考仍发空串", "assistant", "", "llamacpp", ReasoningContextAuto, false, ""},
+		{"user 消息不回传", "user", "想法", "deepseek", ReasoningContextAuto, true, ""},
+		{"off 强制不回传", "assistant", "想法", "deepseek", ReasoningContextOff, true, ""},
+		{"名单外不回传", "assistant", "想法", "openai", ReasoningContextAuto, true, ""},
+		{"on 强制回传", "assistant", "", "openai", ReasoningContextOn, false, ""},
+	}
+	for _, c := range cases {
+		got := reasoningContentFor(c.role, c.reasoning, c.preset, c.mode)
+		if c.wantNil {
+			if got != nil {
+				t.Fatalf("%s: want nil, got %q", c.name, *got)
+			}
+			continue
+		}
+		if got == nil {
+			t.Fatalf("%s: want %q, got nil", c.name, c.want)
+		}
+		if *got != c.want {
+			t.Fatalf("%s: got %q, want %q", c.name, *got, c.want)
 		}
 	}
 }

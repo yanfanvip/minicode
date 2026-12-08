@@ -189,14 +189,15 @@ var openAIReasoningTemplates = map[string]openAIReasoningFn{
 	"deepinfra": applyReasoningFormatParsed,
 }
 
-// reasoningHistoryPresets lists preset types whose APIs accept — and for the
-// MiMo/DeepSeek family require — reasoning_content echoed back on assistant
-// history messages (mandatory with tool_calls). Everything else stays off:
-// strict endpoints 400 on unknown message fields.
+// reasoningHistoryPresets lists preset types whose APIs accept — and in the
+// MiMo/DeepSeek/llama.cpp(Qwen3/Qwen4 模板) family require — reasoning_content
+// echoed back on assistant history messages (mandatory with tool_calls).
+// Everything else stays off: strict endpoints 400 on unknown message fields.
 var reasoningHistoryPresets = map[string]bool{
 	"mimo":       true,
 	"deepseek":   true,
 	"volcengine": true,
+	"llamacpp":   true,
 }
 
 // Per-provider tri-state control for echoing thinking content back into the
@@ -221,6 +222,21 @@ func shouldReplayReasoning(presetType, reasoningContext string) bool {
 	default:
 		return reasoningHistoryPresets[presetType]
 	}
+}
+
+// reasoningContentFor 返回要写入 oaiMessage.reasoning_content 的值。
+// nil = 不发送该字段（端点不认识它）；非 nil = 发送（可为空串）。
+//
+// 为什么空串也要发：DeepSeek thinking 模式要求历史里的 assistant 消息全部
+// 回传 reasoning_content，缺字段直接 400「The `reasoning_content` in the
+// thinking mode must be passed back to the API」——模型某一轮没产出思考
+// （如思考被禁用/预算耗尽）时该字段缺失也会被判违规，所以白名单内的
+// assistant 消息即使没有思考内容也要显式发送空串。
+func reasoningContentFor(role, reasoning, presetType, reasoningContext string) *string {
+	if role != "assistant" || !shouldReplayReasoning(presetType, reasoningContext) {
+		return nil
+	}
+	return &reasoning
 }
 
 // applyOpenAIReasoning mutates an OpenAI-compatible request body for thinking mode.
@@ -306,9 +322,26 @@ func applyLlamaCppThinking(body *oaiRequest, mode string) {
 	}
 	level := normalizeReasoningMode(mode)
 	budget := ReasoningBudgetTokensFor(level)
-	body.ReasoningEffort = strPtr(level)
+	body.ReasoningEffort = strPtr(llamaCppEffortFor(level))
 	body.ReasoningBudgetTokens = &budget
 	body.ChatTemplateKwargs = map[string]any{"enable_thinking": true}
+}
+
+// llamaCppEffortFor 把全局三档（low/medium/high）收敛到 llama.cpp chat 模板
+// 普遍接受的档位集（low/high）：
+//   - Qwen3/Qwen4 系模板的 caps 只认 xhigh/high/low/off，下发 "medium" 会被
+//     模板校验拒绝（服务端 400/500，表现为「思考参数非法」）；
+//   - 其他思考模板同样至少认 low/high。
+//
+// 思考长度差异由 reasoning_budget_tokens（2K/8K/16K）与 max_tokens 承担，
+// effort 只作为强度提示，因此中档上抬到 high，不发 medium/xhigh。
+func llamaCppEffortFor(level string) string {
+	switch level {
+	case "low":
+		return "low"
+	default:
+		return "high"
+	}
 }
 
 // 通用 reasoning_effort 字符串字段（腾讯混元/华为云/千帆/智谱等共用）

@@ -629,13 +629,15 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			}
 			msg.Content = content
 		}
-		// reasoning_content 历史回传：MiMo/DeepSeek 系要求 assistant 消息
-		// （带 tool_calls 时强制）重发上一轮思考，否则 400 或推理被重写进正文。
-		// 仅对明确支持的 preset 发送——严格校验的端点（OpenAI 官方等）对
-		// message 未知字段直接 400。提供商可配置「提交思考内容到上下文」
-		// （auto/on/off）强制开启或关闭该回传。
-		if m.Role == "assistant" && m.Reasoning != "" && shouldReplayReasoning(p.presetType, p.reasoningContext) {
-			msg.ReasoningContent = m.Reasoning
+		// reasoning_content 历史回传：MiMo/DeepSeek/llama.cpp(Qwen 系模板) 要求
+		// assistant 消息（带 tool_calls 时强制）重发思考，否则 400 或推理被
+		// 重写进正文（表现为正文重复）。白名单内的 assistant 消息即使本轮
+		// 没有思考也显式发送空串——缺字段同样被判违规。仅对明确支持的
+		// preset 发送：严格校验的端点（OpenAI 官方等）对 message 未知字段
+		// 直接 400。提供商可配置「提交思考内容到上下文」（auto/on/off）
+		// 强制开启或关闭该回传。
+		if rc := reasoningContentFor(m.Role, m.Reasoning, p.presetType, p.reasoningContext); rc != nil {
+			msg.ReasoningContent = rc
 		}
 		messages = append(messages, msg)
 	}
@@ -1272,8 +1274,10 @@ type oaiMessage struct {
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
 	// ReasoningContent is the assistant turn's thinking replayed on history
-	// (MiMo/DeepSeek-family require it back; see reasoningHistoryPresets).
-	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// (MiMo/DeepSeek/llama.cpp-Qwen templates require it back; see
+	// reasoningHistoryPresets). Pointer so an empty string can be sent
+	// explicitly — a missing field is rejected by DeepSeek thinking mode.
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 	// ✅ P1新增: CacheControl支持KV Cache
 	CacheControl *oaiCacheControl `json:"cache_control,omitempty"`
 }
