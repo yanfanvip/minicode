@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -681,8 +682,17 @@ func (s *Server) startSessionLoopWithDebug(ws *WorkspaceHandle, sessionID sessio
 		s.loopRunner.DebugMu.Unlock()
 		loopErr := s.loopRunner.RunLoop(s.loopRunner.WithWorkspace(ctx, ws.Dir), sessionID, agentName, viewportWidth, viewportHeight, reasoningMode)
 		if loopErr != nil {
-			slog.Error("agent loop error", "session", sessionID, "err", loopErr)
-			s.writeLoopErrorMessage(ws, sessionID, agentName, loopErr)
+			// 取消不算失败：用户点了「停止」，或点了「继续/重试」导致这个旧 loop 被
+			// 新 loop 取代。此时 RunLoop 一律返回 context.Canceled，若照常态写错误
+			// 消息，UI 上就会多出一张红色「context canceled」错误卡片，正是
+			// 「点继续经常报错」的观感来源。仅当本 loop 仍是当前 loop 且错误不是
+			// 取消时，才落库错误消息。
+			if errors.Is(loopErr, context.Canceled) || !s.isCurrentLoop(sessionID, token) {
+				slog.Info("agent loop cancelled", "session", sessionID, "err", loopErr)
+			} else {
+				slog.Error("agent loop error", "session", sessionID, "err", loopErr)
+				s.writeLoopErrorMessage(ws, sessionID, agentName, loopErr)
+			}
 		} else if onSuccess != nil {
 			onSuccess()
 		}
@@ -709,6 +719,15 @@ func (s *Server) startSessionLoopWithDebug(ws *WorkspaceHandle, sessionID sessio
 			s.drainPromptQueueAfterLoop(ws, sessionID)
 		}
 	}()
+}
+
+// isCurrentLoop reports whether token still owns the session loop (not aborted
+// or replaced by a newer loop).
+func (s *Server) isCurrentLoop(sessionID session.SessionID, token uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.runningToken[sessionID]
+	return ok && current == token
 }
 
 // writeLoopErrorMessage persists an assistant message with the error so the user
