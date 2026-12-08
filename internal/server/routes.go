@@ -114,6 +114,8 @@ func (s *Server) routesHandler() http.Handler {
 				r.Get("/cache-summary", s.handleGetSessionCacheSummary)
 				// Context disclosure panel: per-block composition of the latest request.
 				r.Get("/context-composition", s.handleGetContextComposition)
+				// TODO panel: running progress + open checklist of the project directory.
+				r.Get("/todo", s.handleGetSessionTodo)
 			})
 		})
 

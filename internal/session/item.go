@@ -171,7 +171,49 @@ func (s *Store) ListSessionItems(sessionID SessionID, kind, status string) ([]*S
 // boundaries and compaction too), newest first. Internal session types are
 // excluded with the same filter as GetRecentTaskSummaries.
 func (s *Store) ListOpenItems(directory string, limit int) ([]*OpenItem, error) {
-	return s.ListDirItems(directory, "", ItemStatusOpen, limit)
+	return s.ListOpenItemsFor(directory, "", limit)
+}
+
+// ListOpenItemsFor is ListOpenItems plus the items of one session regardless of
+// its directory. A session may run in a subdirectory of its project
+// (session.directory != session.project_id), so a pure directory filter would
+// hide the items the session just recorded from its own checklist.
+func (s *Store) ListOpenItemsFor(directory string, sessionID SessionID, limit int) ([]*OpenItem, error) {
+	query := `SELECT i.id, i.session_id, i.kind, i.content, i.status, i.time_created, i.time_updated, s.title
+		 FROM session_item i
+		 JOIN session s ON s.id = i.session_id
+		 WHERE (s.directory = ?`
+	args := []any{directory}
+	if sessionID != "" {
+		query += ` OR i.session_id = ?`
+		args = append(args, sessionID)
+	}
+	query += `)
+		   AND i.status = ?
+		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')`
+	args = append(args, ItemStatusOpen)
+
+	// i.id DESC breaks ties between items recorded in the same millisecond so the
+	// rendered checklist (and therefore the L1 prefix) stays byte-stable across
+	// steps — an unstable order would invalidate the KV cache every step.
+	query += ` ORDER BY i.time_updated DESC, i.id DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list open items: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*OpenItem
+	for rows.Next() {
+		var it OpenItem
+		if err := rows.Scan(&it.ID, &it.SessionID, &it.Kind, &it.Content, &it.Status, &it.CreatedAt, &it.UpdatedAt, &it.SessionTitle); err != nil {
+			return nil, err
+		}
+		items = append(items, &it)
+	}
+	return items, rows.Err()
 }
 
 // ListDirItems returns items across the sessions of one directory, newest

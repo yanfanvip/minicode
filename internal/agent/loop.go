@@ -901,7 +901,7 @@ outerLoop:
 		// prefix stays stable.
 		if historyCfg.CarryHistory {
 			if st := lr.storeOf(ctx); st != nil {
-				if items, ierr := st.ListOpenItems(dataDir, openItemsLimit); ierr == nil {
+				if items, ierr := st.ListOpenItemsFor(dataDir, sessionID, openItemsLimit); ierr == nil {
 					openItemsText = openItemsBlock(items)
 				}
 				if s, serr := st.Get(sessionID); serr == nil && s != nil {

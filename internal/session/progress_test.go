@@ -126,3 +126,34 @@ func TestSessionItem_ListDirItemsFilters(t *testing.T) {
 		t.Fatalf("unexpected done items: %+v", doneItems)
 	}
 }
+
+func TestSessionItem_ListOpenItemsIncludesOwnSubdirSession(t *testing.T) {
+	store := setupProgressTest(t)
+	// A session may run in a subdirectory of its project while items are
+	// injected for the project root — its own items must not disappear.
+	createItemSession(t, store, "ses_sub", "/proj/sub", "build")
+	createItemSession(t, store, "ses_root", "/proj", "build")
+
+	own, err := store.AddSessionItem("ses_sub", ItemKindTodo, "子目录会话自己的待办")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddSessionItem("ses_root", ItemKindIssue, "项目根的遗留问题"); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := store.ListOpenItemsFor("/proj", "ses_sub", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, it := range items {
+		seen[it.ID] = true
+	}
+	if !seen[own.ID] {
+		t.Fatalf("own item missing from the checklist: %+v", items)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d: %+v", len(items), items)
+	}
+}

@@ -180,7 +180,24 @@ func (t TaskSummaryTool) executeList(kind, status string, tctx Context) (Result,
 		}
 		return Result{Title: "遗留事项", Output: strings.TrimSpace(sb.String())}, nil
 	}
-	items, err := t.SessionStore.ListDirItems(dir, kind, status, listItemsLimit)
+	var items []*session.OpenItem
+	var err error
+	if status == session.ItemStatusOpen {
+		// open: same scope as the injected checklist, including this session's own
+		// items even when it runs in a subdirectory of the project.
+		items, err = t.SessionStore.ListOpenItemsFor(dir, tctx.SessionID, listItemsLimit)
+		if kind != "" {
+			filtered := items[:0]
+			for _, it := range items {
+				if it.Kind == kind {
+					filtered = append(filtered, it)
+				}
+			}
+			items = filtered
+		}
+	} else {
+		items, err = t.SessionStore.ListDirItems(dir, kind, status, listItemsLimit)
+	}
 	if err != nil {
 		return Result{Title: "遗留事项", Output: fmt.Sprintf("查询失败: %v", err)}, nil
 	}

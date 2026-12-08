@@ -1656,6 +1656,26 @@ export function getContextComposition(sessionId: string): Promise<ContextComposi
   return fetchAPI(`/session/${sessionId}/context-composition`);
 }
 
+export interface SessionTodoItem {
+  id: string;
+  kind: 'issue' | 'todo' | 'info';
+  content: string;
+  status: string;
+  updatedAt: number;
+  sessionId: string;
+  sessionTitle?: string;
+}
+
+export interface SessionTodoSnapshot {
+  sessionId: string;
+  progress?: string;
+  items: SessionTodoItem[];
+}
+
+export function getSessionTodo(sessionId: string): Promise<SessionTodoSnapshot> {
+  return fetchAPI(`/session/${sessionId}/todo`);
+}
+
 export function getSessionCacheStats(sessionId: string): Promise<CacheStats[]> {
   return fetchAPI(`/session/${sessionId}/cache-stats`);
 }

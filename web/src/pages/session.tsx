@@ -11,6 +11,7 @@ import FilePreviewPanel from '../components/file-preview-panel';
 import MobileHeader from '../components/mobile-header';
 import NotificationBell from '../components/notification-bell';
 import TokenPill from '../components/token-pill';
+import TodoPill from '../components/todo-pill';
 import { useFileExplorer } from '../context/file-explorer';
 import { getProviderPricing } from '../api/client';
 import { stripWebRoot } from '../lib/webroot';
@@ -97,6 +98,7 @@ function ChatContent() {
           title={session.activeSession()?.title || '新会话'}
           trailing={
             <div class="flex items-center gap-0.5">
+              <TodoPill compact />
               <TokenPill />
               <button
                 type="button"
@@ -180,6 +182,7 @@ function ChatContent() {
                 {getModelLabel(session.activeSession()?.model)}
               </span>
             </Show>
+            <TodoPill />
             <TokenPill />
           </div>
 
