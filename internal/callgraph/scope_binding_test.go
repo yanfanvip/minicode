@@ -108,76 +108,6 @@ func TestScope_S1_LocalsClassified(t *testing.T) {
 	}
 }
 
-// S2: plain identifier uses are recorded, not only calls.
-func TestScope_S2_IdentifierUsesCaptured(t *testing.T) {
-	fs := extractFixture(t, "app.go", goBindingSource)
-
-	ref, ok := refFor(fs, "GlobalCounter", "")
-	if !ok {
-		t.Fatalf("GlobalCounter use not captured; refs=%+v", fs.Refs)
-	}
-	if ref.RefKind != "reference.use" {
-		t.Errorf("GlobalCounter ref kind = %q, want reference.use", ref.RefKind)
-	}
-
-	// Reading a local tells us nothing about project symbols, so locals and the
-	// blank identifier must not become references.
-	for _, r := range fs.Refs {
-		if r.Name == "localBuf" || r.Name == "localMax" || r.Name == "_" {
-			t.Errorf("local/blank %q should not be recorded as a reference", r.Name)
-		}
-	}
-}
-
-// S3: a qualified call binds to the imported package, including under an alias.
-func TestScope_S3_ImportBinding(t *testing.T) {
-	fs := extractFixture(t, "app.go", goBindingSource)
-
-	if ref, ok := refFor(fs, "Println", "fmt"); !ok {
-		t.Error("fmt.Println reference not found")
-	} else if ref.TargetPackage != "fmt" {
-		t.Errorf("fmt.Println TargetPackage = %q, want fmt", ref.TargetPackage)
-	}
-
-	if ref, ok := refFor(fs, "Open", "othersql"); !ok {
-		t.Error("othersql.Open reference not found")
-	} else if ref.TargetPackage != "database/sql" {
-		t.Errorf("aliased import resolved to %q, want database/sql", ref.TargetPackage)
-	}
-
-	// The aliased import's recorded path must be the path, not the whole spec.
-	found := false
-	for _, r := range fs.Refs {
-		if r.RefKind == "reference.import" && r.Name == "database/sql" {
-			found = true
-		}
-		if r.RefKind == "reference.import" && r.Name != "fmt" && r.Name != "database/sql" {
-			t.Errorf("malformed import path %q", r.Name)
-		}
-	}
-	if !found {
-		t.Error("aliased import path database/sql not recorded")
-	}
-}
-
-// S4: a receiver's type is inferred, from both the method receiver and a local
-// construction, so the call names one specific method.
-func TestScope_S4_ReceiverTypeInference(t *testing.T) {
-	fs := extractFixture(t, "app.go", goBindingSource)
-
-	if ref, ok := refFor(fs, "Save", "s"); !ok {
-		t.Error("s.Save() reference not found")
-	} else if ref.TargetSymbol != "Store.Save" {
-		t.Errorf("s.Save() TargetSymbol = %q, want Store.Save", ref.TargetSymbol)
-	}
-
-	if ref, ok := refFor(fs, "Save", "st"); !ok {
-		t.Error("st.Save() reference not found")
-	} else if ref.TargetSymbol != "Store.Save" {
-		t.Errorf("st.Save() TargetSymbol = %q, want Store.Save", ref.TargetSymbol)
-	}
-}
-
 func TestScope_TypeScript(t *testing.T) {
 	fs := extractFixture(t, "app.ts", `import * as lib from "vendorlib";
 
@@ -196,23 +126,14 @@ export function handler(): number {
   return TopLevel;
 }
 `)
-	// Class members live in a container scope, so they stay indexed — and they are
-	// qualified by their class, the same shape Go uses.
-	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
+	// Class members live in a container scope, so they stay indexed (bare names —
+	// member qualification was trimmed with the rest of deep binding).
+	for _, name := range []string{"save", "helper", "handler"} {
 		if d, ok := defByName(fs, name); !ok {
 			t.Errorf("missing %q", name)
 		} else if d.Local {
 			t.Errorf("%q should not be local", name)
 		}
-	}
-	if ref, ok := refFor(fs, "save", "s"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("s.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "save", "this"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("this.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "doThing", "lib"); !ok || ref.TargetPackage != "vendorlib" {
-		t.Errorf("lib.doThing() package = %q, want vendorlib", ref.TargetPackage)
 	}
 }
 
@@ -234,22 +155,13 @@ function handler() {
   return TopLevel;
 }
 `)
-	// Class members qualified by their class.
-	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
+	// Class members stay indexed as bare names; qualification was trimmed.
+	for _, name := range []string{"save", "helper", "handler"} {
 		if d, ok := defByName(fs, name); !ok {
 			t.Errorf("missing %q", name)
 		} else if d.Local {
 			t.Errorf("%q should not be local", name)
 		}
-	}
-	if ref, ok := refFor(fs, "save", "s"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("s.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "save", "this"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("this.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "doThing", "lib"); !ok || ref.TargetPackage != "vendorlib" {
-		t.Errorf("lib.doThing() package = %q, want vendorlib", ref.TargetPackage)
 	}
 }
 
@@ -271,21 +183,16 @@ def handler(arg):
     vl.do_thing()
     return TOP_LEVEL
 `)
-	for _, name := range []string{"Store.save", "Store.helper", "handler"} {
+	for _, name := range []string{"save", "helper", "handler"} {
 		if d, ok := defByName(fs, name); !ok {
 			t.Errorf("missing %q", name)
 		} else if d.Local {
 			t.Errorf("%q should not be local", name)
 		}
 	}
-	if ref, ok := refFor(fs, "save", "s"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("s.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "save", "self"); !ok || ref.TargetSymbol != "Store.save" {
-		t.Errorf("self.save() target = %q, want Store.save", ref.TargetSymbol)
-	}
-	if ref, ok := refFor(fs, "do_thing", "vl"); !ok || ref.TargetPackage != "vendorlib" {
-		t.Errorf("vl.do_thing() package = %q, want vendorlib", ref.TargetPackage)
+	// A function body is an execution scope, so its assignment stays local.
+	if d, ok := defByName(fs, "local_only"); ok && !d.Local {
+		t.Errorf("local_only should be classified local")
 	}
 }
 
@@ -355,82 +262,5 @@ func TestScope_ConcurrentAndRepeatable(t *testing.T) {
 		}()
 		<-done
 		done = make(chan struct{})
-	}
-}
-
-// Struct fields were previously not captured at all, and class members were
-// recorded bare in TS/Python while Go recorded them qualified. Both are fixed by
-// the Members rule, so all three languages now expose the same shape.
-func TestScope_MemberQualification(t *testing.T) {
-	cases := []struct {
-		file, src string
-		want      []string
-		absent    []string
-	}{
-		{
-			file: "store.go",
-			src: `package app
-
-type Store struct {
-	name  string
-	count int
-}
-
-func (s *Store) Save() int { return s.count }
-
-var TopLevel = 1
-`,
-			want:   []string{"Store", "Store.name", "Store.count", "Store.Save", "TopLevel"},
-			absent: []string{"name", "count", "Save"},
-		},
-		{
-			file: "app.ts",
-			src: `export class Store {
-  count: number = 0;
-  save(): number { return this.count; }
-}
-export function free(): number { return 2; }
-`,
-			want:   []string{"Store", "Store.save", "free"},
-			absent: []string{"save"},
-		},
-		{
-			file: "app.js",
-			src: `class Store {
-  count = 0;
-  save() { return this.count; }
-}
-function free() { return 2; }
-`,
-			want:   []string{"Store", "Store.save", "free"},
-			absent: []string{"save"},
-		},
-		{
-			file: "app.py",
-			src: `class Store:
-    def save(self):
-        return 1
-
-def free():
-    return 2
-`,
-			want:   []string{"Store", "Store.save", "free"},
-			absent: []string{"save"},
-		},
-	}
-
-	for _, tc := range cases {
-		fs := extractFixture(t, tc.file, tc.src)
-		got := symbolKinds(fs)
-		for _, w := range tc.want {
-			if _, ok := got[w]; !ok {
-				t.Errorf("%s: missing %q; got %v", tc.file, w, got)
-			}
-		}
-		for _, a := range tc.absent {
-			if _, bad := got[a]; bad {
-				t.Errorf("%s: %q should be qualified by its owner; got %v", tc.file, a, got)
-			}
-		}
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
@@ -33,7 +32,7 @@ const validCallTypeList = "direct, dynamic, interface, callback, async, implemen
 const maxCallGraphBatchSize = 100
 
 func (CallGraphTool) Description() string {
-	return `查询代码符号索引和调用关系图谱（非文档/笔记搜索，那是 doc_retrieve 的职责）。通过符号名/签名搜索代码函数→用 search/lookup/explore；查调用链→用 callers/callees/reachable；查包依赖→用 architecture。详细 action 说明见 Parameters。`
+	return `查询代码符号索引和调用关系图谱（非文档/笔记搜索，那是 doc_retrieve 的职责）。通过符号名/签名搜索代码函数→用 search/lookup/explore；查调用链→用 callers/callees/reachable。详细 action 说明见 Parameters。`
 }
 
 func (t CallGraphTool) Parameters() json.RawMessage {
@@ -43,8 +42,7 @@ func (t CallGraphTool) Parameters() json.RawMessage {
 				"properties": {
 					"action": {
 						"type": "string",
-						"description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、api_misuse、unused_deps、go_diagnostics、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；代码修改不会自动同步，改完代码后需要时调用）。check_changed：仅报告过期文件，不做写入。"
-					},
+						"description": "以下之一：stats、lookup、search、explore、refs、accesses、implementations、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、upsert_node、add_edge、add_nodes_batch、add_edges_batch、delete_nodes_by_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers+callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；代码修改不会自动同步，改完代码后需要时调用）。check_changed：仅报告过期文件，不做写入。"					},
 					"directory": {
 						"type": "string",
 						"description": "项目目录（通常是工作目录）"
@@ -211,24 +209,12 @@ func (t CallGraphTool) Execute(ctx context.Context, args json.RawMessage, tctx C
 		return t.search(ctx, dir, params.Query, limit, params.File, params.Package, params.Kind, false)
 	case "explore":
 		return t.explore(ctx, dir, params.Query, limit, depth)
-	case "module":
-		return t.module(ctx, dir, params.Query, limit)
 	case "refs":
 		return t.refs(ctx, dir, nodeID, limit)
 	case "accesses":
 		return t.accesses(ctx, dir, nodeID, limit)
-	case "architecture":
-		return t.architecture(ctx, dir)
-	case "api_misuse":
-		return t.apiMisuse(ctx, dir, limit)
-	case "unused_deps":
-		return t.unusedDeps(ctx, dir)
-	case "go_diagnostics":
-		return t.goDiagnostics(ctx, dir, limit)
 	case "implementations":
 		return t.implementations(ctx, dir, nodeID, params.Query)
-	case "unreferenced":
-		return t.unreferenced(ctx, dir, params.Kind, limit)
 	case "neighbors":
 		return t.neighbors(ctx, dir, params.Query, limit, depth)
 	case "nodes":
@@ -1093,52 +1079,6 @@ func (t CallGraphTool) deleteNodesByFile(ctx context.Context, dir, filePath stri
 	return Result{Title: "CallGraph 节点已按文件删除", Output: fmt.Sprintf("已删除 %s 在 %s 中的 %d 个节点（及其边）", filePath, dir, deleted)}, nil
 }
 
-// module answers "which files make up X" by aggregating indexed evidence.
-func (t CallGraphTool) module(ctx context.Context, dir, query string, limit int) (Result, error) {
-	if query == "" {
-		return Result{Title: "CallGraph", Output: "module 操作需要 query 参数（要定位的功能/模块名）。"}, nil
-	}
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.Module(ctx, dir, query, limit)
-	if err != nil {
-		return Result{}, err
-	}
-	if res == nil || len(res.Files) == 0 {
-		return Result{Title: "CallGraph Module", Output: fmt.Sprintf("未找到与 %q 相关的文件。", query)}, nil
-	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "模块 %q 涉及 %d 个文件（按相关性排序，依据已列出）：\n", query, len(res.Files))
-	for i, f := range res.Files {
-		fmt.Fprintf(&sb, "\n%d. %s", i+1, f.FilePath)
-		if f.Package != "" {
-			fmt.Fprintf(&sb, "  [pkg %s]", f.Package)
-		}
-		fmt.Fprintf(&sb, "  score=%d\n", f.Score)
-		if len(f.Evidence.Matched) > 0 {
-			fmt.Fprintf(&sb, "   直接匹配: %s\n", strings.Join(f.Evidence.Matched, ", "))
-		}
-		if len(f.Evidence.CallsInto) > 0 {
-			fmt.Fprintf(&sb, "   调用了模块符号: %s\n", strings.Join(f.Evidence.CallsInto, ", "))
-		}
-		if len(f.Evidence.CalledBy) > 0 {
-			fmt.Fprintf(&sb, "   被模块符号调用: %s\n", strings.Join(f.Evidence.CalledBy, ", "))
-		}
-		if f.Evidence.ImportsModule {
-			sb.WriteString("   导入了模块所在目录\n")
-		}
-		if f.Evidence.SameDir {
-			sb.WriteString("   仅同目录（弱证据）\n")
-		}
-	}
-	if res.Truncated {
-		sb.WriteString("\n注意：结果已截断，覆盖不完整。\n")
-	}
-	return Result{Title: "CallGraph Module", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
 // implementations reports structurally matched interface relationships.
 func (t CallGraphTool) implementations(ctx context.Context, dir string, nodeID int64, query string) (Result, error) {
 	if t.Semantic == nil {
@@ -1206,54 +1146,6 @@ func (t CallGraphTool) refs(ctx context.Context, dir string, nodeID int64, limit
 	return Result{Title: "CallGraph Refs", Output: limitCallgraphOutput(sb.String())}, nil
 }
 
-// unreferenced reports removal candidates, never a dead-code verdict.
-func (t CallGraphTool) unreferenced(ctx context.Context, dir, kind string, limit int) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	var kinds []string
-	if kind != "" {
-		kinds = []string{kind}
-	}
-	res, err := t.Semantic.Unreferenced(ctx, dir, kinds, limit)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	if len(res.Candidates) == 0 {
-		sb.WriteString("未发现无引用符号。\n")
-	} else {
-		fmt.Fprintf(&sb, "发现 %d 个**无引用候选**（非死代码判定，删除前必须人工确认）：\n", len(res.Candidates))
-		for i, c := range res.Candidates {
-			fmt.Fprintf(&sb, "\n%d. %s (%s)  %s:%d  置信度=%s\n",
-				i+1, c.Symbol.Name, c.Symbol.Kind, c.Symbol.FilePath, c.Symbol.Line, c.Confidence)
-			for _, cav := range c.Caveats {
-				fmt.Fprintf(&sb, "   风险: %s\n", cav)
-			}
-		}
-	}
-	if len(res.Excluded) > 0 {
-		sb.WriteString("\n已排除（判定为可达）：")
-		keys := make([]string, 0, len(res.Excluded))
-		for k := range res.Excluded {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&sb, " %s=%d", k, res.Excluded[k])
-		}
-		sb.WriteString("\n")
-	}
-	sb.WriteString("\n本分析的固有盲区：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	if res.Truncated {
-		sb.WriteString("\n结果已截断。\n")
-	}
-	return Result{Title: "CallGraph Unreferenced", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
 // accesses reports who writes and who reads a symbol.
 func (t CallGraphTool) accesses(ctx context.Context, dir string, nodeID int64, limit int) (Result, error) {
 	if t.Semantic == nil {
@@ -1300,146 +1192,4 @@ func (t CallGraphTool) accesses(ctx context.Context, dir string, nodeID int64, l
 		fmt.Fprintf(&sb, "  - %s\n", c)
 	}
 	return Result{Title: "CallGraph Accesses", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
-// architecture reports the package dependency graph and its cycles.
-func (t CallGraphTool) architecture(ctx context.Context, dir string) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.Architecture(ctx, dir)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "包依赖图：%d 个包\n", len(res.Packages))
-	if len(res.MostDependedOn) > 0 {
-		fmt.Fprintf(&sb, "\n被依赖最多（改动影响面最大）：\n  %s\n", strings.Join(res.MostDependedOn, "\n  "))
-	}
-	if len(res.MostDepending) > 0 {
-		fmt.Fprintf(&sb, "\n依赖最多（最易受上游变更影响）：\n  %s\n", strings.Join(res.MostDepending, "\n  "))
-	}
-	if len(res.Cycles) == 0 {
-		sb.WriteString("\n未发现包级循环依赖。\n")
-	} else {
-		fmt.Fprintf(&sb, "\n循环依赖 %d 组：\n", len(res.Cycles))
-		for _, c := range res.Cycles {
-			fmt.Fprintf(&sb, "  %s\n", strings.Join(c.Packages, " -> "))
-		}
-	}
-	// C5: top fan-in/fan-out symbols (most connected nodes).
-	if svc, ok := t.Semantic.(*semantic.Service); ok && svc.IndexStore() != nil {
-		topSymbols, err := svc.IndexStore().TopDegreeSymbols(dir, 5)
-		if err == nil && len(topSymbols) > 0 {
-			sb.WriteString("\n关键符号（扇入+扇出最高）：\n")
-			for _, s := range topSymbols {
-				fmt.Fprintf(&sb, "  [%d] %s.%s (%s:%d) degree=%d\n", s.ID, s.Package, s.Name, s.FilePath, s.Line, s.Degree)
-			}
-		}
-	}
-	sb.WriteString("\n局限：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	return Result{Title: "CallGraph Architecture", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
-// apiMisuse reports API misuse patterns detected from the semantic index.
-func (t CallGraphTool) apiMisuse(ctx context.Context, dir string, limit int) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.APIMisuse(ctx, dir, limit)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "API 误用检测：发现 %d 条线索\n", len(res.Findings))
-	byRule := map[string]int{}
-	for _, f := range res.Findings {
-		byRule[f.Rule]++
-	}
-	for rule, count := range byRule {
-		fmt.Fprintf(&sb, "  %s: %d 条\n", rule, count)
-	}
-	for _, f := range res.Findings {
-		fmt.Fprintf(&sb, "\n[%s] %s\n  %s → %s\n  %s:%d\n  %s\n",
-			f.Severity, f.Title, f.Caller.Name, f.Callee.Name, f.FilePath, f.Line, f.Why)
-	}
-	if res.Truncated {
-		sb.WriteString("\n结果已截断。\n")
-	}
-	sb.WriteString("\n局限：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	return Result{Title: "CallGraph API Misuse", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
-// unusedDeps reports declared but unused dependencies.
-func (t CallGraphTool) unusedDeps(ctx context.Context, dir string) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.UnusedDeps(ctx, dir)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "依赖使用分析：声明 %d 个，实际使用 %d 个，未使用 %d 个\n",
-		res.TotalDeclared, res.TotalUsed, len(res.Findings))
-	if len(res.Findings) > 0 {
-		sb.WriteString("\n未使用的依赖：\n")
-		for _, f := range res.Findings {
-			fmt.Fprintf(&sb, "  [%s] %s — %s\n", f.DeclaredIn, f.Module, f.Reason)
-		}
-	} else {
-		sb.WriteString("\n所有声明的依赖均被使用。\n")
-	}
-	sb.WriteString("\n局限：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	return Result{Title: "CallGraph Unused Deps", Output: limitCallgraphOutput(sb.String())}, nil
-}
-
-// goDiagnostics runs Go static analysis passes.
-func (t CallGraphTool) goDiagnostics(ctx context.Context, dir string, limit int) (Result, error) {
-	if t.Semantic == nil {
-		return Result{Title: "CallGraph", Output: "semantic API 不可用。"}, nil
-	}
-	res, err := t.Semantic.GoDiagnostics(ctx, dir, limit)
-	if err != nil {
-		return Result{}, err
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Go 深度诊断：扫描 %d 个文件，发现 %d 个问题\n", res.FilesAnalyzed, len(res.Findings))
-	byPass := map[string]int{}
-	for _, f := range res.Findings {
-		byPass[f.Pass]++
-	}
-	if len(byPass) > 0 {
-		sb.WriteString("\n按分析器分类：\n")
-		for pass, count := range byPass {
-			fmt.Fprintf(&sb, "  %s: %d\n", pass, count)
-		}
-	}
-	for _, f := range res.Findings {
-		fmt.Fprintf(&sb, "\n[%s/%s] %s\n  %s:%d\n",
-			f.Pass, f.Severity, f.Title, f.FilePath, f.Line)
-	}
-	if res.Truncated {
-		sb.WriteString("\n结果已截断。\n")
-	}
-	if len(res.Errors) > 0 {
-		sb.WriteString("\n错误：\n")
-		for _, e := range res.Errors {
-			fmt.Fprintf(&sb, "  - %s\n", e)
-		}
-	}
-	sb.WriteString("\n局限：\n")
-	for _, l := range res.Limitations {
-		fmt.Fprintf(&sb, "  - %s\n", l)
-	}
-	return Result{Title: "CallGraph Go Diagnostics", Output: limitCallgraphOutput(sb.String())}, nil
 }

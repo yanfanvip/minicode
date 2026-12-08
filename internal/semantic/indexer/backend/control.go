@@ -28,25 +28,47 @@ import (
 //	MINICODE_DISABLE_BACKENDS=ts-compiler,clang
 const DisableEnv = "MINICODE_DISABLE_BACKENDS"
 
-// Disabled reports whether a backend has been turned off explicitly.
+// EnableEnv is the opt-in switch: precise backends are off by default because
+// type-checking costs several times the syntax baseline (about 78% of a full
+// build on this repository), and the tree-sitter baseline already covers every
+// language. Explicit disable always wins over enable.
+//
+//	MINICODE_ENABLE_BACKENDS=all
+//	MINICODE_ENABLE_BACKENDS=go-types,clang
+const EnableEnv = "MINICODE_ENABLE_BACKENDS"
+
+// Disabled reports whether a backend has been turned off. Backends are opt-in:
+// an explicit entry in DisableEnv wins, otherwise the backend only runs when
+// EnableEnv names it (or "all"). The reason string always says which side was
+// responsible, so a recorded status reads as a choice rather than a failure.
 func Disabled(name string) (bool, string) {
-	raw := strings.TrimSpace(os.Getenv(DisableEnv))
+	if why, hit := matchEnv(DisableEnv, name); hit {
+		return true, why
+	}
+	if _, hit := matchEnv(EnableEnv, name); hit {
+		return false, "已通过 " + EnableEnv + " 开启该后端"
+	}
+	return true, "精确后端默认关闭（仅用 tree-sitter 基线），设 " + EnableEnv + "=all 或按名开启"
+}
+
+// matchEnv reports whether the comma-separated list in envVar mentions name
+// (or "all"). The reason string is only meaningful when the second return is
+// true.
+func matchEnv(envVar, name string) (string, bool) {
+	raw := strings.TrimSpace(os.Getenv(envVar))
 	if raw == "" {
-		return false, ""
+		return "", false
 	}
 	for _, entry := range strings.Split(raw, ",") {
 		entry = strings.ToLower(strings.TrimSpace(entry))
 		if entry == "" {
 			continue
 		}
-		if entry == "all" {
-			return true, "已通过 " + DisableEnv + "=all 关闭全部精确后端，仅使用 tree-sitter 基线"
-		}
-		if entry == strings.ToLower(name) {
-			return true, "已通过 " + DisableEnv + " 显式关闭该后端，保留 tree-sitter 基线"
+		if entry == "all" || entry == strings.ToLower(name) {
+			return "已通过 " + envVar + "=" + entry + " 匹配", true
 		}
 	}
-	return false, ""
+	return "", false
 }
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)(?:\.(\d+))?`)

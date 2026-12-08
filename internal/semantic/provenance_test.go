@@ -33,6 +33,9 @@ func buildFixture(t *testing.T, files map[string]string) (string, *Service) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
+	// Precise backends are opt-in now; these fixtures exist to exercise backend
+	// behaviour, so they opt in. Explicit disable still wins (see backend.Disabled).
+	t.Setenv(backend.EnableEnv, "all")
 	svc := NewService(database)
 	if _, err := svc.Build(context.Background(), dir, true); err != nil {
 		t.Fatal(err)
@@ -44,6 +47,9 @@ func buildFixture(t *testing.T, files map[string]string) (string, *Service) {
 // intact. Losing data because a precise backend was unavailable would be worse
 // than the imprecision it was meant to fix.
 func TestProvenance_DegradesToBaseline(t *testing.T) {
+	// Opt in so this tests "no module root → backend cannot run", not the
+	// default-off switch (that is TestProvenance_ExplicitOffSwitch).
+	t.Setenv(backend.EnableEnv, "all")
 	dir, svc := buildFixture(t, map[string]string{
 		// No go.mod, so go/packages has no module to load.
 		"app/main.go": `package app
@@ -190,6 +196,7 @@ func Caller() int { return Helper() }
 
 // Turning one backend off must not affect the others.
 func TestProvenance_SelectiveOffSwitch(t *testing.T) {
+	t.Setenv(backend.EnableEnv, "all")
 	t.Setenv(backend.DisableEnv, "ts-compiler,clang")
 
 	dir, svc := buildFixture(t, map[string]string{

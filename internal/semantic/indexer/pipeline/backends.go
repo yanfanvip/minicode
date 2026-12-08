@@ -67,12 +67,16 @@ type backendOutcome struct {
 // backend that writes symbols will reload the map once and the result is forwarded
 // to the next backend, so at most N reloads happen (one per successful write).
 //
-// Users can disable individual backends via environment variables:
+// Backends are opt-in: by default only the tree-sitter baseline runs, because
+// type-checking costs several times the syntax baseline (about 78% of a full
+// build). Enable explicitly via environment variables:
 //
-//	MINICODE_DISABLE_GOTYPES=1     – skip go/types analysis
-//	MINICODE_DISABLE_NODEBACKEND=1 – skip TypeScript/JavaScript analysis
-//	MINICODE_DISABLE_PYBACKEND=1   – skip Python analysis
-//	MINICODE_DISABLE_CLANGBACKEND=1 – skip C/C++ analysis
+//	MINICODE_ENABLE_BACKENDS=all              – run every available backend
+//	MINICODE_ENABLE_BACKENDS=go-types,clang   – run a subset
+//
+//	MINICODE_DISABLE_BACKENDS=all             – force all off (wins over enable)
+//
+// See backend.Disabled for the exact precedence.
 func (p *Pipeline) applyBackends(ctx context.Context, directory string, existingSymMap map[semindex.SymbolKey]int64) (map[semindex.SymbolKey]int64, error) {
 	bs := p.backends()
 
