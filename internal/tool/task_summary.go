@@ -184,17 +184,10 @@ func (t TaskSummaryTool) executeList(kind, status string, tctx Context) (Result,
 	var err error
 	if status == session.ItemStatusOpen {
 		// open: same scope as the injected checklist, including this session's own
-		// items even when it runs in a subdirectory of the project.
-		items, err = t.SessionStore.ListOpenItemsFor(dir, tctx.SessionID, listItemsLimit)
-		if kind != "" {
-			filtered := items[:0]
-			for _, it := range items {
-				if it.Kind == kind {
-					filtered = append(filtered, it)
-				}
-			}
-			items = filtered
-		}
+		// items even when it runs in a subdirectory of the project. The kind
+		// filter runs in SQL so it applies before LIMIT (filtering afterwards
+		// would under-report when the newest N items are of another kind).
+		items, err = t.SessionStore.ListOpenItemsForKind(dir, tctx.SessionID, kind, listItemsLimit)
 	} else {
 		items, err = t.SessionStore.ListDirItems(dir, kind, status, listItemsLimit)
 	}

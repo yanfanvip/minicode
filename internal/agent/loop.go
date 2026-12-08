@@ -59,8 +59,11 @@ type LoopRunner struct {
 	// GlobalDB is the process-wide DB (model preferences, provider config). Optional.
 	GlobalDB *db.DB
 	// compositions caches the last per-session context composition snapshot
-	// (process-local debug aid for the disclosure panel).
-	compositions sync.Map
+	// (process-local debug aid for the disclosure panel). Pointer, not a value:
+	// LoopRunner is copied by value for short-lived child loops (search
+	// sessions), and copying a sync.Map trips go vet's copylocks check. Shared
+	// by design so child loops publish into the same cache.
+	compositions *sync.Map
 	// AskUser manages mid-loop user decisions for the ask_user tool.
 	AskUser *askuser.Manager
 	// ToolCalls tracks in-flight tool calls (callID -> cancel) so a single call

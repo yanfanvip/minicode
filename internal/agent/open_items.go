@@ -37,6 +37,11 @@ const (
 	// supersededFingerprintChars is how much of an item's content is matched
 	// against the progress text to decide the item is already covered by it.
 	supersededFingerprintChars = 24
+	// supersededFingerprintMinChars avoids collapsing short items ("部署",
+	// "测试") merely because their few characters happen to appear somewhere
+	// in the progress text: that would replace the only copy of the detail with
+	// a stub and force an extra task_summary(list) call to recover it.
+	supersededFingerprintMinChars = 8
 )
 
 // currentProgressBlock renders the session's own progress/plan (written by
@@ -151,7 +156,9 @@ func progressFingerprint(progress string) string {
 // normalized progress fingerprint.
 func coveredByProgress(content, fingerprint string) bool {
 	key := progressFingerprint(content)
-	if key == "" {
+	// Short items are cheap to repeat; collapsing them would hide more than it
+	// saves, so only collapse when the shared prefix is specific enough.
+	if len([]rune(key)) < supersededFingerprintMinChars {
 		return false
 	}
 	if r := []rune(key); len(r) > supersededFingerprintChars {

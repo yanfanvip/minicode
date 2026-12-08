@@ -166,3 +166,20 @@ func TestTaskBlocks_Empty(t *testing.T) {
 		t.Fatalf("expected empty block, got %q", got)
 	}
 }
+
+func TestTaskBlocks_ShortItemNotCollapsed(t *testing.T) {
+	// 短条目（去掉标点后不足 supersededFingerprintMinChars 个字符）不应因为
+	// 几个字恰好出现在进度里就被折叠——折叠会藏掉唯一的一份细节。
+	progress := "当前正在部署与测试整个发布链路，已完成打包，下一步是重启验证"
+	items := []*session.OpenItem{
+		openItem(session.ItemKindTodo, "itm_short", "部署", ""),
+		openItem(session.ItemKindTodo, "itm_long", "当前正在部署与测试整个发布链路", ""),
+	}
+	got := taskBlocks(progress, items)
+	if !strings.Contains(got, "- [todo][itm_short] 部署") {
+		t.Fatalf("short item must keep its body:\n%s", got)
+	}
+	if !strings.Contains(got, "itm_long") || !strings.Contains(got, "已在进度中") {
+		t.Fatalf("long duplicate item should collapse:\n%s", got)
+	}
+}

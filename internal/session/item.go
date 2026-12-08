@@ -179,6 +179,13 @@ func (s *Store) ListOpenItems(directory string, limit int) ([]*OpenItem, error) 
 // (session.directory != session.project_id), so a pure directory filter would
 // hide the items the session just recorded from its own checklist.
 func (s *Store) ListOpenItemsFor(directory string, sessionID SessionID, limit int) ([]*OpenItem, error) {
+	return s.ListOpenItemsForKind(directory, sessionID, "", limit)
+}
+
+// ListOpenItemsForKind is ListOpenItemsFor with an optional kind filter pushed
+// down into SQL. Filtering after the LIMIT would silently hide matching items
+// when the newest `limit` open entries are all of another kind.
+func (s *Store) ListOpenItemsForKind(directory string, sessionID SessionID, kind string, limit int) ([]*OpenItem, error) {
 	query := `SELECT i.id, i.session_id, i.kind, i.content, i.status, i.time_created, i.time_updated, s.title
 		 FROM session_item i
 		 JOIN session s ON s.id = i.session_id
@@ -192,6 +199,10 @@ func (s *Store) ListOpenItemsFor(directory string, sessionID SessionID, limit in
 		   AND i.status = ?
 		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')`
 	args = append(args, ItemStatusOpen)
+	if kind != "" {
+		query += ` AND i.kind = ?`
+		args = append(args, kind)
+	}
 
 	// i.id DESC breaks ties between items recorded in the same millisecond so the
 	// rendered checklist (and therefore the L1 prefix) stays byte-stable across
