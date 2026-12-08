@@ -1,6 +1,8 @@
 package session
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/prasenjeet-symon/minicode/internal/id"
@@ -54,11 +56,43 @@ func ValidItemStatus(status string) bool {
 	return status == ItemStatusOpen || status == ItemStatusDone
 }
 
+// ErrItemAlreadyOpen reports that an identical item (same session, kind and
+// content) is already open. Callers get the existing item back so the model can
+// reuse its id instead of piling duplicates into the injected checklist.
+var ErrItemAlreadyOpen = errors.New("item already open")
+
+// findOpenItem returns an identical open item of the same session, if any.
+func (s *Store) findOpenItem(sessionID SessionID, kind, content string) (*SessionItem, error) {
+	row := s.db.QueryRow(
+		`SELECT id, session_id, kind, content, status, time_created, time_updated
+		 FROM session_item
+		 WHERE session_id = ? AND kind = ? AND content = ? AND status = ?
+		 ORDER BY time_updated DESC LIMIT 1`,
+		sessionID, kind, content, ItemStatusOpen,
+	)
+	var it SessionItem
+	if err := row.Scan(&it.ID, &it.SessionID, &it.Kind, &it.Content, &it.Status, &it.CreatedAt, &it.UpdatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &it, nil
+}
+
 // AddSessionItem records a new finding for a session with status=open and
 // returns the stored item (including its generated id, needed to mark it done).
+//
+// Recording is idempotent per (session, kind, content) while the item stays
+// open: agents restate the same TODO across turns and steps, and duplicates
+// would crowd the open-items block injected into L1. The existing item is
+// returned with duplicate=true semantics handled by the caller.
 func (s *Store) AddSessionItem(sessionID SessionID, kind, content string) (*SessionItem, error) {
 	if !ValidItemKind(kind) {
 		return nil, fmt.Errorf("unknown item kind %q", kind)
+	}
+	if existing, err := s.findOpenItem(sessionID, kind, content); err == nil && existing != nil {
+		return existing, ErrItemAlreadyOpen
 	}
 	now := Now()
 	item := &SessionItem{
@@ -137,19 +171,38 @@ func (s *Store) ListSessionItems(sessionID SessionID, kind, status string) ([]*S
 // boundaries and compaction too), newest first. Internal session types are
 // excluded with the same filter as GetRecentTaskSummaries.
 func (s *Store) ListOpenItems(directory string, limit int) ([]*OpenItem, error) {
-	rows, err := s.db.Query(
-		`SELECT i.id, i.session_id, i.kind, i.content, i.status, i.time_created, i.time_updated, s.title
+	return s.ListDirItems(directory, "", ItemStatusOpen, limit)
+}
+
+// ListDirItems returns items across the sessions of one directory, newest
+// first, with the same scope as the open-items block injected into L1 — so
+// task_summary(list) shows exactly the checklist the model sees there instead
+// of only the current session's slice. Empty kind disables the kind filter;
+// empty status disables the status filter.
+func (s *Store) ListDirItems(directory, kind, status string, limit int) ([]*OpenItem, error) {
+	query := `SELECT i.id, i.session_id, i.kind, i.content, i.status, i.time_created, i.time_updated, s.title
 		 FROM session_item i
 		 JOIN session s ON s.id = i.session_id
 		 WHERE s.directory = ?
-		   AND i.status = 'open'
-		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')
-		 ORDER BY i.time_updated DESC
-		 LIMIT ?`,
-		directory, limit,
-	)
+		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')`
+	args := []any{directory}
+	if kind != "" {
+		query += ` AND i.kind = ?`
+		args = append(args, kind)
+	}
+	if status != "" {
+		query += ` AND i.status = ?`
+		args = append(args, status)
+	}
+	// i.id DESC breaks ties between items recorded in the same millisecond so the
+	// rendered checklist (and therefore the L1 prefix) stays byte-stable across
+	// steps — an unstable order would invalidate the KV cache every step.
+	query += ` ORDER BY i.time_updated DESC, i.id DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list open items: %w", err)
+		return nil, fmt.Errorf("list dir items: %w", err)
 	}
 	defer rows.Close()
 
@@ -161,5 +214,5 @@ func (s *Store) ListOpenItems(directory string, limit int) ([]*OpenItem, error) 
 		}
 		items = append(items, &it)
 	}
-	return items, nil
+	return items, rows.Err()
 }

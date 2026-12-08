@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -121,7 +122,8 @@ func (lr *LoopRunner) applyItemUpdates(ctx context.Context, ref summaryItemRef, 
 		return
 	}
 	for _, it := range updates.NewItems {
-		if _, err := st.AddSessionItem(ref.SessionID, it.Kind, it.Content); err != nil {
+		if _, err := st.AddSessionItem(ref.SessionID, it.Kind, it.Content); err != nil &&
+			!errors.Is(err, session.ErrItemAlreadyOpen) {
 			slog.Warn("summary item save failed", "err", err)
 		}
 	}

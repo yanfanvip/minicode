@@ -59,8 +59,11 @@ func TestTaskSummary_Progress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.TaskSummary != "[实现功能] 进度 50%" {
-		t.Fatalf("expected '[实现功能] 进度 50%%', got %q", s.TaskSummary)
+	if want := session.ProgressSummaryPrefix + "[实现功能] 进度 50%"; s.TaskSummary != want {
+		t.Fatalf("expected %q, got %q", want, s.TaskSummary)
+	}
+	if got, ok := session.ProgressSummaryText(s.TaskSummary); !ok || got != "[实现功能] 进度 50%" {
+		t.Fatalf("progress text mismatch: %q ok=%v", got, ok)
 	}
 }
 
@@ -89,8 +92,8 @@ func TestTaskSummary_ProgressOverwrite(t *testing.T) {
 	tool.Execute(context.Background(), args2, tctx)
 
 	s, _ := store.Get(session.SessionID("ses_overwrite"))
-	if s.TaskSummary != "[任务A] 进度 100%" {
-		t.Fatalf("expected overwrite to 100%%, got %q", s.TaskSummary)
+	if want := session.ProgressSummaryPrefix + "[任务A] 进度 100%"; s.TaskSummary != want {
+		t.Fatalf("expected overwrite to %q, got %q", want, s.TaskSummary)
 	}
 }
 
@@ -115,8 +118,8 @@ func TestTaskSummary_ProgressNoTopic(t *testing.T) {
 	}
 
 	s, _ := store.Get(session.SessionID("ses_notopic"))
-	if s.TaskSummary != "正在构建" {
-		t.Fatalf("expected '正在构建', got %q", s.TaskSummary)
+	if want := session.ProgressSummaryPrefix + "正在构建"; s.TaskSummary != want {
+		t.Fatalf("expected %q, got %q", want, s.TaskSummary)
 	}
 }
 
@@ -329,3 +332,90 @@ func TestTaskSummary_DoneMissingID(t *testing.T) {
 	}
 }
 
+
+func TestTaskSummary_RecordIsIdempotent(t *testing.T) {
+	tool, _, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{
+		"action":  "record",
+		"kind":    "todo",
+		"content": "补一个回归测试",
+	})
+	first, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(second.Output, "已在未完成清单中") {
+		t.Fatalf("expected duplicate notice, got %s", second.Output)
+	}
+	firstID := itemIDFromOutput(t, first.Output)
+	if got := itemIDFromOutput(t, second.Output); got != firstID {
+		t.Fatalf("expected the same id %s, got %s", firstID, got)
+	}
+}
+
+func itemIDFromOutput(t *testing.T, out string) string {
+	t.Helper()
+	start := strings.Index(out, "itm_")
+	if start < 0 {
+		t.Fatalf("no item id in output: %s", out)
+	}
+	rest := out[start:]
+	for i, r := range rest {
+		if r == ' ' || r == '（' {
+			return rest[:i]
+		}
+	}
+	return rest
+}
+
+func TestTaskSummary_ListCoversWholeDirectory(t *testing.T) {
+	tool, store, tctx := setupItems(t)
+	// Another session in the same directory records an item.
+	if err := store.Create(&session.Session{ID: "ses_other", Directory: "/tmp", Title: "另一个会话"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddSessionItem("ses_other", session.ItemKindTodo, "别的会话留下的待办"); err != nil {
+		t.Fatal(err)
+	}
+
+	args, _ := json.Marshal(map[string]string{"action": "list"})
+	res, err := tool.Execute(context.Background(), args, tctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(res.Output, "别的会话留下的待办") {
+		t.Fatalf("list should cover the whole directory: %s", res.Output)
+	}
+	if !contains(res.Output, "另一个会话") {
+		t.Fatalf("list should show the originating session: %s", res.Output)
+	}
+}
+
+func TestTaskSummary_ProgressTruncatesLongContent(t *testing.T) {
+	tool, store, tctx := setupItems(t)
+
+	args, _ := json.Marshal(map[string]string{
+		"action":  "progress",
+		"topic":   "大任务",
+		"content": strings.Repeat("长", progressContentChars+200),
+	})
+	if _, err := tool.Execute(context.Background(), args, tctx); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Get("ses_items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok := session.ProgressSummaryText(s.TaskSummary)
+	if !ok {
+		t.Fatalf("expected a progress summary, got %q", s.TaskSummary)
+	}
+	if len([]rune(body)) > progressContentChars+len("大任务")+8 {
+		t.Fatalf("progress content not capped: %d runes", len([]rune(body)))
+	}
+}

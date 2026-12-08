@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -25,10 +26,12 @@ func NewTaskSummaryTool(store *session.Store) TaskSummaryTool {
 func (TaskSummaryTool) ID() string { return "task_summary" }
 
 func (TaskSummaryTool) Description() string {
-	return `会话进度/总结/遗留事项工具。action=progress 更新任务进度（topic+content，覆盖上一次）；
-create 写最终总结（会话结束且有可复用结果时）；record 记遗留事项（kind=issue|todo|info，content 自包含，返回 id）；
-done 勾销事项（id）；list 查询遗留事项（可选 kind/status 过滤，默认 open）。
-调用时机与示例见「任务进度与会话总结」章节；open 事项会自动注入后续轮次/新会话。
+	return `任务进度/TODO 清单/会话总结工具。
+progress 写当前任务进度或执行计划（topic+content，覆盖上一次），写完后每一步都能在上下文中看到；
+record 记一条遗留事项（kind=issue|todo|info，content 自包含，返回 id）；
+done 勾销事项（id）；list 查询事项（可选 kind/status 过滤，默认 open，范围=本目录全部会话）；
+create 会话结束写最终总结（有可复用结果时）。
+多步/复杂任务开始前用 record 建 TODO 清单、每完成一项 done 勾销，失败或换会话后清单仍可见。
 参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`}
 
 func (TaskSummaryTool) Parameters() json.RawMessage {
@@ -122,8 +125,12 @@ func (t TaskSummaryTool) executeRecord(kind, content string, tctx Context) (Resu
 	if !session.ValidItemKind(kind) {
 		return Result{Title: "遗留事项", Output: "kind 须为 issue、todo 或 info。"}, nil
 	}
+	content = truncateItemContent(content)
 
 	item, err := t.SessionStore.AddSessionItem(tctx.SessionID, kind, content)
+	if errors.Is(err, session.ErrItemAlreadyOpen) && item != nil {
+		return Result{Title: "遗留事项", Output: fmt.Sprintf("ℹ️ 该事项已在未完成清单中：[%s] %s（id=%s，完成后用 action=done 勾销）", item.Kind, item.ID, item.ID)}, nil
+	}
 	if err != nil {
 		return Result{Title: "遗留事项", Output: fmt.Sprintf("写入失败: %v", err)}, nil
 	}
@@ -154,27 +161,87 @@ func (t TaskSummaryTool) executeList(kind, status string, tctx Context) (Result,
 		return Result{Title: "遗留事项", Output: "status 须为 open 或 done。"}, nil
 	}
 
-	items, err := t.SessionStore.ListSessionItems(tctx.SessionID, kind, status)
+	// Same scope as the block injected into L1 (whole project directory, all
+	// sessions): listing only this session would hide the items the model can
+	// see in its own checklist and cannot find again.
+	dir := itemScopeDir(tctx)
+	if dir == "" {
+		items, err := t.SessionStore.ListSessionItems(tctx.SessionID, kind, status)
+		if err != nil {
+			return Result{Title: "遗留事项", Output: fmt.Sprintf("查询失败: %v", err)}, nil
+		}
+		if len(items) == 0 {
+			return Result{Title: "遗留事项", Output: fmt.Sprintf("（本会话没有 %s 状态的事项）", status)}, nil
+		}
+		var sb strings.Builder
+		for _, it := range items {
+			sb.WriteString(fmt.Sprintf("- [%s][%s] %s\n", it.Kind, it.ID, truncateItemContent(it.Content)))
+		}
+		return Result{Title: "遗留事项", Output: strings.TrimSpace(sb.String())}, nil
+	}
+	items, err := t.SessionStore.ListDirItems(dir, kind, status, listItemsLimit)
 	if err != nil {
 		return Result{Title: "遗留事项", Output: fmt.Sprintf("查询失败: %v", err)}, nil
 	}
 	if len(items) == 0 {
-		return Result{Title: "遗留事项", Output: fmt.Sprintf("（本会话没有 %s 状态的遗留事项）", status)}, nil
+		return Result{Title: "遗留事项", Output: fmt.Sprintf("（本目录没有 %s 状态的事项）", status)}, nil
 	}
 	var sb strings.Builder
 	for _, it := range items {
-		sb.WriteString(fmt.Sprintf("- [%s] %s %s\n", it.Kind, it.ID, it.Content))
+		line := fmt.Sprintf("- [%s][%s] %s", it.Kind, it.ID, truncateItemContent(it.Content))
+		if title := strings.TrimSpace(it.SessionTitle); title != "" {
+			line += fmt.Sprintf("（会话「%s」）", truncateRunes(title, itemTitleChars))
+		}
+		sb.WriteString(line)
+		sb.WriteByte('\n')
 	}
 	return Result{Title: "遗留事项", Output: strings.TrimSpace(sb.String())}, nil
 }
 
+// Item content/title caps: the same numbers the L1 checklist uses, so what the
+// model reads in list matches the injected block and one huge item cannot flood
+// the context.
+const (
+	itemContentChars = 400
+	itemTitleChars   = 20
+	listItemsLimit   = 50
+)
+
+// truncateItemContent caps a recorded item's content.
+func truncateItemContent(content string) string {
+	return truncateRunes(strings.TrimSpace(content), itemContentChars)
+}
+
+// truncateRunes cuts s to at most n runes (never mid-rune, unlike byte slicing).
+func truncateRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// itemScopeDir picks the directory scope used for cross-session item queries:
+// the project root (same value the loop injects items for), falling back to the
+// session directory when the project root is unknown.
+func itemScopeDir(tctx Context) string {
+	if dir := strings.TrimSpace(tctx.ProjectDir); dir != "" {
+		return dir
+	}
+	return strings.TrimSpace(tctx.SessionDir)
+}
+
 func (t TaskSummaryTool) executeProgress(topic, content string, tctx Context) (Result, error) {
-	topic = strings.TrimSpace(topic)
+	topic = truncateRunes(strings.TrimSpace(topic), itemTitleChars*3)
+	content = truncateRunes(content, progressContentChars)
 	var text string
 	if topic != "" {
-		text = fmt.Sprintf("[%s] %s", topic, content)
+		text = fmt.Sprintf("%s[%s] %s", session.ProgressSummaryPrefix, topic, content)
 	} else {
-		text = content
+		text = session.ProgressSummaryPrefix + content
 	}
 
 	if err := t.SessionStore.UpdateTaskSummary(tctx.SessionID, text); err != nil {
@@ -183,17 +250,23 @@ func (t TaskSummaryTool) executeProgress(topic, content string, tctx Context) (R
 
 	display := topic
 	if display == "" {
-		display = content
-		if len(display) > 40 {
-			display = display[:40] + "…"
-		}
+		display = truncateRunes(content, 40)
 	}
-	return Result{Title: "任务进度", Output: fmt.Sprintf("✅ 进度已更新：%s", display)}, nil
+	return Result{Title: "任务进度", Output: fmt.Sprintf("✅ 进度已更新：%s（当前进度会自动出现在后续每一步的上下文中）", display)}, nil
 }
 
 func (t TaskSummaryTool) executeCreate(content string, tctx Context) (Result, error) {
+	content = truncateRunes(content, createContentChars)
 	if err := t.SessionStore.UpdateTaskSummary(tctx.SessionID, content); err != nil {
 		return Result{Title: "会话总结", Output: fmt.Sprintf("写入失败: %v", err)}, nil
 	}
 	return Result{Title: "会话总结", Output: "✅ 会话总结已保存。"}, nil
 }
+
+// progressContentChars and createContentChars bound what one call can store:
+// progress is re-injected into L1 on every step, so an unbounded blob would
+// burn the context window on every request.
+const (
+	progressContentChars = 1200
+	createContentChars   = 3000
+)

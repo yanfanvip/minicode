@@ -40,6 +40,8 @@ var BuildAgent = Agent{
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
+多步任务先用 task_summary 记下 TODO 清单并按清单执行（见「任务进度与 TODO 清单」）。
+
 多方案需用户拍板时调用 ask_user（最多 5 选项、单选）；勿用聊天空问代替。
 
 ` + projectIndexPrompt("build") + `

@@ -678,7 +678,7 @@ var compactToolDescriptions = map[string]string{
 	"callgraph":             "查询调用图",
 	"doc_retrieve":          "文档检索+摘录",
 	"notebook":              "沉淀精简任务笔记",
-	"task_summary":          "会话进度/总结/遗留事项",
+	"task_summary":          "任务进度/TODO 清单/总结/遗留事项",
 	"project_context":       "项目上下文（overview/doc_tree）",
 	"browser_search":        "网络搜索",
 	"memory_recall":         "检索历史记忆",

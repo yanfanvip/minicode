@@ -455,21 +455,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
-	// Inject open session items recorded via the task_summary tool
-	// (action=record: problems found, unfinished todos, key info) into L1 so
-	// unfinished work survives turn boundaries, compaction and session
-	// restarts. The current session's own open items are included — a new user
-	// turn starts a new turn slice, so previous tool results are otherwise
-	// gone from the model's view.
-	var openItemsText string
-	if historyCfg.CarryHistory {
-		st := lr.storeOf(ctx)
-		if st != nil {
-			if items, err := st.ListOpenItems(dataDir, openItemsLimit); err == nil {
-				openItemsText = openItemsBlock(items)
-			}
-		}
-	}
+	// Open session items (issues/todos/info recorded via task_summary) and the
+	// session's own progress are re-read on every step below: a step that
+	// records a TODO or marks one done must see the change immediately, since a
+	// long turn runs many steps before the next user message rescues the list.
+	// Last successfully rendered values are kept across steps so a transient DB
+	// error never makes the checklist vanish from the model's view.
+	var openItemsText, currentProgressText string
 
 	// Previous-session summary: a new conversation's first turn carries a
 	// digest (≤4K tokens, key points only — never the raw messages) of the
@@ -900,6 +892,28 @@ outerLoop:
 			}
 		}
 
+		// Refresh the agent's own checklist every step: task_summary(record/done)
+		// and task_summary(progress) write to the DB, and a long turn runs many
+		// steps — without re-reading them the model would lose sight of its TODO
+		// list right after writing it, which is the main reason multi-step work
+		// stalls half-way. A failed read keeps the previous rendering; the text
+		// only changes when the model actually changed something, so the cached
+		// prefix stays stable.
+		if historyCfg.CarryHistory {
+			if st := lr.storeOf(ctx); st != nil {
+				if items, ierr := st.ListOpenItems(dataDir, openItemsLimit); ierr == nil {
+					openItemsText = openItemsBlock(items)
+				}
+				if s, serr := st.Get(sessionID); serr == nil && s != nil {
+					if progress, ok := session.ProgressSummaryText(s.TaskSummary); ok {
+						currentProgressText = progress
+					} else {
+						currentProgressText = ""
+					}
+				}
+			}
+		}
+
 		l1Summary := compactionSummary
 		if memoryEnabled {
 			memBlock := strings.TrimSpace(dynamicText + "\n\n" + memoryText)
@@ -934,6 +948,16 @@ outerLoop:
 				l1Summary = itemsBlock
 			} else {
 				l1Summary = itemsBlock + "\n\n---\n\n" + l1Summary
+			}
+		}
+		// The session's own running plan/progress heads L1: it is the TODO
+		// checklist the model must follow within this turn, and the last known
+		// stopping point if the turn dies and a later session continues it.
+		if progressBlock := currentProgressBlock(currentProgressText); progressBlock != "" {
+			if l1Summary == "" {
+				l1Summary = progressBlock
+			} else {
+				l1Summary = progressBlock + "\n\n---\n\n" + l1Summary
 			}
 		}
 		// Hybrid fallback: summarized earlier turns ride in L1 instead of the
@@ -1069,6 +1093,7 @@ outerLoop:
 			blocks := []ContextBlock{
 				{Name: "L0（system+工具 schema）", Tokens: EstimateCacheablePrefixTokens(system) + estimateToolTokens(providerTools)},
 				{Name: "遗留事项", Tokens: estimateTextTokens(openItemsText)},
+				{Name: "当前任务进度", Tokens: estimateTextTokens(currentProgressBlock(currentProgressText))},
 				{Name: "历史任务摘要", Tokens: estimateTextTokens(recentTaskSummariesText)},
 				{Name: "MEMORY.md/定向块", Tokens: estimateTextTokens(dynamicText)},
 				{Name: "Agentic Memory", Tokens: estimateTextTokens(memoryText)},

@@ -158,13 +158,21 @@ func (s *Store) UpdateCompactionSummary(id SessionID, summary string) error {
 	return err
 }
 
-// UpdateTaskSummary updates only the task_summary column for a session.
+// UpdateTaskSummary updates only the task_summary column for a session. A
+// missing session is an error: silently reporting success would let the model
+// believe its TODO list/progress was persisted while it was not.
 func (s *Store) UpdateTaskSummary(id SessionID, summary string) error {
-	_, err := s.db.ExecBusy(
+	res, err := s.db.ExecBusy(
 		`UPDATE session SET task_summary = ?, time_updated = ? WHERE id = ?`,
 		summary, Now(), id,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e == nil && n == 0 {
+		return fmt.Errorf("session %s not found", id)
+	}
+	return nil
 }
 
 // GetRecentTaskSummaries returns the most recent n sessions that have a non-empty

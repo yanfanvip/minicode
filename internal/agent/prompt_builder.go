@@ -194,32 +194,39 @@ func noPackageManagerDirsPrompt() string {
 	return `- 勿探索 node_modules/vendor/.venv/__pycache__/dist，除非明确要求。`
 }
 
-// sessionSummaryPrompt returns the instruction for agents to write a session
-// summary via the notebook tool before the conversation ends. The summary is
-// stored as a note with source=session_summary so future sessions can load it
-// as L1 context — no extra LLM call needed.
+// sessionSummaryPrompt returns the instruction for agents to track multi-step
+// work as a TODO checklist and to write a session summary. The checklist is
+// structured (session_item) and re-injected into every step's L1 context, so a
+// long task keeps its plan visible; the summary/progress is stored on the
+// session row so the next conversation (or the next turn after a failure)
+// knows where the task stopped.
 func sessionSummaryPrompt() string {
-	return `## 任务进度与会话总结
+	return `## 任务进度与 TODO 清单
 
-**仅复杂任务**在关键节点调用 task_summary(progress) 更新进度：完成阶段、遇到阻塞、方向变化。简单问答、单一小改动和探索过程中不要更新；每轮更新不是要求，无关键变化时直接继续任务：
+**多步/复杂任务先建 TODO 清单**：任务预计需要 3 步以上工具调用、要跨多个文件、或可能中途被打断时，先用 task_summary(record) 把步骤逐条记成 todo（一条一个可验证的步骤），再用 task_summary(progress) 写下任务标题与当前阶段。清单会自动出现在**每一步**的上下文里，也是失败、中断或换会话后唯一能说清「卡在哪里」的依据；每完成一项立即 task_summary(done) 勾销：
 ` + "```" + `json
-{"action":"progress", "topic":"<任务标题>", "content":"<当前进度>"}
+{"action":"record", "kind":"todo", "content":"<一个可验证步骤，自包含>"}
+{"action":"progress", "topic":"<任务标题>", "content":"<已完成 / 进行中 / 下一步与卡点>"}
+{"action":"done", "id":"<record 返回的 id>"}
 ` + "```" + `
+- 单步任务、简单问答、纯探索不要建清单；有清单后按清单顺序执行，不跳步
+- 同一事项重复 record 不会产生重复条目（返回已有 id）
+- progress 只在阶段切换、遇到阻塞或方向变化时更新（内容 ≤500 字），不必每轮都写
 
-		**会话结束且产生可复用任务结果时**，调用 task_summary 写入最终总结。简单问答、无实质结果时不需要：
+**会话结束且产生可复用任务结果时**，调用 task_summary 写入最终总结。简单问答、无实质结果时不需要：
 ` + "```" + `json
 {"action":"create", "content":"<总结内容>"}
 ` + "```" + `
 - content ≤500 字：做了什么、改了哪些文件/模块、关键决策、最终结果
 - 不复述对话，只提炼关键信息
-- 简单问答、无实质结果时不需要调用
 
-**执行中发现问题、遗留未完成任务或值得跨会话携带的关键信息时**，随手 record 一条遗留事项（content 自包含）。open 事项会自动注入后续轮次/新会话的「遗留事项（未完成）」清单；完成后用 done 勾销：` + "```" + `json
+**执行中发现问题、遗留未完成任务或值得跨会话携带的关键信息时**，随手 record 一条遗留事项（content 自包含）。open 事项会自动注入后续轮次/新会话的「遗留事项（未完成）」清单；完成后用 done 勾销。会话结束写总结时，把仍未勾销的事项一并 record，避免丢失：
+` + "```" + `json
 {"action":"record", "kind":"issue|todo|info", "content":"<自包含描述>"}
 {"action":"done", "id":"<record 返回的 id>"}
 ` + "```" + `
 - kind：issue=发现的问题/风险，todo=未完成任务，info=关键信息
-- 会话结束写总结时，把仍未勾销的事项一并 record，避免丢失`
+- 不确定清单里有哪些事项时用 {"action":"list"} 查询（含本目录其他会话）`
 }
 
 // planStructureHint is a one-line plan template for Plan agent.

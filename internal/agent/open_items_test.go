@@ -92,3 +92,21 @@ func TestOpenItemsBlock_TruncatesTotal(t *testing.T) {
 		t.Fatalf("block exceeds budget: %d runes", len([]rune(got)))
 	}
 }
+
+func TestCurrentProgressBlock(t *testing.T) {
+	if got := currentProgressBlock("   "); got != "" {
+		t.Fatalf("empty progress must render nothing, got %q", got)
+	}
+	got := currentProgressBlock("[重构] 已完成 A，下一步 B")
+	if !strings.HasPrefix(got, currentProgressBlockTitle) {
+		t.Fatalf("block should carry its title, got %q", got)
+	}
+	if !strings.Contains(got, "下一步 B") {
+		t.Fatalf("block should keep the progress body, got %q", got)
+	}
+
+	long := currentProgressBlock(strings.Repeat("x", maxProgressBlockChars*2))
+	if !strings.Contains(long, "…") || len([]rune(long)) > maxProgressBlockChars+len(currentProgressBlockTitle)+40 {
+		t.Fatalf("long progress must be truncated, got %d runes", len([]rune(long)))
+	}
+}

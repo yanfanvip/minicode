@@ -21,7 +21,25 @@ const (
 	// openItemFoldDays after which items collapse into a single summary line
 	// so the block cannot grow forever with forgotten entries.
 	openItemFoldDays = 30
+	// currentProgressBlockTitle heads the L1 block carrying the session's own
+	// running plan/progress written by task_summary(progress).
+	currentProgressBlockTitle = "## 当前任务进度（TODO）"
+	// maxProgressBlockChars bounds that block: progress is re-injected on every
+	// step, so its length directly multiplies request cost and cache churn.
+	maxProgressBlockChars = 1200
 )
+
+// currentProgressBlock renders the session's own progress/plan (written by
+// task_summary(progress)) as an L1 block. It heads L1 so the model sees its own
+// TODO checklist on every step of a long turn and, if the turn dies, the block
+// states where the work stopped.
+func currentProgressBlock(progress string) string {
+	body := strings.TrimSpace(progress)
+	if body == "" {
+		return ""
+	}
+	return currentProgressBlockTitle + "\n\n" + truncateText(body, maxProgressBlockChars)
+}
 
 // openItemsBlock renders open session items (issues/todos/info recorded via
 // the task_summary tool) as a compact checklist for L1 injection, so unfinished
