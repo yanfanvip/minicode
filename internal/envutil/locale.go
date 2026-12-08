@@ -31,15 +31,23 @@ func EnsureUTF8Locale() {
 	if hasUTF8Locale() {
 		return
 	}
-	_ = os.Setenv("LC_ALL", PickUTF8Locale())
+	if pick := PickUTF8Locale(); pick != "" {
+		_ = os.Setenv("LC_ALL", pick)
+	}
 }
 
-// hasUTF8Locale 报告当前环境是否已指定 UTF-8 locale。
+// hasUTF8Locale 报告当前环境实际生效的 locale 是否为 UTF-8。
+//
+// 必须按 POSIX 的覆盖顺序判断：LC_ALL > LC_CTYPE > LANG。只要前一级非空，
+// 后一级就不生效——例如 LC_ALL=C 配 LANG=en_US.UTF-8 时 shell 仍运行在 C
+// locale，逐个变量「任一命中即返回 true」会漏掉这种需要兜底的情况。
 func hasUTF8Locale() bool {
 	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if isUTF8Locale(os.Getenv(key)) {
-			return true
+		value := strings.TrimSpace(os.Getenv(key))
+		if value == "" {
+			continue // 未设置，看下一级优先级
 		}
+		return isUTF8Locale(value) // 第一个非空级别决定实际 locale
 	}
 	return false
 }
@@ -50,9 +58,22 @@ func isUTF8Locale(name string) bool {
 	return strings.Contains(strings.ReplaceAll(n, "-", ""), "utf8")
 }
 
-// PickUTF8Locale 返回一个系统已安装的 UTF-8 locale 名称，默认 "C.UTF-8"。
+// PickUTF8Locale 返回一个系统已安装的 UTF-8 locale 名称。
+//
+// 返回空串表示无法确定可用的 UTF-8 locale：此时调用方不应设置 LC_ALL，
+// 否则 locale 不存在的值会让每个子进程打印 "cannot change locale" 警告。
+// `locale -a` 不可用（命令缺失/执行失败）时退回 "C.UTF-8"——现代 glibc
+// 内置该 locale，这是最可能生效的默认值。
 func PickUTF8Locale() string {
 	available := availableLocales()
+	if len(available) == 0 {
+		return "C.UTF-8"
+	}
+	return pickUTF8LocaleFrom(available)
+}
+
+// pickUTF8LocaleFrom 从已安装的 locale 列表里按优先级挑选；没有匹配返回空。
+func pickUTF8LocaleFrom(available []string) string {
 	for _, want := range preferredUTF8Locales {
 		for _, have := range available {
 			if normalizeLocale(have) == normalizeLocale(want) {
@@ -60,7 +81,7 @@ func PickUTF8Locale() string {
 			}
 		}
 	}
-	return "C.UTF-8"
+	return ""
 }
 
 func normalizeLocale(name string) string {
