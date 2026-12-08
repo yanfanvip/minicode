@@ -4,9 +4,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/id"
 )
+
+// HandoffSummaryPrefix marks a task_summary that was generated automatically by
+// the loop when a turn ended without the model writing its own summary. The
+// prefix lets the previous-session lookup tell an automatic handoff digest apart
+// from a real agent summary (which always wins), and keeps the automatic digest
+// out of the historical task-summary injection (GetRecentTaskSummaries).
+const HandoffSummaryPrefix = "[handoff] "
 
 // Task run statuses. A run is created when an agent loop starts and closed
 // when the loop exits — there is no completion marker the model has to write;
@@ -36,11 +44,41 @@ type TaskRun struct {
 
 // PreviousSession is the most recently active other session in the same
 // directory (task-type sessions only), within the summary window. A new
-// conversation summarizes its content on the first turn.
+// conversation carries its digest on the first turn.
 type PreviousSession struct {
 	SessionID   SessionID `json:"sessionId"`
 	Title       string    `json:"title"`
 	TimeUpdated int64     `json:"timeUpdated"`
+	// TaskSummary is the session's persisted task_summary, if any: either the
+	// agent's own summary or an automatic "[handoff] " digest written when the
+	// turn ended.
+	TaskSummary string `json:"taskSummary,omitempty"`
+}
+
+// SetHandoffSummary persists an automatically generated handoff digest for the
+// session, marked with HandoffSummaryPrefix so it never masquerades as an agent
+// summary.
+func (s *Store) SetHandoffSummary(id SessionID, summary string) error {
+	text := strings.TrimSpace(summary)
+	if text == "" {
+		return nil
+	}
+	return s.UpdateTaskSummary(id, HandoffSummaryPrefix+text)
+}
+
+// HandoffSummaryText splits a persisted task_summary into its body and whether
+// it is an automatic handoff digest. Auto "[auto] ..." failure stubs and empty
+// values are not usable carry-over and return ("", false).
+func HandoffSummaryText(taskSummary string) (string, bool) {
+	text := strings.TrimSpace(taskSummary)
+	if text == "" || strings.HasPrefix(text, "[auto]") {
+		return "", false
+	}
+	if strings.HasPrefix(text, strings.TrimSpace(HandoffSummaryPrefix)) {
+		body := strings.TrimSpace(text[len(strings.TrimSpace(HandoffSummaryPrefix)):])
+		return body, true
+	}
+	return text, true
 }
 
 // CreateTaskRun records the start of a new run for a session.
@@ -92,13 +130,14 @@ func (s *Store) CountTaskRuns(sessionID SessionID) (int, error) {
 	return n, nil
 }
 
-// GetPreviousSessionInDir returns the most recently active OTHER session in
-// the same directory (task-type sessions only), within TaskRunSummaryWindowMs.
-// This is the "last conversation" a new conversation summarizes on its first
-// turn.
+// GetPreviousSessionInDir returns the most recently active OTHER session in the
+// same directory (task-type sessions only), within TaskRunSummaryWindowMs,
+// together with its persisted task_summary. This is the "last conversation" a
+// new conversation carries over on its first turn — from the stored summary
+// when one exists, without re-summarizing the raw messages.
 func (s *Store) GetPreviousSessionInDir(directory string, excludeSession SessionID) (*PreviousSession, error) {
 	row := s.db.QueryRow(
-		`SELECT s.id, s.title, s.time_updated
+		`SELECT s.id, s.title, s.time_updated, s.task_summary
 		 FROM session s
 		 WHERE s.directory = ?
 		   AND s.id != ?
@@ -108,7 +147,7 @@ func (s *Store) GetPreviousSessionInDir(directory string, excludeSession Session
 		directory, excludeSession, Now()-TaskRunSummaryWindowMs,
 	)
 	var p PreviousSession
-	err := row.Scan(&p.SessionID, &p.Title, &p.TimeUpdated)
+	err := row.Scan(&p.SessionID, &p.Title, &p.TimeUpdated, &p.TaskSummary)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

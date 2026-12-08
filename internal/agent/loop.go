@@ -411,6 +411,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				if _, cerr := lr.storeOf(ctx).CloseTaskRun(run.ID, ""); cerr != nil {
 					slog.Warn("close task run failed", "session", string(sessionID), "err", cerr)
 				}
+				// Turn ended: build the handoff digest in the background so the
+				// next conversation's first turn can carry it over with a single
+				// DB read (no summarizer call blocking that turn).
+				lr.scheduleHandoffSummary(ctx, p, modelID, sessionID)
 			}()
 		} else {
 			slog.Warn("create task run failed", "session", string(sessionID), "err", rerr)

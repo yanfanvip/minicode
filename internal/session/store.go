@@ -169,17 +169,21 @@ func (s *Store) UpdateTaskSummary(id SessionID, summary string) error {
 
 // GetRecentTaskSummaries returns the most recent n sessions that have a non-empty
 // task_summary, ordered by time_updated DESC. Excludes the current session.
+// Automatic digests ("[auto] " failure stubs, "[handoff] " summaries written at
+// turn end) are excluded: the handoff digest of the previous session is instead
+// injected on the new conversation's first turn by the agent loop.
 func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n int) ([]*Session, error) {
 	rows, err := s.db.Query(
 		`SELECT id, title, task_summary, time_updated
-		 FROM session
-		 WHERE directory = ?
-		   AND task_summary != ''
-		   AND task_summary NOT LIKE '[auto]%'
-		   AND id != ?
-		   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
-		 ORDER BY time_updated DESC
-		 LIMIT ?`,
+			 FROM session
+			 WHERE directory = ?
+			   AND task_summary != ''
+			   AND task_summary NOT LIKE '[auto]%'
+			   AND task_summary NOT LIKE '[handoff]%'
+			   AND id != ?
+			   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
+			 ORDER BY time_updated DESC
+			 LIMIT ?`,
 		directory, excludeID, n,
 	)
 	if err != nil {

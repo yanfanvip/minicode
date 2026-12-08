@@ -123,3 +123,65 @@ func TestPreviousSessionInDir(t *testing.T) {
 		t.Fatalf("other directory should not match, got=%+v", got)
 	}
 }
+
+func TestHandoffSummaryText(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"", "", false},
+		{"   ", "", false},
+		{"[auto] 任务未完成（abort）", "", false},
+		{"做完 A，剩 B 未完成", "做完 A，剩 B 未完成", true},
+		{"[handoff] 摘要素要", "摘要素要", true},
+		{"[handoff]   ", "", true},
+	}
+	for _, c := range cases {
+		got, ok := HandoffSummaryText(c.in)
+		if got != c.want || ok != c.wantOK {
+			t.Fatalf("HandoffSummaryText(%q) = (%q,%v), want (%q,%v)", c.in, got, ok, c.want, c.wantOK)
+		}
+	}
+}
+
+func TestSetHandoffSummaryAndPreviousSession(t *testing.T) {
+	st := newTaskRunStore(t)
+	prev := createTaskRunSession(t, st, "build")
+	cur := createTaskRunSession(t, st, "build")
+
+	if err := st.SetHandoffSummary(prev, "上次做完登录"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Get(prev)
+	if err != nil || got == nil {
+		t.Fatal(err)
+	}
+	if got.TaskSummary != HandoffSummaryPrefix+"上次做完登录" {
+		t.Fatalf("task_summary = %q, want handoff-prefixed", got.TaskSummary)
+	}
+	// 空摘要不写入。
+	if err := st.SetHandoffSummary(prev, "  "); err != nil {
+		t.Fatal(err)
+	}
+
+	// 上一会话查询带上 task_summary，供新会话首轮直接注入。
+	p, err := st.GetPreviousSessionInDir("/tmp/proj", cur)
+	if err != nil || p == nil {
+		t.Fatalf("previous session: %v", err)
+	}
+	if p.TaskSummary != HandoffSummaryPrefix+"上次做完登录" {
+		t.Fatalf("previous task_summary = %q", p.TaskSummary)
+	}
+
+	// 历史任务摘要注入不含自动 handoff 摘要（它只走首轮注入路径）。
+	recents, err := st.GetRecentTaskSummaries("/tmp/proj", cur, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recents {
+		if r.ID == prev {
+			t.Fatalf("handoff digest must not appear in recent task summaries: %q", r.TaskSummary)
+		}
+	}
+}
