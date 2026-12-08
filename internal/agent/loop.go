@@ -461,7 +461,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// long turn runs many steps before the next user message rescues the list.
 	// Last successfully rendered values are kept across steps so a transient DB
 	// error never makes the checklist vanish from the model's view.
-	var openItemsText, currentProgressText string
+	var openItems []*session.OpenItem
+	var currentProgressText string
 
 	// Previous-session summary: a new conversation's first turn carries a
 	// digest (≤4K tokens, key points only — never the raw messages) of the
@@ -902,7 +903,7 @@ outerLoop:
 		if historyCfg.CarryHistory {
 			if st := lr.storeOf(ctx); st != nil {
 				if items, ierr := st.ListOpenItemsFor(dataDir, sessionID, openItemsLimit); ierr == nil {
-					openItemsText = openItemsBlock(items)
+					openItems = items
 				}
 				if s, serr := st.Get(sessionID); serr == nil && s != nil {
 					if progress, ok := session.ProgressSummaryText(s.TaskSummary); ok {
@@ -940,24 +941,16 @@ outerLoop:
 				l1Summary = prevBlock + "\n\n---\n\n" + l1Summary
 			}
 		}
-		// Open findings (issues/todos/info) go first in L1 — the most actionable
-		// carry-over context: what is broken and what is still unfinished.
-		if openItemsText != "" {
-			itemsBlock := "## 遗留事项（未完成）\n\n" + openItemsText
+		// Progress and open items head L1 as ONE block — the most actionable
+		// carry-over context (where the work stands, what is still unfinished).
+		// They are merged because models restated their progress as a recorded
+		// todo, which used to be injected twice with two separate char budgets.
+		taskBlockText := taskBlocks(currentProgressText, openItems)
+		if taskBlockText != "" {
 			if l1Summary == "" {
-				l1Summary = itemsBlock
+				l1Summary = taskBlockText
 			} else {
-				l1Summary = itemsBlock + "\n\n---\n\n" + l1Summary
-			}
-		}
-		// The session's own running plan/progress heads L1: it is the TODO
-		// checklist the model must follow within this turn, and the last known
-		// stopping point if the turn dies and a later session continues it.
-		if progressBlock := currentProgressBlock(currentProgressText); progressBlock != "" {
-			if l1Summary == "" {
-				l1Summary = progressBlock
-			} else {
-				l1Summary = progressBlock + "\n\n---\n\n" + l1Summary
+				l1Summary = taskBlockText + "\n\n---\n\n" + l1Summary
 			}
 		}
 		// Hybrid fallback: summarized earlier turns ride in L1 instead of the
@@ -1092,8 +1085,7 @@ outerLoop:
 			}
 			blocks := []ContextBlock{
 				{Name: "L0（system+工具 schema）", Tokens: EstimateCacheablePrefixTokens(system) + estimateToolTokens(providerTools)},
-				{Name: "遗留事项", Tokens: estimateTextTokens(openItemsText)},
-				{Name: "当前任务进度", Tokens: estimateTextTokens(currentProgressBlock(currentProgressText))},
+				{Name: "任务与待办", Tokens: estimateTextTokens(taskBlockText)},
 				{Name: "历史任务摘要", Tokens: estimateTextTokens(recentTaskSummariesText)},
 				{Name: "MEMORY.md/定向块", Tokens: estimateTextTokens(dynamicText)},
 				{Name: "Agentic Memory", Tokens: estimateTextTokens(memoryText)},

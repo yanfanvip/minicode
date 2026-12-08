@@ -98,7 +98,7 @@ func TestCurrentProgressBlock(t *testing.T) {
 		t.Fatalf("empty progress must render nothing, got %q", got)
 	}
 	got := currentProgressBlock("[重构] 已完成 A，下一步 B")
-	if !strings.HasPrefix(got, currentProgressBlockTitle) {
+	if !strings.HasPrefix(got, progressSectionTitle) {
 		t.Fatalf("block should carry its title, got %q", got)
 	}
 	if !strings.Contains(got, "下一步 B") {
@@ -106,7 +106,63 @@ func TestCurrentProgressBlock(t *testing.T) {
 	}
 
 	long := currentProgressBlock(strings.Repeat("x", maxProgressBlockChars*2))
-	if !strings.Contains(long, "…") || len([]rune(long)) > maxProgressBlockChars+len(currentProgressBlockTitle)+40 {
+	if !strings.Contains(long, "…") || len([]rune(long)) > maxProgressBlockChars+len(progressSectionTitle)+40 {
 		t.Fatalf("long progress must be truncated, got %d runes", len([]rune(long)))
+	}
+}
+
+func TestTaskBlocks_MergesProgressAndItems(t *testing.T) {
+	got := taskBlocks("[重构] 已完成 A，下一步 B", []*session.OpenItem{
+		openItem(session.ItemKindTodo, "itm_b", "补回归测试", ""),
+	})
+	for _, want := range []string{taskBlockTitle, progressSectionTitle, openItemsSectionTitle, "下一步 B", "- [todo][itm_b] 补回归测试"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("merged block missing %q in:\n%s", want, got)
+		}
+	}
+	// One block, one title: no inner separators between the sections.
+	if strings.Contains(got, "---") {
+		t.Fatalf("merged block must not carry its own separators:\n%s", got)
+	}
+}
+
+func TestTaskBlocks_DuplicateItemCollapsesToID(t *testing.T) {
+	progress := "## 现状\n- MiniCode TODO 机制修复尚未构建发布：需要重建 dist 二进制\n- 其他"
+	items := []*session.OpenItem{
+		openItem(session.ItemKindTodo, "itm_dup", "MiniCode TODO 机制修复尚未构建发布：需要重建 dist 二进制", "会话A"),
+		openItem(session.ItemKindTodo, "itm_keep", "补发布说明文档", ""),
+	}
+	got := taskBlocks(progress, items)
+	dupLine := ""
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "itm_dup") {
+			dupLine = line
+		}
+	}
+	if dupLine == "" {
+		t.Fatalf("duplicate item must keep its id so it can be marked done:\n%s", got)
+	}
+	if !strings.Contains(dupLine, "已在进度中") || strings.Contains(dupLine, "需要重建 dist") {
+		t.Fatalf("duplicate item body must collapse to a stub, got %q", dupLine)
+	}
+	if !strings.Contains(got, "- [todo][itm_keep] 补发布说明文档") {
+		t.Fatalf("non-duplicate item must render in full:\n%s", got)
+	}
+}
+
+func TestTaskBlocks_SharedBudget(t *testing.T) {
+	var items []*session.OpenItem
+	for i := 0; i < 20; i++ {
+		items = append(items, openItem(session.ItemKindTodo, "itm_x", strings.Repeat("待", openItemChars), "题"))
+	}
+	got := taskBlocks(strings.Repeat("进", maxProgressBlockChars*2), items)
+	if len([]rune(got)) > (openItemsChars+maxProgressBlockChars)+len(taskBlockTitle)+len(progressSectionTitle)+len(openItemsSectionTitle)+32 {
+		t.Fatalf("merged block exceeds shared budget: %d runes", len([]rune(got)))
+	}
+}
+
+func TestTaskBlocks_Empty(t *testing.T) {
+	if got := taskBlocks("", nil); got != "" {
+		t.Fatalf("expected empty block, got %q", got)
 	}
 }
