@@ -16,7 +16,18 @@ func extractWithTagsQuery(relPath, pkg string, src []byte, entry *grammars.LangE
 	lang := entry.Language()
 	err := withTree(entry.Name, lang, src, func(tree *gts.Tree) error {
 		if err := withTagger(entry.Name, query, lang, func(tagger *gts.Tagger) error {
-			for _, tag := range tagger.TagTree(tree) {
+			tags := tagger.TagTree(tree)
+			// Pre-size Defs/Refs to the tag count (a tight upper bound) to avoid
+			// per-symbol grow+copy in appendTag. out is fresh here, so both are nil.
+			if n := len(tags); n > 0 {
+				if out.Defs == nil {
+					out.Defs = make([]SymbolDef, 0, n)
+				}
+				if out.Refs == nil {
+					out.Refs = make([]SymbolRef, 0, n)
+				}
+			}
+			for _, tag := range tags {
 				appendTag(out, pkg, src, tag)
 			}
 			return nil
@@ -64,7 +75,7 @@ func appendTag(out *FileSymbols, pkg string, src []byte, tag gts.Tag) {
 			StartByte: tag.Range.StartByte,
 			EndByte:   tag.Range.EndByte,
 			NameStart: tag.NameRange.StartByte,
-			Signature: truncateSignature(textSpan(src, tag.Range)),
+			Signature: signatureSpan(src, tag.Range),
 		})
 	case strings.HasPrefix(tag.Kind, "reference."):
 		name := tag.Name

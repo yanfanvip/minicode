@@ -167,9 +167,15 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 
 	// ── Definitions. Collected first so the whole set lands in one transaction:
 	// upserting them one at a time meant a commit — and under WAL a log write —
-	// per symbol.
-	var defNodes []CallNode
-	var defKeys []nodeKey
+	// per symbol. The slices are pre-sized to the total definition count (an upper
+	// bound once locals are filtered out) so appending one symbol at a time does
+	// not repeatedly grow+copy the backing arrays.
+	defCount := 0
+	for _, fs := range extracted {
+		defCount += len(fs.Defs)
+	}
+	defNodes := make([]CallNode, 0, defCount)
+	defKeys := make([]nodeKey, 0, defCount)
 	for _, fs := range extracted {
 		for _, d := range fs.Defs {
 			// Function locals are declarations, not workspace symbols. Without this
@@ -208,12 +214,21 @@ func (b *Builder) ingestFiles(extracted []*FileSymbols) (*BuildResult, error) {
 		return result, err
 	}
 
-	// ── Edges.
-	var edges []CallEdge
-	edgeSeen := make(map[edgeKey]struct{})
-
+	// ── Edges. Pre-sized to the reference count (an upper bound on resolved
+	// edges) so the slice and de-dup map do not grow repeatedly as calls resolve.
+	refCount := 0
 	for _, fs := range extracted {
-		callerByByte := buildCallerIndex(fs.Defs)
+		refCount += len(fs.Refs)
+	}
+	edges := make([]CallEdge, 0, refCount)
+	edgeSeen := make(map[edgeKey]struct{}, refCount)
+
+	// callerBuf is reused across files to sort each file's definitions without a
+	// fresh allocation per file.
+	var callerBuf []SymbolDef
+	for _, fs := range extracted {
+		callerBuf = buildCallerIndex(fs.Defs, callerBuf[:0])
+		callerByByte := callerBuf
 		for _, ref := range fs.Refs {
 			isImport := ref.RefKind == "reference.import"
 			if !isImport && !strings.HasPrefix(ref.RefKind, "reference.") {
@@ -315,8 +330,11 @@ func (b *Builder) ingestModuleNodes(extracted []*FileSymbols, idx *symbolIndex) 
 	return nil
 }
 
-func buildCallerIndex(defs []SymbolDef) []SymbolDef {
-	out := append([]SymbolDef(nil), defs...)
+// buildCallerIndex returns defs sorted by StartByte, reusing buf as the backing
+// array so callers amortise the copy across many files instead of allocating a
+// fresh slice for every file.
+func buildCallerIndex(defs []SymbolDef, buf []SymbolDef) []SymbolDef {
+	out := append(buf, defs...)
 	// Stable so that definitions sharing a start byte keep source order, which is
 	// what makes findCallerID's choice between them reproducible.
 	sort.SliceStable(out, func(i, j int) bool {

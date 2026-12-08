@@ -295,20 +295,24 @@ func callTypeFromReference(kind string) CallType {
 	}
 }
 
-func textSpan(src []byte, r gts.Range) string {
+// maxSignatureLen caps how much source text a symbol's signature keeps.
+const maxSignatureLen = 200
+
+// signatureSpan returns the trimmed, length-capped signature for source range r.
+// It trims and truncates on the []byte view and only converts the final, bounded
+// slice to a string, so extracting a huge function body costs no more than a tiny
+// one — no full-span copy is ever materialised.
+func signatureSpan(src []byte, r gts.Range) string {
 	if int(r.EndByte) > len(src) {
 		r.EndByte = uint32(len(src))
 	}
-	if int(r.StartByte) >= int(r.EndByte) {
+	start, end := int(r.StartByte), int(r.EndByte)
+	if start < 0 || start >= end {
 		return ""
 	}
-	return string(src[r.StartByte:r.EndByte])
-}
-
-func truncateSignature(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= 200 {
-		return s
+	span := bytes.TrimSpace(src[start:end])
+	if len(span) > maxSignatureLen {
+		return string(span[:maxSignatureLen]) + "..."
 	}
-	return s[:200] + "..."
+	return string(span)
 }

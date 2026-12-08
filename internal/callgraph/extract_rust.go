@@ -88,7 +88,7 @@ func rustImplMethodsFromTree(tree *gts.Tree, src []byte, langName string, lang *
 			Line:      line,
 			StartByte: start,
 			EndByte:   end,
-			Signature: truncateSignature(textSpan(src, gts.Range{StartByte: start, EndByte: end})),
+			Signature: signatureSpan(src, gts.Range{StartByte: start, EndByte: end}),
 		})
 	}
 	return defs, nil

@@ -65,6 +65,17 @@ func extractGoFile(relPath, pkg string, src []byte, entry *grammars.LangEntry) (
 }
 
 func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recvByNameByte map[uint32]string) {
+	// Each tag lands in exactly one of Defs/Refs, so len(tags) is a tight upper
+	// bound on both. Pre-sizing here avoids the repeated grow+copy of appending
+	// one symbol at a time (out is a fresh, empty FileSymbols at every call).
+	if n := len(tags); n > 0 {
+		if out.Defs == nil {
+			out.Defs = make([]SymbolDef, 0, n)
+		}
+		if out.Refs == nil {
+			out.Refs = make([]SymbolRef, 0, n)
+		}
+	}
 	for _, tag := range tags {
 		line := int(tag.Range.StartPoint.Row) + 1
 		endLine := int(tag.Range.EndPoint.Row) + 1
@@ -79,7 +90,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
-				Signature: truncateSignature(textSpan(src, tag.Range)),
+				Signature: signatureSpan(src, tag.Range),
 			})
 		case "definition.method":
 			symbol := tag.Name
@@ -95,7 +106,7 @@ func appendGoTags(out *FileSymbols, pkg string, src []byte, tags []gts.Tag, recv
 				StartByte: tag.Range.StartByte,
 				EndByte:   tag.Range.EndByte,
 				NameStart: tag.NameRange.StartByte,
-				Signature: truncateSignature(textSpan(src, tag.Range)),
+				Signature: signatureSpan(src, tag.Range),
 			})
 		case "definition.type":
 			out.Defs = append(out.Defs, SymbolDef{
