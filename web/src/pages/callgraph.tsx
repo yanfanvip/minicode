@@ -1028,7 +1028,7 @@ export default function CallGraphExplorer() {
                     </svg>
                     <p class="text-[14px] text-zinc-300 font-semibold">暂无调用图数据</p>
                     <p class="text-[12px] text-zinc-500 mt-2 max-w-[280px] leading-relaxed">
-                      正在自动构建调用图；也可点击下方按钮立即开始。
+                      调用图不会自动构建；点击下方按钮开始构建。
                     </p>
                     <button
                       onClick={() => openBuildModal(false)}

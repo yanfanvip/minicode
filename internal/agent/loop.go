@@ -610,33 +610,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}
 	}
 
-	// Build the call graph sync wiring once and share it across tool calls and
-	// the background sync layers (fsnotify watcher + health check).
-	syncWiring := lr.buildSyncWiring(ctx, workDir, dataDir)
-	if syncWiring != nil && syncWiring.hasSync {
-		ctx = withSyncWiring(ctx, syncWiring)
-
-		// Only the build agent actually writes code and benefits from observing
-		// external file changes. Read-only sessions (chat/plan/note/search) and
-		// breakdown/index don't need to watch the project — skip the background
-		// watcher and health check to avoid wasting resources on inactive work.
-		if agentName == "build" {
-			// Layer 2: file system watcher — catches edits made outside the Agent
-			// session (another editor, terminal, git operation).
-			if fw, err := tool.NewFsNotifyWatcher(syncWiring.dir, syncWiring.syncBatch); err == nil {
-				go fw.Run(ctx)
-				defer fw.Close()
-			} else {
-				slog.Warn("callgraph: fsnotify watcher not started", "dir", syncWiring.dir, "err", err)
-			}
-
-			// Layer 3: periodic health check — reconciles anything the watcher or
-			// tool-inline sync missed (failures, missed events, pre-watch edits).
-			hc := tool.NewCallGraphHealthCheck(syncWiring.syncChanged)
-			go hc.Run(ctx)
-			defer hc.Close()
-		}
-	}
+	// 代码分析/图谱索引不做任何自动同步（fsnotify watcher、周期 health check、
+	// 工具内 sync 均已移除）；索引只在手动触发（callgraph 工具 sync 动作、
+	// /callgraph/build）时更新。
 
 outerLoop:
 	for step := 1; step <= maxSteps; step++ {
@@ -2827,11 +2803,6 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			}
 			go publishMeta()
 			return nil
-		}
-		if syncWiring := lr.syncWiringFor(ctx, dataDir); syncWiring != nil && syncWiring.hasSync {
-			tctx.SyncCallGraph = syncWiring.syncOne
-			tctx.SyncCallGraphBatch = syncWiring.syncBatch
-			tctx.SyncCallGraphChanged = syncWiring.syncChanged
 		}
 		result, err := t.Execute(ctx, tc.Input, tctx)
 		if err == nil && (t.ID() == "submit_plan" || t.ID() == "edit_plan") {

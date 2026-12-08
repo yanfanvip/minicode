@@ -231,13 +231,13 @@ func yesNo(ok bool) string {
 
 func nextStepHint(snap Snapshot, in Input) string {
 	if snap.DocFiles == 0 && snap.CGNodes == 0 {
-		return "索引未构建 → 调用图将自动构建；可先用 grep/read"
+		return "索引未构建且不会自动构建 → 可先用 grep/read；需要时手动构建"
 	}
 	if snap.DocFiles == 0 {
-		return "无文档索引 → callgraph search 定位源码（自动构建中或已完成）"
+		return "无文档索引 → callgraph search 定位源码（索引需手动构建）"
 	}
 	if snap.CGNodes == 0 && in.CallGraphOn {
-		return "调用图为空 → 后台自动构建中；先用 doc_retrieve/read 源码"
+		return "调用图为空且不会自动构建 → 先用 doc_retrieve/read 源码"
 	}
 	return "信息不足时 project_context；架构 doc_retrieve；符号 callgraph search"
 }

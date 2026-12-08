@@ -34,8 +34,8 @@ func TestBuildLite_MaxBytes(t *testing.T) {
 func TestBuildLite_EmptyIndexHint(t *testing.T) {
 	in := Input{WorkDir: "/tmp/ws", CallGraphOn: true}
 	out := BuildLite(in)
-	if !strings.Contains(out, "自动构建") && !strings.Contains(out, "grep") {
-		t.Fatalf("expected auto-build or fallback hint for empty workspace: %q", out)
+	if !strings.Contains(out, "不会自动构建") && !strings.Contains(out, "grep") {
+		t.Fatalf("expected no-auto-build or fallback hint for empty workspace: %q", out)
 	}
 }
 

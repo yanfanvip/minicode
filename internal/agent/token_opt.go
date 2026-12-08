@@ -691,16 +691,16 @@ var compactToolDescriptions = map[string]string{
 
 // compactCallgraphParameters is a read-only subset of the callgraph tool's
 // JSON schema. It strips 5 write-only parameters (node, edge, nodes, edges,
-// file_path) that no agent role calls directly — call graph mutations are
-// handled automatically by tree-sitter sync after write/edit/bash. This saves
-// ~909 tokens per request across all roles.
+// file_path) that no agent role calls directly — call graph mutations only
+// happen on explicit sync actions (sync_changed/sync_file), never automatically.
+// This saves ~909 tokens per request across all roles.
 var compactCallgraphParameters = json.RawMessage(`{
   "type": "object",
   "required": ["action", "directory"],
   "properties": {
     "action": {
       "type": "string",
-      "description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、api_misuse、unused_deps、go_diagnostics、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；write/edit/bash 修改会自动同步，无需调用）。check_changed：仅报告过期文件，不做写入。"
+      "description": "以下之一：stats、lookup、search、explore、module、refs、accesses、implementations、unreferenced、architecture、api_misuse、unused_deps、go_diagnostics、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers→callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；代码修改不会自动同步，改完代码后需要时调用）。check_changed：仅报告过期文件，不做写入。"
     },
     "directory": {
       "type": "string",

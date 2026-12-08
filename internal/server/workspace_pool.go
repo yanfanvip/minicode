@@ -454,12 +454,9 @@ func (s *Server) openWorkspace(dir string) (*WorkspaceHandle, error) {
 }
 
 func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
-	h, err := s.openWorkspace(dir)
-	if err != nil {
-		return nil, err
-	}
-	s.scheduleCallGraphEnsureOnce(dir)
-	return h, nil
+	// 打开 workspace 不再自动执行代码分析/图谱构建；索引只在手动触发
+	// （/callgraph/build、callgraph 工具 sync 动作）时更新。
+	return s.openWorkspace(dir)
 }
 
 func (s *Server) workspaceForRequest(r *http.Request) (*WorkspaceHandle, error) {

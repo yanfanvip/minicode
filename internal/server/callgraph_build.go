@@ -25,9 +25,6 @@ func (s *Server) StartCallGraphBuild(dir string, rebuild bool) (bool, error) {
 		s.cgBuildMu.Unlock()
 		return false, nil
 	}
-	if rebuild {
-		delete(s.cgEnsureScheduled, dir)
-	}
 	s.cgBuildRunning = true
 	s.cgBuildDir = dir
 	s.cgBuildMu.Unlock()
@@ -98,64 +95,4 @@ func (s *Server) runCallGraphBuild(ws *WorkspaceHandle, dir string, rebuild bool
 		"edges", result.EdgesAdded,
 		"errors", len(result.Errors),
 	)
-}
-
-// scheduleCallGraphEnsureOnce kicks off a background build the first time a workspace
-// is accessed via API after startup (not during server boot).
-func (s *Server) scheduleCallGraphEnsureOnce(dir string) {
-	if s == nil || !s.acceptingRequests || s.loopRunner == nil || !s.loopRunner.CallGraphEnabled {
-		return
-	}
-	dir = NormalizePath(dir)
-	if dir == "" {
-		return
-	}
-	s.cgBuildMu.Lock()
-	if s.cgEnsureScheduled == nil {
-		s.cgEnsureScheduled = make(map[string]struct{})
-	}
-	if _, scheduled := s.cgEnsureScheduled[dir]; scheduled {
-		s.cgBuildMu.Unlock()
-		return
-	}
-	s.cgEnsureScheduled[dir] = struct{}{}
-	s.cgBuildMu.Unlock()
-	go s.EnsureCallGraphBuilt(dir)
-}
-
-// EnsureCallGraphBuilt starts a background build when the graph is empty and
-// callgraph is enabled. Its only production caller, scheduleCallGraphEnsureOnce,
-// already guarantees this runs at most once per directory per process via
-// cgEnsureScheduled, so no separate re-entrancy guard is needed here.
-func (s *Server) EnsureCallGraphBuilt(dir string) {
-	if s == nil || s.loopRunner == nil || !s.loopRunner.CallGraphEnabled {
-		return
-	}
-	dir = NormalizePath(dir)
-	if dir == "" {
-		return
-	}
-
-	s.cgBuildMu.Lock()
-	running := s.cgBuildRunning
-	s.cgBuildMu.Unlock()
-	if running {
-		return
-	}
-
-	ws, err := s.openWorkspace(dir)
-	if err != nil {
-		slog.Warn("callgraph auto-build: workspace unavailable", "dir", dir, "err", err)
-		return
-	}
-	// Match the UI: skip when legacy callgraph nodes already exist.
-	nodes, _, err := ws.CallgraphStore.Stats(dir)
-	if err == nil && nodes > 0 {
-		return
-	}
-
-	if _, err := s.StartCallGraphBuild(dir, false); err != nil {
-		slog.Warn("callgraph auto-build failed to start", "dir", dir, "err", err)
-	}
-	slog.Info("callgraph auto-build started", "dir", dir)
 }

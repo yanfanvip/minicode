@@ -70,10 +70,9 @@ type Server struct {
 	nextToken    uint64
 
 	// Track the active call graph build (protected by cgBuildMu)
-	cgBuildMu         sync.Mutex
-	cgBuildRunning    bool
-	cgBuildDir        string
-	cgEnsureScheduled map[string]struct{} // dirs with a lazy ensure goroutine already spawned
+	cgBuildMu      sync.Mutex
+	cgBuildRunning bool
+	cgBuildDir     string
 
 	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
 
@@ -112,7 +111,6 @@ func New(opts Options) *Server {
 		running:           make(map[session.SessionID]context.CancelFunc),
 		runningToken:      make(map[session.SessionID]uint64),
 		runningDir:        make(map[session.SessionID]string),
-		cgEnsureScheduled: make(map[string]struct{}),
 	}
 }
 

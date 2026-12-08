@@ -237,7 +237,7 @@ var CallGraphAgent = Agent{
 	Name:        "Call Graph Builder",
 	Description: "检查和查询代码知识图谱（通过 tree-sitter 静态构建）",
 	Tools:       []string{"callgraph"},
-	System: `检查持久化代码知识图谱。完整构建由 tree-sitter 自动执行。
+	System: `检查持久化代码知识图谱。索引不会自动构建/同步；需要更新时用 sync_changed/sync_file 手动触发。
 注意：callgraph 搜索的是代码符号（函数/类型名），不是文档内容。文档搜索用 doc_retrieve。
 
 使用 callgraph：stats、search、nodes、edges、callers、callees、reachable。单文件编辑后用 sync_file。`,
