@@ -30,6 +30,10 @@ export default function TodoPill(props: { compact?: boolean } = {}) {
     try {
       const next = await getSessionTodo(sessionId);
       if (session.activeSession()?.id !== sessionId) return;
+      // The payload is polled every few seconds; most ticks return identical
+      // data. Comparing first avoids re-rendering the whole panel (and the
+      // derived count/progress signals) on every tick.
+      if (JSON.stringify(next) === JSON.stringify(snapshot())) return;
       setSnapshot(next);
     } catch {
       // Panel data is optional; keep whatever we already had.
@@ -49,9 +53,18 @@ export default function TodoPill(props: { compact?: boolean } = {}) {
 
   onMount(() => {
     const timer = setInterval(() => {
+      // A hidden tab would otherwise poll the DB-backed endpoint every few
+      // seconds for hours. Refresh immediately when it becomes visible again.
+      if (document.visibilityState === 'hidden') return;
       const id = session.activeSession()?.id;
       if (id) void refresh(id);
     }, REFRESH_MS);
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const id = session.activeSession()?.id;
+      if (id) void refresh(id);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     const onDocClick = (ev: MouseEvent) => {
       if (!open() || !rootRef) return;
       if (!rootRef.contains(ev.target as Node)) setOpen(false);
@@ -59,6 +72,7 @@ export default function TodoPill(props: { compact?: boolean } = {}) {
     document.addEventListener('mousedown', onDocClick);
     onCleanup(() => {
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('mousedown', onDocClick);
     });
   });
