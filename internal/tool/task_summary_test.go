@@ -332,7 +332,6 @@ func TestTaskSummary_DoneMissingID(t *testing.T) {
 	}
 }
 
-
 func TestTaskSummary_RecordIsIdempotent(t *testing.T) {
 	tool, _, tctx := setupItems(t)
 

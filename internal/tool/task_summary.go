@@ -32,7 +32,8 @@ record 记一条遗留事项（kind=issue|todo|info，content 自包含，返回
 done 勾销事项（id）；list 查询事项（可选 kind/status 过滤，默认 open，范围=本目录全部会话）；
 create 会话结束写最终总结（有可复用结果时）。
 多步/复杂任务开始前用 record 建 TODO 清单、每完成一项 done 勾销，失败或换会话后清单仍可见。
-参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`}
+参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`
+}
 
 func (TaskSummaryTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -76,12 +77,12 @@ func (t TaskSummaryTool) Execute(ctx context.Context, args json.RawMessage, tctx
 	}
 
 	var params struct {
-		Action  string `json:"action"`
-		Topic   string `json:"topic"`
-		Content string `json:"content"`
-		Kind    string `json:"kind"`
+		Action  string     `json:"action"`
+		Topic   string     `json:"topic"`
+		Content string     `json:"content"`
+		Kind    string     `json:"kind"`
 		ID      flexString `json:"id"`
-		Status  string `json:"status"`
+		Status  string     `json:"status"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return Result{Title: "会话总结", Output: fmt.Sprintf("参数解析失败: %v", err)}, nil
