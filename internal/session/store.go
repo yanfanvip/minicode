@@ -22,7 +22,7 @@ func NewStore(database *db.DB) *Store {
 func (s *Store) DB() *db.DB { return s.db }
 
 func (s *Store) Create(session *Session) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`INSERT INTO session (id, project_id, directory, title, model, session_type, permission, compaction_summary, task_summary, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID, session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.TaskSummary, session.CreatedAt, session.UpdatedAt,
@@ -123,7 +123,7 @@ func (s *Store) ListAll(directory string) ([]*Session, error) {
 }
 
 func (s *Store) Update(session *Session) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`UPDATE session SET project_id = ?, directory = ?, title = ?, model = ?, session_type = ?, permission = ?, compaction_summary = ?, task_summary = ?, time_updated = ? WHERE id = ?`,
 		session.ProjectID, session.Directory, session.Title, session.Model, session.SessionType, session.Permission, session.CompactionSummary, session.TaskSummary, session.UpdatedAt, session.ID,
 	)
@@ -140,7 +140,7 @@ func (s *Store) UpdateMemoryTokensSaved(id SessionID, delta int) error {
 	if delta > maxTokens {
 		delta = maxTokens
 	}
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`UPDATE session SET memory_tokens_saved = MIN(?, memory_tokens_saved + ?), time_updated = ? WHERE id = ?`,
 		maxTokens, delta, Now(), id,
 	)
@@ -151,7 +151,7 @@ func (s *Store) UpdateMemoryTokensSaved(id SessionID, delta int) error {
 // avoiding the race condition of overwriting other fields (e.g., title, model) that
 // may have changed concurrently.
 func (s *Store) UpdateCompactionSummary(id SessionID, summary string) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`UPDATE session SET compaction_summary = ?, time_updated = ? WHERE id = ?`,
 		summary, Now(), id,
 	)
@@ -160,7 +160,7 @@ func (s *Store) UpdateCompactionSummary(id SessionID, summary string) error {
 
 // UpdateTaskSummary updates only the task_summary column for a session.
 func (s *Store) UpdateTaskSummary(id SessionID, summary string) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`UPDATE session SET task_summary = ?, time_updated = ? WHERE id = ?`,
 		summary, Now(), id,
 	)
@@ -199,17 +199,17 @@ func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n 
 }
 
 func (s *Store) Delete(id SessionID) error {
-	if _, err := s.db.Exec(`DELETE FROM session_item WHERE session_id = ?`, id); err != nil {
+	if _, err := s.db.ExecBusy(`DELETE FROM session_item WHERE session_id = ?`, id); err != nil {
 		return fmt.Errorf("delete session items: %w", err)
 	}
-	_, err := s.db.Exec(`DELETE FROM session WHERE id = ?`, id)
+	_, err := s.db.ExecBusy(`DELETE FROM session WHERE id = ?`, id)
 	return err
 }
 
 // DeleteMessagesAfter removes all messages (and their parts via CASCADE) strictly after
 // afterMessageID in the same session. The anchor message is kept.
 func (s *Store) DeleteMessagesAfter(sessionID SessionID, afterMessageID MessageID) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`DELETE FROM message WHERE session_id = ? AND id > ?`,
 		sessionID, afterMessageID,
 	)
@@ -223,7 +223,7 @@ func (s *Store) DeleteMessagesAfter(sessionID SessionID, afterMessageID MessageI
 // parts via CASCADE) in the same session. Used to drop a failed assistant reply
 // before resuming the agent loop, keeping all earlier history intact.
 func (s *Store) DeleteMessagesFrom(sessionID SessionID, fromMessageID MessageID) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`DELETE FROM message WHERE session_id = ? AND id >= ?`,
 		sessionID, fromMessageID,
 	)
@@ -233,6 +233,106 @@ func (s *Store) DeleteMessagesFrom(sessionID SessionID, fromMessageID MessageID)
 	return nil
 }
 
+// AppendContinuation seals a truncated assistant reply and appends a new user
+// message that steers the model to keep going. The truncated reply is kept in
+// context (its finish is rewritten to "stop" so the loop treats it as a normal
+// finished turn) instead of being deleted: if the resumed loop then fails, the
+// partial output is still on disk and the user can retry again.
+//
+// Both writes happen in one transaction so a half-applied continuation cannot
+// leave the session with a dangling user prompt and a still-truncated reply.
+func (s *Store) AppendContinuation(sessionID SessionID, assistantID MessageID, finish string, userMsg *MessageInfo, prompt string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin continuation tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Resume point semantics: everything after the truncated reply is dropped
+	// (same as DeleteMessagesFrom), only the truncated reply itself survives.
+	if _, err := tx.Exec(
+		`DELETE FROM message WHERE session_id = ? AND id > ?`,
+		sessionID, assistantID,
+	); err != nil {
+		return fmt.Errorf("delete messages after %s: %w", assistantID, err)
+	}
+
+	// Seal the truncated reply: mark it finished normally and clear any error so
+	// history replay keeps it and the UI drops its "continue" banner.
+	if err := updateMessageInTx(tx, assistantID, func(m *MessageInfo) {
+		m.Finish = &finish
+		m.Error = nil
+	}); err != nil {
+		return fmt.Errorf("seal truncated message: %w", err)
+	}
+
+	if _, err := insertMessageTx(tx, userMsg); err != nil {
+		return fmt.Errorf("insert continuation message: %w", err)
+	}
+	textData, _ := json.Marshal(TextPartData{Text: prompt})
+	part := &Part{
+		ID:        NewPartID(),
+		MessageID: userMsg.ID,
+		SessionID: sessionID,
+		Type:      PartText,
+		Data:      textData,
+		CreatedAt: Now(),
+		UpdatedAt: Now(),
+	}
+	// The data column holds the whole Part (see CreatePart), not just its payload.
+	rawPart, err := json.Marshal(part)
+	if err != nil {
+		return fmt.Errorf("marshal continuation part: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO part (id, message_id, session_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?)`,
+		part.ID, part.MessageID, part.SessionID, string(rawPart), part.CreatedAt, part.UpdatedAt,
+	); err != nil {
+		return fmt.Errorf("insert continuation part: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit continuation: %w", err)
+	}
+	return nil
+}
+
+// insertMessageTx writes a message row inside an existing transaction.
+func insertMessageTx(tx *sql.Tx, msg *MessageInfo) (MessageID, error) {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return "", fmt.Errorf("marshal message: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO message (id, session_id, data, time_created) VALUES (?, ?, ?, ?)`,
+		msg.ID, msg.SessionID, string(data), msg.CreatedAt,
+	); err != nil {
+		return "", err
+	}
+	return msg.ID, nil
+}
+
+// updateMessageInTx loads a message inside a transaction, applies mutate and
+// writes it back. Used by continuation sealing, which must not race with
+// concurrent part updates on the same message.
+func updateMessageInTx(tx *sql.Tx, id MessageID, mutate func(*MessageInfo)) error {
+	var data string
+	if err := tx.QueryRow(`SELECT data FROM message WHERE id = ?`, id).Scan(&data); err != nil {
+		return err
+	}
+	var msg MessageInfo
+	if err := json.Unmarshal([]byte(data), &msg); err != nil {
+		return fmt.Errorf("unmarshal message: %w", err)
+	}
+	mutate(&msg)
+	raw, err := json.Marshal(&msg)
+	if err != nil {
+		return fmt.Errorf("marshal message: %w", err)
+	}
+	_, err = tx.Exec(`UPDATE message SET data = ? WHERE id = ?`, string(raw), id)
+	return err
+}
+
 // Message operations
 
 func (s *Store) CreateMessage(msg *MessageInfo) error {
@@ -240,7 +340,7 @@ func (s *Store) CreateMessage(msg *MessageInfo) error {
 	if err != nil {
 		return fmt.Errorf("marshal message: %w", err)
 	}
-	_, err = s.db.Exec(
+	_, err = s.db.ExecBusy(
 		`INSERT INTO message (id, session_id, data, time_created) VALUES (?, ?, ?, ?)`,
 		msg.ID, msg.SessionID, string(data), msg.CreatedAt,
 	)
@@ -252,7 +352,7 @@ func (s *Store) UpdateMessage(msg *MessageInfo) error {
 	if err != nil {
 		return fmt.Errorf("marshal message: %w", err)
 	}
-	_, err = s.db.Exec(
+	_, err = s.db.ExecBusy(
 		`UPDATE message SET data = ? WHERE id = ?`,
 		string(data), msg.ID,
 	)
@@ -516,7 +616,7 @@ func (s *Store) CreatePart(part *Part) error {
 	if err != nil {
 		return fmt.Errorf("marshal part: %w", err)
 	}
-	_, err = s.db.Exec(
+	_, err = s.db.ExecBusy(
 		`INSERT INTO part (id, message_id, session_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?)`,
 		part.ID, part.MessageID, part.SessionID, string(data), part.CreatedAt, part.UpdatedAt,
 	)
@@ -528,7 +628,7 @@ func (s *Store) UpdatePart(part *Part) error {
 	if err != nil {
 		return fmt.Errorf("marshal part: %w", err)
 	}
-	_, err = s.db.Exec(
+	_, err = s.db.ExecBusy(
 		`UPDATE part SET data = ?, time_updated = ? WHERE id = ?`,
 		string(data), part.UpdatedAt, part.ID,
 	)

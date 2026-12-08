@@ -70,7 +70,7 @@ func (s *Store) AddSessionItem(sessionID SessionID, kind, content string) (*Sess
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`INSERT INTO session_item (id, session_id, kind, content, status, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.SessionID, item.Kind, item.Content, item.Status, item.CreatedAt, item.UpdatedAt,
@@ -86,7 +86,7 @@ func (s *Store) SetSessionItemStatus(itemID, status string) error {
 	if !ValidItemStatus(status) {
 		return fmt.Errorf("unknown item status %q", status)
 	}
-	res, err := s.db.Exec(
+	res, err := s.db.ExecBusy(
 		`UPDATE session_item SET status = ?, time_updated = ? WHERE id = ?`,
 		status, Now(), itemID,
 	)

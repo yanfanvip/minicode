@@ -565,7 +565,34 @@ func (s *Server) handleRetryPrompt(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "only failed or truncated assistant messages can be retried", http.StatusBadRequest)
 			return
 		}
-		if err := ws.Store.DeleteMessagesFrom(sessionID, messageID); err != nil {
+		isTruncated := finish == "length" || finish == "max_tokens"
+		partial := assistantText(msg)
+		if isTruncated && partial != "" {
+			// Truncated reply with visible text: keep it in context and append a
+			// continuation prompt instead of deleting it. Deleting first meant a
+			// failing resume (e.g. SQLITE_BUSY) destroyed the partial answer for
+			// good — the "继续" loop lost its context. Sealing + appending in one
+			// transaction keeps the partial reply replayable by the model and
+			// visible in the UI while the loop continues writing.
+			userMsg := &session.MessageInfo{
+				ID:        session.NewMessageID(),
+				SessionID: sessionID,
+				Role:      session.RoleUser,
+				Agent:     msg.Info.Agent,
+				ParentID:  &msg.Info.ID,
+				CreatedAt: session.Now(),
+			}
+			if err := ws.Store.AppendContinuation(sessionID, messageID, "stop", userMsg, continuePrompt); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			// Reflect the sealed state in the published copy (DB already has it).
+			sealed := "stop"
+			msg.Info.Finish = &sealed
+			msg.Info.Error = nil
+			s.bus.Publish("message.updated", &msg.Info)
+			s.bus.Publish("message.updated", userMsg)
+		} else if err := ws.Store.DeleteMessagesFrom(sessionID, messageID); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -978,4 +1005,28 @@ func base64Encode(data []byte) []byte {
 	dst := make([]byte, base64.StdEncoding.EncodedLen(len(data)))
 	base64.StdEncoding.Encode(dst, data)
 	return dst
+}
+
+// continuePrompt is appended as a user message when the user resumes a
+// truncated reply. The partial reply stays in context, so the model is asked to
+// pick up from the cut instead of repeating what it already wrote.
+const continuePrompt = "继续（上一轮回复被输出长度限制截断，请从中断处接着写，不要重复已输出的内容）"
+
+// assistantText concatenates the visible text parts of an assistant message.
+func assistantText(msg *session.MessageWithParts) string {
+	if msg == nil {
+		return ""
+	}
+	var sb strings.Builder
+	for _, p := range msg.Parts {
+		if p.Type != session.PartText {
+			continue
+		}
+		var data session.TextPartData
+		if json.Unmarshal(p.Data, &data) != nil {
+			continue
+		}
+		sb.WriteString(data.Text)
+	}
+	return strings.TrimSpace(sb.String())
 }

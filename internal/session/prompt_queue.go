@@ -105,7 +105,7 @@ func (s *Store) EnqueuePrompt(item *PromptQueueItem) error {
 	if item.InjectNow {
 		injectNow = 1
 	}
-	_, err = s.db.Exec(
+	_, err = s.db.ExecBusy(
 		`INSERT INTO session_prompt_queue
 		 (id, session_id, content, agent, model, reasoning_mode, viewport_width, viewport_height, files, inject_now, position, time_created)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -119,7 +119,7 @@ func (s *Store) EnqueuePrompt(item *PromptQueueItem) error {
 }
 
 func (s *Store) UpdatePromptQueueContent(sessionID SessionID, itemID PromptQueueID, content string) error {
-	res, err := s.db.Exec(
+	res, err := s.db.ExecBusy(
 		`UPDATE session_prompt_queue SET content = ? WHERE session_id = ? AND id = ?`,
 		content, sessionID, itemID,
 	)
@@ -134,7 +134,7 @@ func (s *Store) UpdatePromptQueueContent(sessionID SessionID, itemID PromptQueue
 }
 
 func (s *Store) DeletePromptQueueItem(sessionID SessionID, itemID PromptQueueID) error {
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`DELETE FROM session_prompt_queue WHERE session_id = ? AND id = ?`,
 		sessionID, itemID,
 	)
@@ -145,7 +145,7 @@ func (s *Store) DeletePromptQueueItem(sessionID SessionID, itemID PromptQueueID)
 // agent loop picks it up at the next safe point instead of the current turn
 // being aborted ("send now" steering).
 func (s *Store) MarkPromptInjectNow(sessionID SessionID, itemID PromptQueueID) error {
-	res, err := s.db.Exec(
+	res, err := s.db.ExecBusy(
 		`UPDATE session_prompt_queue SET inject_now = 1 WHERE session_id = ? AND id = ?`,
 		sessionID, itemID,
 	)
@@ -187,7 +187,7 @@ func (s *Store) TakeInjectNowPrompts(sessionID SessionID) ([]*PromptQueueItem, e
 	if len(items) == 0 {
 		return nil, nil
 	}
-	if _, err := s.db.Exec(
+	if _, err := s.db.ExecBusy(
 		`DELETE FROM session_prompt_queue WHERE session_id = ? AND inject_now = 1`,
 		sessionID,
 	); err != nil {

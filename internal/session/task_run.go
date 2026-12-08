@@ -54,7 +54,7 @@ func (s *Store) CreateTaskRun(sessionID SessionID, startMessageID string) (*Task
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`INSERT INTO task_run (id, session_id, start_message_id, end_message_id, status, summary, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
 		run.ID, run.SessionID, run.StartMessageID, run.EndMessageID, run.Status, run.CreatedAt, run.UpdatedAt,
@@ -68,7 +68,7 @@ func (s *Store) CreateTaskRun(sessionID SessionID, startMessageID string) (*Task
 // CloseTaskRun closes a run that is still open when the loop exits (normal
 // end, abort or crash all land here). Runs already closed are left untouched.
 func (s *Store) CloseTaskRun(runID, endMessageID string) (bool, error) {
-	res, err := s.db.Exec(
+	res, err := s.db.ExecBusy(
 		`UPDATE task_run SET status = ?, end_message_id = ?, time_updated = ?
 		 WHERE id = ? AND status != ?`,
 		TaskRunClosed, endMessageID, Now(), runID, TaskRunClosed,

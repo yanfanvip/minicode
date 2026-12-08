@@ -930,7 +930,7 @@ function AssistantMessage(props: {
                 type="button"
                 onClick={handleRetry}
                 disabled={retrying() || props.retryDisabled?.()}
-                title="丢弃截断的回复，带上历史消息继续未完成的任务"
+                title="保留已输出的内容，从断点继续生成（不再丢弃截断的回复）"
                 class="ml-auto shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-[11px] font-medium transition disabled:opacity-60 disabled:pointer-events-none touch-manipulation"
               >
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

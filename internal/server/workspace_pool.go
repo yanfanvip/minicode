@@ -379,6 +379,21 @@ func (p *WorkspacePool) closeOne(dir string) {
 	if h.vacuumCancel != nil {
 		h.vacuumCancel()
 	}
+	// VACUUM must run while the shared handle is still open: memory.Store wraps
+	// the same *sql.DB (OpenDB), so closing it first made every vacuum fail with
+	// "sql: database is closed" and workspace DBs were never compacted.
+	if h.DB != nil {
+		// The idle timeout (10 min default) is far shorter than the 24h
+		// periodic VACUUM interval, so most workspace handles close long
+		// before a scheduled run ever fires. Vacuum opportunistically here
+		// instead, same as the final best-effort VACUUM on server shutdown.
+		t0 := time.Now()
+		if err := h.DB.Vacuum(); err != nil {
+			slog.Warn("vacuum workspace database on idle close", "dir", dir, "err", err)
+		} else {
+			slog.Info("vacuum workspace database on idle close", "dir", dir, "duration", time.Since(t0))
+		}
+	}
 	h.memMu.Lock()
 	if h.mem != nil && h.mem.Store != nil {
 		_ = h.mem.Store.Close()
@@ -386,13 +401,6 @@ func (p *WorkspacePool) closeOne(dir string) {
 	h.mem = nil
 	h.memMu.Unlock()
 	if h.DB != nil {
-		// The idle timeout (10 min default) is far shorter than the 24h
-		// periodic VACUUM interval, so most workspace handles close long
-		// before a scheduled run ever fires. Vacuum opportunistically here
-		// instead, same as the final best-effort VACUUM on server shutdown.
-		if err := h.DB.Vacuum(); err != nil {
-			slog.Warn("vacuum workspace database on idle close", "dir", dir, "err", err)
-		}
 		_ = h.DB.Close()
 	}
 	slog.Info("workspace closed due to idle timeout", "dir", dir)

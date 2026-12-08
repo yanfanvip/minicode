@@ -37,7 +37,7 @@ func (s *Store) RecordCompactionEvent(ev *CompactionEvent) error {
 	if ev.CacheReset {
 		cacheReset = 1
 	}
-	_, err := s.db.Exec(
+	_, err := s.db.ExecBusy(
 		`INSERT INTO compaction_event (
 			id, session_id, reason, tokens_before, tokens_after, messages_before, messages_after,
 			tier, context_window_tokens, context_window_source, cache_reset,
