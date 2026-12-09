@@ -25,6 +25,62 @@ echo "==> Building version: ${VERSION}"
 
 GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_set_core}"
 
+# ── Embedding runtime dependencies (Linux / fnpack only) ─────────────────────
+# The Linux build compiles with CGO + `-tags ORT` so the embedder runs on the
+# ONNX Runtime CPU backend (~80x faster than the pure-Go backend) and ships
+# the int8 model. hugot links a static Rust tokenizer; the ORT shared library
+# and the int8 model are copied into the fnpack app dir by the root build.sh.
+DEPS_DIR="${ROOT}/.embed-deps"
+INT8_MODEL_SHA256="b9837c19ce154ff0726d398ee77abbc03a7faf0476c6f93016c84e531be7ebb5"
+
+prepare_deps() {
+  mkdir -p "$DEPS_DIR"
+
+  if [ ! -f "$DEPS_DIR/libtokenizers.a" ]; then
+    echo "==> Downloading libtokenizers.a (static, linked into the Linux binary)"
+    local tok_url="https://github.com/daulet/tokenizers/releases/download/v1.27.0/libtokenizers.linux-amd64.tar.gz"
+    curl -fL --retry 3 --max-time 300 -o "$DEPS_DIR/libtokenizers.tar.gz" "$tok_url" \
+      || curl -fL --retry 3 --max-time 300 -o "$DEPS_DIR/libtokenizers.tar.gz" \
+           "https://ghfast.top/${tok_url}" \
+      || { echo "ERROR: cannot download libtokenizers.a" >&2; exit 1; }
+    tar -xzf "$DEPS_DIR/libtokenizers.tar.gz" -C "$DEPS_DIR" libtokenizers.a \
+      || tar -xzf "$DEPS_DIR/libtokenizers.tar.gz" -C "$DEPS_DIR"
+    rm -f "$DEPS_DIR/libtokenizers.tar.gz"
+    [ -f "$DEPS_DIR/libtokenizers.a" ] || { echo "ERROR: libtokenizers.a missing after extract" >&2; exit 1; }
+  fi
+
+  if [ ! -f "$DEPS_DIR/libonnxruntime.so" ]; then
+    echo "==> Downloading libonnxruntime.so (ONNX Runtime CPU)"
+    local tmp
+    tmp="$(mktemp -d)"
+    python3 -m pip download onnxruntime --no-deps -d "$tmp" >/dev/null \
+      || { echo "ERROR: pip download onnxruntime failed (need python3+pip)" >&2; rm -rf "$tmp"; exit 1; }
+    unzip -o -q "$tmp"/*.whl 'onnxruntime/capi/*' -d "$tmp/x" \
+      || { echo "ERROR: cannot extract onnxruntime wheel (need unzip)" >&2; rm -rf "$tmp"; exit 1; }
+    local so
+    so="$(find "$tmp/x" -name 'libonnxruntime.so.*' | head -1)"
+    [ -n "$so" ] || so="$(find "$tmp/x" -name 'libonnxruntime.so' | head -1)"
+    [ -n "$so" ] || { echo "ERROR: libonnxruntime.so not found in wheel" >&2; rm -rf "$tmp"; exit 1; }
+    cp "$so" "$DEPS_DIR/libonnxruntime.so"
+    rm -rf "$tmp"
+  fi
+
+  if [ ! -f "$DEPS_DIR/model.onnx" ] || [ "$(sha256sum "$DEPS_DIR/model.onnx" | cut -d' ' -f1)" != "$INT8_MODEL_SHA256" ]; then
+    echo "==> Downloading int8 embedding model (~24 MB)"
+    curl -fL --retry 3 --max-time 600 -o "$DEPS_DIR/model.onnx" \
+      "https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main/onnx/model_int8.onnx" \
+      || { echo "ERROR: cannot download int8 model" >&2; exit 1; }
+    echo "$INT8_MODEL_SHA256  $DEPS_DIR/model.onnx" | sha256sum -c - \
+      || { echo "ERROR: int8 model checksum mismatch" >&2; exit 1; }
+  fi
+}
+
+if [ "${1:-}" = "--deps" ]; then
+  prepare_deps
+  echo "==> Embedding deps ready in ${DEPS_DIR}"
+  exit 0
+fi
+
 echo "==> Building web UI..."
 (
   cd web
@@ -49,8 +105,16 @@ mkdir -p dist
 
 build_one() {
   local goos=$1 goarch=$2 out=$3
-  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="${CGO_ENABLED:-0}" \
-    go build -tags "$GRAMMAR_TAGS" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
+  local cgo="${CGO_ENABLED:-0}" tags="$GRAMMAR_TAGS" cgo_ldflags=""
+  if [ "$goos" = "linux" ]; then
+    # Linux ships the int8 embedding model on the ONNX Runtime backend.
+    prepare_deps
+    cgo=1
+    tags="$GRAMMAR_TAGS ORT"
+    cgo_ldflags="-L${DEPS_DIR}"
+  fi
+  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$cgo" CGO_LDFLAGS="$cgo_ldflags" \
+    go build -tags "$tags" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
 }
 
 # The targets share nothing — a separate build cache entry per GOOS, separate output

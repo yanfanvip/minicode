@@ -33,3 +33,5 @@ manifests/
 
 workspaces/
 package-lock.json
+# Embedding runtime deps for the Linux/ORT build (downloaded by build.sh)
+.embed-deps/

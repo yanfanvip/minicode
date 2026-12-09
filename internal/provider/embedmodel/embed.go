@@ -2,11 +2,14 @@
 // works with zero external dependencies — no API key, no network call (after
 // the one-time model download), no separate model server required.
 //
-// The default model is BAAI/bge-small-zh-v1.5 (512-dimensional embeddings),
-// run via Hugot's pure-Go (GoMLX simplego) backend. Because Hugot loads models
-// from filesystem paths, the small tokenizer/config assets are embedded in the
-// binary and lazily materialized to a cache directory on first use, while the
-// large ONNX weight file (~90 MB) is downloaded on first use from the
+// The default model is BAAI/bge-small-zh-v1.5 (512-dimensional embeddings).
+// Linux builds (fnpack) use the int8 export (~24 MB) on the ONNX Runtime CPU
+// backend; other platforms keep the fp32 export (~90 MB) on Hugot's pure-Go
+// (GoMLX simplego) backend — see model_int8.go / model_fp32.go. Because Hugot
+// loads models from filesystem paths, the small tokenizer/config assets are
+// embedded in the binary and lazily materialized to a cache directory on
+// first use, while the large ONNX weight file is either copied from next to
+// the executable (fnpack ships it) or downloaded on first use from the
 // hf-mirror.com Hugging Face mirror rather than bloating the binary.
 package embedmodel
 
@@ -30,26 +33,15 @@ var AssetNames = []string{
 	"vocab.txt",
 }
 
-// ModelName is the human-readable identifier of the bundled model.
-const ModelName = "BAAI/bge-small-zh-v1.5"
-
-// ModelFileName is the name of the ONNX weight file in the cache directory.
-const ModelFileName = "model.onnx"
-
-// HFMirrorBase is the default Hugging Face mirror used for model downloads in China.
-const HFMirrorBase = "https://hf-mirror.com"
-
-// ModelURL is the download URL for the ONNX weights on hf-mirror.com. The BAAI
-// repo does not ship ONNX; Xenova publishes a compatible ONNX export of the
-// same model. The file is fetched on first use when not already cached.
-const ModelURL = HFMirrorBase + "/Xenova/bge-small-zh-v1.5/resolve/main/onnx/model.onnx"
-
-// ModelSHA256 is the expected SHA-256 of the downloaded ONNX file, used to
-// verify integrity and detect partial/corrupt downloads.
-const ModelSHA256 = "69a0b846f4f116b5e6aabf9546ea6754d02264f3211a13a1bd69b31b8040749a"
+// ModelName, ModelFileName, ModelURL and ModelSHA256 are declared per
+// platform: model_int8.go (Linux, ONNX Runtime backend) and model_fp32.go
+// (everything else, pure-Go backend).
 
 // EmbeddingDim is the dimensionality of the vectors produced by the model.
 const EmbeddingDim = 512
+
+// HFMirrorBase is the default Hugging Face mirror used for model downloads in China.
+const HFMirrorBase = "https://hf-mirror.com"
 
 // ReadAsset returns the raw bytes of a bundled asset file. name must be one of
 // AssetNames. It panics if the asset is missing (a build-time packaging bug).

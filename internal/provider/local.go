@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/knights-analytics/hugot"
+	"github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
@@ -92,7 +94,8 @@ type LocalEmbedder struct {
 }
 
 // EmbedModelID is the default model identifier returned by EmbedModel().
-const EmbedModelID = "bge-small-zh-v1.5"
+// It is platform-dependent: int8 on Linux (ORT backend), fp32 elsewhere.
+const EmbedModelID = embedmodel.ModelName
 
 const localProviderID = "local"
 
@@ -124,8 +127,29 @@ func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
 func (e *LocalEmbedder) init(ctx context.Context) error {
 	e.once.Do(func() {
 		e.initErr = e.initLocked(ctx)
+		// sync.Once pins this error for the process lifetime. If the pipeline
+		// could not be built (e.g. the bundled int8 model on a build without
+		// the ORT backend), drop the model file so a later run can materialize
+		// a working copy instead of replaying the same failure forever.
+		if e.initErr != nil {
+			e.removeModelBestEffort()
+		}
 	})
 	return e.initErr
+}
+
+// removeModelBestEffort deletes the cached weights and their hash marker. It
+// never fails: losing a re-downloadable file is preferable to a poisoned
+// once.Do init error.
+func (e *LocalEmbedder) removeModelBestEffort() {
+	for _, p := range []string{
+		filepath.Join(e.baseDir, embedmodel.ModelFileName),
+		filepath.Join(e.baseDir, ".minicode-model.sha256"),
+	} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			slog.Warn("local embedder: failed to remove stale model file", "path", p, "err", err)
+		}
+	}
 }
 
 // EnsureModelDownloaded guarantees the local embedder's model weights are
@@ -184,12 +208,32 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 		}
 	}
 
+	modelPath := filepath.Join(e.baseDir, embedmodel.ModelFileName)
+	markerPath := filepath.Join(e.baseDir, ".minicode-model.sha256")
+
+	// Prefer a model bundled next to the executable (the fnpack package ships
+	// one so the app works fully offline). Copy it into the cache dir when the
+	// cache is missing or out of date; otherwise keep using the cache.
+	if bundled, ok := bundledModelPath(); ok && !modelCacheFresh(e.baseDir) {
+		want, err := os.ReadFile(bundled)
+		if err == nil && sha256Hex(want) == embedmodel.ModelSHA256 {
+			if err := os.WriteFile(modelPath, want, 0o644); err == nil {
+				if err := os.WriteFile(markerPath, []byte(embedmodel.ModelSHA256), 0o644); err != nil {
+					slog.Warn("local embedder: failed to write model marker", "err", err)
+				}
+				slog.Debug("local embedder: materialized bundled model", "src", bundled, "dir", e.baseDir)
+				return nil
+			}
+			slog.Warn("local embedder: failed to copy bundled model, falling back", "err", err)
+		} else if err == nil {
+			slog.Warn("local embedder: bundled model checksum mismatch, ignoring", "path", bundled)
+		}
+	}
+
 	// Ensure the large ONNX model is present. Download it on first use; verify
 	// integrity by SHA-256. A sidecar marker records the verified hash so
 	// subsequent runs skip both the download and the (relatively expensive)
 	// full-file hash check.
-	modelPath := filepath.Join(e.baseDir, embedmodel.ModelFileName)
-	markerPath := filepath.Join(e.baseDir, ".minicode-model.sha256")
 	if existing, err := os.ReadFile(markerPath); err == nil &&
 		string(existing) == embedmodel.ModelSHA256 {
 		if _, statErr := os.Stat(modelPath); statErr == nil {
@@ -205,6 +249,36 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 		slog.Warn("local embedder: failed to write model marker", "err", err)
 	}
 	return nil
+}
+
+// modelCacheFresh reports whether the sidecar marker matches the current
+// platform's expected hash (the cached file must also exist).
+func modelCacheFresh(baseDir string) bool {
+	existing, err := os.ReadFile(filepath.Join(baseDir, ".minicode-model.sha256"))
+	if err != nil || string(existing) != embedmodel.ModelSHA256 {
+		return false
+	}
+	_, statErr := os.Stat(filepath.Join(baseDir, embedmodel.ModelFileName))
+	return statErr == nil
+}
+
+// bundledModelPath returns the path of a model shipped next to the executable
+// (fnpack installs model.onnx into app/server/) when one exists there.
+func bundledModelPath() (string, bool) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", false
+	}
+	p := filepath.Join(filepath.Dir(exe), embedmodel.ModelFileName)
+	if _, err := os.Stat(p); err != nil {
+		return "", false
+	}
+	return p, true
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // ensureModel downloads the ONNX weights to modelPath, streaming to a temp
@@ -259,10 +333,82 @@ func (e *LocalEmbedder) ensureModel(ctx context.Context, modelPath string) error
 	return nil
 }
 
-// buildPipeline creates the Hugot session and inference pipeline using the
-// pure-Go simplego backend (CPU-only, CGO-free).
+// buildPipeline creates the Hugot session and inference pipeline. It prefers
+// the ONNX Runtime backend (built with -tags ORT): ORT runs the bundled int8
+// model roughly 80x faster than the pure-Go backend. When ORT is unavailable
+// (CGO-free build, missing libonnxruntime.so) it falls back to the pure-Go
+// simplego backend.
 func (e *LocalEmbedder) buildPipeline(ctx context.Context) error {
+	err := e.buildORTPipeline(ctx)
+	if err == nil {
+		return nil
+	}
+	slog.Warn("local embedder: ORT backend unavailable, falling back to pure-Go backend", "err", err)
+	// The model may be unusable on the fallback backend (e.g. the bundled
+	// int8 model needs ORT). Drop it so a later run can materialize a working
+	// copy instead of sync.Once replaying the same failure forever.
+	e.removeModelBestEffort()
 	return e.buildSimpleGoPipeline(ctx)
+}
+
+// buildORTPipeline creates a Hugot session on the ONNX Runtime CPU backend.
+// The shared library is resolved from MINICODE_ORT_LIB, then next to the
+// executable (the fnpack package ships it in app/server/).
+func (e *LocalEmbedder) buildORTPipeline(ctx context.Context) error {
+	var libOpts []options.WithOption
+	if p := ortLibraryPath(); p != "" {
+		libOpts = append(libOpts, options.WithOnnxLibraryPath(p))
+	}
+
+	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
+	session, err := hugot.NewORTSession(ctx, libOpts...)
+	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
+		return err
+	}
+
+	pipeline, err := hugot.NewPipeline(session, hugot.FeatureExtractionConfig{
+		ModelPath: e.baseDir,
+		Name:      "minicode-embeddings",
+	})
+	if err != nil {
+		runtime.GOMAXPROCS(origProcs)
+		_ = session.Destroy()
+		return fmt.Errorf("local embedder: build ORT pipeline: %w", err)
+	}
+
+	e.session = session
+	e.pipeline = pipeline
+
+	// Warm up so the first real Embed() call does not pay one-time session
+	// setup costs while a request is waiting.
+	if _, werr := e.pipeline.RunPipeline(ctx, []string{"hello"}); werr != nil {
+		slog.Warn("local embedder: warmup inference failed (non-fatal)", "err", werr)
+	}
+	runtime.GOMAXPROCS(origProcs)
+
+	slog.Info("local embedder ready (onnxruntime CPU)", "model", e.model, "dim", embedmodel.EmbeddingDim, "dir", e.baseDir)
+	return nil
+}
+
+// ortLibraryPath locates libonnxruntime.so: MINICODE_ORT_LIB wins, then the
+// directory of the executable. Returns "" to let the ORT library use its
+// default search path.
+func ortLibraryPath() string {
+	if v := strings.TrimSpace(os.Getenv("MINICODE_ORT_LIB")); v != "" {
+		return v
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, name := range []string{"libonnxruntime.so", "onnxruntime.dll"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return dir
+		}
+	}
+	return ""
 }
 
 // buildSimpleGoPipeline creates a Hugot session using the pure-Go simplego
