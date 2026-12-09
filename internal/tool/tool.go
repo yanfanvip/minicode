@@ -135,6 +135,30 @@ func ForAgentFromRegistries(toolIDs []string, primary, fallback *Registry) []Too
 	return result
 }
 
+// ExcludeFromTools 返回去掉指定工具（按 CanonicalName 比较）后的副本。
+// 用于按项目状态动态关闭某个工具（如 callgraph 索引未手动构建时不启用），
+// 不改动注册表本身，注册表里的工具仍可被直接解析执行。
+func ExcludeFromTools(tools []ToolDef, ids ...string) []ToolDef {
+	if len(ids) == 0 {
+		return tools
+	}
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		drop[CanonicalName(id)] = true
+	}
+	out := make([]ToolDef, 0, len(tools))
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		if drop[CanonicalName(t.ID())] {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // ResolveFromRegistries finds a built-in tool by name across registries.
 func ResolveFromRegistries(name string, primary, fallback *Registry) ToolDef {
 	for _, id := range []string{CanonicalName(name), strings.TrimSpace(name)} {

@@ -241,8 +241,12 @@ func nextStepHint(snap Snapshot, in Input) string {
 	if snap.DocFiles == 0 {
 		return "无文档索引 → callgraph search 定位源码（索引需手动构建）"
 	}
-	if snap.CGNodes == 0 && in.CallGraphOn {
-		return "调用图为空且不会自动构建 → 先用 doc_retrieve/read 源码"
+	if snap.CGNodes == 0 {
+		// 调用图未构建时 callgraph 工具不启用，不能引导模型去调它。
+		if in.CallGraphOn {
+			return "调用图为空且不会自动构建 → 先用 doc_retrieve/read 源码"
+		}
+		return "调用图未启用（未构建或已关闭）→ doc_retrieve/read/grep 源码"
 	}
 	return "信息不足时 project_context；架构 doc_retrieve；符号 callgraph search"
 }

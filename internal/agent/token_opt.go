@@ -675,7 +675,7 @@ var compactToolDescriptions = map[string]string{
 	"edit":                  "编辑文件片段",
 	"glob":                  "按 glob 查找文件",
 	"grep":                  "正则搜索文件内容",
-	"callgraph":             "查询调用图",
+	"callgraph":             "查询调用图：符号搜索 search/explore；调用链 callers/callees/reachable",
 	"doc_retrieve":          "文档检索+摘录",
 	"notebook":              "沉淀精简任务笔记",
 	"task_summary":          "任务进度/TODO 清单/总结/遗留事项",

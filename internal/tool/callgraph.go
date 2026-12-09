@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
@@ -637,39 +638,61 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 		Directory: dir, Text: query, File: file, Package: pkg,
 		Kind: callgraph.NodeKind(kind), Limit: limit, Compact: compact,
 	}
-	var hits []semantic.SymbolHit
-	var err error
-	if compact && t.Semantic != nil {
-		hits, err = t.Semantic.Lookup(ctx, q)
-	} else if t.Semantic != nil {
-		hits, err = t.Semantic.Search(ctx, q)
-	} else if t.Store != nil {
-		nodes, serr := t.Store.SearchNodes(dir, query, limit)
-		if serr != nil {
-			return Result{}, serr
+	runQuery := func(text string) ([]semantic.SymbolHit, error) {
+		q.Text = text
+		if compact && t.Semantic != nil {
+			return t.Semantic.Lookup(ctx, q)
 		}
+		if t.Semantic != nil {
+			return t.Semantic.Search(ctx, q)
+		}
+		if t.Store == nil {
+			return nil, nil
+		}
+		nodes, serr := t.Store.SearchNodes(dir, text, limit)
+		if serr != nil {
+			return nil, serr
+		}
+		out := make([]semantic.SymbolHit, 0, len(nodes))
 		for _, n := range nodes {
-			hits = append(hits, semantic.SymbolHit{
+			out = append(out, semantic.SymbolHit{
 				ID: n.ID, Package: n.Package, Name: n.Symbol, FilePath: n.FilePath, Line: n.Line,
 				Kind: n.Kind, Signature: n.Signature, Doc: n.Doc,
 			})
 		}
+		return out, nil
 	}
+	hits, err := runQuery(query)
 	if err != nil {
 		return Result{}, err
 	}
 	if len(hits) == 0 && t.Semantic != nil && t.resyncStale(ctx, dir) {
-		if compact {
-			hits, err = t.Semantic.Lookup(ctx, q)
-		} else {
-			hits, err = t.Semantic.Search(ctx, q)
-		}
+		hits, err = runQuery(query)
 		if err != nil {
 			return Result{}, err
 		}
 	}
+	matched := query
 	if len(hits) == 0 {
-		return Result{Title: "CallGraph 搜索", Output: fmt.Sprintf("未找到 %q 的结果。", query)}, nil
+		// 自然语言/多词查询常整句落空；按实词拆成符号片段候选逐个重试。
+		for _, cand := range queryCandidates(query) {
+			hits, err = runQuery(cand)
+			if err != nil {
+				return Result{}, err
+			}
+			if len(hits) > 0 {
+				matched = cand
+				break
+			}
+		}
+	}
+	if len(hits) == 0 {
+		return Result{
+			Title: "CallGraph 搜索",
+			Output: fmt.Sprintf("未找到 %q 的结果。\n"+
+				"建议：① 换更短的符号片段（函数/方法/类型名）重试；② 确认索引是否最新——先 action=check_changed，代码有改动用 sync_changed 更新；"+
+				"③ 索引未构建的项目请先手动构建；④ 仍不行则用 grep/read 源码。", query),
+		}, nil
 	}
 	var lines []string
 	for _, n := range hits {
@@ -679,7 +702,93 @@ func (t CallGraphTool) search(ctx context.Context, dir, query string, limit int,
 	if compact {
 		action = "Lookup"
 	}
-	return Result{Title: fmt.Sprintf("CallGraph %s：%q（%d 个结果）", action, query, len(hits)), Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
+	title := fmt.Sprintf("CallGraph %s：%q（%d 个结果）", action, query, len(hits))
+	if matched != query {
+		title = fmt.Sprintf("CallGraph %s：%q 未匹配，按符号片段 %q 找到 %d 个结果", action, query, matched, len(hits))
+	}
+	return Result{Title: title, Output: limitCallgraphOutput(strings.Join(lines, "\n"))}, nil
+}
+
+// queryCandidates 从自然语言/多词查询里拆出可用于符号子串匹配的候选片段。
+// 规则：按非标识符字符与驼峰边界切词，过滤过短词，按长度降序、至多 4 个，
+// 并保留原查询里的原始写法（大小写不敏感子串匹配，大小写不影响命中）。
+func queryCandidates(query string) []string {
+	words := splitIdentifierWords(query)
+	if len(words) == 0 {
+		return nil
+	}
+	sort.SliceStable(words, func(i, j int) bool {
+		if len(words[i]) != len(words[j]) {
+			return len(words[i]) > len(words[j])
+		}
+		return false
+	})
+	out := make([]string, 0, 4)
+	for _, w := range words {
+		if len(w) < 4 {
+			continue
+		}
+		seen := false
+		for _, s := range out {
+			if strings.EqualFold(s, w) {
+				seen = true
+				break
+			}
+		}
+		if seen {
+			continue
+		}
+		out = append(out, w)
+		if len(out) == 4 {
+			break
+		}
+	}
+	return out
+}
+
+// splitIdentifierWords 按非字母数字下划线切分，并把驼峰/蛇形边界拆开
+// （"Build semantic" → ["Build","semantic"]，"runSemanticBuild" →
+// ["run","Semantic","Build"]），同时保留整体标识符形态。
+func splitIdentifierWords(s string) []string {
+	var words []string
+	cur := strings.Builder{}
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		switch {
+		case c == '_' || c == '-' || c == '.' || c == '/' || c == ' ' || c == '\t' ||
+			c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' ||
+			c == '<' || c == '>' || c == ',' || c == ';' || c == ':' || c == '"' ||
+			c == '\'' || c == '`' || c == '#' || c == '@' || c == '!' || c == '?' ||
+			c == '+' || c == '=' || c == '*' || c == '&' || c == '|' || c == '\\' ||
+			c == '\n' || c == '\r':
+			flush()
+		case (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			c > 127:
+			// 驼峰边界：小写/数字 → 大写，或序列末尾的大小写切换（"HTTPServer"）。
+			if cur.Len() > 0 {
+				prev := runes[i-1]
+				prevLower := (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev > 127
+				prevUpper := prev >= 'A' && prev <= 'Z'
+				curUpper := c >= 'A' && c <= 'Z'
+				nextUpper := i+1 < len(runes) && runes[i+1] >= 'A' && runes[i+1] <= 'Z'
+				if (prevLower && curUpper) || (prevUpper && curUpper && !nextUpper) {
+					flush()
+				}
+			}
+			cur.WriteRune(c)
+		default:
+			flush()
+		}
+	}
+	flush()
+	return words
 }
 
 func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit, depth int) (Result, error) {
@@ -702,7 +811,11 @@ func (t CallGraphTool) neighbors(ctx context.Context, dir, query string, limit, 
 		return Result{}, err
 	}
 	if res == nil {
-		return Result{Title: "CallGraph Neighbors", Output: fmt.Sprintf("未找到 %q 的符号。", query)}, nil
+		return Result{
+			Title: "CallGraph Neighbors",
+			Output: fmt.Sprintf("未找到 %q 的符号。\n"+
+				"建议：改用 search/lookup 换更短的符号片段定位 node_id，或先 check_changed/sync_changed 更新索引；索引未构建的项目请先手动构建。", query),
+		}, nil
 	}
 	var b strings.Builder
 	s := res.Symbol
@@ -741,22 +854,41 @@ func (t CallGraphTool) explore(ctx context.Context, dir, query string, limit, de
 	if depth <= 0 {
 		depth = 5
 	}
-	results, err := t.Semantic.Explore(ctx, semantic.Query{
-		Directory: dir, Text: query, Limit: limit,
-	}, depth, depth)
+	runExplore := func(text string) ([]semantic.ExploreResult, error) {
+		return t.Semantic.Explore(ctx, semantic.Query{
+			Directory: dir, Text: text, Limit: limit,
+		}, depth, depth)
+	}
+	results, err := runExplore(query)
 	if err != nil {
 		return Result{}, err
 	}
 	if len(results) == 0 && t.resyncStale(ctx, dir) {
-		results, err = t.Semantic.Explore(ctx, semantic.Query{
-			Directory: dir, Text: query, Limit: limit,
-		}, depth, depth)
+		results, err = runExplore(query)
 		if err != nil {
 			return Result{}, err
 		}
 	}
+	matched := query
 	if len(results) == 0 {
-		return Result{Title: "CallGraph Explore", Output: fmt.Sprintf("未找到 %q 的结果。", query)}, nil
+		for _, cand := range queryCandidates(query) {
+			results, err = runExplore(cand)
+			if err != nil {
+				return Result{}, err
+			}
+			if len(results) > 0 {
+				matched = cand
+				break
+			}
+		}
+	}
+	if len(results) == 0 {
+		return Result{
+			Title: "CallGraph Explore",
+			Output: fmt.Sprintf("未找到 %q 的结果。\n"+
+				"建议：① 换更短的符号片段（函数/方法/类型名）重试；② 先 action=check_changed 看索引是否过期，代码有改动用 sync_changed 更新；"+
+				"③ 索引未构建的项目请先手动构建；④ 仍不行则用 grep/read 源码。", query),
+		}, nil
 	}
 	var sb strings.Builder
 	for i, r := range results {
@@ -794,7 +926,11 @@ func (t CallGraphTool) explore(ctx context.Context, dir, query string, limit, de
 			}
 		}
 	}
-	return Result{Title: fmt.Sprintf("CallGraph Explore：%q（%d 个结果）", query, len(results)), Output: limitCallgraphOutput(sb.String())}, nil
+	title := fmt.Sprintf("CallGraph Explore：%q（%d 个结果）", query, len(results))
+	if matched != query {
+		title = fmt.Sprintf("CallGraph Explore：%q 未匹配，按符号片段 %q 找到 %d 个结果", query, matched, len(results))
+	}
+	return Result{Title: title, Output: limitCallgraphOutput(sb.String())}, nil
 }
 
 func (t CallGraphTool) upsertNode(dir string, node *struct {

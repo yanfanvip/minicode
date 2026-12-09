@@ -566,6 +566,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		toolsRegBoot = lr.Tools
 	}
 	agentToolsBoot := tool.ForAgentFromRegistries(agent.Tools, toolsRegBoot, lr.Tools)
+	// callgraph 索引只在手动构建（UI 构建、callgraph 会话 sync_changed）后存在；
+	// 未手动构建的项目不启用 callgraph 工具，避免模型对着空/缺索引反复落空后弃用。
+	// callgraph 代理（图谱管理/构建入口）除外，它需要该工具来手动构建索引。
+	if agent.ID != "callgraph" && !lr.callGraphIndexBuilt(ctx, dataDir) {
+		agentToolsBoot = tool.ExcludeFromTools(agentToolsBoot, "callgraph")
+		slog.Info("callgraph tool disabled: index not built", "dir", dataDir)
+	}
 	cachedProviderTools := make([]provider.ToolDefinition, 0, len(agentToolsBoot))
 	for _, t := range agentToolsBoot {
 		cachedProviderTools = append(cachedProviderTools, provider.ToolDefinition{
