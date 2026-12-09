@@ -57,7 +57,9 @@ func itemExtractionPromptSection(open []*session.OpenItem) string {
 		"```json\n" +
 		`{"new_items":[{"kind":"issue|todo|info","content":"自包含描述（脱离上下文也能看懂）"}],"resolved_ids":["itm_xxx"]}` +
 		"\n```\n" +
-		"resolved_ids 只填上面清单中确实已完成的条目 id，不确定就不填。new_items 不要与已有事项重复。")
+		"resolved_ids 只填上面清单中确实已完成、已过时或已与当前代码无关的条目 id，不确定就不填。" +
+		"new_items 只提取未完成任务、确认的问题或后续必需的关键信息：调查过程、临时分析、" +
+		"过时信息不要提取，且不得与上面清单中已有条目重复。")
 	return sb.String()
 }
 

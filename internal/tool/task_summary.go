@@ -28,9 +28,11 @@ func (TaskSummaryTool) ID() string { return "task_summary" }
 func (TaskSummaryTool) Description() string {
 	return `任务进度/TODO 清单/会话总结工具。
 progress 写当前任务进度或执行计划（topic+content，覆盖上一次），写完后每一步都能在上下文中看到；
-record 记一条遗留事项（kind=issue|todo|info，content 自包含，返回 id）；
+record 记一条遗留事项（kind=issue|todo|info，content 自包含，返回 id）——只记重要信息：
+可执行的未完成任务、确认的问题、跨会话必需的关键事实；调查过程、临时分析、过时信息不要记，
+record 前先 list 查重，同一问题已有条目时勿重复记录；
 done 勾销事项（id）；list 查询事项（可选 kind/status 过滤，默认 open，范围=本目录全部会话）；
-create 会话结束写最终总结（有可复用结果时）。
+create 会话结束写最终总结（有可复用结果时），写前先 list 自查、勾销已完成/过时/已无关的事项。
 多步/复杂任务开始前用 record 建 TODO 清单、每完成一项 done 勾销，失败或换会话后清单仍可见。
 参数: action(progress|create|record|done|list), topic, content, kind, id(done), status(list)`
 }

@@ -219,15 +219,21 @@ func sessionSummaryPrompt() string {
 ` + "```" + `
 - content ≤500 字：做了什么、改了哪些文件/模块、关键决策、最终结果
 - 不复述对话，只提炼关键信息
+- 写总结前先用 {"action":"list"} 自查清单：已完成的、已过时或与当前代码已无关的事项（含调查记录）
+  立即 done 勾销，只留真正遗留的 todo/issue —— 不随任务结束清理的旧信息会污染后续任务的上下文
 
-**执行中发现问题、遗留未完成任务或值得跨会话携带的关键信息时**，随手 record 一条遗留事项（content 自包含）。open 事项与 progress 会合并注入后续轮次/新会话的「任务与待办」块（重复内容自动收敛为 id）；完成后用 done 勾销。会话结束写总结时，把仍未勾销的事项一并 record，避免丢失：
+**记录遗留事项先判断是否重要**——非重要信息不进清单，尤其不要记调查类型的信息：排查过程、临时分析、
+用完即弃的中间结论，以及与当前代码已无关的过时信息（问题已修复/已被覆盖）。只 record：
+可执行的未完成任务（todo）、确认的 bug/风险（issue）、后续任务确实需要的关键事实（info）。
+record 前先用 {"action":"list"} 查重（含本目录其他会话）：同一问题已有条目时不要重复 record，
+沿用已有 id 即可；完成后用 done 勾销。open 事项与 progress 会合并注入后续轮次/新会话的「任务与待办」块：
 ` + "```" + `json
+{"action":"list"}
 {"action":"record", "kind":"issue|todo|info", "content":"<自包含描述>"}
 {"action":"done", "id":"<record 返回的 id>"}
 ` + "```" + `
-- kind：issue=发现的问题/风险，todo=未完成任务，info=关键信息
-- 同一条内容不要既写 progress 又 record：progress 记当前阶段与下一步，record 记需要跨会话保留的独立事项
-- 不确定清单里有哪些事项时用 {"action":"list"} 查询（含本目录其他会话）`
+- kind：issue=确认的问题/风险，todo=未完成任务，info=跨会话关键信息（不是调查记录）
+- 同一条内容不要既写 progress 又 record：progress 记当前阶段与下一步，record 记需要跨会话保留的独立事项`
 }
 
 // planStructureHint is a one-line plan template for Plan agent.
