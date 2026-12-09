@@ -51,9 +51,30 @@ func (s *Store) DeleteByDirectory(directory string) error {
 	return tx.Commit()
 }
 
+// FTS5 schema for symbol_search_fts, mirrored from db/workspace/100_init.sql.
+// PurgeDirectory drops and recreates the table instead of deleting rows one by
+// one, so these statements must stay in sync with the migration.
+const (
+	symbolFTSDropTable    = `DROP TABLE IF EXISTS symbol_search_fts`
+	symbolFTSCreateTable  = `CREATE VIRTUAL TABLE IF NOT EXISTS symbol_search_fts USING fts5(symbol_id UNINDEXED, name, qualified_name, signature, doc, file_path, tokenize='unicode61')`
+	symbolFTSDropTrigger  = `DROP TRIGGER IF EXISTS symbol_search_fts_delete`
+	symbolFTSCreateTrigger = `CREATE TRIGGER IF NOT EXISTS symbol_search_fts_delete AFTER DELETE ON symbol_index BEGIN
+		DELETE FROM symbol_search_fts WHERE symbol_id = old.id;
+	END`
+)
+
 // PurgeDirectory removes all semantic index data for a workspace in a single
 // transaction. Replaces the separate DeleteByDirectory + DeleteRelationsByDirectory
 // + DeleteFileIndexByDirectory calls to reduce WAL writes and lock overhead.
+//
+// The symbol_index delete trigger removes one FTS row per deleted symbol via
+// `WHERE symbol_id = old.id`, and symbol_id is UNINDEXED, so every row delete
+// scans the whole FTS table: a full rebuild of a few thousand symbols spent
+// ~7s in that O(n²) path (measured). Dropping the FTS table and its delete
+// trigger first makes the purge a plain index scan — same measured result in
+// ~90ms — after which the empty table and trigger are recreated in the same
+// transaction (SQLite holds the write lock throughout, so no concurrent write
+// can observe the missing table).
 func (s *Store) PurgeDirectory(directory string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -61,13 +82,23 @@ func (s *Store) PurgeDirectory(directory string) error {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		symbolFTSDropTrigger,
+		symbolFTSDropTable,
 		`DELETE FROM call_index WHERE directory = ?`,
 		`DELETE FROM import_index WHERE directory = ?`,
 		`DELETE FROM symbol_relation WHERE directory = ?`,
 		`DELETE FROM file_index WHERE directory = ?`,
 		`DELETE FROM symbol_index WHERE directory = ?`,
+		symbolFTSCreateTable,
+		symbolFTSCreateTrigger,
 	} {
-		if _, err := tx.Exec(q, directory); err != nil {
+		if strings.Contains(q, "?") {
+			if _, err := tx.Exec(q, directory); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
 	}

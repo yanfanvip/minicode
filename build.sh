@@ -7,9 +7,16 @@
 # Unix PTY uses creack/pty; Windows uses go-pty (ConPTY, also CGO-free).
 #
 # GRAMMAR_TAGS selects which tree-sitter grammars are embedded. gotreesitter
-# embeds all ~206 by default, about 20 MB of the binary; grammar_set_core keeps the
-# ~55 mainstream languages, which covers every language with a hand-written
-# extractor here. Build with GRAMMAR_TAGS= to embed all of them again.
+# embeds all ~206 by default, about 20 MB of the binary; the default below is a
+# grammar_subset build with the 41 languages minicode indexes (129.7 MB total
+# binary vs 135.5 MB for grammar_set_core, 142 MB for everything). Files whose
+# language is not selected are skipped by DetectLanguage during indexing, so
+# only symbol-index coverage shrinks — file read/grep/edit are unaffected.
+# Build with GRAMMAR_TAGS=grammar_set_core (or empty for all) to widen coverage.
+#
+# When editing the list: one grammar_subset_<lang> tag per language, names match
+# the blob files (e.g. grammar_subset_c_sharp). grammar_subset and
+# grammar_set_core are mutually exclusive build tags.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +30,7 @@ if [ -f "$VERSION_FILE" ]; then
 fi
 echo "==> Building version: ${VERSION}"
 
-GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_set_core}"
+GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_subset grammar_subset_go grammar_subset_python grammar_subset_javascript grammar_subset_typescript grammar_subset_tsx grammar_subset_java grammar_subset_rust grammar_subset_c grammar_subset_cpp grammar_subset_c_sharp grammar_subset_swift grammar_subset_kotlin grammar_subset_scala grammar_subset_dart grammar_subset_zig grammar_subset_objc grammar_subset_elixir grammar_subset_haskell grammar_subset_bash grammar_subset_php grammar_subset_ruby grammar_subset_perl grammar_subset_lua grammar_subset_r grammar_subset_vue grammar_subset_svelte grammar_subset_angular grammar_subset_html grammar_subset_css grammar_subset_scss grammar_subset_json grammar_subset_yaml grammar_subset_toml grammar_subset_xml grammar_subset_markdown grammar_subset_sql grammar_subset_graphql grammar_subset_proto grammar_subset_make grammar_subset_cmake grammar_subset_dockerfile}"
 
 # ── Embedding runtime dependencies (Linux / fnpack only) ─────────────────────
 # The Linux build compiles with CGO + `-tags ORT` so the embedder runs on the

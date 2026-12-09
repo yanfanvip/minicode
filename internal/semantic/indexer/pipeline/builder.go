@@ -39,18 +39,18 @@ type Pipeline struct {
 
 // NewPipeline creates a build pipeline with sensible defaults.
 //
-// Worker count is capped at min(2, NumCPU/4) to avoid saturating the machine
-// during tree-sitter GLR parsing (CPU-intensive, non-preemptible). On 16-core
-// machines this yields 2 workers instead of the previous 8, preventing 1600%
-// CPU usage while still keeping the parse pipeline busy. Override via the
-// Pipeline.Workers field after construction.
+// Worker count is min(4, max(2, NumCPU/2)): tree-sitter GLR parsing is
+// CPU-intensive, so a single worker leaves half the machine idle (measured
+// 4.16s → 3.33s on 539 files going from 2 to 4 workers), while past 4 the
+// gains flatten (8 workers: 3.08s) and CPU usage spikes during GLR parsing.
+// Override via the Pipeline.Workers field after construction.
 func NewPipeline(index *semindex.Store, legacy *callgraph.Store) *Pipeline {
-	w := runtime.NumCPU() / 4
-	if w < 1 {
-		w = 1
-	}
-	if w > 2 {
+	w := runtime.NumCPU() / 2
+	if w < 2 {
 		w = 2
+	}
+	if w > 4 {
+		w = 4
 	}
 	return &Pipeline{
 		Index:     index,
