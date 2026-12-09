@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
+	"github.com/prasenjeet-symon/minicode/internal/bundle"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider/embedmodel"
 )
@@ -211,22 +213,25 @@ func (e *LocalEmbedder) prepareModel(ctx context.Context) error {
 	modelPath := filepath.Join(e.baseDir, embedmodel.ModelFileName)
 	markerPath := filepath.Join(e.baseDir, ".minicode-model.sha256")
 
-	// Prefer a model bundled next to the executable (the fnpack package ships
-	// one so the app works fully offline). Copy it into the cache dir when the
-	// cache is missing or out of date; otherwise keep using the cache.
-	if bundled, ok := bundledModelPath(); ok && !modelCacheFresh(e.baseDir) {
-		want, err := os.ReadFile(bundled)
-		if err == nil && sha256Hex(want) == embedmodel.ModelSHA256 {
-			if err := os.WriteFile(modelPath, want, 0o644); err == nil {
+	// Prefer the model embedded in the binary (the fnpack package ships no
+	// separate model file anymore); fall back to a model next to the
+	// executable for pre-3.1.1 layouts when the build carries no embedded
+	// copy. Copy it into the cache dir when the cache is missing or out of
+	// date; otherwise keep using the cache.
+	if !modelCacheFresh(e.baseDir) {
+		src, srcName, ok := bundledModelSource()
+		if ok && sha256Hex(src) == embedmodel.ModelSHA256 {
+			if werr := os.WriteFile(modelPath, src, 0o644); werr == nil {
 				if err := os.WriteFile(markerPath, []byte(embedmodel.ModelSHA256), 0o644); err != nil {
 					slog.Warn("local embedder: failed to write model marker", "err", err)
 				}
-				slog.Debug("local embedder: materialized bundled model", "src", bundled, "dir", e.baseDir)
+				slog.Debug("local embedder: materialized bundled model", "src", srcName, "dir", e.baseDir)
 				return nil
+			} else {
+				slog.Warn("local embedder: failed to copy bundled model, falling back", "err", werr)
 			}
-			slog.Warn("local embedder: failed to copy bundled model, falling back", "err", err)
-		} else if err == nil {
-			slog.Warn("local embedder: bundled model checksum mismatch, ignoring", "path", bundled)
+		} else if ok {
+			slog.Warn("local embedder: bundled model checksum mismatch, ignoring", "src", srcName)
 		}
 	}
 
@@ -263,7 +268,8 @@ func modelCacheFresh(baseDir string) bool {
 }
 
 // bundledModelPath returns the path of a model shipped next to the executable
-// (fnpack installs model.onnx into app/server/) when one exists there.
+// (the pre-3.1.1 fnpack layout that installed model.onnx into app/server/)
+// when one exists there.
 func bundledModelPath() (string, bool) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -274,6 +280,24 @@ func bundledModelPath() (string, bool) {
 		return "", false
 	}
 	return p, true
+}
+
+// bundledModelSource resolves model weights bundled with the binary: the copy
+// embedded in the executable on Linux builds (see internal/bundle) wins, then
+// a model.onnx next to the executable (pre-3.1.1 fnpack layout). The caller
+// must verify the hash. ok=false when neither source exists.
+func bundledModelSource() ([]byte, string, bool) {
+	if runtime.GOOS == "linux" {
+		if b := bundle.Model(); len(b) > 0 {
+			return b, "embedded", true
+		}
+	}
+	if p, ok := bundledModelPath(); ok {
+		if b, err := os.ReadFile(p); err == nil {
+			return b, p, true
+		}
+	}
+	return nil, "", false
 }
 
 func sha256Hex(b []byte) string {
@@ -392,11 +416,17 @@ func (e *LocalEmbedder) buildORTPipeline(ctx context.Context) error {
 }
 
 // ortLibraryPath locates libonnxruntime.so: MINICODE_ORT_LIB wins, then the
-// directory of the executable. Returns "" to let the ORT library use its
-// default search path.
+// copy embedded in the binary (materialized into a content-addressed dir
+// under the embed cache), then the directory of the executable (pre-3.1.1
+// fnpack layout). Returns "" to let the ORT library use its default search
+// path. ONNX Runtime cannot be linked statically — the Go bindings dlopen it
+// — so the embedded bytes are written to disk before loading.
 func ortLibraryPath() string {
 	if v := strings.TrimSpace(os.Getenv("MINICODE_ORT_LIB")); v != "" {
 		return v
+	}
+	if dir, ok := embeddedOrtLibDir(); ok {
+		return dir
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -409,6 +439,54 @@ func ortLibraryPath() string {
 		}
 	}
 	return ""
+}
+
+// embeddedOrtLibDir materializes the ONNX Runtime shared library embedded in
+// the binary (Linux builds) into <embed-cache>/ort-<sha8>/libonnxruntime.so
+// and returns that directory. Idempotent: an existing file with the expected
+// size is reused (skipping the hash of 34 MB), otherwise the bytes are
+// written through a temp file and renamed into place. Returns ok=false when
+// the build carries no embedded library or the cache dir cannot be written,
+// letting the caller fall back to other locations.
+func embeddedOrtLibDir() (string, bool) {
+	data := bundle.OrtLibrary()
+	if len(data) == 0 {
+		return "", false
+	}
+	dir := filepath.Join(paths.EmbedModelDir(), "ort-"+sha256Hex(data)[:8])
+	lib := filepath.Join(dir, "libonnxruntime.so")
+	if st, err := os.Stat(lib); err == nil && st.Size() == int64(len(data)) {
+		return dir, true
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Warn("local embedder: cannot materialize embedded ONNX Runtime", "dir", dir, "err", err)
+		return "", false
+	}
+	tmp, err := os.CreateTemp(dir, ".so-*")
+	if err != nil {
+		slog.Warn("local embedder: cannot stage embedded ONNX Runtime", "dir", dir, "err", err)
+		return "", false
+	}
+	tmpPath := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmpPath)
+		slog.Warn("local embedder: cannot write embedded ONNX Runtime", "path", tmpPath, "err", errors.Join(werr, cerr))
+		return "", false
+	}
+	if err := os.Chmod(tmpPath, 0o755); err != nil {
+		_ = os.Remove(tmpPath)
+		slog.Warn("local embedder: cannot chmod embedded ONNX Runtime", "path", tmpPath, "err", err)
+		return "", false
+	}
+	if err := os.Rename(tmpPath, lib); err != nil {
+		_ = os.Remove(tmpPath)
+		slog.Warn("local embedder: cannot install embedded ONNX Runtime", "path", lib, "err", err)
+		return "", false
+	}
+	slog.Info("local embedder: materialized embedded ONNX Runtime", "path", lib)
+	return dir, true
 }
 
 // buildSimpleGoPipeline creates a Hugot session using the pure-Go simplego

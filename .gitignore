@@ -35,3 +35,8 @@ workspaces/
 package-lock.json
 # Embedding runtime deps for the Linux/ORT build (downloaded by build.sh)
 .embed-deps/
+
+# Staged Linux runtime files copied into internal/bundle/assets by build.sh
+# (embedded into the binary; not committed)
+internal/bundle/assets/*.onnx
+internal/bundle/assets/*.so

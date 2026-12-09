@@ -2,24 +2,19 @@ package agent
 
 import "testing"
 
-// useHeuristicEstimator disables the shared BPE codec for one test so legacy
-// fixtures built on the character-heuristic scale keep asserting behavior
-// (tier triggers, convergence) instead of estimator internals. Safe because
-// package tests run sequentially without t.Parallel.
+// useHeuristicEstimator used to flip the estimator back to the character
+// heuristic when a BPE codec was also available. The heuristic is now the
+// only estimator (tiktoken-go was removed), so this helper is a no-op kept
+// for the existing compaction test call sites. Safe because package tests
+// run sequentially without t.Parallel.
 func useHeuristicEstimator(t *testing.T) {
 	t.Helper()
-	old := bpeCodec
-	bpeCodec = nil
-	t.Cleanup(func() { bpeCodec = old })
 }
 
-func TestBPETokenizer_CountsRealisticText(t *testing.T) {
-	codec := bpeTokenizer()
-	if codec == nil {
-		t.Skip("bpe codec unavailable")
-	}
-	// Sanity: mixed CJK/English/code text should estimate within a plausible
-	// band — not the character-heuristic's exact values, just sane.
+// TestEstimateTextTokens_HeuristicBand asserts the character heuristic lands
+// in a plausible band for mixed CJK/English/code text — not exact BPE counts,
+// just sane window-budget numbers.
+func TestEstimateTextTokens_HeuristicBand(t *testing.T) {
 	cases := []struct {
 		text string
 		min  int

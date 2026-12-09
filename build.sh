@@ -27,11 +27,13 @@ GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_set_core}"
 
 # ── Embedding runtime dependencies (Linux / fnpack only) ─────────────────────
 # The Linux build compiles with CGO + `-tags ORT` so the embedder runs on the
-# ONNX Runtime CPU backend (~80x faster than the pure-Go backend) and ships
-# the int8 model. hugot links a static Rust tokenizer; the ORT shared library
-# and the int8 model are copied into the fnpack app dir by the root build.sh.
+# ONNX Runtime CPU backend (~80x faster than the pure-Go backend). hugot links
+# a static Rust tokenizer (libtokenizers.a) at build time; the int8 model and
+# libonnxruntime.so are staged into internal/bundle/assets/ and embedded in
+# the binary, so the fnpack package ships only the executable (root build.sh).
 DEPS_DIR="${ROOT}/.embed-deps"
 INT8_MODEL_SHA256="b9837c19ce154ff0726d398ee77abbc03a7faf0476c6f93016c84e531be7ebb5"
+BUNDLE_ASSETS_DIR="${ROOT}/internal/bundle/assets"
 
 prepare_deps() {
   mkdir -p "$DEPS_DIR"
@@ -112,6 +114,12 @@ build_one() {
     cgo=1
     tags="$GRAMMAR_TAGS ORT"
     cgo_ldflags="-L${DEPS_DIR}"
+    # Stage the runtime files for go:embed (internal/bundle). The windows
+    # target never reads this directory (build-tagged out), so the parallel
+    # build is safe.
+    mkdir -p "$BUNDLE_ASSETS_DIR"
+    cp -f "$DEPS_DIR/model.onnx" "$BUNDLE_ASSETS_DIR/model.onnx"
+    cp -f "$DEPS_DIR/libonnxruntime.so" "$BUNDLE_ASSETS_DIR/libonnxruntime.so"
   fi
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$cgo" CGO_LDFLAGS="$cgo_ldflags" \
     go build -tags "$tags" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
