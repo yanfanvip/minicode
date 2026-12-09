@@ -64,6 +64,11 @@ export default function SessionSidebar() {
   const handleSelect = (id: string) => {
     if (location.pathname === `/session/${id}`) {
       closeIfMobile();
+      // Same pathname — state may still have desynced (e.g. a failed/stale
+      // selectSession during rapid switching left the old messages on screen).
+      // Re-invoke to self-heal; selectSession keeps the current window when
+      // the right messages are already showing, so this is cheap.
+      void session.selectSession(id);
       return;
     }
     navTo(`/session/${id}`);

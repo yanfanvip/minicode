@@ -558,7 +558,8 @@ export const SessionProvider: ParentComponent = (props) => {
     if (!sess) return;
     try {
       const updated = await updateSession(sess.id, { sessionType: mode });
-      setActiveSession(updated);
+      // Don't clobber the active session if the user switched away meanwhile.
+      if (activeSession()?.id === sess.id) setActiveSession(updated);
     } catch (e) {
       console.error('update session mode failed:', e);
     }
@@ -574,7 +575,8 @@ export const SessionProvider: ParentComponent = (props) => {
     if (!sess) return;
     try {
       const updated = await updateSession(sess.id, { model: modelId });
-      setActiveSession(updated);
+      // Don't clobber the active session if the user switched away meanwhile.
+      if (activeSession()?.id === sess.id) setActiveSession(updated);
     } catch (e) {
       console.error('update model failed:', e);
     }
@@ -661,6 +663,18 @@ export const SessionProvider: ParentComponent = (props) => {
     }
   }
 
+  // Transient failures during rapid switching would leave the sidebar highlight
+  // on the new session while the message window still showed the old one — and
+  // clicking the highlighted row again was a no-op (same pathname). Retry once.
+  async function getMessagesWithRetry(id: string): Promise<MessagePage> {
+    try {
+      return await getMessages(id);
+    } catch (e) {
+      console.warn('load messages failed, retrying once:', e);
+      return await getMessages(id);
+    }
+  }
+
   async function selectSession(id: string) {
     const prevId = activeSession()?.id;
     const switching = prevId != null && prevId !== id;
@@ -710,7 +724,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
     try {
       if (!alreadyShowing) {
-        const page = await getMessages(id);
+        const page = await getMessagesWithRetry(id);
         if (activeSession()?.id !== id) return;
         replaceMessageWindow({ ...page, hasMoreNewer: false });
       }
@@ -719,6 +733,10 @@ export const SessionProvider: ParentComponent = (props) => {
       // not the potentially-stale cached value.
       const sessionsList = await listSessions(server.directory());
       setSessions(sessionsList);
+      // Guard: during rapid switching, a slow response from an earlier
+      // selectSession call must NOT write the stale session back as active —
+      // that desynced the sidebar highlight from the rendered messages.
+      if (activeSession()?.id !== id) return;
       const fresh = sessionsList.find((s) => s.id === id);
       if (fresh) {
         setActiveSession(fresh);
