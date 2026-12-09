@@ -183,7 +183,7 @@ func parallelToolCallsPrompt() string {
 func projectNotesPrompt(canWriteFiles bool) string {
 	prompt := `## 项目笔记
 
-doc_retrieve 内联索引笔记摘录；任务中发现架构/流程/隐性约定且代码难验证时，用 notebook 沉淀精简笔记（≤600字，优先 bullet）。`
+doc_retrieve 内联索引笔记摘录；任务中发现架构/流程/隐性约定且代码难验证时，用 notebook 沉淀精简笔记（≤600字，优先 bullet）。信息/调查类任务的可复用结论同样须沉淀：沉淀前先查已有笔记，可覆盖/修改已过期或已存在内容，找不到才新建。`
 	if canWriteFiles {
 		prompt += ` 极短跨会话事实写 .minicode/MEMORY.md。`
 	}
@@ -209,7 +209,7 @@ func sessionSummaryPrompt() string {
 {"action":"progress", "topic":"<任务标题>", "content":"<已完成 / 进行中 / 下一步与卡点>"}
 {"action":"done", "id":"<record 返回的 id>"}
 ` + "```" + `
-- 单步任务、简单问答、纯探索不要建清单；有清单后按清单顺序执行，不跳步
+- 单步任务、简单问答、纯探索、信息/调查类任务不要建清单；有清单后按清单顺序执行，不跳步
 - 同一事项重复 record 不会产生重复条目（返回已有 id）
 - progress 只在阶段切换、遇到阻塞或方向变化时更新（内容 ≤500 字），不必每轮都写
 
@@ -223,7 +223,9 @@ func sessionSummaryPrompt() string {
   立即 done 勾销，只留真正遗留的 todo/issue —— 不随任务结束清理的旧信息会污染后续任务的上下文
 
 **记录遗留事项先判断是否重要**——非重要信息不进清单，尤其不要记调查类型的信息：排查过程、临时分析、
-用完即弃的中间结论，以及与当前代码已无关的过时信息（问题已修复/已被覆盖）。只 record：
+用完即弃的中间结论，以及与当前代码已无关的过时信息（问题已修复/已被覆盖）。信息/调查类任务的结论一律
+沉淀到笔记（见 AGENT.md「知识沉淀」：沉淀前先查已有笔记，可覆盖/修改已过期或已存在内容，找不到才新建），
+不 record 进清单。只 record：
 可执行的未完成任务（todo）、确认的 bug/风险（issue）、后续任务确实需要的关键事实（info）。
 record 前先用 {"action":"list"} 查重（含本目录其他会话）：同一问题已有条目时不要重复 record，
 沿用已有 id 即可；完成后用 done 勾销。open 事项与 progress 会合并注入后续轮次/新会话的「任务与待办」块：
