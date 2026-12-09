@@ -54,7 +54,7 @@ func TestToolCallAndSessionSummaryPromptBehavior(t *testing.T) {
 	if !strings.Contains(summary, "每完成一项立即") || !strings.Contains(summary, `"action":"done"`) {
 		t.Fatal("prompt should require closing checklist items as they finish")
 	}
-	if !strings.Contains(summary, "简单问答、纯探索不要建清单") {
+	if !strings.Contains(summary, "简单问答、纯探索、信息/调查类任务不要建清单") {
 		t.Fatal("prompt should not ask for a checklist on trivial tasks")
 	}
 	if !strings.Contains(summary, "会话结束且产生可复用任务结果") {
