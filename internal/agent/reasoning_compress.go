@@ -3,7 +3,8 @@ package agent
 // 长思考分级压缩（发送侧 reasoning_content 回传前使用）。
 //
 // 目标：对超过 500 字的思考内容在回传给上游前做分级压缩，降低上下文占用：
-//  1. 启发式瘦身：删除 fenced 代码块、超长 ASCII dump 串、折叠多余空行；
+//  1. 启发式瘦身：删除超过 10 行的 fenced 代码块（任意语言）、超长 ASCII dump
+//     串、折叠多余空行；
 //  2. 瘦身后 ≤2000 字直接使用瘦身版；
 //  3. 仍 >2000 字做双端保留截断（保开头推理起点 + 尾部结论）；
 //  4. 原文 >5000 字时截断丢语义太重，异步调用 LLM 生成要点摘要并"一次性定稿"
@@ -43,6 +44,11 @@ const (
 	reasoningLLMSummaryTriggerRunes = 5000
 	// reasoningLLMSummaryTargetRunes LLM 摘要的目标长度（字数）。
 	reasoningLLMSummaryTargetRunes = 400
+	// reasoningFenceMinStrippedLines 代码块正文超过该行数才删除（≤10 行的短
+	// 代码块原样保留）。
+	reasoningFenceMinStrippedLines = 10
+	// reasoningCodeBlockPlaceholder 被删除代码块的占位标记。
+	reasoningCodeBlockPlaceholder = "[代码块已省略]"
 )
 
 // reasoningCompressCache 进程内压缩结果缓存。entries 存当前回传版本
@@ -139,15 +145,6 @@ func compressReasoningHeuristic(text string) string {
 }
 
 var (
-	// 成对的 fenced code block：仅识别行首（允许缩进）的 ``` 围栏行，非贪婪
-	// 配对。避免把行中出现的三反引号（如「用 ``` 包住」）误当围栏起点吞掉
-	// 大段思考内容。(?:\A|\n) 保证起点前是文本边界或换行（Go 的 (?m)^ 在
-	// 无前导换行的字符串开头也会成立，但中间的非行首 ``` 不会命中）。
-	reasoningFencedBlock = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*?(?:\\n|^)[ \\t]*```")
-	// 文本末尾未闭合的 ``` 块：同样限定行首围栏起点。
-	reasoningOpenFence = regexp.MustCompile("(?s)(?m)(?:\\A|\\n)[ \\t]*```.*\\z")
-	// CJK 字符（中日韩表意文字/假名），用于区分「代码块残骸」与「自然语言续文」。
-	cjkRuneRe = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}]`)
 	// 连续 300+ 可打印 ASCII（base64/URL/hash 等 dump 串），中文不受影响。
 	reasoningLongDump = regexp.MustCompile("[\\x21-\\x7e]{300,}")
 	// 3 个以上连续换行。
@@ -156,50 +153,133 @@ var (
 	reasoningTrailingSpace = regexp.MustCompile("(?m)[ \t]+$")
 )
 
-// stripReasoningNoise 删除思考中的代码块与 dump 串、折叠空白，保留推理文字。
-func stripReasoningNoise(text string) string {
-	out := reasoningFencedBlock.ReplaceAllString(text, "\n[代码块已省略]\n")
-	out = reasoningOpenFence.ReplaceAllStringFunc(out, func(match string) string {
-		// 未闭合围栏不能无条件吞到文末：思考里行首的孤立 ```（如「用 ``` 包住」
-		// 换行书写）其后往往还有大量推理文字，整段删掉会让思考在 ``` 处「戛然而止」。
-		// 仅当围栏起点之后的内容像代码/数据（CJK 占比低）时才按未闭合代码块删除；
-		// 中文占主体说明是自然语言续文，保留原样（宁可少删，不可吞掉推理文字）。
-		rest := match
-		if i := strings.IndexByte(match, '`'); i >= 0 {
-			rest = match[i:]
+// fenceRun 解析行首围栏：返回围栏字符（` 或 ~）、连续长度，以及该行去掉围栏后
+// 是否只剩空白（即「只有围栏」的闭合行）。行首允许缩进；不足 3 个字符不算围栏。
+func fenceRun(line string) (ch byte, n int, only bool) {
+	s := strings.TrimLeft(line, " \t")
+	if s == "" || (s[0] != '`' && s[0] != '~') {
+		return 0, 0, false
+	}
+	ch = s[0]
+	for n < len(s) && s[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	return ch, n, strings.TrimSpace(s[n:]) == ""
+}
+
+// stripReasoningCodeBlocks 删除 fenced 代码块（``` 或 ~~~，语言标记不限：
+// go/sql/python/node/javascript/typescript/java/c/cpp/rust/bash 等一律按同一
+// 规则处理），但只删正文行数超过 reasoningFenceMinStrippedLines 的块——短
+// 代码块信息密度高、占用小，原样保留。
+func stripReasoningCodeBlocks(text string) string {
+	if !strings.Contains(text, "```") && !strings.Contains(text, "~~~") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		ch, n, _ := fenceRun(lines[i])
+		if ch == 0 {
+			out = append(out, lines[i])
+			continue
 		}
-		// 跳过围栏行本体（``` 及可选语言标记），只看其后内容。
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			rest = rest[nl+1:]
+		// 起始围栏行：向后寻找配对闭合行（同字符且长度不短于起始围栏，兼容
+		// ```` 包裹内含 ``` 的嵌套写法）。
+		closeIdx := -1
+		for j := i + 1; j < len(lines); j++ {
+			c2, n2, only := fenceRun(lines[j])
+			if only && c2 == ch && n2 >= n {
+				closeIdx = j
+				break
+			}
+		}
+		if closeIdx >= 0 {
+			if closeIdx-i-1 > reasoningFenceMinStrippedLines {
+				out = append(out, reasoningCodeBlockPlaceholder)
+			} else {
+				out = append(out, lines[i:closeIdx+1]...)
+			}
+			i = closeIdx
+			continue
+		}
+		// 未闭合围栏（思考被截断或模型忘记闭合）：不能无条件吞到文末——思考里
+		// 行首的孤立 ``` 之后往往还有大量推理文字。按行扫描出属于代码/数据的
+		// 前缀（遇到自然语言行即止），只有前缀超过行数阈值才删除，其后的推理
+		// 文字原样保留（宁可少删，不可吞掉推理）。
+		end, codeLines := unclosedFenceBodyEnd(lines, i+1)
+		if codeLines > reasoningFenceMinStrippedLines {
+			out = append(out, reasoningCodeBlockPlaceholder)
 		} else {
-			rest = ""
+			out = append(out, lines[i:end]...)
 		}
-		if looksLikeProse(rest) {
-			return match
+		i = end - 1
+	}
+	return strings.Join(out, "\n")
+}
+
+// unclosedFenceBodyEnd 从 start 行开始扫描未闭合代码块的正文，返回正文结束
+// 位置（不含）与其中的代码行数：空行视为块内延续，遇到自然语言行或另一处
+// 围栏行即终止（该行不属于代码块）。
+func unclosedFenceBodyEnd(lines []string, start int) (end, codeLines int) {
+	end = start
+	for j := start; j < len(lines); j++ {
+		if strings.TrimSpace(lines[j]) == "" {
+			continue
 		}
-		return "\n[代码块已省略]\n"
-	})
+		if ch, _, _ := fenceRun(lines[j]); ch != 0 {
+			break
+		}
+		if lineLooksProse(lines[j]) {
+			break
+		}
+		codeLines++
+		end = j + 1
+	}
+	return end, codeLines
+}
+
+// stripReasoningNoise 删除思考中的长代码块与 dump 串、折叠空白，保留推理文字。
+func stripReasoningNoise(text string) string {
+	out := stripReasoningCodeBlocks(text)
 	out = reasoningLongDump.ReplaceAllString(out, "[长串已省略]")
 	out = reasoningTrailingSpace.ReplaceAllString(out, "")
 	out = reasoningBlankRuns.ReplaceAllString(out, "\n\n")
 	return strings.TrimSpace(out)
 }
 
-// looksLikeProse 判断文本是否以自然语言为主：CJK 字符占非空白字符 10% 以上
-// 视为推理文字（应保留），否则视为代码/数据残骸（可删）。中文推理即使混有少量
-// 标识符/英文术语也远超阈值；纯代码（含少量中文注释）通常低于阈值——但注释
-// 密集的代码块被保留也无害（多占一点上下文，不丢推理语义）。
-func looksLikeProse(s string) bool {
-	nonSpace := 0
-	for _, r := range s {
-		if !unicode.IsSpace(r) {
-			nonSpace++
+// reasoningCodeSymbols 代码/数据行常见的 ASCII 符号；行内出现任一符号即视为
+// 代码行（含 `//`、`#` 注释），中文句读（，。：；）不在其中。
+const reasoningCodeSymbols = "{}()[]<>;=+*/\\|&%$#@\"'`_"
+
+// isCJK 判断是否为中日韩表意文字/假名。
+func isCJK(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
+}
+
+// lineLooksProse 判断单行是否更像自然语言推理文字：CJK 占非空白字符 10% 以上
+// 且行内没有代码符号。中文推理即使混有少量标识符/英文术语也远超阈值；代码行
+// （含中文注释、赋值/括号等符号）判为非 prose。纯英文句子无 CJK 会被当作代码
+// 行——未闭合残骸块宁可多删几行数据，也不吞掉整段中文推理。
+func lineLooksProse(line string) bool {
+	nonSpace, cjk := 0, 0
+	for _, r := range line {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		nonSpace++
+		if isCJK(r) {
+			cjk++
+		}
+		if r < 128 && strings.ContainsRune(reasoningCodeSymbols, r) {
+			return false
 		}
 	}
 	if nonSpace == 0 {
 		return false
 	}
-	cjk := len(cjkRuneRe.FindAllString(s, -1))
 	return cjk*10 >= nonSpace // cjk/nonSpace >= 0.1
 }
 
