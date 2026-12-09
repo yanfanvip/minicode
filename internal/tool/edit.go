@@ -104,14 +104,14 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 		return Result{}, fmt.Errorf("至少需要提供 symbol、old_string 或 start_line 之一来定位修改目标")
 	}
 
-	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
+	path, note := ResolveWorkspacePathRelaxed(tctx.SessionDir, tctx.ProjectDir, input.Path)
 	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
 		return Result{}, err
 	}
 
 	content, err := readFile(path)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("%w%s", err, pathErrorHint(tctx.SessionDir, tctx.ProjectDir, path))
 	}
 
 	// ── Resolve edit region ──────────────────────────────────────────────────
@@ -281,7 +281,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 			return Result{}, err
 		}
 		SyncCallGraphAfterWrite(tctx, path)
-		return Result{Title: input.Path, Output: output}, nil
+		return Result{Title: input.Path, Output: prependPathNote(note, output)}, nil
 	}
 
 	if !hasRegion {
@@ -302,7 +302,7 @@ func (t EditTool) Execute(_ context.Context, args json.RawMessage, tctx Context)
 	origLines := strings.Count(content[:editStart], "\n") + 1
 	newEndLines := strings.Count(input.NewString, "\n") + 1
 	output := fmt.Sprintf("已替换（%s），第 %d-%d 行区域。", regionSource, origLines, origLines+newEndLines-1)
-	return Result{Title: input.Path, Output: output}, nil
+	return Result{Title: input.Path, Output: prependPathNote(note, output)}, nil
 }
 
 // ---------------------------------------------------------------------------

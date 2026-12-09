@@ -3855,6 +3855,13 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 
 	prompt += fmt.Sprintf("\n\n## 状态路径\n%s（notes/archives/plan）\n", paths.StateRoot(stateDir))
 
+	// Disclose the depth-1 layout of the working directory: in multi-repo
+	// workspaces (e.g. repo checkouts below the workspace root) relative tool
+	// paths must carry the subdirectory prefix, which models routinely miss.
+	if hint := orient.SubdirLine(workDir); hint != "" {
+		prompt += "\n### 工作目录结构\n" + hint + "\n"
+	}
+
 	if agentMDContent != "" {
 		prompt += filterAgentMDForRole(agentMDContent, a.ID)
 	}

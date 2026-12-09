@@ -48,18 +48,26 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	}
 
 	searchDir := tctx.SessionDir
+	var pathNote string
 	if input.Path != "" {
 		if filepath.IsAbs(input.Path) {
 			// Absolute paths are an intentional escape hatch (matches read.go).
 			searchDir = input.Path
 		} else {
-			searchDir = filepath.Join(tctx.SessionDir, input.Path)
+			resolved, note := ResolveWorkspacePathRelaxed(tctx.SessionDir, tctx.ProjectDir, input.Path)
+			pathNote = note
+			searchDir = resolved
 			// A relative path is expected to stay within the sandbox; reject
 			// one that escapes via ".." (e.g. "../../etc") instead of
 			// silently searching (and matching) outside SessionDir.
 			if !underDir(filepath.Clean(searchDir), filepath.Clean(tctx.SessionDir)) {
 				return Result{}, fmt.Errorf("path 超出会话目录范围: %s", input.Path)
 			}
+		}
+	}
+	if pathNote == "" && filepath.Clean(searchDir) != filepath.Clean(tctx.SessionDir) {
+		if rel, err := filepath.Rel(tctx.SessionDir, filepath.Clean(searchDir)); err == nil && rel != "." {
+			pathNote = fmt.Sprintf("搜索目录 %s，结果路径相对该目录", filepath.ToSlash(rel))
 		}
 	}
 
@@ -123,12 +131,12 @@ func (GrepTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	if len(results) == 0 {
 		return Result{
 			Title:  input.Pattern,
-			Output: "未找到匹配项",
+			Output: prependPathNote(pathNote, "未找到匹配项"),
 		}, nil
 	}
 
 	return Result{
 		Title:  fmt.Sprintf("%s（%d 个匹配）", input.Pattern, len(results)),
-		Output: LimitToolOutputForTool("grep", strings.Join(results, "\n")),
+		Output: LimitToolOutputForTool("grep", prependPathNote(pathNote, strings.Join(results, "\n"))),
 	}, nil
 }

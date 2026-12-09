@@ -35,7 +35,7 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
+	path, note := ResolveWorkspacePathRelaxed(tctx.SessionDir, tctx.ProjectDir, input.Path)
 	if err := GuardWritablePath(tctx.SessionDir, tctx.ProjectDir, path); err != nil {
 		return Result{}, err
 	}
@@ -53,6 +53,6 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 
 	return Result{
 		Title:  filepath.Base(path),
-		Output: fmt.Sprintf("已写入 %d 字节到 %s", len(input.Content), path),
+		Output: prependPathNote(note, fmt.Sprintf("已写入 %d 字节到 %s", len(input.Content), path)),
 	}, nil
 }

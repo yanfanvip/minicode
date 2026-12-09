@@ -214,6 +214,11 @@ func BuildFull(in Input) string {
 	if in.DocEmbedModel != "" {
 		fmt.Fprintf(&b, "\n文档 embedding 模型: %s\n", in.DocEmbedModel)
 	}
+	if hint := SubdirLine(in.WorkDir); hint != "" {
+		b.WriteString("\n### 目录结构\n")
+		b.WriteString(hint)
+		b.WriteString("\n")
+	}
 	b.WriteString("\n说明: project_context doc_tree 仅含已索引文档，不含 .go 源码。\n")
 	out := b.String()
 	if len(out) > MaxFullBytes {

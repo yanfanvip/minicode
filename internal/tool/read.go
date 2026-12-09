@@ -19,7 +19,7 @@ func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "文件或目录路径"},
+			"path": {"type": "string", "description": "文件或目录路径（相对路径基于工作目录；省略子目录前缀时会自动纠正并提示）"},
 			"max_depth": {
 				"type": "integer",
 				"description": "当路径是目录时，展开的最大深度（默认 3）。设为 0 表示无限制。"
@@ -42,11 +42,11 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		return Result{}, fmt.Errorf("parse args: %w", err)
 	}
 
-	path := ResolveWorkspacePath(tctx.SessionDir, tctx.ProjectDir, input.Path)
+	path, note := ResolveWorkspacePathRelaxed(tctx.SessionDir, tctx.ProjectDir, input.Path)
 
 	info, err := os.Stat(path)
 	if err != nil {
-		return Result{}, fmt.Errorf("stat %s (resolved from %s): %w", path, input.Path, err)
+		return Result{}, fmt.Errorf("stat %s (resolved from %s): %w%s", path, input.Path, err, pathErrorHint(tctx.SessionDir, tctx.ProjectDir, path))
 	}
 
 	if info.IsDir() {
@@ -60,7 +60,7 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 		}
 		return Result{
 			Title:  filepath.Base(path) + "/",
-			Output: LimitToolOutputForTool("read", out),
+			Output: LimitToolOutputForTool("read", prependPathNote(note, out)),
 		}, nil
 	}
 
@@ -98,6 +98,6 @@ func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 
 	return Result{
 		Title:  filepath.Base(path),
-		Output: LimitToolOutputForTool("read", out),
+		Output: LimitToolOutputForTool("read", prependPathNote(note, out)),
 	}, nil
 }

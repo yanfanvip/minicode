@@ -236,3 +236,36 @@ func SocketPath(_ string) string {
 	}
 	return filepath.Join(GlobalRoot(), "minicode.sock")
 }
+
+// TopLevelDirs lists interesting depth-1 subdirectory names (with trailing "/")
+// below dir, skipping hidden dirs and heavy build/dependency dirs. Used to
+// disclose workspace layout so relative paths carry the right subdirectory
+// prefix. Returns nil when dir is empty or unreadable.
+func TopLevelDirs(dir string, max int) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	if max <= 0 {
+		max = 8
+	}
+	entries, err := os.ReadDir(filepath.Clean(dir))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+			continue
+		}
+		names = append(names, name+"/")
+		if len(names) >= max {
+			break
+		}
+	}
+	return names
+}

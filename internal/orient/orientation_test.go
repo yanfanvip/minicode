@@ -1,6 +1,8 @@
 package orient
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,5 +45,28 @@ func TestNextStepHint(t *testing.T) {
 	hint := nextStepHint(Snapshot{DocFiles: 5, CGNodes: 10}, Input{CallGraphOn: true})
 	if !strings.Contains(hint, "project_context") {
 		t.Fatalf("expected overview hint: %q", hint)
+	}
+}
+
+// 多仓工作区披露：概览里应给出一级子目录与相对路径前缀说明。
+func TestBuildFull_SubdirDisclosure(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"source", "web"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := BuildFull(Input{WorkDir: dir})
+	if !strings.Contains(out, "### 目录结构") {
+		t.Fatalf("expected directory section, got %q", out)
+	}
+	if !strings.Contains(out, "source/") || !strings.Contains(out, "子目录前缀") {
+		t.Fatalf("expected subdir hint, got %q", out)
+	}
+}
+
+func TestSubdirLine_EmptyWhenNoSubdirs(t *testing.T) {
+	if got := SubdirLine(t.TempDir()); got != "" {
+		t.Fatalf("expected empty hint, got %q", got)
 	}
 }

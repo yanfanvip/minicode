@@ -1,9 +1,12 @@
 package orient
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
 // architectureModuleHints parses documents/ARCHITECTURE.md layer table for compact L0 hints.
@@ -49,4 +52,16 @@ func moduleShortName(dir string) string {
 		return dir[i+1:]
 	}
 	return dir
+}
+
+// SubdirLine discloses the depth-1 subdirectory layout of workDir, so agents
+// know relative read/grep paths must carry the subdirectory prefix when the
+// code lives one level below the workspace root (multi-repo workspaces).
+func SubdirLine(workDir string) string {
+	dirs := paths.TopLevelDirs(workDir, 8)
+	if len(dirs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("- 一级子目录: %s\n- 相对路径（read/grep/edit 等）需带子目录前缀，如 %s某个文件；也可用绝对路径",
+		strings.Join(dirs, " "), dirs[0])
 }
