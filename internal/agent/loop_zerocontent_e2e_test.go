@@ -29,6 +29,17 @@ func (m *zeroContentMockProvider) Models() []provider.ModelInfo {
 }
 
 func (m *zeroContentMockProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	// 后台 handoff 摘要请求与主流程无关：不计入 calls，直接正常收尾。
+	if isSummaryRequest(req) {
+		ch := make(chan provider.StreamEvent, 2)
+		go func() {
+			defer close(ch)
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "ok"}
+			f := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &f}
+		}()
+		return ch, nil
+	}
 	m.calls++
 	n := m.calls
 	ch := make(chan provider.StreamEvent, 8)
@@ -57,6 +68,17 @@ func (m *alwaysEmptyMockProvider) Models() []provider.ModelInfo {
 }
 
 func (m *alwaysEmptyMockProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	// 后台 handoff 摘要请求与主流程无关：不计入 calls，直接正常收尾。
+	if isSummaryRequest(req) {
+		ch := make(chan provider.StreamEvent, 2)
+		go func() {
+			defer close(ch)
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "ok"}
+			f := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &f}
+		}()
+		return ch, nil
+	}
 	m.calls++
 	ch := make(chan provider.StreamEvent, 4)
 	go func() {
@@ -143,6 +165,8 @@ func TestRunLoopRetriesZeroContentFinish(t *testing.T) {
 	if err := newZeroContentRunner(dir, store, mock).RunLoop(context.Background(), sessID, "build", 0, 0, "none"); err != nil {
 		t.Fatalf("RunLoop: %v", err)
 	}
+	// 等后台 handoff 摘要 goroutine 写完临时库，再做断言与清理。
+	waitHandoffDone(t, sessID)
 	if mock.calls < 3 {
 		t.Fatalf("expected the stream to be re-issued after zero-content finishes, calls = %d", mock.calls)
 	}
@@ -187,6 +211,8 @@ func TestRunLoopPersistErrorOnPersistentZeroContent(t *testing.T) {
 	if err := newZeroContentRunner(dir, store, mock).RunLoop(context.Background(), sessID, "build", 0, 0, "none"); err != nil {
 		t.Fatalf("RunLoop: %v", err)
 	}
+	// 等后台 handoff 摘要 goroutine 写完临时库，再做断言与清理。
+	waitHandoffDone(t, sessID)
 
 	msgs, err := store.GetMessages(sessID, "", 100)
 	if err != nil {

@@ -30,6 +30,17 @@ func (m *e2eMockProvider) Models() []provider.ModelInfo {
 }
 
 func (m *e2eMockProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	// 后台 handoff 摘要请求与主流程无关：不计入 calls/round，直接正常收尾。
+	if isSummaryRequest(req) {
+		ch := make(chan provider.StreamEvent, 2)
+		go func() {
+			defer close(ch)
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "ok"}
+			f := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &f}
+		}()
+		return ch, nil
+	}
 	m.calls = append(m.calls, req)
 	round := m.round
 	m.round++
@@ -136,6 +147,8 @@ func TestRunLoopToolPartKeepsToolAndCallID(t *testing.T) {
 	if err := lr.RunLoop(context.Background(), sessID, "build", 0, 0, "none"); err != nil {
 		t.Fatalf("RunLoop: %v", err)
 	}
+	// 等后台 handoff 摘要 goroutine 写完临时库，再做断言与清理。
+	waitHandoffDone(t, sessID)
 
 	// 1) tool part 持久化后 Tool/CallID 不能丢
 	msgs, err := store.GetMessages(sessID, "", 100)

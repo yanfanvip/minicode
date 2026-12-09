@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/bus"
 	"github.com/prasenjeet-symon/minicode/internal/db"
@@ -133,20 +132,7 @@ func reqText(mock *captureProvider) string {
 	return sb.String()
 }
 
-// waitHandoffDone waits until no background handoff summarizer is running for
-// the session, so assertions see the final persisted digest and the goroutine
-// never outlives the test database.
-func waitHandoffDone(t *testing.T, sessID session.SessionID) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, busy := handoffInFlight.Load(sessID); !busy {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("handoff summarizer for %s did not finish", sessID)
-}
+// runResumeLoop 的调用方随后用 waitHandoffDone（loop_handoff_test.go）等它。
 
 // TestFirstTurnCarriesStoredHandoffSummary 验证：新会话首轮直接把上一会话
 // 已持久化的 handoff 摘要注入 L1 —— 一次 DB 读取，不调用总结器，不阻塞首轮。

@@ -35,6 +35,17 @@ func (m *editDedupMockProvider) Models() []provider.ModelInfo {
 var editDedupInput = json.RawMessage(`{"path":"a.txt","old_string":"AAA","new_string":"BBB"}`)
 
 func (m *editDedupMockProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	// 后台 handoff 摘要请求与主流程无关：不消耗 round，直接正常收尾。
+	if isSummaryRequest(req) {
+		ch := make(chan provider.StreamEvent, 2)
+		go func() {
+			defer close(ch)
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "ok"}
+			stop := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &stop}
+		}()
+		return ch, nil
+	}
 	round := m.round
 	m.round++
 	ch := make(chan provider.StreamEvent, 16)
@@ -140,6 +151,8 @@ func TestEditDedupCacheSwallowsRepeatedEdit(t *testing.T) {
 	if err := lr.RunLoop(context.Background(), sessID, "build", 0, 0, "none"); err != nil {
 		t.Fatalf("RunLoop: %v", err)
 	}
+	// 等后台 handoff 摘要 goroutine 写完临时库，再做断言与清理。
+	waitHandoffDone(t, sessID)
 
 	data, _ := os.ReadFile(file)
 	t.Logf("最终磁盘内容: %q", string(data))
@@ -167,6 +180,17 @@ var editDedupEditInput = json.RawMessage(`{"path":"a.txt","old_string":"AAA","ne
 var editDedupReadInput = json.RawMessage(`{"path":"a.txt"}`)
 
 func (m *editDedupMockProvider2) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	// 后台 handoff 摘要请求与主流程无关：不消耗 round，直接正常收尾。
+	if isSummaryRequest(req) {
+		ch := make(chan provider.StreamEvent, 2)
+		go func() {
+			defer close(ch)
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "ok"}
+			stop := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &stop}
+		}()
+		return ch, nil
+	}
 	round := m.round
 	m.round++
 	ch := make(chan provider.StreamEvent, 16)
@@ -259,6 +283,8 @@ func TestReadAfterEditReturnsStaleCachedContent(t *testing.T) {
 	if err := lr.RunLoop(context.Background(), sessID, "build", 0, 0, "none"); err != nil {
 		t.Fatalf("RunLoop: %v", err)
 	}
+	// 等后台 handoff 摘要 goroutine 写完临时库，再做断言与清理。
+	waitHandoffDone(t, sessID)
 
 	data, _ := os.ReadFile(file)
 	t.Logf("磁盘内容: %q", string(data))
