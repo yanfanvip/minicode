@@ -462,6 +462,60 @@ func pruneToolOutputsOpenCodeStyle(messages []provider.ModelMessage, strategy Co
 	return out
 }
 
+// dropStaleImages replaces historical image payloads with placeholder text
+// during deep (tier 2/3) compaction. Images cannot be summarized — they are
+// the single largest request payload and survive every text-only prune — so
+// older turns are downgraded to a placeholder while the newest
+// protectRecentUserTurns user turns keep their images untouched. Only the
+// in-memory send payload changes: DB history keeps the originals.
+func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns int) []provider.ModelMessage {
+	if len(messages) == 0 {
+		return messages
+	}
+	protectTurns := protectRecentUserTurns
+	if protectTurns <= 0 {
+		protectTurns = 2
+	}
+
+	protectFrom := 0
+	userTurns := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" && messages[i].ToolCallID == "" {
+			userTurns++
+			if userTurns >= protectTurns {
+				protectFrom = i
+				break
+			}
+		}
+	}
+
+	out := make([]provider.ModelMessage, len(messages))
+	copy(out, messages)
+	for i := range out {
+		if i >= protectFrom {
+			continue
+		}
+		m := &out[i]
+		if len(m.Images) == 0 {
+			continue
+		}
+		count := len(m.Images)
+		m.Images = nil
+		var content string
+		if m.Content != nil {
+			_ = json.Unmarshal(m.Content, &content)
+		}
+		ph := fmt.Sprintf("[历史图片已省略（%d 张，如需查看请重新提供）]", count)
+		if content == "" {
+			content = ph
+		} else {
+			content = content + "\n\n" + ph
+		}
+		m.Content, _ = json.Marshal(content)
+	}
+	return out
+}
+
 func applySmallCompaction(messages []provider.ModelMessage, strategy CompactionStrategy, profile *ModelContextProfile) []provider.ModelMessage {
 	keep := strategy.ToolKeepExchanges
 	if keep <= 0 && profile != nil {
@@ -827,7 +881,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	case 2:
 		// Summary large compaction: small prune first, then summarize/drop old turns.
-		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
+		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns)
 		afterSmall := estimateRequestTokens(buildStreamRequestForEstimate(
 			params.BaseSystem, params.SessionSummary, pre, params.Tools,
 		))
@@ -864,7 +918,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	default:
 		// Tier 3 / Force: same summary path, converge toward the force target.
-		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
+		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns)
 		forceTarget := strategy.ForceCompressTargetTokens
 		if !params.Force {
 			// Auto tier 3 soft landing: if tool pruning alone already reached
@@ -1067,6 +1121,9 @@ func (lr *LoopRunner) llmSummarizeMessages(
 		"做出的关键决策、修改的文件（含路径）、编写或更改的代码、遇到的错误" +
 		"及其解决方式，以及当前工作状态。对技术细节要具体——" +
 		"文件路径、函数名、变量名、执行的命令。若提供了已有摘要，请合并而非丢弃旧信息。" +
+		"\n\n输出长度约束：合并后的摘要全文控制在 4000 字以内；" +
+		"优先保留仍然有效的事实与未完成的工作，已被后续事实覆盖或不再相关的过期细节直接省略，" +
+		"不要逐轮复述过程。" +
 		"\n\n另外，判断是否有需要传递给下一个任务的关键信息——" +
 		"包括待选方案、遗留问题、优化提示、未完成的工作等。" +
 		"如果有，请额外输出一个 `## Task Context` 段落，包含这些信息。" +

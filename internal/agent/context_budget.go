@@ -1,6 +1,12 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	_ "image/gif"  // register gif decoder for decodeImageSize
+	_ "image/jpeg" // register jpeg decoder for decodeImageSize
+	_ "image/png"  // register png decoder for decodeImageSize
 	"regexp"
 	"strconv"
 	"strings"
@@ -474,9 +480,57 @@ func estimateMessageTokens(m provider.ModelMessage) int {
 		tokens += estimateTextTokens(m.Reasoning)
 	}
 	for _, img := range m.Images {
-		tokens += len(img.Data)/4 + 85
+		tokens += estimateImageTokens(img.Data)
 	}
 	return tokens
+}
+
+// Image token estimation follows the common vision pricing shape (OpenAI
+// high-detail style): a flat per-image overhead plus roughly one token per
+// 750 pixels. The old heuristic divided the base64 payload length by 4 as if
+// it were text — a 3 MB photo scored ~750k "tokens" against real billing of a
+// few thousand, poisoning the tier ladder (compaction fired every step) and
+// the GlobalTokenCalibrator (clamped to its floor). Size is read from the
+// image header; unreadable payloads fall back to a conservative constant.
+const (
+	estimateImageBaseTokens   = 85
+	estimateImagePixelsPerTok = 750
+	estimateImageFallback     = 1024
+)
+
+// estimateImageTokens approximates provider input tokens for one image
+// carried as base64 (provider.MessageImage.Data / session.FilePartData.Data).
+func estimateImageTokens(base64Data string) int {
+	w, h := decodeImageSize(base64Data)
+	if w <= 0 || h <= 0 {
+		return estimateImageBaseTokens + estimateImageFallback
+	}
+	return estimateImageBaseTokens + (w*h+estimateImagePixelsPerTok-1)/estimateImagePixelsPerTok
+}
+
+// decodeImageSize reads width/height from a base64-encoded image header
+// without decoding pixel data. Returns 0,0 for anything unparseable.
+func decodeImageSize(base64Data string) (int, int) {
+	if base64Data == "" {
+		return 0, 0
+	}
+	// Only the first few KB can hold a header; cap the decode work so huge
+	// payloads stay O(1) here. Truncation makes DecodeString return the
+	// partial bytes together with a corrupt-input error — the prefix is all
+	// we need, so partial output is fine as long as it is non-empty.
+	in := base64Data
+	if len(in) > 16*1024 {
+		in = in[:16*1024]
+	}
+	raw, _ := base64.StdEncoding.DecodeString(in)
+	if len(raw) == 0 {
+		return 0, 0
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
 }
 
 func estimateToolTokens(tools []provider.ToolDefinition) int {
