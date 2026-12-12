@@ -89,6 +89,10 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		fileName = "upload"
 	}
 
+	// 图片在上传入口一次性缩放+重编码（长边 ≤1568）再落库：API 无状态，
+	// 历史图片每轮全量重发并按视觉 token 计费，入口压缩从源头降低多轮成本。
+	dataBytes, mediaType = shrinkUploadedImage(dataBytes, mediaType)
+
 	// Ensure the session exists.
 	sess, err := ws.Store.Get(sessionID)
 	if err != nil || sess == nil {

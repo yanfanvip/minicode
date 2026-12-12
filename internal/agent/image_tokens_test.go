@@ -98,7 +98,7 @@ func TestDropStaleImages_ProtectsRecentUserTurns(t *testing.T) {
 		{Role: "user", Content: content, Images: []provider.MessageImage{{MediaType: "image/png", Data: img}}}, // 6: newest turn (protected)
 	}
 
-	out := dropStaleImages(msgs, 2)
+	out := dropStaleImages(msgs, 2, nil)
 	if len(out) != len(msgs) {
 		t.Fatalf("message count changed: %d", len(out))
 	}
@@ -131,7 +131,7 @@ func TestDropStaleImages_EmptyContentGetsPlaceholderOnly(t *testing.T) {
 		{Role: "user", Images: []provider.MessageImage{{MediaType: "image/png", Data: img}}},
 		{Role: "user", Content: jsonText("最新问题"), Images: []provider.MessageImage{{MediaType: "image/png", Data: img}}},
 	}
-	out := dropStaleImages(msgs, 1)
+	out := dropStaleImages(msgs, 1, nil)
 	if len(out[0].Images) != 0 {
 		t.Fatal("stale image must be dropped")
 	}

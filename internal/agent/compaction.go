@@ -468,7 +468,10 @@ func pruneToolOutputsOpenCodeStyle(messages []provider.ModelMessage, strategy Co
 // older turns are downgraded to a placeholder while the newest
 // protectRecentUserTurns user turns keep their images untouched. Only the
 // in-memory send payload changes: DB history keeps the originals.
-func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns int) []provider.ModelMessage {
+//
+// desc 非 nil 时优先降级为 LLM 生成的图片描述（描述未就绪则本轮用占位符并
+// 调度异步生成，下轮生效），保留图内信息让模型仍能回答图片追问。
+func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns int, desc imageDescriber) []provider.ModelMessage {
 	if len(messages) == 0 {
 		return messages
 	}
@@ -499,13 +502,13 @@ func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns in
 		if len(m.Images) == 0 {
 			continue
 		}
-		count := len(m.Images)
+		imgs := m.Images
 		m.Images = nil
 		var content string
 		if m.Content != nil {
 			_ = json.Unmarshal(m.Content, &content)
 		}
-		ph := fmt.Sprintf("[历史图片已省略（%d 张，如需查看请重新提供）]", count)
+		ph := placeholderForStaleImages(imgs, desc)
 		if content == "" {
 			content = ph
 		} else {
@@ -514,6 +517,29 @@ func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns in
 		m.Content, _ = json.Marshal(content)
 	}
 	return out
+}
+
+// placeholderForStaleImages 为被降级的旧图生成替代文本：有描述用描述（保语义），
+// 无描述则占位并调度异步生成（下轮深压缩时生效）。
+func placeholderForStaleImages(imgs []provider.MessageImage, desc imageDescriber) string {
+	if desc == nil {
+		return fmt.Sprintf("[历史图片已省略（%d 张，如需查看请重新提供）]", len(imgs))
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("[历史图片已省略（%d 张），内容描述：", len(imgs)))
+	for i, img := range imgs {
+		if i > 0 {
+			b.WriteString("；")
+		}
+		if d := strings.TrimSpace(desc.Describe(img)); d != "" {
+			b.WriteString(d)
+		} else {
+			desc.Schedule(img)
+			b.WriteString("（描述生成中，如需查看请重新提供）")
+		}
+	}
+	b.WriteString("]")
+	return b.String()
 }
 
 func applySmallCompaction(messages []provider.ModelMessage, strategy CompactionStrategy, profile *ModelContextProfile) []provider.ModelMessage {
@@ -881,7 +907,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	case 2:
 		// Summary large compaction: small prune first, then summarize/drop old turns.
-		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns)
+		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns, lr.imageDescriberFor(params.Provider, params.ChatModelID))
 		afterSmall := estimateRequestTokens(buildStreamRequestForEstimate(
 			params.BaseSystem, params.SessionSummary, pre, params.Tools,
 		))
@@ -918,7 +944,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	default:
 		// Tier 3 / Force: same summary path, converge toward the force target.
-		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns)
+		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns, lr.imageDescriberFor(params.Provider, params.ChatModelID))
 		forceTarget := strategy.ForceCompressTargetTokens
 		if !params.Force {
 			// Auto tier 3 soft landing: if tool pruning alone already reached
