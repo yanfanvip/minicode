@@ -29,7 +29,7 @@ func (EditTool) ID() string            { return "edit" }
 func (EditTool) PermitsParallel() bool { return false }
 
 func (EditTool) Description() string {
-	return `修改项目源代码。优先通过代码符号或代码位置定位目标，而不是要求 Agent 提供完整的旧代码。支持按符号、行范围和文本三种方式定位。使用行范围时，起始行（start_line）与终止行（end_line）应成对出现（推荐）。工具在执行前会重新读取当前文件并验证目标位置，避免因代码在 Agent 读取后发生变化而误修改。编辑成功后自动格式化相关代码并返回 unified diff、实际修改范围和新的文件版本信息。`
+	return `修改项目源代码。优先通过代码符号或代码位置定位目标，而不是要求 Agent 提供完整的旧代码。支持按符号、行范围和文本三种方式定位。使用行范围时，start_line与end_line应成对出现 (推荐)。工具在执行前会重新读取当前文件并验证目标位置，避免因代码在 Agent 读取后发生变化而误修改。编辑成功后自动格式化相关代码并返回 unified diff、实际修改范围和新的文件版本信息。`
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -47,12 +47,12 @@ func (EditTool) Parameters() json.RawMessage {
 			"start_line": {
 				"type": "integer",
 				"minimum": 1,
-				"description": "代码修改区域起始行号，1-based。与 end_line 成对出现（推荐）；单独使用时仅替换该行。"
+				"description": "代码修改区域起始行号，1-based"
 			},
 			"end_line": {
 				"type": "integer",
 				"minimum": 1,
-				"description": "代码修改区域结束行号，1-based，包含该行。与 start_line 成对出现（推荐）；单独提供会报错。"
+				"description": "代码修改区域结束行号，1-based，包含该行"
 			},
 			"old_string": {
 				"type": "string",
