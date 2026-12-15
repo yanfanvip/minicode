@@ -1697,3 +1697,48 @@ export function getOverallCacheStats(range: string = 'week'): Promise<OverallCac
 export function getAppVersion(): Promise<{ version: string }> {
   return fetchAPI('/version');
 }
+// ---------- Skills（技能）API ----------
+export interface SkillInfo {
+  name: string;
+  description?: string;
+  version?: string;
+  path: string;
+  entry: string;
+}
+
+export interface SkillsResponse {
+  dir: string;
+  skills: SkillInfo[];
+  error?: string;
+}
+
+export function getSkills(): Promise<SkillsResponse> {
+  return fetchAPI('/skills');
+}
+
+export function installSkill(source: 'path' | 'url', value: string): Promise<{ skills: SkillInfo[] }> {
+  return fetchAPI('/skills/install', {
+    method: 'POST',
+    body: JSON.stringify({ source, value }),
+  });
+}
+
+export function deleteSkill(name: string): Promise<{ ok: boolean }> {
+  return fetchAPI(`/skills/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
+// uploadSkillZip 以 multipart 上传 zip（不能走 fetchAPI：JSON Content-Type 会破坏 boundary）。
+export async function uploadSkillZip(file: File): Promise<{ skills: SkillInfo[] }> {
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  const res = await fetch(`${apiPath()}/skills/upload`, { method: 'POST', body: fd });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `上传失败（${res.status}）`);
+  }
+  const raw = await res.text();
+  if (res.headers.get('X-Content-Encoded') === 'base64') {
+    return JSON.parse(decodeBase64(raw));
+  }
+  return JSON.parse(raw);
+}

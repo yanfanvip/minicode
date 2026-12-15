@@ -30,6 +30,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
+	"github.com/prasenjeet-symon/minicode/internal/skills"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
 
@@ -558,7 +559,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	dynamicText := strings.TrimSpace(dynamicL0.String())
 
 	vpW, vpH := fixedSessionViewport(initialViewportW, initialViewportH, viewportWidth, viewportHeight)
-	cachedBaseSystem := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, agentMDContent, memoryMDContent != "", cachedMCP, vpW, vpH)
+	// Skills 列表每轮只扫描一次（安装/删除只发生在设置页），循环内保持
+	// 稳定以维持 system 前缀的 KV cache。
+	skillList, _ := skills.List()
+	cachedBaseSystem := buildSystemPrompt(agent, workDir, dataDir, memoryEnabled, agentMDContent, memoryMDContent != "", cachedMCP, skillList, vpW, vpH)
 
 	// Resolve tools once per loop for L0 schema + stable tools[] (KV cache).
 	var toolsRegBoot *tool.Registry
@@ -3844,7 +3848,7 @@ func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified st
 	return "", false
 }
 
-func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpTools map[string]mcp.ToolDef, viewportWidth int, viewportHeight int) string {
+func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpTools map[string]mcp.ToolDef, skillList []skills.Skill, viewportWidth int, viewportHeight int) string {
 	if stateDir == "" {
 		stateDir = workDir
 	}
@@ -3888,6 +3892,11 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 	// Inject MCP tools as a compact list to save L0 tokens.
 	if len(mcpTools) > 0 {
 		prompt += "\n\n## MCP 工具\n" + formatMCPToolsCompact(mcpTools)
+	}
+
+	// Skills：仅列名称/描述/入口路径，提示按需读取，不展开技能正文。
+	if len(skillList) > 0 {
+		prompt += "\n\n## Skills\n" + skillsPromptBody(skillList)
 	}
 
 	if memoryEnabled {
@@ -3938,6 +3947,65 @@ func formatMCPToolsCompact(mcpTools map[string]mcp.ToolDef) string {
 		fmt.Fprintf(&b, "- %s: %s\n", name, desc)
 	}
 	return b.String()
+}
+
+// skillLineBudget 限制每条 skill 提示行的 token 上限（需求：≤100 token）。
+const skillLineBudget = 100
+
+// skillsPromptBody 生成技能清单：每条一行「名称: 描述 → 入口路径」，行预算
+// 内截断描述；仅告知存在与路径，不展开技能正文。
+func skillsPromptBody(list []skills.Skill) string {
+	var b strings.Builder
+	b.WriteString("仅在任务与某条 skill 相关时才使用：用 read 工具读其入口文件加载，平时忽略。skill 文件可直接用 write/edit 修改。\n")
+	for _, sk := range list {
+		b.WriteString(formatSkillLine(sk))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// formatSkillLine 生成单条 skill 提示行，保证整行 estimateTextTokens ≤ skillLineBudget。
+func formatSkillLine(sk skills.Skill) string {
+	desc := strings.TrimSpace(sk.Description)
+	if idx := strings.IndexAny(desc, "\n\r"); idx >= 0 {
+		desc = desc[:idx] // 只取描述首行
+	}
+	desc = strings.ReplaceAll(desc, "\t", " ")
+	entry := sk.EntryPath()
+
+	// 固定开销："- " + 名称 + ": " + " → " + 入口 + 1（estimateTextTokens 恒 +1）。
+	overhead := 2 + estimateTextTokens(sk.Name) + 2 + 2 + estimateTextTokens(entry) + 1
+	budget := skillLineBudget - overhead
+	if budget < 8 {
+		budget = 8
+	}
+	desc = truncateTokens(desc, budget)
+	if desc == "" {
+		desc = "skill"
+	}
+	return fmt.Sprintf("- %s: %s → %s", sk.Name, desc, entry)
+}
+
+// truncateTokens 按 token 估算截断文本到 budget 以内（按 rune 截，UTF-8 安全）。
+func truncateTokens(s string, budget int) string {
+	if estimateTextTokens(s) <= budget {
+		return s
+	}
+	runes := []rune(s)
+	lo, hi := 0, len(runes)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if estimateTextTokens(string(runes[:mid])) <= budget {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	out := strings.TrimSpace(string(runes[:lo]))
+	if out != "" {
+		out += "…"
+	}
+	return out
 }
 
 func mustMarshal(v any) json.RawMessage {

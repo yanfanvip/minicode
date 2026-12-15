@@ -77,6 +77,11 @@ func (s *Server) routesHandler() http.Handler {
 		r.Post("/mcp/config", s.handleSetMCPConfig)
 		r.Post("/mcp/config/validate", s.handleValidateMCPConfig)
 
+		r.Get("/skills", s.handleListSkills)
+		r.Post("/skills/install", s.handleInstallSkills)
+		r.Post("/skills/upload", s.handleUploadSkill)
+		r.Delete("/skills/{name}", s.handleDeleteSkill)
+
 		r.Get("/providers/config", s.handleGetProviderConfigs)
 		r.Post("/providers/config", s.handleCreateCustomProvider)
 		r.Post("/providers/config/*", s.handleProviderConfigWildcardPost)

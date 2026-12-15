@@ -33,6 +33,7 @@ const GeneralSettings = lazy(() => import('./pages/settings/general'));
 const ModelsSettings = lazy(() => import('./pages/settings/models'));
 const AboutSettings = lazy(() => import('./pages/settings/about'));
 const MCPSettings = lazy(() => import('./pages/settings/mcp'));
+const SkillsSettings = lazy(() => import('./pages/settings/skills'));
 const Onboarding = lazy(() => import('./pages/onboarding'));
 const CacheMonitoring = lazy(() => import('./pages/cache-monitoring'));
 
@@ -65,6 +66,7 @@ export default function App() {
         <Route path="/" component={GeneralSettings} />
         <Route path="/models" component={ModelsSettings} />
         <Route path="/mcp" component={MCPSettings} />
+        <Route path="/skills" component={SkillsSettings} />
         <Route path="/about" component={AboutSettings} />
       </Route>
     </Router>
