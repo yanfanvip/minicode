@@ -252,11 +252,18 @@ const (
 	ForceCompressTargetRatio = 0.20
 
 	// Elevated ratios for 128K / 256K: trigger later so mid-size windows
-	// keep more working context before proactive compaction.
-	tierToolCompressRatioMid    = 0.40
-	tierSummaryRatioMid         = 0.60
-	tierForceCompressRatioMid   = 0.80
-	forceCompressTargetRatioMid = 0.25
+	// keep more working context before proactive compaction, and cut deeper
+	// per pass (smaller recent budget / force target) so the growth interval
+	// between two compactions is roughly doubled — fewer compaction events
+	// and fewer KV cache resets per session.
+	tierToolCompressRatioMid    = 0.50
+	tierSummaryRatioMid         = 0.70
+	tierForceCompressRatioMid   = 0.85
+	forceCompressTargetRatioMid = 0.20
+
+	// Share of input budget kept verbatim after a compaction pass.
+	recentBudgetRatioDefault = 0.35
+	recentBudgetRatioMid     = 0.28
 
 	// Small-window ladder (< MinManagedContextWindow): pruning starts early
 	// and the hard floor sits close to the window so long turns degrade
@@ -269,8 +276,9 @@ const (
 )
 
 // tierRatiosForWindow returns tool/summary/force/target ratios for W.
-// 128K–511K use elevated mid-window ratios; ≥512K (and 64K–127K) use defaults;
-// below MinManagedContextWindow the small-window ladder applies.
+// 128K–511K use elevated mid-window ratios (trigger later, cut deeper);
+// ≥512K (and 64K–127K) use defaults; below MinManagedContextWindow the
+// small-window ladder applies.
 func tierRatiosForWindow(window int) (tool, summary, force, target float64) {
 	switch {
 	case window < provider.MinManagedContextWindow:
@@ -280,6 +288,16 @@ func tierRatiosForWindow(window int) (tool, summary, force, target float64) {
 	default:
 		return TierToolCompressRatio, TierSummaryRatio, TierForceCompressRatio, ForceCompressTargetRatio
 	}
+}
+
+// recentBudgetRatioForWindow returns the share of input budget kept verbatim
+// after compaction. The 128K–511K band cuts deeper so the next compaction is
+// pushed further out.
+func recentBudgetRatioForWindow(window int) float64 {
+	if window >= 128_000 && window < 512_000 {
+		return recentBudgetRatioMid
+	}
+	return recentBudgetRatioDefault
 }
 
 // MinManagedContextWindow re-exports the provider constant for agent callers.
@@ -339,7 +357,7 @@ func ResolveContextProfileWithOverride(registry *provider.Registry, modelID stri
 
 	profile.SoftLimitTokens = int(float64(inputBudget) * 0.75)
 	profile.HardLimitTokens = int(float64(inputBudget) * 0.90)
-	profile.RecentBudgetTokens = int(float64(inputBudget) * 0.35)
+	profile.RecentBudgetTokens = int(float64(inputBudget) * recentBudgetRatioForWindow(profile.ContextWindowTokens))
 	if profile.RecentBudgetTokens < 2048 {
 		profile.RecentBudgetTokens = 2048
 	}

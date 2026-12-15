@@ -31,6 +31,35 @@ func TestResolveContextProfileSoftLimit(t *testing.T) {
 	}
 }
 
+// 128K/256K band shrinks the verbatim recent budget so each compaction cycle
+// (threshold → post-compaction size) is much longer and compactions are rarer.
+func TestRecentBudgetRatioMidWindow(t *testing.T) {
+	cases := []struct {
+		window int
+		ratio  float64
+	}{
+		{64_000, 0.35},
+		{128_000, 0.28},
+		{256_000, 0.28},
+		{512_000, 0.35},
+		{1_000_000, 0.35},
+	}
+	for _, tc := range cases {
+		if got := recentBudgetRatioForWindow(tc.window); got != tc.ratio {
+			t.Fatalf("window=%d ratio=%v want %v", tc.window, got, tc.ratio)
+		}
+		p := &ModelContextProfile{ContextWindowTokens: tc.window}
+		p.ensureTierDefaults()
+		// Threshold ladder must stay strictly increasing.
+		if !(p.TierToolCompressTokens < p.TierSummaryTokens &&
+			p.TierSummaryTokens < p.TierForceCompressTokens &&
+			p.TierForceCompressTokens < tc.window) {
+			t.Fatalf("window=%d ladder out of order: %d/%d/%d",
+				tc.window, p.TierToolCompressTokens, p.TierSummaryTokens, p.TierForceCompressTokens)
+		}
+	}
+}
+
 func TestTierThresholdsScaleWithContextWindow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -42,9 +71,9 @@ func TestTierThresholdsScaleWithContextWindow(t *testing.T) {
 	}{
 		// 64K keeps default 30/50/70 → 20%
 		{name: "64k", window: 64_000, tool: 19_200, summary: 32_000, force: 44_800, target: 12_800},
-		// 128K / 256K elevated 40/60/80 → 25%
-		{name: "128k", window: 128_000, tool: 51_200, summary: 76_800, force: 102_400, target: 32_000},
-		{name: "256k", window: 256_000, tool: 102_400, summary: 153_600, force: 204_800, target: 64_000},
+		// 128K / 256K elevated 50/70/85 → 20%
+		{name: "128k", window: 128_000, tool: 64_000, summary: 89_600, force: 108_800, target: 25_600},
+		{name: "256k", window: 256_000, tool: 128_000, summary: 179_200, force: 217_600, target: 51_200},
 		// ≥512K default 30/50/70 → 20%
 		{name: "512k", window: 512_000, tool: 153_600, summary: 256_000, force: 358_400, target: 102_400},
 		{name: "1m", window: 1_000_000, tool: 300_000, summary: 500_000, force: 700_000, target: 200_000},
