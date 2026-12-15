@@ -71,9 +71,9 @@ func TestTierThresholdsScaleWithContextWindow(t *testing.T) {
 	}{
 		// 64K keeps default 30/50/70 → 20%
 		{name: "64k", window: 64_000, tool: 19_200, summary: 32_000, force: 44_800, target: 12_800},
-		// 128K / 256K elevated 50/70/85 → 20%
-		{name: "128k", window: 128_000, tool: 64_000, summary: 89_600, force: 108_800, target: 25_600},
-		{name: "256k", window: 256_000, tool: 128_000, summary: 179_200, force: 217_600, target: 51_200},
+		// 128K / 256K elevated 60/70/85 → 20%
+		{name: "128k", window: 128_000, tool: 76_800, summary: 89_600, force: 108_800, target: 25_600},
+		{name: "256k", window: 256_000, tool: 153_600, summary: 179_200, force: 217_600, target: 51_200},
 		// ≥512K default 30/50/70 → 20%
 		{name: "512k", window: 512_000, tool: 153_600, summary: 256_000, force: 358_400, target: 102_400},
 		{name: "1m", window: 1_000_000, tool: 300_000, summary: 500_000, force: 700_000, target: 200_000},

@@ -256,7 +256,7 @@ const (
 	// per pass (smaller recent budget / force target) so the growth interval
 	// between two compactions is roughly doubled — fewer compaction events
 	// and fewer KV cache resets per session.
-	tierToolCompressRatioMid    = 0.50
+	tierToolCompressRatioMid    = 0.60
 	tierSummaryRatioMid         = 0.70
 	tierForceCompressRatioMid   = 0.85
 	forceCompressTargetRatioMid = 0.20
