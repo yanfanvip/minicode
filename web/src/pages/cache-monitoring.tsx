@@ -156,16 +156,17 @@ function CacheMonitoringContent() {
 
         {!loading() && !error() && stats() && (
           <div class="space-y-6">
-            {/* Overview Cards */}
+            {/* Overview Cards (全部时间累计，不随上方时间范围变化) */}
+            <div class="text-[11px] sm:text-xs text-[color:var(--fg-muted)] -mb-4">总统计为全部时间累计；上方时间范围仅作用于下方明细、排行与压缩事件</div>
             <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
               {/* Total Requests */}
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">总请求数</div>
                 <div class="text-xl sm:text-3xl font-bold text-[color:var(--fg-default)]">
-                  {formatTokens(stats()!.totalRequests)}
+                  {formatTokens(stats()!.allTime.totalRequests)}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  {stats()!.totalSessions} 个会话
+                  {stats()!.allTime.totalSessions} 个会话
                 </div>
               </div>
 
@@ -173,10 +174,10 @@ function CacheMonitoringContent() {
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">缓存读取 (API)</div>
                 <div class="text-xl sm:text-3xl font-bold text-blue-600 dark:text-blue-400">
-                  {formatTokens(stats()!.totalCacheRead)}
+                  {formatTokens(stats()!.allTime.totalCacheRead)}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  输入: {formatTokens(stats()!.totalInputTokens)}
+                  输入: {formatTokens(stats()!.allTime.totalInputTokens)}
                 </div>
               </div>
 
@@ -184,13 +185,13 @@ function CacheMonitoringContent() {
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">加权命中率</div>
                 <div class={`text-xl sm:text-3xl font-bold ${
-                  stats()!.avgCacheHitRate >= 0.7 
+                  stats()!.allTime.avgCacheHitRate >= 0.7 
                     ? 'text-green-600 dark:text-green-400' 
-                    : stats()!.avgCacheHitRate >= 0.4 
+                    : stats()!.allTime.avgCacheHitRate >= 0.4 
                       ? 'text-yellow-600 dark:text-yellow-400'
                       : 'text-red-600 dark:text-red-400'
                 }`}>
-                  {formatPercent(stats()!.avgCacheHitRate)}
+                  {formatPercent(stats()!.allTime.avgCacheHitRate)}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
                   ΣcacheRead / Σinput
@@ -201,10 +202,10 @@ function CacheMonitoringContent() {
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">总Token用量</div>
                 <div class="text-xl sm:text-3xl font-bold text-[color:var(--fg-default)]">
-                  {formatTokens(stats()!.totalInputTokens + stats()!.totalOutputTokens)}
+                  {formatTokens(stats()!.allTime.totalInputTokens + stats()!.allTime.totalOutputTokens)}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  输入: {formatTokens(stats()!.totalInputTokens)} | 输出: {formatTokens(stats()!.totalOutputTokens)}
+                  输入: {formatTokens(stats()!.allTime.totalInputTokens)} | 输出: {formatTokens(stats()!.allTime.totalOutputTokens)}
                 </div>
               </div>
 
@@ -212,31 +213,31 @@ function CacheMonitoringContent() {
               <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-3 sm:p-5 col-span-2 lg:col-span-1">
                 <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">上下文压缩</div>
                 <div class="text-xl sm:text-3xl font-bold text-amber-600 dark:text-amber-400">
-                  {stats()!.totalCompactions ?? 0}
+                  {stats()!.allTime.totalCompactions ?? 0}
                 </div>
                 <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1 sm:mt-2">
-                  {(stats()!.compactionSessions ?? []).length} 个会话发生过压缩
+                  {stats()!.allTime.compactionSessions ?? 0} 个会话发生过压缩
                 </div>
               </div>
             </div>
 
             {/* Cache Statistics Detail */}
             <div class="bg-[color:var(--bg-card)] border border-[color:var(--border-default)] rounded-xl p-4 sm:p-6">
-              <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">缓存统计详情</h2>
+              <h2 class="text-base sm:text-lg font-semibold text-[color:var(--fg-default)] mb-3 sm:mb-4">缓存统计详情 <span class="text-xs font-normal text-[color:var(--fg-muted)] ml-1">（全部时间累计）</span></h2>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
                 <div>
                   <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">缓存读取 (Cache Read)</div>
                   <div class="text-lg sm:text-2xl font-bold text-blue-600 dark:text-blue-400">
-                    {formatTokens(stats()!.totalCacheRead)}
+                    {formatTokens(stats()!.allTime.totalCacheRead)}
                   </div>
                   <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1">
-                    命中率: {formatPercent(stats()!.totalCacheRead / (stats()!.totalInputTokens || 1))}
+                    命中率: {formatPercent(stats()!.allTime.totalCacheRead / (stats()!.allTime.totalInputTokens || 1))}
                   </div>
                 </div>
                 <div>
                   <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">缓存写入 (Cache Write)</div>
                   <div class="text-lg sm:text-2xl font-bold text-purple-600 dark:text-purple-400">
-                    {formatTokens(stats()!.totalCacheWrite)}
+                    {formatTokens(stats()!.allTime.totalCacheWrite)}
                   </div>
                   <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1">
                     首次请求时建立缓存
@@ -245,7 +246,7 @@ function CacheMonitoringContent() {
                 <div>
                   <div class="text-xs sm:text-sm text-[color:var(--fg-muted)] mb-1">未命中 (Cache Miss)</div>
                   <div class="text-lg sm:text-2xl font-bold text-orange-600 dark:text-orange-400">
-                    {formatTokens(stats()!.totalInputTokens - stats()!.totalCacheRead)}
+                    {formatTokens(stats()!.allTime.totalInputTokens - stats()!.allTime.totalCacheRead)}
                   </div>
                   <div class="text-[10px] sm:text-xs text-[color:var(--fg-muted)] mt-1">
                     需要重新计算

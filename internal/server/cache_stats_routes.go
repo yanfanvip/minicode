@@ -76,6 +76,23 @@ type OverallCacheStats struct {
 	Sessions             []SessionUsage           `json:"sessions"`
 	TotalCompactions     int                      `json:"totalCompactions"`
 	CompactionSessions   []SessionCompactionUsage `json:"compactionSessions"`
+	// AllTime 为全时段累计汇总，不随 range 过滤，供页面「总统计」卡片使用。
+	AllTime AllTimeCacheTotals `json:"allTime"`
+}
+
+// AllTimeCacheTotals 全时段累计统计（与时间范围筛选无关）
+type AllTimeCacheTotals struct {
+	TotalSessions        int     `json:"totalSessions"`
+	TotalRequests        int     `json:"totalRequests"`
+	TotalInputTokens     int     `json:"totalInputTokens"`
+	TotalOutputTokens    int     `json:"totalOutputTokens"`
+	TotalReasoningTokens int     `json:"totalReasoningTokens"`
+	TotalCacheRead       int     `json:"totalCacheRead"`
+	TotalCacheWrite      int     `json:"totalCacheWrite"`
+	AvgCacheHitRate      float64 `json:"avgCacheHitRate"`
+	TotalCost            float64 `json:"totalCost"`
+	TotalCompactions     int     `json:"totalCompactions"`
+	CompactionSessions   int     `json:"compactionSessions"`
 }
 
 type ModelUsage struct {
@@ -339,16 +356,31 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 		sessHitRateCount := 0
 
 		hasData := false
+		allTimeHasData := false
 		for _, msg := range messages {
 			if msg.Info.Tokens == nil || msg.Info.Role != "assistant" {
 				continue
 			}
+			tokens := msg.Info.Tokens
+
+			// 全时段累计：不受 range 时间过滤影响
+			if !allTimeHasData {
+				allTimeHasData = true
+				overall.AllTime.TotalSessions++
+			}
+			overall.AllTime.TotalRequests++
+			overall.AllTime.TotalInputTokens += tokens.Input
+			overall.AllTime.TotalOutputTokens += tokens.Output
+			overall.AllTime.TotalReasoningTokens += tokens.Reasoning
+			overall.AllTime.TotalCacheRead += tokens.CacheRead
+			overall.AllTime.TotalCacheWrite += tokens.CacheWrite
+			overall.AllTime.TotalCost += msg.Info.Cost
+
 			if cutoffTime > 0 && msg.Info.CreatedAt < cutoffTime {
 				continue
 			}
 
 			hasData = true
-			tokens := msg.Info.Tokens
 			overall.TotalRequests++
 			overall.TotalInputTokens += tokens.Input
 			overall.TotalOutputTokens += tokens.Output
@@ -433,6 +465,13 @@ func (s *Server) handleGetOverallCacheStats(w http.ResponseWriter, r *http.Reque
 	}
 
 	overall.TotalCompactions, overall.CompactionSessions = s.buildCompactionStats(ws, sessions, cutoffTime)
+	var allTimeCompactions []SessionCompactionUsage
+	overall.AllTime.TotalCompactions, allTimeCompactions = s.buildCompactionStats(ws, sessions, 0)
+	overall.AllTime.CompactionSessions = len(allTimeCompactions)
+
+	if overall.AllTime.TotalInputTokens > 0 {
+		overall.AllTime.AvgCacheHitRate = float64(overall.AllTime.TotalCacheRead) / float64(overall.AllTime.TotalInputTokens)
+	}
 
 	writeJSON(w, http.StatusOK, overall)
 }

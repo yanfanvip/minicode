@@ -1622,6 +1622,20 @@ export interface SessionCompactionUsage {
   recentEvents: CompactionEventRecord[];
 }
 
+export interface AllTimeCacheTotals {
+  totalSessions: number;
+  totalRequests: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCacheRead: number;
+  totalCacheWrite: number;
+  avgCacheHitRate: number;
+  totalCost: number;
+  totalCompactions: number;
+  compactionSessions: number;
+}
+
 export interface OverallCacheStats {
   totalSessions: number;
   totalRequests: number;
@@ -1637,6 +1651,7 @@ export interface OverallCacheStats {
   sessions: SessionUsage[];
   totalCompactions: number;
   compactionSessions: SessionCompactionUsage[];
+  allTime: AllTimeCacheTotals;
 }
 
 export interface ContextBlock {
@@ -1690,6 +1705,19 @@ export function getOverallCacheStats(range: string = 'week'): Promise<OverallCac
     topModels: data?.topModels ?? [],
     sessions: data?.sessions ?? [],
     compactionSessions: data?.compactionSessions ?? [],
+    allTime: data?.allTime ?? {
+      totalSessions: data?.totalSessions ?? 0,
+      totalRequests: data?.totalRequests ?? 0,
+      totalInputTokens: data?.totalInputTokens ?? 0,
+      totalOutputTokens: data?.totalOutputTokens ?? 0,
+      totalReasoningTokens: data?.totalReasoningTokens ?? 0,
+      totalCacheRead: data?.totalCacheRead ?? 0,
+      totalCacheWrite: data?.totalCacheWrite ?? 0,
+      avgCacheHitRate: data?.avgCacheHitRate ?? 0,
+      totalCost: data?.totalCost ?? 0,
+      totalCompactions: data?.totalCompactions ?? 0,
+      compactionSessions: (data?.compactionSessions ?? []).length,
+    },
   }));
 }
 
