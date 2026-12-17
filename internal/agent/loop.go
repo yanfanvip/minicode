@@ -878,6 +878,13 @@ outerLoop:
 			}
 		}
 
+		// 图片只发一次：历史图片只在所属 user turn 内带给模型，跨 turn 立即
+		// 降级为文字描述（描述异步生成、按图 hash 缓存定稿），后续轮次不再
+		// 全量重发图片（无状态 API 每轮按视觉 token 计费）。仅发送侧内存降级，
+		// DB 保留原图——前端聊天记录里的图片照常展示。须在压缩规划前应用，
+		// 让 token 估算与 tier 判定基于实际发送的降级消息。
+		modelMessages = dropStaleImages(modelMessages, imageProtectRecentUserTurns, lr.imageDescriberFor(p, modelID))
+
 		// Refresh the agent's own checklist every step: task_summary(record/done)
 		// and task_summary(progress) write to the DB, and a long turn runs many
 		// steps — without re-reading them the model would lose sight of its TODO

@@ -37,7 +37,8 @@ func TestDropStaleImages_UsesDescriptionWhenReady(t *testing.T) {
 	content, _ := json.Marshal("这是那张图")
 	msgs := []provider.ModelMessage{
 		{Role: "user", Content: content, Images: []provider.MessageImage{imgA, imgB}}, // 0: 旧 turn
-		{Role: "user", Content: jsonText("最新问题"), Images: []provider.MessageImage{imgA}}, // 1: 受保护
+		{Role: "assistant", Content: jsonText("收到")},
+		{Role: "user", Content: jsonText("最新问题"), Images: []provider.MessageImage{imgA}}, // 2: 受保护
 	}
 	out := dropStaleImages(msgs, 1, fake)
 
@@ -55,7 +56,7 @@ func TestDropStaleImages_UsesDescriptionWhenReady(t *testing.T) {
 	if len(fake.scheduled) != 1 || fake.scheduled[0] != imageCacheKey(imgB) {
 		t.Fatalf("应只调度缺失描述的 imgB, got %v", fake.scheduled)
 	}
-	if len(out[1].Images) != 1 {
+	if len(out[2].Images) != 1 {
 		t.Fatal("最近 turn 图片应保留")
 	}
 }
@@ -65,6 +66,7 @@ func TestDropStaleImages_NilDescriberPlaceholderOnly(t *testing.T) {
 	img := provider.MessageImage{MediaType: "image/png", Data: "x"}
 	msgs := []provider.ModelMessage{
 		{Role: "user", Images: []provider.MessageImage{img}},
+		{Role: "assistant", Content: jsonText("收到")},
 		{Role: "user", Content: jsonText("最新问题"), Images: []provider.MessageImage{img}},
 	}
 	out := dropStaleImages(msgs, 1, nil)

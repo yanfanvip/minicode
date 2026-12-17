@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -10,6 +11,8 @@ import (
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register webp decoder for image.Decode
+
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // maxUploadImageSide 上传图片压缩后的长边上限。视觉 token ≈ 85+像素/750，
@@ -83,4 +86,38 @@ func isShrinkableImage(data []byte, mediaType string) bool {
 		// GIF（image/gif 同样只解首帧）与其他类型不动。
 		return false
 	}
+}
+
+// shrinkFilePartImages 对随 prompt 内联传入的图片附件做与 /upload 入口相同的
+// 压缩（长边 ≤1568 重编码）：普通会话前端把文件随 prompt 一起发送
+// （session.tsx inline files），不经过 /upload 端点，在这里补齐压缩。
+// 非图片/小图/解码失败原样保留（返回新切片，不修改入参）。
+func shrinkFilePartImages(files []session.FilePartData) []session.FilePartData {
+	if len(files) == 0 {
+		return files
+	}
+	out := make([]session.FilePartData, len(files))
+	copy(out, files)
+	for i := range out {
+		f := &out[i]
+		if f.Data == "" {
+			continue
+		}
+		mt := strings.ToLower(strings.TrimSpace(f.MediaType))
+		if mt != "" && !strings.HasPrefix(mt, "image/") {
+			continue // 非图片附件不处理
+		}
+		raw, err := base64.StdEncoding.DecodeString(f.Data)
+		if err != nil {
+			continue
+		}
+		shrunk, newMT := shrinkUploadedImage(raw, f.MediaType)
+		if bytes.Equal(shrunk, raw) && newMT == f.MediaType {
+			continue
+		}
+		f.Data = base64.StdEncoding.EncodeToString(shrunk)
+		f.MediaType = newMT
+		f.Size = len(shrunk)
+	}
+	return out
 }

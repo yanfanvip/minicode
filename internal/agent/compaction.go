@@ -462,15 +462,21 @@ func pruneToolOutputsOpenCodeStyle(messages []provider.ModelMessage, strategy Co
 	return out
 }
 
-// dropStaleImages replaces historical image payloads with placeholder text
-// during deep (tier 2/3) compaction. Images cannot be summarized — they are
-// the single largest request payload and survive every text-only prune — so
-// older turns are downgraded to a placeholder while the newest
-// protectRecentUserTurns user turns keep their images untouched. Only the
-// in-memory send payload changes: DB history keeps the originals.
+// imageProtectRecentUserTurns 发送侧图片保留的 user turn 数。1 = 图片只在
+// 其所在 user turn 内带给模型，跨 turn 立即降级为文字描述（「图片只发一次」），
+// 避免无状态 API 每轮全量重发历史图片、重复计视觉 token。
+const imageProtectRecentUserTurns = 1
+
+// dropStaleImages replaces historical image payloads with placeholder text.
+// Images cannot be summarized — they are the single largest request payload
+// and survive every text-only prune — so older turns are downgraded to a
+// placeholder/description while the newest protectRecentUserTurns user turns
+// keep their images untouched. Only the in-memory send payload changes: DB
+// history keeps the originals (前端聊天记录照常展示原图).
 //
-// desc 非 nil 时优先降级为 LLM 生成的图片描述（描述未就绪则本轮用占位符并
-// 调度异步生成，下轮生效），保留图内信息让模型仍能回答图片追问。
+// 发送侧在每轮请求前应用（loop.go，protect=1，图片只发一次）；tier 2/3 深压缩
+// 路径不再重复调用。desc 非 nil 时优先降级为 LLM 生成的图片描述（描述未就绪
+// 则本轮用占位符并调度异步生成，下轮生效），保留图内信息让模型仍能回答图片追问。
 func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns int, desc imageDescriber) []provider.ModelMessage {
 	if len(messages) == 0 {
 		return messages
@@ -483,12 +489,18 @@ func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns in
 	protectFrom := 0
 	userTurns := 0
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == "user" && messages[i].ToolCallID == "" {
-			userTurns++
-			if userTurns >= protectTurns {
-				protectFrom = i
-				break
-			}
+		if !isImageTurnUserMessage(messages, i) {
+			continue
+		}
+		// 连续的用户输入消息属于同一 turn（多文件上传各自成消息 + 最终文字
+		// 消息），不能各算一个 turn，否则同一轮上传的图片会在本轮被误降级。
+		if i > 0 && isImageTurnUserMessage(messages, i-1) {
+			continue
+		}
+		userTurns++
+		if userTurns >= protectTurns {
+			protectFrom = i
+			break
 		}
 	}
 
@@ -519,8 +531,15 @@ func dropStaleImages(messages []provider.ModelMessage, protectRecentUserTurns in
 	return out
 }
 
+// isImageTurnUserMessage 判定消息是否为发起 user turn 的用户输入（排除工具
+// 结果消息）：dropStaleImages 用它从后往前数 user turn。
+func isImageTurnUserMessage(messages []provider.ModelMessage, i int) bool {
+	m := messages[i]
+	return m.Role == "user" && m.ToolCallID == ""
+}
+
 // placeholderForStaleImages 为被降级的旧图生成替代文本：有描述用描述（保语义），
-// 无描述则占位并调度异步生成（下轮深压缩时生效）。
+// 无描述则占位并调度异步生成（下轮生效）。
 func placeholderForStaleImages(imgs []provider.MessageImage, desc imageDescriber) string {
 	if desc == nil {
 		return fmt.Sprintf("[历史图片已省略（%d 张，如需查看请重新提供）]", len(imgs))
@@ -907,7 +926,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	case 2:
 		// Summary large compaction: small prune first, then summarize/drop old turns.
-		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns, lr.imageDescriberFor(params.Provider, params.ChatModelID))
+		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
 		afterSmall := estimateRequestTokens(buildStreamRequestForEstimate(
 			params.BaseSystem, params.SessionSummary, pre, params.Tools,
 		))
@@ -944,7 +963,7 @@ func (lr *LoopRunner) planContext(params PlanContextParams, scale float64) PlanC
 
 	default:
 		// Tier 3 / Force: same summary path, converge toward the force target.
-		pre := dropStaleImages(applySmallCompaction(params.Messages, strategy, params.Profile), strategy.ProtectRecentUserTurns, lr.imageDescriberFor(params.Provider, params.ChatModelID))
+		pre := applySmallCompaction(params.Messages, strategy, params.Profile)
 		forceTarget := strategy.ForceCompressTargetTokens
 		if !params.Force {
 			// Auto tier 3 soft landing: if tool pruning alone already reached

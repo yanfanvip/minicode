@@ -2,12 +2,15 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"github.com/prasenjeet-symon/minicode/internal/session"
 )
 
 // opaquePNG 生成一张不透明 PNG（长宽给定）。
@@ -145,5 +148,42 @@ func TestShrinkUploadedImage_JPEGReencoded(t *testing.T) {
 	w, _ := decodeSize(t, out)
 	if w != maxUploadImageSide {
 		t.Fatalf("长边应为 %d, got %d", maxUploadImageSide, w)
+	}
+}
+
+// 随 prompt 内联上传的图片附件（/prompt files）同样被压缩落库：
+// 大图缩到长边 ≤1568 且 MediaType/Size 同步更新；非图片保持原样。
+func TestShrinkFilePartImages_InlinePromptFiles(t *testing.T) {
+	big := opaquePNG(t, 2000, 1000)
+	small := opaquePNG(t, 64, 32)
+	text := []byte("plain text file content")
+	files := []session.FilePartData{
+		{FileName: "big.png", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(big), Size: len(big)},
+		{FileName: "small.png", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(small), Size: len(small)},
+		{FileName: "note.txt", MediaType: "text/plain", Data: base64.StdEncoding.EncodeToString(text), Size: len(text)},
+	}
+	out := shrinkFilePartImages(files)
+	if out[0].MediaType != "image/jpeg" {
+		t.Fatalf("大图应转 image/jpeg, got %s", out[0].MediaType)
+	}
+	raw, err := base64.StdEncoding.DecodeString(out[0].Data)
+	if err != nil {
+		t.Fatalf("压缩后 base64 非法: %v", err)
+	}
+	if out[0].Size != len(raw) {
+		t.Fatalf("Size 应与压缩后字节一致: %d vs %d", out[0].Size, len(raw))
+	}
+	w, h := decodeSize(t, raw)
+	if w != maxUploadImageSide || h != 784 {
+		t.Fatalf("缩放尺寸 = %dx%d, want %dx784", w, h, maxUploadImageSide)
+	}
+	if out[1].Data != files[1].Data || out[1].MediaType != "image/png" {
+		t.Fatal("小图应原样保留")
+	}
+	if out[2].Data != files[2].Data || out[2].MediaType != "text/plain" {
+		t.Fatal("非图片附件应原样保留")
+	}
+	if files[0].MediaType != "image/png" {
+		t.Fatal("不得修改入参切片")
 	}
 }

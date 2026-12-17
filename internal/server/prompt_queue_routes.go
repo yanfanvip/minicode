@@ -280,6 +280,10 @@ func (s *Server) publishPromptQueueUpdated(sessionID session.SessionID) {
 // the model can recall it on demand via memory_recall or through the L1 session
 // summary — without modifying the user's message content.
 func (s *Server) submitUserPrompt(ws *WorkspaceHandle, sessionID session.SessionID, content, agentName, model string, viewportWidth, viewportHeight int, reasoningMode string, files []session.FilePartData) error {
+	// 随 prompt 内联上传的图片先压缩再落库（与 /upload 入口同规则，长边≤1568）：
+	// 普通会话前端把文件随 prompt 一起发送，不经过 /upload 端点。
+	files = shrinkFilePartImages(files)
+
 	// Detect /debug prefix: enable debug logging for this turn only.
 	var dbgLogger *debuglog.Logger
 	trimmed := strings.TrimSpace(content)
