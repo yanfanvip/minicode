@@ -8,6 +8,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"math/rand"
 	"testing"
 
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -37,6 +38,24 @@ func alphaPNG(t *testing.T, w, h int) []byte {
 		for x := 0; x < w; x++ {
 			img.SetRGBA(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 64, A: uint8(x % 256)})
 		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// noisePNG 生成一张随机噪声 PNG（不可压缩，接近真实照片）。
+func noisePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	rng := rand.New(rand.NewSource(7))
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i] = uint8(rng.Intn(256))
+		img.Pix[i+1] = uint8(rng.Intn(256))
+		img.Pix[i+2] = uint8(rng.Intn(256))
+		img.Pix[i+3] = 255
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -87,14 +106,18 @@ func TestShrinkUploadedImage_PNGWithAlphaKeepsPNG(t *testing.T) {
 	}
 }
 
-func TestShrinkUploadedImage_SmallImageUntouched(t *testing.T) {
-	data := opaquePNG(t, 64, 32)
+// always 策略：小图同样重编码压缩（不透明→JPEG），不再原样透传。
+func TestShrinkUploadedImage_SmallImageCompressed(t *testing.T) {
+	data := noisePNG(t, 200, 200)
 	out, mt := shrinkUploadedImage(data, "image/png")
-	if mt != "image/png" {
-		t.Fatalf("小图 mediaType 不应变, got %s", mt)
+	if mt != "image/jpeg" {
+		t.Fatalf("不透明小图应转 image/jpeg, got %s", mt)
 	}
-	if !bytes.Equal(out, data) {
-		t.Fatalf("小图应原样返回（不重编码）")
+	if len(out) >= len(data) {
+		t.Fatalf("小图压缩后应变小: %d -> %d", len(data), len(out))
+	}
+	if w, h := decodeSize(t, out); w != 200 || h != 200 {
+		t.Fatalf("小图不应改变尺寸: %dx%d", w, h)
 	}
 }
 
@@ -155,7 +178,7 @@ func TestShrinkUploadedImage_JPEGReencoded(t *testing.T) {
 // 大图缩到长边 ≤1568 且 MediaType/Size 同步更新；非图片保持原样。
 func TestShrinkFilePartImages_InlinePromptFiles(t *testing.T) {
 	big := opaquePNG(t, 2000, 1000)
-	small := opaquePNG(t, 64, 32)
+	small := noisePNG(t, 200, 200)
 	text := []byte("plain text file content")
 	files := []session.FilePartData{
 		{FileName: "big.png", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(big), Size: len(big)},
@@ -177,8 +200,15 @@ func TestShrinkFilePartImages_InlinePromptFiles(t *testing.T) {
 	if w != maxUploadImageSide || h != 784 {
 		t.Fatalf("缩放尺寸 = %dx%d, want %dx784", w, h, maxUploadImageSide)
 	}
-	if out[1].Data != files[1].Data || out[1].MediaType != "image/png" {
-		t.Fatal("小图应原样保留")
+	smallRaw, err := base64.StdEncoding.DecodeString(out[1].Data)
+	if err != nil {
+		t.Fatalf("小图压缩后 base64 非法: %v", err)
+	}
+	if out[1].MediaType != "image/jpeg" {
+		t.Fatalf("不透明小图应转 image/jpeg, got %s", out[1].MediaType)
+	}
+	if out[1].Size != len(smallRaw) || len(smallRaw) >= len(small) {
+		t.Fatalf("小图应被压缩且 Size 同步: %d vs %d (原 %d)", out[1].Size, len(smallRaw), len(small))
 	}
 	if out[2].Data != files[2].Data || out[2].MediaType != "text/plain" {
 		t.Fatal("非图片附件应原样保留")

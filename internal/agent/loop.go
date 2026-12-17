@@ -21,6 +21,7 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/id"
+	"github.com/prasenjeet-symon/minicode/internal/imageutil"
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
@@ -884,6 +885,9 @@ outerLoop:
 		// DB 保留原图——前端聊天记录里的图片照常展示。须在压缩规划前应用，
 		// 让 token 估算与 tier 判定基于实际发送的降级消息。
 		modelMessages = dropStaleImages(modelMessages, imageProtectRecentUserTurns, lr.imageDescriberFor(p, modelID))
+		// 发送前统一压缩所有图片（兜底：旧库原图、遗漏入口），保证每次发送
+		// 给模型的图片都是压缩过的。
+		modelMessages = compressMessageImages(modelMessages)
 
 		// Refresh the agent's own checklist every step: task_summary(record/done)
 		// and task_summary(progress) write to the DB, and a long turn runs many
@@ -2229,9 +2233,18 @@ outerLoop:
 						},
 					}
 					if info.result.Image != nil {
-						toolData.State.Image = &session.ToolImage{
-							MediaType: info.result.Image.MediaType,
-							Data:      info.result.Image.Data,
+						// 图片统一压缩后再落库/发送；模型不支持视觉则丢弃并补文字说明。
+						if modelSupportsImages {
+							data, mt := imageutil.CompressBase64(info.result.Image.Data, info.result.Image.MediaType)
+							toolData.State.Image = &session.ToolImage{
+								MediaType: mt,
+								Data:      data,
+							}
+						} else {
+							if toolData.State.Output != nil {
+								out := *toolData.State.Output + fmt.Sprintf("\n[图片附件（%s）已省略：当前模型不支持图片输入]", info.result.Image.MediaType)
+								toolData.State.Output = &out
+							}
 						}
 					}
 				}

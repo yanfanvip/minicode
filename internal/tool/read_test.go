@@ -1,8 +1,14 @@
 package tool
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	_ "image/jpeg"
+	"image/png"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +130,99 @@ func TestReadTool_NotFoundHintListsSubdirs(t *testing.T) {
 	msg := err.Error()
 	if !strings.Contains(msg, "source/") || !strings.Contains(msg, "子目录前缀") {
 		t.Fatalf("error should disclose subdirs, got %q", msg)
+	}
+}
+
+// readImageFixture 生成一张不透明噪声 PNG（不可压缩，便于断言压缩效果）。
+func readImageFixture(t *testing.T, w, h int) []byte {
+	t.Helper()
+	rng := rand.New(rand.NewSource(11))
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i] = uint8(rng.Intn(256))
+		img.Pix[i+1] = uint8(rng.Intn(256))
+		img.Pix[i+2] = uint8(rng.Intn(256))
+		img.Pix[i+3] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// 模型支持视觉：read 图片返回压缩后的 Result.Image 附件 + 元信息说明，而不是二进制乱码。
+func TestReadTool_ImageReturnsCompressedAttachment(t *testing.T) {
+	dir := t.TempDir()
+	raw := readImageFixture(t, 2000, 1000)
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(map[string]any{"path": "shot.png"})
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: dir, ModelSupportsImages: true})
+	if err != nil {
+		t.Fatalf("读取图片不应报错: %v", err)
+	}
+	if res.Image == nil {
+		t.Fatal("支持视觉的模型应收到图片附件 Result.Image")
+	}
+	if res.Image.MediaType != "image/jpeg" {
+		t.Fatalf("不透明大图应压缩为 image/jpeg, got %s", res.Image.MediaType)
+	}
+	sent, err := base64.StdEncoding.DecodeString(res.Image.Data)
+	if err != nil {
+		t.Fatalf("附件 base64 非法: %v", err)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(sent))
+	if err != nil {
+		t.Fatalf("附件应为合法图片: %v", err)
+	}
+	if cfg.Width != 1568 || cfg.Height != 784 {
+		t.Fatalf("压缩后尺寸 = %dx%d, want 1568x784", cfg.Width, cfg.Height)
+	}
+	if len(sent) >= len(raw) {
+		t.Fatalf("图片应被压缩: %d -> %d", len(raw), len(sent))
+	}
+	if !strings.Contains(res.Output, "shot.png") || !strings.Contains(res.Output, "图片") {
+		t.Fatalf("输出应说明图片元信息, got %q", res.Output)
+	}
+	if strings.ContainsAny(res.Output, "\x00") {
+		t.Fatal("输出不应包含二进制乱码")
+	}
+}
+
+// 模型不支持视觉：不打附件、不输出乱码，返回可读说明。
+func TestReadTool_ImageWithoutVisionExplains(t *testing.T) {
+	dir := t.TempDir()
+	raw := readImageFixture(t, 64, 32)
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(map[string]any{"path": "shot.png"})
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: dir})
+	if err != nil {
+		t.Fatalf("读取图片不应报错: %v", err)
+	}
+	if res.Image != nil {
+		t.Fatal("不支持视觉的模型不应返回图片附件")
+	}
+	if !strings.Contains(res.Output, "不支持图片输入") {
+		t.Fatalf("应说明模型不支持图片输入, got %q", res.Output)
+	}
+	if !strings.Contains(res.Output, "64x32") {
+		t.Fatalf("应给出图片尺寸信息, got %q", res.Output)
+	}
+}
+
+// 损坏的图片数据应报错而非把二进制当文本吐给模型。
+func TestReadTool_ImageCorruptErrors(t *testing.T) {
+	dir := t.TempDir()
+	bad := append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}, bytes.Repeat([]byte{0xFF}, 16)...)
+	if err := os.WriteFile(filepath.Join(dir, "bad.jpg"), bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(map[string]any{"path": "bad.jpg"})
+	if _, err := (ReadTool{}).Execute(context.Background(), args, Context{SessionDir: dir, ModelSupportsImages: true}); err == nil {
+		t.Fatal("损坏图片应返回错误")
 	}
 }
