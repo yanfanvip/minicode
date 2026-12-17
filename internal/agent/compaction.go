@@ -541,11 +541,18 @@ func isImageTurnUserMessage(messages []provider.ModelMessage, i int) bool {
 // placeholderForStaleImages 为被降级的旧图生成替代文本：有描述用描述（保语义），
 // 无描述则占位并调度异步生成（下轮生效）。
 func placeholderForStaleImages(imgs []provider.MessageImage, desc imageDescriber) string {
+	return placeholderForOmittedImages(imgs, desc, imageOmitLabelStale)
+}
+
+// placeholderForOmittedImages 为被降级的图片生成替代文本（label 区分「历史图片」
+// 与「本 turn 已发送过」两种降级原因）：有描述用描述（保语义），无描述则占位
+// 并调度异步生成（下轮生效）。
+func placeholderForOmittedImages(imgs []provider.MessageImage, desc imageDescriber, label string) string {
 	if desc == nil {
-		return fmt.Sprintf("[历史图片已省略（%d 张，如需查看请重新提供）]", len(imgs))
+		return fmt.Sprintf("[%s（%d 张，如需查看请重新提供）]", label, len(imgs))
 	}
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("[历史图片已省略（%d 张），内容描述：", len(imgs)))
+	b.WriteString(fmt.Sprintf("[%s（%d 张），内容描述：", label, len(imgs)))
 	for i, img := range imgs {
 		if i > 0 {
 			b.WriteString("；")

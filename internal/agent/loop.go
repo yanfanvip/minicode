@@ -626,6 +626,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// 工具内 sync 均已移除）；索引只在手动触发（callgraph 工具 sync 动作、
 	// /callgraph/build）时更新。
 
+	// 同一 turn 内图片只发一次：本 turn 已真实发送给模型的图片 hash（用户插入图
+	// + read 工具图），后续 step 降级为描述/占位（见 image_once.go）。
+	sentImages := newSentImageTracker()
+
 outerLoop:
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
@@ -888,6 +892,12 @@ outerLoop:
 		// 发送前统一压缩所有图片（兜底：旧库原图、遗漏入口），保证每次发送
 		// 给模型的图片都是压缩过的。
 		modelMessages = compressMessageImages(modelMessages)
+		// 同一 turn 内图片只发一次：本 turn 前序 step 已发送过的图片（以及本次
+		// 请求内重复出现的同一张）降级为描述/占位，不再重复计视觉 token。
+		// sentThisStep 是本次请求实际附带的图片，在响应被采纳后才 mark（见下），
+		// 避免重试/失败先把图丢掉。
+		var sentThisStep []string
+		modelMessages, sentThisStep = dropSentImages(modelMessages, sentImages, lr.imageDescriberFor(p, modelID))
 
 		// Refresh the agent's own checklist every step: task_summary(record/done)
 		// and task_summary(progress) write to the DB, and a long turn runs many
@@ -1841,6 +1851,14 @@ outerLoop:
 			errStr := "model returned an empty response (no text, no reasoning, no tool calls)"
 			assistantMsg.Error = &errStr
 			finishReason = "error"
+		}
+		// 同一 turn 内图片只发一次：本 step 响应被采纳后（有输出且无错误/中断，
+		// 排除了会被重发的截断、仅思考、空回复场景）才把本次实际附带的图片记为
+		// 已发送，后续 step 起降级为描述/占位（dropSentImages）。
+		if assistantMsg.Error == nil && ctx.Err() == nil &&
+			finishReason != "aborted" && finishReason != "error" &&
+			(currentText.Len() > 0 || len(pendingToolCalls) > 0) {
+			sentImages.mark(sentThisStep)
 		}
 		// 流诊断落盘：写入消息 Metadata，事后排查「无回复/断流」无需抓包。
 		assistantMsg.Metadata = &session.MessageMetadata{
