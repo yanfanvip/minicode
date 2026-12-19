@@ -175,3 +175,102 @@ func TestMCPToolNilProvider(t *testing.T) {
 		t.Fatalf("output = %q", res.Output)
 	}
 }
+
+// TestMCPToolSubServiceAliasListTools: a gateway sub-service name works as
+// serverID — list_tools resolves it to the hosting server and filters its tools.
+func TestMCPToolSubServiceAliasListTools(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{{
+		ID: "mcp-server",
+		Tools: []mcp.CatalogTool{
+			{Name: "supubao_hash", Description: "hash"},
+			{Name: "supubao_time", Description: "time"},
+			{Name: "obscura_open", Description: "open"},
+		},
+	}}}
+	res, err := runMCPTool(t, p, `{"action":"list_tools","serverID":"supubao"}`)
+	if err != nil {
+		t.Fatalf("list_tools alias: %v", err)
+	}
+	for _, want := range []string{"supubao_hash", "supubao_time", "mcp-server"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("output missing %q:\n%s", want, res.Output)
+		}
+	}
+	if strings.Contains(res.Output, "obscura_open") {
+		t.Errorf("filtered tool leaked into output:\n%s", res.Output)
+	}
+	if !p.servers[0].Connected {
+		t.Fatal("alias list_tools should have connected the hosting server")
+	}
+}
+
+// TestMCPToolSubServiceAliasCall: call accepts a sub-service name with either
+// the bare tool name or the prefixed one, routing to the hosting server.
+func TestMCPToolSubServiceAliasCall(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{{
+		ID: "mcp-server",
+		Tools: []mcp.CatalogTool{
+			{Name: "supubao_hash"}, {Name: "supubao_time"}, {Name: "obscura_open"},
+		},
+	}}}
+	if _, err := runMCPTool(t, p, `{"action":"call","serverID":"supubao","tool":"hash","args":{"text":"x"}}`); err != nil {
+		t.Fatalf("alias call bare: %v", err)
+	}
+	if _, err := runMCPTool(t, p, `{"action":"call","serverID":"supubao","tool":"supubao_hash"}`); err != nil {
+		t.Fatalf("alias call prefixed: %v", err)
+	}
+	want := []string{"mcp-server/supubao_hash", "mcp-server/supubao_hash"}
+	if len(p.calls) != 2 || p.calls[0] != want[0] || p.calls[1] != want[1] {
+		t.Fatalf("calls = %v, want %v", p.calls, want)
+	}
+}
+
+// TestMCPToolUnknownServerMentionsAliases: unknown serverID errors list the
+// configured ids and known gateway sub-service aliases.
+func TestMCPToolUnknownServerMentionsAliases(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{{
+		ID: "mcp-server",
+		Tools: []mcp.CatalogTool{
+			{Name: "supubao_hash"}, {Name: "supubao_time"}, {Name: "obscura_open"},
+		},
+	}}}
+	_, err := runMCPTool(t, p, `{"action":"list_tools","serverID":"nope"}`)
+	if err == nil {
+		t.Fatal("expected an error for an unknown server")
+	}
+	for _, want := range []string{"mcp-server", "supubao"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+}
+
+// TestMCPToolAmbiguousAliasNotResolved: an alias matching two servers equally
+// stays unresolved instead of guessing.
+func TestMCPToolAmbiguousAliasNotResolved(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{
+		{ID: "a", Tools: []mcp.CatalogTool{{Name: "data_one"}, {Name: "data_two"}}},
+		{ID: "b", Tools: []mcp.CatalogTool{{Name: "data_three"}, {Name: "data_four"}}},
+	}}
+	if _, err := runMCPTool(t, p, `{"action":"list_tools","serverID":"data"}`); err == nil {
+		t.Fatal("ambiguous alias should not resolve")
+	}
+}
+
+// TestMCPToolOverviewListsSubServices: list_servers advertises sub-service
+// aliases grouped from cached tool prefixes.
+func TestMCPToolOverviewListsSubServices(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{{
+		ID: "mcp-server",
+		Tools: []mcp.CatalogTool{
+			{Name: "supubao_hash"}, {Name: "supubao_time"}, {Name: "obscura_open"},
+		},
+	}}}
+	res, err := runMCPTool(t, p, `{"action":"list_servers"}`)
+	if err != nil {
+		t.Fatalf("list_servers: %v", err)
+	}
+	if !strings.Contains(res.Output, "子服务") || !strings.Contains(res.Output, "supubao") {
+		t.Errorf("overview missing sub-service hint:\n%s", res.Output)
+	}
+}
