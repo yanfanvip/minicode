@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -115,11 +116,9 @@ func SaveCatalog(path string, cat *Catalog) error {
 	return os.Rename(tmp, path)
 }
 
-// Set records a successful connection result for one server.
-func (c *Catalog) Set(serverID, instructions string, tools map[string]ToolDef) {
-	if c.Servers == nil {
-		c.Servers = map[string]*CatalogServer{}
-	}
+// buildCatalogServer snapshots a connection result into a cache entry. Tools
+// are sorted by name so two snapshots of the same server compare equal.
+func buildCatalogServer(instructions string, tools map[string]ToolDef) *CatalogServer {
 	list := make([]CatalogTool, 0, len(tools))
 	names := make([]string, 0, len(tools))
 	for name := range tools {
@@ -131,14 +130,57 @@ func (c *Catalog) Set(serverID, instructions string, tools map[string]ToolDef) {
 		list = append(list, CatalogTool{
 			Name:        name,
 			Description: td.Description,
-			InputSchema: td.InputSchema,
+			InputSchema: append(json.RawMessage(nil), td.InputSchema...),
 		})
 	}
-	c.Servers[serverID] = &CatalogServer{
+	return &CatalogServer{
 		Instructions: instructions,
 		Tools:        list,
 		UpdatedAt:    time.Now(),
 	}
+}
+
+// CatalogServerEqual reports whether two snapshots describe the same server
+// contents (instructions + tool name/description/schema).
+func CatalogServerEqual(a, b *CatalogServer) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Instructions != b.Instructions || len(a.Tools) != len(b.Tools) {
+		return false
+	}
+	for i := range a.Tools {
+		at, bt := a.Tools[i], b.Tools[i]
+		if at.Name != bt.Name || at.Description != bt.Description || !bytes.Equal(at.InputSchema, bt.InputSchema) {
+			return false
+		}
+	}
+	return true
+}
+
+// Set records a successful connection result for one server.
+func (c *Catalog) Set(serverID, instructions string, tools map[string]ToolDef) {
+	if c.Servers == nil {
+		c.Servers = map[string]*CatalogServer{}
+	}
+	c.Servers[serverID] = buildCatalogServer(instructions, tools)
+}
+
+// SetIfChanged records a successful connection result only when it differs
+// from the cached entry (or clears a previous connection error). It reports
+// whether anything changed so callers can skip the disk write when the cache
+// is already up to date — the cache stays fixed unless the server changed.
+func (c *Catalog) SetIfChanged(serverID, instructions string, tools map[string]ToolDef) bool {
+	if c.Servers == nil {
+		c.Servers = map[string]*CatalogServer{}
+	}
+	next := buildCatalogServer(instructions, tools)
+	cached := c.Servers[serverID]
+	if cached != nil && cached.LastError == "" && CatalogServerEqual(cached, next) {
+		return false
+	}
+	c.Servers[serverID] = next
+	return true
 }
 
 // SetError records that the last connection attempt failed, keeping the cached

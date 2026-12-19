@@ -1189,6 +1189,14 @@ export function validateMCPConfig(cfg: { raw: string }): Promise<MCPValidateResu
   });
 }
 
+/** 拉取已保存配置中所有启用服务器的最新工具清单并写入缓存（不修改 mcp.json）。 */
+export function refreshMCPConfig(): Promise<MCPValidateResult> {
+  return fetchAPI('/mcp/config/refresh', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export interface CallGraphStats {
   nodes: number;
   edges: number;

@@ -244,6 +244,8 @@ Agent 中工具名格式为 `服务器ID__工具名`（如 `bing-search__bing_se
 
 也可在 **设置 → MCP** 中使用可视化编辑器配置本地（stdio）与远程（SSE/HTTP）服务器，无需手写 JSON。
 
+工具清单（含服务器 instructions）缓存在 `<global-root>/mcp-catalog.json` 并保持固定：新增或修改服务器配置时自动拉取该服务器的工具清单，删除的服务器会被清理，其余情况下新对话不会重建缓存；服务器端工具变化后可在 **设置 → MCP** 点击「更新」重新拉取并保存（Agent 实际连接时若发现变化也会自动更新缓存）。
+
 Windows 上若 `npx` 不在 PATH 中，可使用 `cmd /c` 包装（与 Cursor 一致）：
 
 ```json

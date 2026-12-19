@@ -76,6 +76,7 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/mcp/config", s.handleGetMCPConfig)
 		r.Post("/mcp/config", s.handleSetMCPConfig)
 		r.Post("/mcp/config/validate", s.handleValidateMCPConfig)
+		r.Post("/mcp/config/refresh", s.handleRefreshMCPConfig)
 
 		r.Get("/skills", s.handleListSkills)
 		r.Post("/skills/install", s.handleInstallSkills)

@@ -61,13 +61,20 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Remember the previously configured servers so we know which ones are new
+	// or changed after the save.
+	oldCfg, _ := s.mcpManager.LoadConfig()
+	oldServers := oldCfg.EnabledServers()
+
 	if _, err := s.mcpManager.SaveRawConfig(dir, body.Raw); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Saving only reloads the config; connections are rebuilt on demand, so a
-	// hanging server cannot block the save.
+	// Saving reloads the config (removed servers are pruned from the catalog,
+	// changed ones drop their live connection); connections stay lazy. Only the
+	// servers that were added or whose connection config changed pull their tool
+	// list again — unchanged servers keep the cached catalog as is.
 	reloadErr := s.mcpManager.Reload(r.Context(), dir)
 
 	merged, err := s.mcpManager.LoadConfig()
@@ -76,6 +83,15 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	configPath, _ := s.mcpManager.ConfigPaths(dir)
+
+	changed := mcp.ChangedServers(oldServers, merged.EnabledServers())
+	var probeErrors map[string]string
+	if len(changed) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
+		probeErrors = s.mcpManager.Probe(ctx, changed)
+		cancel()
+	}
+
 	connected, toolCount, summary := s.mcpManager.Status(dir)
 	catalog := mcp.LoadCatalog(mcp.CatalogPath())
 	live := s.mcpManager.ConnectedSet()
@@ -87,10 +103,57 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"connected":     connected,
 		"toolCount":     toolCount,
 		"activeCommand": summary,
-		"servers":       serverStatusList(merged, catalog, live, nil),
+		"servers":       serverStatusList(merged, catalog, live, probeErrors),
 	}
 	if reloadErr != nil {
 		resp["error"] = reloadErr.Error()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleRefreshMCPConfig is the settings page "update" action: connect to every
+// enabled server once, pull the latest instructions/tool list into the catalog
+// (persisted to disk) and close the connections again. It never saves or
+// modifies mcp.json — the catalog is the only thing refreshed.
+func (s *Server) handleRefreshMCPConfig(w http.ResponseWriter, r *http.Request) {
+	if s.mcpManager == nil {
+		http.Error(w, "mcp manager unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	merged, err := s.mcpManager.LoadConfig()
+	if err != nil {
+		http.Error(w, "failed to load mcp config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	enabled := merged.EnabledServers()
+
+	var probeErrors map[string]string
+	if len(enabled) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
+		probeErrors = s.mcpManager.Probe(ctx, enabled)
+		cancel()
+	}
+	catalog := s.mcpManager.Catalog()
+	toolNames := catalogToolNames(catalog, enabled)
+	connected := len(enabled) - len(probeErrors)
+	if connected < 0 {
+		connected = 0
+	}
+	ok := len(enabled) == 0 || connected > 0
+
+	resp := map[string]any{
+		"ok":        ok,
+		"connected": connected,
+		"toolCount": len(toolNames),
+		"tools":     toolNames,
+		"servers":   serverStatusList(merged, catalog, s.mcpManager.ConnectedSet(), probeErrors),
+	}
+	if !ok && len(probeErrors) > 0 {
+		for id, msg := range probeErrors {
+			resp["error"] = id + ": " + msg
+			break
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

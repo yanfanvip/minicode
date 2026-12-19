@@ -4,6 +4,7 @@ import {
   getMCPConfig,
   setMCPConfig,
   validateMCPConfig,
+  refreshMCPConfig,
   type MCPConfig,
   type MCPServerStatus,
 } from '../../api/client';
@@ -64,9 +65,11 @@ function MCPConfigEditor() {
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
   const [validating, setValidating] = createSignal(false);
+  const [refreshing, setRefreshing] = createSignal(false);
   const [error, setError] = createSignal('');
   const [saveError, setSaveError] = createSignal('');
   const [validateResult, setValidateResult] = createSignal<{ ok: boolean; toolCount?: number; error?: string } | null>(null);
+  const [refreshResult, setRefreshResult] = createSignal<{ ok: boolean; toolCount?: number; error?: string } | null>(null);
   const [syncingFromRaw, setSyncingFromRaw] = createSignal(false);
 
   const applyResponse = (cfg: MCPConfig) => {
@@ -142,6 +145,7 @@ function MCPConfigEditor() {
     setSaving(true);
     setSaveError('');
     setValidateResult(null);
+    setRefreshResult(null);
     try {
       applyResponse(await setMCPConfig({ raw: payloadRaw }));
     } catch (e: any) {
@@ -170,6 +174,22 @@ function MCPConfigEditor() {
       setValidateResult({ ok: false, error: e.message || '测试失败' });
     } finally {
       setValidating(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setValidateResult(null);
+    setRefreshResult(null);
+    try {
+      const result = await refreshMCPConfig();
+      setRefreshResult(result);
+      if (result.servers) setServers(result.servers);
+      setToolCount(result.toolCount ?? 0);
+    } catch (e: any) {
+      setRefreshResult({ ok: false, error: e.message || '更新失败' });
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -282,16 +302,31 @@ function MCPConfigEditor() {
           )}
         </Show>
 
+        <Show when={refreshResult()}>
+          {(result) => (
+            <Show
+              when={result().ok}
+              fallback={<Alert tone="error">更新失败：{result().error || '未知错误'}</Alert>}
+            >
+              <Alert tone="success">已更新缓存 — {result().toolCount ?? 0} 个工具</Alert>
+            </Show>
+          )}
+        </Show>
+
         <div class="flex flex-wrap gap-2">
-          <button type="button" disabled={saving() || validating()} onClick={handleSave} class={primaryBtnClass}>
+          <button type="button" disabled={saving() || validating() || refreshing()} onClick={handleSave} class={primaryBtnClass}>
             {saving() ? '保存中…' : '保存配置'}
           </button>
-          <button type="button" disabled={saving() || validating()} onClick={handleValidate} class={secondaryBtnClass}>
+          <button type="button" disabled={saving() || validating() || refreshing()} onClick={handleValidate} class={secondaryBtnClass}>
             {validating() ? '测试中…' : '测试全部'}
+          </button>
+          <button type="button" disabled={saving() || validating() || refreshing()} onClick={handleRefresh} class={secondaryBtnClass}>
+            {refreshing() ? '更新中…' : '更新'}
           </button>
         </div>
 
         <div class="pt-2 border-t border-[color:var(--border-subtle)] text-[11px] text-zinc-500 leading-relaxed space-y-2">
+          <p><strong class="text-zinc-400 font-medium">工具缓存</strong>：添加或修改服务器后会自动拉取该服务器的工具清单并固定缓存，新对话不会重建；服务器端工具变化后点击「更新」重新拉取已保存配置并保存，Agent 连接时若发现变化也会自动更新缓存。</p>
           <p><strong class="text-zinc-400 font-medium">本地模式</strong>：启动子进程（command + args），与 Cursor stdio 配置相同。Windows 推荐使用 <code class="font-mono bg-zinc-800 px-1 rounded">cmd /c npx -y package</code>。</p>
           <p><strong class="text-zinc-400 font-medium">远程模式</strong>：通过 URL 连接 SSE 或 Streamable HTTP 端点；「自动」会先尝试 HTTP 再回退 SSE（与 Cursor 行为一致）。</p>
           <p>Agent 工具名格式：<code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>。内置 Web 搜索请在 <strong class="text-zinc-400">设置 → 通用</strong> 启用。</p>

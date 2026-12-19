@@ -250,32 +250,28 @@ func (p *LazyProvider) client(ctx context.Context, serverID string) (*Client, er
 	}
 	p.clients[serverID] = client
 	p.lastUsed[serverID] = time.Now()
-	if cached := p.catalog.Server(serverID); cached != nil {
-		cached.LastError = ""
+	if p.catalog.SetIfChanged(serverID, client.Instructions(), client.Tools()) {
+		p.saveLocked()
 	}
-	p.catalog.Set(serverID, client.Instructions(), client.Tools())
-	p.saveLocked()
 	p.mu.Unlock()
 
 	slog.Info("mcp server connected on demand", "id", serverID, "tools", len(client.Tools()))
 	return client, nil
 }
 
-// refreshCatalogFrom updates the catalog with the live client's state.
+// refreshCatalogFrom updates the catalog with the live client's state, but
+// only writes when the instructions/tool list actually changed. The cache is
+// fixed between connections: a new turn never rewrites it.
 func (p *LazyProvider) refreshCatalogFrom(_ context.Context, serverID string, client *Client) {
 	if client == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	cached := p.catalog.Server(serverID)
-	if cached != nil && cached.Instructions == client.Instructions() &&
-		len(cached.Tools) == len(client.Tools()) {
-		// Content is unchanged — keep UpdatedAt stable and skip the disk write.
-		return
+	if p.catalog.SetIfChanged(serverID, client.Instructions(), client.Tools()) {
+		slog.Debug("mcp catalog updated on connection", "id", serverID, "tools", len(client.Tools()))
+		p.saveLocked()
 	}
-	p.catalog.Set(serverID, client.Instructions(), client.Tools())
-	p.saveLocked()
 }
 
 // ListTools implements MetaProvider.
@@ -365,8 +361,9 @@ func (p *LazyProvider) ProbeServers(ctx context.Context, servers []ResolvedServe
 			continue
 		}
 		p.mu.Lock()
-		p.catalog.Set(s.ID, client.Instructions(), client.Tools())
-		p.saveLocked()
+		if p.catalog.SetIfChanged(s.ID, client.Instructions(), client.Tools()) {
+			p.saveLocked()
+		}
 		p.mu.Unlock()
 		_ = client.Close()
 		slog.Debug("mcp server probed", "id", s.ID, "tools", len(client.Tools()))
@@ -532,6 +529,23 @@ func configFingerprint(cfg ServerConfig) string {
 		}
 	}
 	return fmt.Sprintf("%s|%s|%v|%v|%s|%s", cfg.Transport, cfg.Command, cfg.Args, cfg.Env, cfg.URL, headers)
+}
+
+// ChangedServers returns the servers that are new or whose connection config
+// changed compared with the previous set. Only these servers need their tool
+// list pulled again: unchanged servers keep their cached catalog as is.
+func ChangedServers(oldServers, newServers []ResolvedServer) []ResolvedServer {
+	oldSpec := make(map[string]string, len(oldServers))
+	for _, s := range oldServers {
+		oldSpec[s.ID] = configFingerprint(s.Config)
+	}
+	var changed []ResolvedServer
+	for _, s := range newServers {
+		if spec, ok := oldSpec[s.ID]; !ok || spec != configFingerprint(s.Config) {
+			changed = append(changed, s)
+		}
+	}
+	return changed
 }
 
 var _ MetaProvider = (*LazyProvider)(nil)
