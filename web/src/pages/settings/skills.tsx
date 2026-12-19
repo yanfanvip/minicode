@@ -106,7 +106,7 @@ export default function SkillsSettings() {
   };
 
   return (
-    <div class="page-shell">
+    <div class="page-shell-full">
       <header class="mb-10">
         <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">技能</h1>
         <p class="text-[13px] text-zinc-500 mt-1.5">

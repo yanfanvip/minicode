@@ -62,7 +62,7 @@ export default function AboutSettings() {
   ];
 
   return (
-    <div class="page-shell">
+    <div class="page-shell-full">
       {/* Hero */}
       <header class="relative mb-12">
         <div class="relative flex flex-col items-center text-center">

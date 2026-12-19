@@ -265,7 +265,7 @@ export default function ModelsSettings() {
   };
 
   return (
-    <div class="page-shell-wide">
+    <div class="page-shell-full">
       <header class="mb-6">
         <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">模型</h1>
         <p class="text-[13px] text-zinc-500 mt-1.5">

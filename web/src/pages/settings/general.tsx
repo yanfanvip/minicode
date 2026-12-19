@@ -51,7 +51,7 @@ export default function GeneralSettings() {
   };
 
   return (
-    <div class="page-shell">
+    <div class="page-shell-full">
       {/* Page header */}
       <header class="mb-10">
         <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">通用</h1>
