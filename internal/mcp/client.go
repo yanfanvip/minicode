@@ -27,6 +27,10 @@ type Client struct {
 	client *mcpclient.Client
 	tools  map[string]ToolDef
 	cfg    ServerConfig
+	// instructions is the server-provided usage hint returned by initialize.
+	// It is persisted in the catalog so the system prompt can carry it without
+	// a live connection.
+	instructions string
 	// callSem serializes CallTool invocations against this Client (a single
 	// stdio/JSON-RPC connection isn't safe for concurrent calls). It's a
 	// 1-buffered channel rather than a sync.Mutex so acquiring it can respect
@@ -159,10 +163,34 @@ func (c *Client) initialize(ctx context.Context) error {
 	initCtx, cancel := context.WithTimeout(ctx, initTimeoutFor(c.cfg))
 	defer cancel()
 
-	if _, err := c.client.Initialize(initCtx, initReq); err != nil {
+	result, err := c.client.Initialize(initCtx, initReq)
+	if err != nil {
 		return err
 	}
+	if result != nil {
+		c.instructions = strings.TrimSpace(result.Instructions)
+	}
 	return nil
+}
+
+// Instructions returns the server-declared usage hint (may be empty).
+func (c *Client) Instructions() string {
+	if c == nil {
+		return ""
+	}
+	return c.instructions
+}
+
+// Ping checks the connection is still alive. The MCP spec defines "ping" as a
+// cheap liveness probe, which is what an idle keep-alive uses — it does not
+// re-list tools, so a live client never needs a reconnect just to stay known.
+func (c *Client) Ping(ctx context.Context) error {
+	if c == nil || c.client == nil {
+		return fmt.Errorf("mcp client not connected")
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.client.Ping(pingCtx)
 }
 
 func (c *Client) discoverTools(ctx context.Context) error {

@@ -44,7 +44,7 @@ export default function MCPSettings() {
           </Row>
         </Card>
 
-        <Card title="MCP 配置" description="添加本地子进程或远程 URL 服务器；保存后自动重连。">
+        <Card title="MCP 配置" description="添加本地子进程或远程 URL 服务器；连接按需建立，未使用时不保持连接（空闲 5 分钟自动断开）。">
           <MCPConfigEditor />
         </Card>
       </div>
@@ -204,9 +204,11 @@ function MCPConfigEditor() {
           </div>
         </Show>
 
-        <Show when={connected() || servers().some((s) => s.connected)}>
-          <Alert tone="success">
-            已连接 {servers().filter((s) => s.connected).length} / {servers().filter((s) => !s.disabled).length} 台服务器 — 共 {toolCount()} 个工具
+        <Show when={servers().length > 0}>
+          <Alert tone={servers().some((s) => s.connected) ? 'success' : 'info'}>
+            {servers().filter((s) => s.connected).length} 台已连接 ·
+            已缓存 {servers().filter((s) => s.cached).length} / {servers().filter((s) => !s.disabled).length} 台服务器的 {toolCount()} 个工具
+            —— MCP 按需连接，仅在被调用时连接并在空闲 5 分钟后自动断开
           </Alert>
         </Show>
 
@@ -282,7 +284,7 @@ function MCPConfigEditor() {
 
         <div class="flex flex-wrap gap-2">
           <button type="button" disabled={saving() || validating()} onClick={handleSave} class={primaryBtnClass}>
-            {saving() ? '保存中…' : '保存并重连'}
+            {saving() ? '保存中…' : '保存配置'}
           </button>
           <button type="button" disabled={saving() || validating()} onClick={handleValidate} class={secondaryBtnClass}>
             {validating() ? '测试中…' : '测试全部'}
@@ -309,6 +311,16 @@ function ServerCard(props: {
 }) {
   const connected = () => props.status?.connected;
   const statusError = () => props.status?.error;
+  const cached = () => props.status?.cached;
+  const toolCount = () => props.status?.toolCount ?? 0;
+  const instructions = () => props.status?.instructions?.trim() || '';
+  // 按需连接语义：绿=持有活跃连接；蓝=仅有缓存（未使用中）；红=从未成功连接。
+  const dotClass = () => {
+    if (props.draft.disabled) return 'bg-zinc-600';
+    if (connected()) return 'bg-emerald-400';
+    if (cached()) return 'bg-sky-400';
+    return 'bg-red-400';
+  };
 
   return (
     <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] overflow-hidden">
@@ -317,7 +329,7 @@ function ServerCard(props: {
         class="w-full flex items-start gap-3 px-4 py-3 text-left hover:bg-[color:var(--bg-hover)] transition"
         onClick={props.onToggle}
       >
-        <span class={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${connected() ? 'bg-emerald-400' : props.draft.disabled ? 'bg-zinc-600' : 'bg-red-400'}`} />
+        <span class={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${dotClass()}`} />
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-medium text-zinc-100 text-[13px]">{props.draft.id || '未命名'}</span>
@@ -327,6 +339,11 @@ function ServerCard(props: {
             </Show>
           </div>
           <div class="font-mono text-[11px] text-zinc-500 truncate mt-0.5">{endpointSummary(props.draft)}</div>
+          <Show when={cached() || connected()}>
+            <div class="text-[11px] text-zinc-400 mt-0.5">
+              缓存 {toolCount()} 个工具 · {connected() ? '当前已连接（有空闲时使用，5 分钟无活动自动断开）' : '未连接，按需连接'}
+            </div>
+          </Show>
           <Show when={statusError()}>
             <div class="text-[11px] text-red-400 mt-1 line-clamp-2">{statusError()}</div>
           </Show>
@@ -383,6 +400,12 @@ function ServerCard(props: {
               placeholder="参数"
             />
             <KeyValueEditor label="环境变量 (env)" pairs={props.draft.env} onChange={(env) => props.onChange({ env })} />
+          </Show>
+
+          <Show when={instructions()}>
+            <Field label="服务器 instructions（已写入系统提示词）">
+              <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-800/60 px-2.5 py-2 text-[11px] text-zinc-300 font-normal">{instructions()}</pre>
+            </Field>
           </Show>
 
           <Show when={props.draft.mode === 'remote'}>
@@ -543,10 +566,12 @@ function Field(props: { label: string; children: any }) {
   );
 }
 
-function Alert(props: { tone: 'error' | 'success'; children: any }) {
+function Alert(props: { tone: 'error' | 'success' | 'info'; children: any }) {
   const cls = props.tone === 'error'
     ? 'text-red-400 bg-red-400/10'
-    : 'text-emerald-400 bg-emerald-400/10';
+    : props.tone === 'info'
+      ? 'text-zinc-300 bg-zinc-500/10'
+      : 'text-emerald-400 bg-emerald-400/10';
   return <div class={`text-[11.5px] rounded-md px-3 py-2 whitespace-pre-wrap ${cls}`}>{props.children}</div>;
 }
 

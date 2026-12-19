@@ -45,8 +45,8 @@ type LoopRunner struct {
 	Dir               string
 	MaxSteps          int
 	Memory            *memory.Memory
-	MCP               mcp.ToolProvider // legacy fallback; prefer MCPFor
-	MCPFor            func(ctx context.Context, directory string) mcp.ToolProvider
+	MCP               mcp.MetaProvider // legacy fallback; prefer MCPFor
+	MCPFor            func(ctx context.Context, directory string) mcp.MetaProvider
 	StoreFor          func(directory string) *session.Store
 	NoteStoreFor      func(directory string) *note.Store
 	MemoryFor         func(directory string) *memory.Memory
@@ -536,11 +536,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	const summaryCooldownStepsAfterSummary = 4
 	summaryCooldownSteps := 0
 
-	// Cache L0 system prompt once per loop for KV cache stability (avoid per-step rebuild).
-	// MCP tools are only offered when the agent explicitly allows them.
-	var cachedMCP map[string]mcp.ToolDef
+	// MCP 不再注入工具 schema：只把「缓存的服务器清单 + instructions」写进系统
+	// 提示词，真实工具列表由 mcp 网关工具在真正使用时连接获取（连接空闲 5 分钟
+	// 自动断开，见 mcp.LazyProvider）。
+	var cachedMCP []mcp.ServerInfo
 	if activeMCP != nil && agent.AllowMCP {
-		cachedMCP = activeMCP.Tools()
+		cachedMCP = activeMCP.Servers()
 	}
 	// Dynamic L0 content (MEMORY.md body + orientation block) is injected via
 	// L1's per-turn memory block instead of the system prompt: it changes as
@@ -585,25 +586,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			Description: t.Description(),
 			Parameters:  t.Parameters(),
 		})
-	}
-	if activeMCP != nil && agent.AllowMCP {
-		mcpToolMap := cachedMCP
-		if mcpToolMap == nil {
-			mcpToolMap = activeMCP.Tools()
-		}
-		mcpNames := make([]string, 0, len(mcpToolMap))
-		for name := range mcpToolMap {
-			mcpNames = append(mcpNames, name)
-		}
-		sort.Strings(mcpNames)
-		for _, name := range mcpNames {
-			td := mcpToolMap[name]
-			cachedProviderTools = append(cachedProviderTools, provider.ToolDefinition{
-				Name:        name,
-				Description: td.Description,
-				Parameters:  td.InputSchema,
-			})
-		}
 	}
 	cachedProviderTools = sortProviderToolsByName(filterProviderTools(agent.ID, cachedProviderTools))
 	if schema := formatToolSchemaForL0(cachedProviderTools); schema != "" {
@@ -2166,7 +2148,7 @@ outerLoop:
 					toolCtx, cancel = context.WithCancel(ctx)
 					defer lr.ToolCalls.Register(string(sessionID), tc.CallID, cancel)()
 				}
-				return lr.executeTool(toolCtx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID, activeMCP)
+				return lr.executeTool(toolCtx, sessionID, assistantID, tc, agent, workDir, dataDir, modelSupportsImages, modelID)
 			}
 
 			for _, tc := range serialCalls {
@@ -2673,7 +2655,7 @@ func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provid
 	return supports
 }
 
-func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.ToolProvider {
+func (lr *LoopRunner) resolveMCP(ctx context.Context, workDir string) mcp.MetaProvider {
 	if lr.MCPFor != nil {
 		return lr.MCPFor(ctx, workDir)
 	}
@@ -2720,7 +2702,7 @@ func (lr *LoopRunner) injectQueuedPrompts(ctx context.Context, sessionID session
 	return injected
 }
 
-func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string, activeMCP mcp.ToolProvider) (tool.Result, error) {
+func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.SessionID, messageID session.MessageID, tc pendingToolCall, a Agent, workDir, dataDir string, modelSupportsImages bool, model string) (tool.Result, error) {
 	// 入口防御：工具参数必须是合法 JSON。上游（vLLM、llama.cpp server 等）的
 	// XML tool-call parser 误解析出的凭空调用、或流式拼接损坏，其参数几乎必然
 	// 是文本碎片而非合法 JSON。此前 safeToolInput 会把非法参数降级为 {} 继续
@@ -2733,39 +2715,24 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		return tool.Result{}, fmt.Errorf("tool %s 的参数不是合法 JSON，已拒绝执行（疑似上游误解析或流式拼接损坏），请重新发起参数正确的调用", tc.Name)
 	}
 
-	toolName := tc.Name
-	isMCPTool := false
-	if activeMCP != nil {
-		if _, ok := activeMCP.Tools()[toolName]; ok {
-			isMCPTool = true
-		}
-	}
-	if !isMCPTool {
-		toolName = tool.CanonicalName(tc.Name)
-	}
+	toolName := tool.CanonicalName(tc.Name)
 
 	// Reject tools not in the agent's allowed list — guards against prompt injection
-	// or a misbehaving model calling tools it was never offered.
-	// MCP tools are dynamic; they require Agent.AllowMCP (not the static Tools list).
-	if err := authorizeToolCall(a, toolName, isMCPTool); err != nil {
-		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name, "canonical", toolName, "mcp", isMCPTool)
+	// or a misbehaving model calling tools it was never offered. MCP tools are
+	// no longer injected by name; they go through the built-in "mcp" gateway
+	// tool, so every tool call here is a static, agent-listed tool.
+	if err := authorizeToolCall(a, toolName, false); err != nil {
+		slog.Warn("agent called disallowed tool, rejecting", "agent", a.ID, "tool", tc.Name, "canonical", toolName)
 		return tool.Result{Output: err.Error()}, nil
 	}
 
-	// Try built-in tools first (workspace registry, then global extras like browser_search)
-	// — but only when the name didn't already resolve to an MCP tool above.
-	// Otherwise a user-configured MCP tool whose name collides with a
-	// built-in (after CanonicalName normalization) would always be silently
-	// shadowed by the built-in, with the MCP tool never reachable under that
-	// name.
+	// Try built-in tools (workspace registry, then global extras like browser_search).
 	toolsReg := lr.toolsOf(ctx)
 	if toolsReg == nil {
 		toolsReg = lr.Tools
 	}
 	var t tool.ToolDef
-	if !isMCPTool {
-		t = tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
-	}
+	t = tool.ResolveFromRegistries(toolName, toolsReg, lr.Tools)
 	if t != nil {
 		slog.Debug("executing built-in tool", "tool", t.ID(), "requested", tc.Name)
 		tctx := tool.Context{
@@ -2860,27 +2827,6 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		return result, err
 	}
 
-	// Try MCP tools
-	if activeMCP != nil {
-		for name, td := range activeMCP.Tools() {
-			if name == tc.Name {
-				slog.Debug("executing MCP tool", "tool", name)
-				var args map[string]any
-				if err := json.Unmarshal(tc.Input, &args); err != nil {
-					return tool.Result{}, fmt.Errorf("parse MCP tool input: %w", err)
-				}
-				output, duration, err := activeMCP.CallTool(ctx, name, args)
-				title := td.Name
-				metadata := map[string]any{
-					"duration_ms": duration.Milliseconds(),
-				}
-				if err != nil {
-					return tool.Result{Title: title, Output: err.Error(), Metadata: metadata}, err
-				}
-				return tool.Result{Title: title, Output: output, Metadata: metadata}, nil
-			}
-		}
-	}
 
 	slog.Warn("unknown tool requested", "tool", tc.Name)
 	avail := make([]string, 0, len(a.Tools))
@@ -3886,7 +3832,7 @@ func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified st
 	return "", false
 }
 
-func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpTools map[string]mcp.ToolDef, skillList []skills.Skill, viewportWidth int, viewportHeight int) string {
+func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpServers []mcp.ServerInfo, skillList []skills.Skill, viewportWidth int, viewportHeight int) string {
 	if stateDir == "" {
 		stateDir = workDir
 	}
@@ -3927,9 +3873,10 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 		prompt += "\n\n本项目中未找到 MEMORY.md 文件。如果项目有任何值得记录的知识，你应该使用 write 工具在 .minicode/MEMORY.md 创建一个。"
 	}
 
-	// Inject MCP tools as a compact list to save L0 tokens.
-	if len(mcpTools) > 0 {
-		prompt += "\n\n## MCP 工具\n" + formatMCPToolsCompact(mcpTools)
+	// MCP：只注入服务器清单 + 服务器 instructions（工具 schema 不注入，由 mcp
+	// 网关工具按需连接后查询，避免闲置服务器长期占用工具位与上下文）。
+	if len(mcpServers) > 0 {
+		prompt += "\n\n" + mcpServersPrompt(mcpServers)
 	}
 
 	// Skills：仅列名称/描述/入口路径，提示按需读取，不展开技能正文。
@@ -3962,29 +3909,43 @@ Platform: %s/%s`, systemBody, workDir, runtime.GOOS, runtime.GOARCH)
 	return prompt
 }
 
-func formatMCPToolsCompact(mcpTools map[string]mcp.ToolDef) string {
-	names := make([]string, 0, len(mcpTools))
-	for n := range mcpTools {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+// MCP instructions 与会话提示的注入上限（每台服务器 / 全部服务器）。
+const (
+	mcpInstructionsPerServerChars = 2000
+	mcpInstructionsTotalChars     = 6000
+)
+
+// mcpServersPrompt 渲染「## MCP 服务器」区块：服务器清单（工具数）+ 服务器
+// instructions。真实工具名/参数 schema 不在这里列出，由 mcp 元工具按需查询。
+func mcpServersPrompt(servers []mcp.ServerInfo) string {
 	var b strings.Builder
-	for _, name := range names {
-		td := mcpTools[name]
-		desc := strings.TrimSpace(td.Description)
-		if idx := strings.IndexAny(desc, "\n\r"); idx >= 0 {
-			desc = desc[:idx]
+	b.WriteString("## MCP 服务器\n")
+	b.WriteString("MCP 服务器的工具没有直接注入到工具列表：需要用到某台服务器时，先调用 mcp 工具（action=list_tools, serverID=<服务器>）连接并查看工具，再用 action=call 调用；用完可 action=close 断开（空闲 5 分钟也会自动断开，无需常驻）。\n")
+	total := 0
+	sorted := append([]mcp.ServerInfo(nil), servers...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	for _, s := range sorted {
+		fmt.Fprintf(&b, "\n### %s（%d 个工具）\n", s.ID, s.ToolCount())
+		if s.Instructions == "" {
+			continue
 		}
-		desc = strings.TrimSpace(desc)
-		if len(desc) > 48 {
-			desc = desc[:48] + "..."
+		budget := mcpInstructionsPerServerChars
+		if remain := mcpInstructionsTotalChars - total; remain < budget {
+			budget = remain
 		}
-		if desc == "" {
-			desc = "MCP"
+		if budget <= 0 {
+			b.WriteString("（更多 instructions 已省略）\n")
+			continue
 		}
-		fmt.Fprintf(&b, "- %s: %s\n", name, desc)
+		instructions := s.Instructions
+		if len(instructions) > budget {
+			instructions = truncateText(instructions, budget)
+		}
+		total += len(instructions)
+		b.WriteString(instructions)
+		b.WriteString("\n")
 	}
-	return b.String()
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // skillLineBudget 限制每条 skill 提示行的 token 上限（需求：≤100 token）。

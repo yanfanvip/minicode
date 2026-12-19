@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 )
+
+// probeTimeout bounds an explicit "test connection" run (npx first downloads can be slow).
+const probeTimeout = 90 * time.Second
 
 func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	dir := s.resolveDir(r)
@@ -23,19 +28,11 @@ func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, globalPath := s.mcpManager.ConfigPaths(dir)
+	// Status comes from the catalog — reading the settings page must not dial
+	// every configured server (a dead/hanging server would block the page).
 	connected, toolCount, summary := s.mcpManager.Status(dir)
-
-	var hub *mcp.Hub
-	var probeErrors map[string]string
-	if connected {
-		if h, _, _ := s.mcpManager.ensureHub(r.Context()); h != nil {
-			hub = h
-		}
-	} else if merged != nil && len(merged.EnabledServers()) > 0 {
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-		defer cancel()
-		_, _, _, probeErrors = probeMCPFile(ctx, merged)
-	}
+	catalog := mcp.LoadCatalog(mcp.CatalogPath())
+	live := s.mcpManager.ConnectedSet()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"directory":        dir,
@@ -45,7 +42,7 @@ func (s *Server) handleGetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"connected":        connected,
 		"toolCount":        toolCount,
 		"activeCommand":    summary,
-		"servers":          serverStatusList(merged, hub, probeErrors),
+		"servers":          serverStatusList(merged, catalog, live, nil),
 	})
 }
 
@@ -69,11 +66,9 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-
-	reloadErr := s.mcpManager.Reload(ctx, dir)
-	connected, toolCount, summary := s.mcpManager.Status(dir)
+	// Saving only reloads the config; connections are rebuilt on demand, so a
+	// hanging server cannot block the save.
+	reloadErr := s.mcpManager.Reload(r.Context(), dir)
 
 	merged, err := s.mcpManager.LoadConfig()
 	if err != nil {
@@ -81,14 +76,9 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	configPath, _ := s.mcpManager.ConfigPaths(dir)
-	var hub *mcp.Hub
-	var probeErrors map[string]string
-	if h, _, _ := s.mcpManager.ensureHub(ctx); h != nil {
-		hub = h
-	}
-	if merged != nil && len(merged.EnabledServers()) > 0 && (reloadErr != nil || !connected) {
-		_, _, _, probeErrors = probeMCPFile(ctx, merged)
-	}
+	connected, toolCount, summary := s.mcpManager.Status(dir)
+	catalog := mcp.LoadCatalog(mcp.CatalogPath())
+	live := s.mcpManager.ConnectedSet()
 
 	resp := map[string]any{
 		"directory":     dir,
@@ -97,17 +87,15 @@ func (s *Server) handleSetMCPConfig(w http.ResponseWriter, r *http.Request) {
 		"connected":     connected,
 		"toolCount":     toolCount,
 		"activeCommand": summary,
-		"servers":       serverStatusList(merged, hub, probeErrors),
+		"servers":       serverStatusList(merged, catalog, live, nil),
 	}
-	if reloadErr != nil && merged != nil && len(merged.EnabledServers()) > 0 {
+	if reloadErr != nil {
 		resp["error"] = reloadErr.Error()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request) {
-	dir := s.resolveDir(r)
-
 	var body struct {
 		Raw string `json:"raw"`
 	}
@@ -132,13 +120,43 @@ func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request)
 			"connected": 0,
 			"toolCount": 0,
 			"tools":     []string{},
-			"servers":   serverStatusList(cfg, nil, nil),
+			"servers":   serverStatusList(cfg, nil, nil, nil),
 		})
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
+
+	// Explicit probe: this is the one place that really connects, and the
+	// catalog is refreshed so later prompts know the instructions/tool list
+	// without connecting again. The raw config is NOT saved here — validation
+	// must stay side-effect free apart from the catalog cache.
+	if s.mcpManager != nil {
+		probeErrors := s.mcpManager.Probe(ctx, enabled)
+		catalog := s.mcpManager.Catalog()
+		toolNames := catalogToolNames(catalog, enabled)
+		connected := len(enabled) - len(probeErrors)
+		if connected < 0 {
+			connected = 0
+		}
+		ok := connected > 0
+		resp := map[string]any{
+			"ok":        ok,
+			"connected": connected,
+			"toolCount": len(toolNames),
+			"tools":     toolNames,
+			"servers":   serverStatusList(cfg, catalog, nil, probeErrors),
+		}
+		if !ok && len(probeErrors) > 0 {
+			for id, msg := range probeErrors {
+				resp["error"] = id + ": " + msg
+				break
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
 
 	connected, toolCount, toolNames, probeErrors := probeMCPFile(ctx, cfg)
 	ok := connected > 0 && len(probeErrors) == 0
@@ -151,7 +169,7 @@ func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request)
 		"connected": connected,
 		"toolCount": toolCount,
 		"tools":     toolNames,
-		"servers":   serverStatusList(cfg, nil, probeErrors),
+		"servers":   serverStatusList(cfg, nil, nil, probeErrors),
 	}
 	if !ok && len(probeErrors) > 0 {
 		for id, msg := range probeErrors {
@@ -159,6 +177,114 @@ func (s *Server) handleValidateMCPConfig(w http.ResponseWriter, r *http.Request)
 			break
 		}
 	}
-	_ = dir
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// catalogToolNames lists "server__tool" names from the catalog for the given servers.
+func catalogToolNames(catalog *mcp.Catalog, servers []mcp.ResolvedServer) []string {
+	if catalog == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range servers {
+		cached := catalog.Server(s.ID)
+		if cached == nil {
+			continue
+		}
+		for _, name := range cached.ToolNames() {
+			out = append(out, mcp.QualifyToolName(s.ID, name))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// probeMCPFile connects to every enabled server once to verify them and closes
+// again. Only used when no manager is available (legacy env-only setups).
+func probeMCPFile(ctx context.Context, cfg *mcp.FileConfig) (connected int, toolCount int, toolNames []string, errors map[string]string) {
+	errors = map[string]string{}
+	for _, s := range cfg.EnabledServers() {
+		prepared, err := mcp.PrepareServerConfig(s.Config)
+		if err != nil {
+			errors[s.ID] = err.Error()
+			continue
+		}
+		client, err := mcp.NewClient(ctx, prepared)
+		if err != nil {
+			errors[s.ID] = err.Error()
+			continue
+		}
+		connected++
+		for name := range client.Tools() {
+			toolNames = append(toolNames, mcp.QualifyToolName(s.ID, name))
+		}
+		_ = client.Close()
+	}
+	toolCount = len(toolNames)
+	return connected, toolCount, toolNames, errors
+}
+
+// serverStatusList renders the per-server status rows. Connection state is
+// live; the tool count comes from the catalog so it survives disconnects.
+func serverStatusList(merged *mcp.FileConfig, catalog *mcp.Catalog, live map[string]bool, probeErrors map[string]string) []map[string]any {
+	if merged == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(merged.MCPServers))
+	for id := range merged.MCPServers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	var out []map[string]any
+	for _, id := range ids {
+		entry := merged.MCPServers[id]
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		cached := catalog.Server(id)
+		toolCount := 0
+		var toolNames []string
+		var instructions string
+		lastError := ""
+		if cached != nil {
+			toolCount = cached.ToolCount()
+			toolNames = cached.ToolNames()
+			instructions = cached.Instructions
+			lastError = cached.LastError
+		}
+		item := map[string]any{
+			"id":           id,
+			"transport":    entry.TransportKind(),
+			"command":      entry.Command,
+			"args":         entry.Args,
+			"env":          entry.Env,
+			"url":          entry.URL,
+			"headers":      entry.Headers,
+			"type":         entry.Type,
+			"disabled":     entry.Disabled,
+			"toolCount":    toolCount,
+			"tools":        toolNames,
+			"instructions": truncateMCPInstructions(instructions),
+			"cached":       cached != nil,
+			"connected":    !entry.Disabled && live[id],
+		}
+		if lastError != "" {
+			item["error"] = lastError
+		}
+		if errMsg, ok := probeErrors[id]; ok {
+			item["error"] = errMsg
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// truncateMCPInstructions caps the instructions echoed to the settings page.
+func truncateMCPInstructions(s string) string {
+	const max = 4000
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "…（已截断）"
 }

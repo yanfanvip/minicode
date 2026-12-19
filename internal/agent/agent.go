@@ -7,7 +7,9 @@ type Agent struct {
 	Description string
 	Tools       []string
 	System      string
-	// AllowMCP exposes workspace MCP tools to the model and permits executing them.
+	// AllowMCP exposes MCP servers to the model through the built-in "mcp"
+	// gateway tool (the agent's Tools list must then contain "mcp"), and lets
+	// the system prompt carry the servers' instructions.
 	// Chat/breakdown/index/callgraph keep this false so "restricted" agents cannot
 	// reach arbitrary MCP side effects.
 	AllowMCP bool
@@ -36,7 +38,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user", "mcp"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -106,7 +108,7 @@ var TaskAgent = Agent{
 	ID:          "task",
 	Name:        "Task",
 	Description: "任务执行代理——自动执行计划拆分的任务，不允许用户交互",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "callgraph", "doc_retrieve"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "callgraph", "doc_retrieve", "mcp"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -189,7 +191,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-	Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "project_context", "doc_retrieve", "callgraph"},
+	Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "project_context", "doc_retrieve", "callgraph", "mcp"},
 	AllowMCP:    true,
 	System: `笔记代理。工作流见 AGENT.md「Note 模式」。输出完整 markdown（从 # 标题开始，无前言）。
 
@@ -215,7 +217,7 @@ var SearchAgent = Agent{
 	ID:          "search",
 	Name:        "Search",
 	Description: "研究代理——每条用户消息执行一次网络搜索（20 条结果，抓取前 3 个页面）",
-	Tools:       []string{"browser_search", "read", "grep"},
+	Tools:       []string{"browser_search", "read", "grep", "mcp"},
 	AllowMCP:    true,
 	System: `研究代理。每条用户消息调用 browser_search 一次；综合结果输出 markdown（H1/H2 + 底部参考来源）。
 

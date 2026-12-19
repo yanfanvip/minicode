@@ -118,7 +118,7 @@ func TestExecuteTool_RejectsInvalidJSONInput(t *testing.T) {
 	}
 	for _, c := range cases {
 		tc := pendingToolCall{CallID: "call_1", Name: "read", Input: c.input}
-		_, err := lr.executeTool(ctx, "", "", tc, Agent{}, "", "", false, "", nil)
+		_, err := lr.executeTool(ctx, "", "", tc, Agent{}, "", "", false, "")
 		if c.wantErr {
 			if err == nil {
 				t.Errorf("%s: expect error, got nil", c.name)

@@ -160,6 +160,13 @@ func (s *Server) Start() error {
 	toolRegistry.Register(tool.NewAskUserTool(s.askUser))
 
 	s.mcpManager = newMCPManager()
+	// MCP 网关工具：真实 MCP 工具不注入工具列表，统一经这一个工具按需连接/查询/调用。
+	toolRegistry.Register(tool.NewMCPTool(func() mcp.MetaProvider {
+		if s.mcpManager == nil {
+			return nil
+		}
+		return s.mcpManager.Provider()
+	}))
 
 	if s.webSearchEnabled(globalDatabase) {
 		if err := mcp.RemoveGlobalWebsearch(); err != nil {
@@ -239,7 +246,7 @@ func (s *Server) Start() error {
 		PlanSyncFor: func(dir string, p *plan.Plan) {
 			s.syncPlanFile(p)
 		},
-		MCPFor: func(ctx context.Context, directory string) mcp.ToolProvider {
+		MCPFor: func(ctx context.Context, directory string) mcp.MetaProvider {
 			if s.mcpManager == nil {
 				return nil
 			}

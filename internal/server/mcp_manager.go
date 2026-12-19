@@ -12,59 +12,133 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 )
 
+// mcpManager owns the (lazy) MCP provider. Nothing is connected until the
+// model actually uses a server: the settings page and the system prompt read
+// the persisted catalog instead of dialing every configured server.
 type mcpManager struct {
-	mu     sync.Mutex
-	hub    *mcp.Hub
-	config *mcp.FileConfig
+	mu       sync.Mutex
+	provider *mcp.LazyProvider
+	config   *mcp.FileConfig
+
+	reaperCtx    context.Context
+	reaperCancel context.CancelFunc
 }
 
 func newMCPManager() *mcpManager {
 	return &mcpManager{}
 }
 
-func (m *mcpManager) ClientFor(ctx context.Context, _ string) mcp.ToolProvider {
-	hub, _, err := m.ensureHub(ctx)
+// Provider returns the lazy MCP provider (implementing mcp.MetaProvider), or
+// nil when MCP is not configured.
+func (m *mcpManager) Provider() mcp.MetaProvider {
+	p, _, err := m.ensureProvider(context.Background())
 	if err != nil {
-		slog.Warn("mcp hub unavailable", "err", err)
+		slog.Warn("mcp provider unavailable", "err", err)
+	}
+	if p == nil {
 		return nil
 	}
-	return hub
+	return p
 }
 
+// ClientFor keeps the legacy ToolProvider-shaped entry point for callers that
+// expect a provider per directory; the provider itself is global and lazy.
+func (m *mcpManager) ClientFor(ctx context.Context, _ string) mcp.MetaProvider {
+	p, _, err := m.ensureProvider(ctx)
+	if err != nil {
+		slog.Warn("mcp provider unavailable", "err", err)
+		return nil
+	}
+	return p
+}
+
+// Status reports the cached state: connected servers only count live
+// connections, but the tool count comes from the catalog so the UI can show
+// what is available without dialing anything.
 func (m *mcpManager) Status(_ string) (connected bool, toolCount int, summary string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.hub == nil || m.hub.ConnectedCount() == 0 {
+	p, _, err := m.ensureProvider(context.Background())
+	if err != nil || p == nil {
 		return false, 0, ""
 	}
-	count := len(m.hub.Tools())
-	ids := m.hub.ServerIDs()
-	if len(ids) == 1 {
-		return true, count, ids[0]
+	servers := p.Servers()
+	toolCount = 0
+	for _, s := range servers {
+		toolCount += s.ToolCount()
 	}
-	return true, count, fmt.Sprintf("%d servers", len(ids))
+	live := p.ConnectedIDs()
+	if len(live) == 0 {
+		return len(servers) > 0 && toolCount > 0, toolCount, fmt.Sprintf("%d 台（按需连接）", len(servers))
+	}
+	if len(live) == 1 {
+		return true, toolCount, live[0]
+	}
+	return true, toolCount, fmt.Sprintf("%d servers", len(live))
 }
 
-func (m *mcpManager) Reload(ctx context.Context, _ string) error {
-	m.mu.Lock()
-	if m.hub != nil {
-		m.hub.Close()
-		m.hub = nil
+// Reload drops all live connections and re-reads the config. It never connects:
+// the connections are rebuilt on demand, so reload cannot block on a dead server.
+func (m *mcpManager) Reload(_ context.Context, _ string) error {
+	p, merged, err := m.ensureProvider(context.Background())
+	if p != nil {
+		p.CloseAll()
 	}
-	m.config = nil
-	m.mu.Unlock()
-	_, _, err := m.ensureHub(ctx)
-	return err
+	if err != nil {
+		return err
+	}
+	_ = merged
+	return nil
+}
+
+// Probe connects to the given (possibly unsaved) servers once to refresh the
+// catalog. It is the only explicit "connect now" path (settings page test).
+func (m *mcpManager) Probe(ctx context.Context, servers []mcp.ResolvedServer) map[string]string {
+	p, _, err := m.ensureProvider(ctx)
+	if p == nil {
+		if err != nil {
+			return map[string]string{"": err.Error()}
+		}
+		return nil
+	}
+	return p.ProbeServers(ctx, servers)
+}
+
+// Catalog returns the persisted catalog (instructions + cached tool lists).
+func (m *mcpManager) Catalog() *mcp.Catalog {
+	p, _, err := m.ensureProvider(context.Background())
+	if p == nil || err != nil {
+		return mcp.LoadCatalog(mcp.CatalogPath())
+	}
+	return p.Catalog()
+}
+
+// ConnectedSet returns the ids of servers that currently hold a live
+// connection (empty when nothing is connected — the lazy default).
+func (m *mcpManager) ConnectedSet() map[string]bool {
+	p, _, err := m.ensureProvider(context.Background())
+	out := map[string]bool{}
+	if p == nil || err != nil {
+		return out
+	}
+	for _, id := range p.ConnectedIDs() {
+		out[id] = true
+	}
+	return out
 }
 
 func (m *mcpManager) CloseAll() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.hub != nil {
-		m.hub.Close()
-		m.hub = nil
-	}
+	p := m.provider
+	cancel := m.reaperCancel
+	m.reaperCancel = nil
+	m.provider = nil
 	m.config = nil
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if p != nil {
+		p.Shutdown()
+	}
 }
 
 func (m *mcpManager) ConfigPaths(_ string) (project, global string) {
@@ -117,10 +191,16 @@ func (m *mcpManager) SaveRawConfig(_ string, raw string) (*mcp.FileConfig, error
 	return cfg, nil
 }
 
-func (m *mcpManager) ensureHub(ctx context.Context) (*mcp.Hub, *mcp.FileConfig, error) {
+// ensureProvider returns the lazy provider, configuring it from the current
+// config file. Configure only disconnects servers that were removed or whose
+// connection settings changed — it never dials.
+func (m *mcpManager) ensureProvider(ctx context.Context) (*mcp.LazyProvider, *mcp.FileConfig, error) {
 	merged, err := m.LoadConfig()
 	if err != nil {
 		return nil, nil, err
+	}
+	if merged == nil {
+		merged = &mcp.FileConfig{}
 	}
 
 	servers := merged.EnabledServers()
@@ -133,27 +213,17 @@ func (m *mcpManager) ensureHub(ctx context.Context) (*mcp.Hub, *mcp.FileConfig, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.hub != nil && m.config != nil {
-		if configsEqual(m.config, merged) && m.hub.ConnectedCount() > 0 {
-			return m.hub, merged, nil
-		}
-		if m.hub != nil {
-			m.hub.Close()
-		}
+	if m.provider == nil {
+		m.provider = mcp.NewLazyProvider(mcp.CatalogPath())
+		reaperCtx, cancel := context.WithCancel(context.Background())
+		m.reaperCtx = reaperCtx
+		m.reaperCancel = cancel
+		m.provider.Start(reaperCtx)
 	}
-
-	hub := mcp.NewHub()
-	if len(servers) > 0 {
-		if err := hub.ConnectAll(ctx, servers); err != nil && hub.ConnectedCount() == 0 {
-			m.hub = hub
-			m.config = cloneFileConfig(merged)
-			return hub, merged, err
-		}
-	}
-
-	m.hub = hub
+	m.provider.Configure(servers)
 	m.config = cloneFileConfig(merged)
-	return hub, merged, nil
+	_ = ctx
+	return m.provider, merged, nil
 }
 
 func legacyEnvServers() []mcp.ResolvedServer {
@@ -165,18 +235,6 @@ func legacyEnvServers() []mcp.ResolvedServer {
 		ID:     "env",
 		Config: envCfg,
 	}}
-}
-
-func configsEqual(a, b *mcp.FileConfig) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	rawA, errA := mcp.FormatRaw(a)
-	rawB, errB := mcp.FormatRaw(b)
-	if errA != nil || errB != nil {
-		return false
-	}
-	return rawA == rawB
 }
 
 func cloneFileConfig(c *mcp.FileConfig) *mcp.FileConfig {
@@ -196,79 +254,6 @@ func cloneFileConfig(c *mcp.FileConfig) *mcp.FileConfig {
 			entry.Args = append([]string(nil), e.Args...)
 		}
 		out.MCPServers[id] = entry
-	}
-	return out
-}
-
-func probeMCPFile(ctx context.Context, cfg *mcp.FileConfig) (connected int, toolCount int, toolNames []string, errors map[string]string) {
-	errors = map[string]string{}
-	for _, s := range cfg.EnabledServers() {
-		prepared, err := mcp.PrepareServerConfig(s.Config)
-		if err != nil {
-			errors[s.ID] = err.Error()
-			continue
-		}
-		client, err := mcp.NewClient(ctx, prepared)
-		if err != nil {
-			errors[s.ID] = err.Error()
-			continue
-		}
-		connected++
-		for name := range client.Tools() {
-			toolNames = append(toolNames, mcp.QualifyToolName(s.ID, name))
-		}
-		_ = client.Close()
-	}
-	toolCount = len(toolNames)
-	return connected, toolCount, toolNames, errors
-}
-
-func serverStatusList(merged *mcp.FileConfig, hub *mcp.Hub, probeErrors map[string]string) []map[string]any {
-	if merged == nil {
-		return nil
-	}
-	ids := make([]string, 0, len(merged.MCPServers))
-	for id := range merged.MCPServers {
-		ids = append(ids, id)
-	}
-	for i := 0; i < len(ids); i++ {
-		for j := i + 1; j < len(ids); j++ {
-			if ids[j] < ids[i] {
-				ids[i], ids[j] = ids[j], ids[i]
-			}
-		}
-	}
-
-	connectedSet := map[string]bool{}
-	if hub != nil {
-		for _, id := range hub.ServerIDs() {
-			connectedSet[id] = true
-		}
-	}
-
-	var out []map[string]any
-	for _, id := range ids {
-		entry := merged.MCPServers[id]
-		if strings.TrimSpace(id) == "" {
-			continue
-		}
-		item := map[string]any{
-			"id":        id,
-			"transport": entry.TransportKind(),
-			"command":   entry.Command,
-			"args":      entry.Args,
-			"env":       entry.Env,
-			"url":       entry.URL,
-			"headers":   entry.Headers,
-			"type":      entry.Type,
-			"disabled":  entry.Disabled,
-			"connected": !entry.Disabled && connectedSet[id],
-		}
-		if errMsg, ok := probeErrors[id]; ok {
-			item["error"] = errMsg
-			item["connected"] = false
-		}
-		out = append(out, item)
 	}
 	return out
 }

@@ -1132,7 +1132,15 @@ export interface MCPServerStatus {
   url?: string;
   headers?: Record<string, string>;
   disabled?: boolean;
+  /** 当前是否持有活跃连接（MCP 按需连接，未使用时应为 false）。 */
   connected?: boolean;
+  /** catalog 中缓存的工具数 / 工具名（不依赖连接）。 */
+  toolCount?: number;
+  tools?: string[];
+  /** 服务器 initialize 返回的 instructions（缓存内容）。 */
+  instructions?: string;
+  /** catalog 中是否已有缓存。 */
+  cached?: boolean;
   error?: string;
 }
 
