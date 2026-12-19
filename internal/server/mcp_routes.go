@@ -126,7 +126,25 @@ func (s *Server) handleRefreshMCPConfig(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "failed to load mcp config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// body 可选 {"serverID":"..."}：只刷新该服务器；省略则刷新全部启用服务器。
+	var body struct {
+		ServerID string `json:"serverID"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
 	enabled := merged.EnabledServers()
+	if id := strings.TrimSpace(body.ServerID); id != "" {
+		filtered := make([]mcp.ResolvedServer, 0, 1)
+		for _, srv := range enabled {
+			if srv.ID == id {
+				filtered = append(filtered, srv)
+			}
+		}
+		if len(filtered) == 0 {
+			http.Error(w, "unknown or disabled MCP server: "+id, http.StatusBadRequest)
+			return
+		}
+		enabled = filtered
+	}
 
 	var probeErrors map[string]string
 	if len(enabled) > 0 {
@@ -308,29 +326,34 @@ func serverStatusList(merged *mcp.FileConfig, catalog *mcp.Catalog, live map[str
 		cached := catalog.Server(id)
 		toolCount := 0
 		var toolNames []string
-		var instructions string
+		serverInstructions := ""
 		lastError := ""
 		if cached != nil {
 			toolCount = cached.ToolCount()
 			toolNames = cached.ToolNames()
-			instructions = cached.Instructions
+			serverInstructions = cached.Instructions
 			lastError = cached.LastError
 		}
+		// instructions 是实际生效（注入系统提示词）的内容：人工配置优先，
+		// 否则用服务器 initialize 返回的。
+		instructions := mcp.EffectiveInstructions(entry.Instructions, serverInstructions)
 		item := map[string]any{
-			"id":           id,
-			"transport":    entry.TransportKind(),
-			"command":      entry.Command,
-			"args":         entry.Args,
-			"env":          entry.Env,
-			"url":          entry.URL,
-			"headers":      entry.Headers,
-			"type":         entry.Type,
-			"disabled":     entry.Disabled,
-			"toolCount":    toolCount,
-			"tools":        toolNames,
-			"instructions": truncateMCPInstructions(instructions),
-			"cached":       cached != nil,
-			"connected":    !entry.Disabled && live[id],
+			"id":                 id,
+			"transport":          entry.TransportKind(),
+			"command":            entry.Command,
+			"args":               entry.Args,
+			"env":                entry.Env,
+			"url":                entry.URL,
+			"headers":            entry.Headers,
+			"type":               entry.Type,
+			"disabled":           entry.Disabled,
+			"toolCount":          toolCount,
+			"tools":              toolNames,
+			"instructions":       truncateMCPInstructions(instructions),
+			"manualInstructions": entry.Instructions,
+			"serverInstructions": truncateMCPInstructions(serverInstructions),
+			"cached":             cached != nil,
+			"connected":          !entry.Disabled && live[id],
 		}
 		if lastError != "" {
 			item["error"] = lastError

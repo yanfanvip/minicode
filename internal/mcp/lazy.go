@@ -160,11 +160,14 @@ func (p *LazyProvider) Servers() []ServerInfo {
 	out := make([]ServerInfo, 0, len(p.servers))
 	for _, s := range p.servers {
 		info := ServerInfo{ID: s.ID}
+		serverInstructions := ""
 		if cached := p.catalog.Server(s.ID); cached != nil {
-			info.Instructions = cached.Instructions
+			serverInstructions = cached.Instructions
 			info.Tools = append(info.Tools, cached.Tools...)
 			info.LastError = cached.LastError
 		}
+		// 人工配置的 instructions 覆盖服务器返回的（stdio 服务器常常不返回）。
+		info.Instructions = EffectiveInstructions(s.Config.Instructions, serverInstructions)
 		if _, ok := p.clients[s.ID]; ok {
 			info.Connected = true
 		}

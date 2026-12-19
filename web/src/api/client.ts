@@ -1137,8 +1137,12 @@ export interface MCPServerStatus {
   /** catalog 中缓存的工具数 / 工具名（不依赖连接）。 */
   toolCount?: number;
   tools?: string[];
-  /** 服务器 initialize 返回的 instructions（缓存内容）。 */
+  /** 实际生效的 instructions（人工配置优先，否则是服务器 initialize 返回的）。 */
   instructions?: string;
+  /** mcp.json 中人工填写的 instructions。 */
+  manualInstructions?: string;
+  /** 服务器 initialize 返回的 instructions（缓存原文）。 */
+  serverInstructions?: string;
   /** catalog 中是否已有缓存。 */
   cached?: boolean;
   error?: string;
@@ -1189,11 +1193,12 @@ export function validateMCPConfig(cfg: { raw: string }): Promise<MCPValidateResu
   });
 }
 
-/** 拉取已保存配置中所有启用服务器的最新工具清单并写入缓存（不修改 mcp.json）。 */
-export function refreshMCPConfig(): Promise<MCPValidateResult> {
+/** 拉取已保存配置中服务器的最新 instructions/工具清单并写入缓存（不修改 mcp.json）。
+ *  传 serverID 时只刷新该服务器，省略时刷新全部已启用服务器。 */
+export function refreshMCPConfig(serverID?: string): Promise<MCPValidateResult> {
   return fetchAPI('/mcp/config/refresh', {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(serverID ? { serverID } : {}),
   });
 }
 

@@ -152,12 +152,13 @@ func entryToServerConfig(e ServerEntry) ServerConfig {
 		headers[k] = v
 	}
 	return ServerConfig{
-		Transport: e.TransportKind(),
-		Command:   strings.TrimSpace(e.Command),
-		Args:      append([]string(nil), e.Args...),
-		Env:       env,
-		URL:       strings.TrimSpace(e.URL),
-		Headers:   headers,
+		Transport:    e.TransportKind(),
+		Command:      strings.TrimSpace(e.Command),
+		Args:         append([]string(nil), e.Args...),
+		Env:          env,
+		URL:          strings.TrimSpace(e.URL),
+		Headers:      headers,
+		Instructions: strings.TrimSpace(e.Instructions),
 	}
 }
 

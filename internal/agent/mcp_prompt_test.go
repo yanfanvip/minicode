@@ -67,3 +67,53 @@ func TestBuildSystemPromptNoMCPToolsWhenUnconfigured(t *testing.T) {
 		t.Fatal("MCP section must be absent when no server is configured")
 	}
 }
+
+// 三种传输（stdio / 远程 http / 远程 sse）的服务器都只注入 instructions，
+// 工具名/描述/参数 schema 一律不进系统提示词——保证注入的提示词最少。
+func TestMCPServersPromptNoToolDetailsAcrossTransports(t *testing.T) {
+	servers := []mcp.ServerInfo{
+		{
+			ID:           "local",
+			Instructions: "stdio 服务器用法说明",
+			Tools: []mcp.CatalogTool{{
+				Name:        "local_secret_tool",
+				Description: "local tool description should stay out",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"localArg":{"type":"string"}}}`),
+			}},
+		},
+		{
+			ID:           "remote-http",
+			Instructions: "http 服务器用法说明",
+			Tools: []mcp.CatalogTool{{
+				Name:        "http_secret_tool",
+				Description: "http tool description should stay out",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"httpArg":{"type":"string"}}}`),
+			}},
+		},
+		{
+			ID:           "remote-sse",
+			Instructions: "sse 服务器用法说明",
+			Tools: []mcp.CatalogTool{{
+				Name:        "sse_secret_tool",
+				Description: "sse tool description should stay out",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"sseArg":{"type":"string"}}}`),
+			}},
+		},
+	}
+	prompt := mcpServersPrompt(servers)
+	for _, want := range []string{"stdio 服务器用法说明", "http 服务器用法说明", "sse 服务器用法说明"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("instructions %q missing from prompt:\n%s", want, prompt)
+		}
+	}
+	forbidden := []string{
+		"local_secret_tool", "http_secret_tool", "sse_secret_tool",
+		"local tool description", "http tool description", "sse tool description",
+		"localArg", "httpArg", "sseArg", "properties",
+	}
+	for _, bad := range forbidden {
+		if strings.Contains(prompt, bad) {
+			t.Fatalf("tool detail %q must not be injected into the system prompt:\n%s", bad, prompt)
+		}
+	}
+}

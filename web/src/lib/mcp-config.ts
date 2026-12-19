@@ -19,6 +19,8 @@ export interface MCPServerDraft {
   env: MCPKeyValue[];
   url: string;
   headers: MCPKeyValue[];
+  /** 人工填写的 instructions（非空时覆盖服务器 initialize 返回的 instructions）。 */
+  instructions: string;
 }
 
 export interface MCPFileShape {
@@ -32,6 +34,7 @@ export interface MCPServerEntryRaw {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  instructions?: string;
   disabled?: boolean;
 }
 
@@ -46,6 +49,7 @@ export function emptyServerDraft(id = ''): MCPServerDraft {
     env: [],
     url: '',
     headers: [],
+    instructions: '',
   };
 }
 
@@ -60,6 +64,7 @@ export function localExampleDraft(): MCPServerDraft {
     env: [],
     url: '',
     headers: [],
+    instructions: '',
   };
 }
 
@@ -74,6 +79,7 @@ export function remoteExampleDraft(): MCPServerDraft {
     env: [],
     url: 'https://example.com/mcp',
     headers: [{ key: 'Authorization', value: 'Bearer YOUR_TOKEN' }],
+    instructions: '',
   };
 }
 
@@ -113,6 +119,7 @@ export function draftFromEntry(id: string, entry: MCPServerEntryRaw): MCPServerD
     env: recordToPairs(entry.env),
     url,
     headers: recordToPairs(entry.headers),
+    instructions: entry.instructions || '',
   };
 }
 
@@ -141,6 +148,7 @@ export function serializeMCPDrafts(drafts: MCPServerDraft[]): string {
         disabled: d.disabled || undefined,
         headers: pairsToRecord(d.headers),
       };
+      if (d.instructions.trim()) entry.instructions = d.instructions.trim();
       if (d.remoteTransport === 'sse') entry.type = 'sse';
       else if (d.remoteTransport === 'http') entry.type = 'http';
       mcpServers[id] = entry;
@@ -151,6 +159,7 @@ export function serializeMCPDrafts(drafts: MCPServerDraft[]): string {
         command: d.command.trim(),
         args: args.length > 0 ? args : undefined,
         env: pairsToRecord(d.env),
+        instructions: d.instructions.trim() || undefined,
         disabled: d.disabled || undefined,
       };
     }

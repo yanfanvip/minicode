@@ -15,7 +15,6 @@ import {
   serializeMCPDrafts,
   validateAllDrafts,
   emptyServerDraft,
-  localExampleDraft,
   remoteExampleDraft,
   transportLabel,
   endpointSummary,
@@ -33,6 +32,7 @@ export default function MCPSettings() {
         <p class="text-[13px] text-zinc-500 mt-1.5">
           可视化配置 MCP 服务器，支持<strong class="text-zinc-400 font-normal">本地 stdio</strong>与
           <strong class="text-zinc-400 font-normal"> 远程 SSE/HTTP</strong>（与 Cursor <code class="font-mono bg-zinc-800 px-1 rounded">mcp.json</code> 兼容）。
+          连接服务器后抓取 instructions 注入系统提示词（工具 schema 不注入，按需查询）。
         </p>
       </header>
 
@@ -45,7 +45,7 @@ export default function MCPSettings() {
           </Row>
         </Card>
 
-        <Card title="MCP 配置" description="添加本地子进程或远程 URL 服务器；连接按需建立，未使用时不保持连接（空闲 5 分钟自动断开）。">
+        <Card title="MCP 服务器" description="连接按需建立，未使用时不保持连接（空闲 5 分钟自动断开）；列表展示已抓取/手写的 instructions，点击「编辑」可修改配置。">
           <MCPConfigEditor />
         </Card>
       </div>
@@ -57,6 +57,10 @@ function MCPConfigEditor() {
   const [viewMode, setViewMode] = createSignal<EditorMode>('visual');
   const [drafts, setDrafts] = createSignal<MCPServerDraft[]>([]);
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
+  const [toolsOpenId, setToolsOpenId] = createSignal<string | null>(null);
+  const [showAllTools, setShowAllTools] = createSignal(false);
+  const [showClientHelp, setShowClientHelp] = createSignal(false);
+  const [search, setSearch] = createSignal('');
   const [raw, setRaw] = createSignal('');
   const [globalPath, setGlobalPath] = createSignal('');
   const [servers, setServers] = createSignal<MCPServerStatus[]>([]);
@@ -66,6 +70,7 @@ function MCPConfigEditor() {
   const [saving, setSaving] = createSignal(false);
   const [validating, setValidating] = createSignal(false);
   const [refreshing, setRefreshing] = createSignal(false);
+  const [refreshingId, setRefreshingId] = createSignal<string | null>(null);
   const [error, setError] = createSignal('');
   const [saveError, setSaveError] = createSignal('');
   const [validateResult, setValidateResult] = createSignal<{ ok: boolean; toolCount?: number; error?: string } | null>(null);
@@ -193,6 +198,24 @@ function MCPConfigEditor() {
     }
   };
 
+  const handleRefreshOne = async (id: string) => {
+    setRefreshing(true);
+    setRefreshingId(id);
+    setValidateResult(null);
+    setRefreshResult(null);
+    try {
+      const result = await refreshMCPConfig(id);
+      setRefreshResult(result);
+      if (result.servers) setServers(result.servers);
+      setToolCount(result.toolCount ?? 0);
+    } catch (e: any) {
+      setRefreshResult({ ok: false, error: e.message || '更新失败' });
+    } finally {
+      setRefreshing(false);
+      setRefreshingId(null);
+    }
+  };
+
   const updateDraft = (index: number, patch: Partial<MCPServerDraft>) => {
     setDrafts((prev) => prev.map((d, i) => (i === index ? { ...d, ...patch } : d)));
   };
@@ -207,9 +230,47 @@ function MCPConfigEditor() {
     const id = drafts()[index]?.id;
     setDrafts((prev) => prev.filter((_, i) => i !== index));
     if (expandedId() === id) setExpandedId(null);
+    if (toolsOpenId() === id) setToolsOpenId(null);
   };
 
   const statusFor = (id: string) => servers().find((s) => s.id === id);
+
+  // 按搜索词过滤（名称 / 端点 / instructions）。
+  const visibleRows = () => {
+    const q = search().trim().toLowerCase();
+    return drafts()
+      .map((draft, index) => ({ draft, index }))
+      .filter(({ draft }) => {
+        if (!q) return true;
+        const st = statusFor(draft.id);
+        const haystack = [
+          draft.id,
+          transportLabel(draft),
+          endpointSummary(draft),
+          draft.instructions,
+          st?.instructions || '',
+        ]
+          .join('\n')
+          .toLowerCase();
+        return haystack.includes(q);
+      });
+  };
+
+  const statusBadge = (draft: MCPServerDraft, status?: MCPServerStatus) => {
+    if (draft.disabled) return { text: '已禁用', dot: 'bg-zinc-600', cls: 'text-zinc-500' };
+    if (status?.connected) return { text: '已连接', dot: 'bg-emerald-400', cls: 'text-emerald-400' };
+    if (status?.cached) return { text: '已缓存', dot: 'bg-sky-400', cls: 'text-sky-400' };
+    return { text: '未连接', dot: 'bg-red-400', cls: 'text-red-400' };
+  };
+
+  const effectiveInstructions = (draft: MCPServerDraft) => {
+    const st = statusFor(draft.id);
+    return {
+      text: (st?.instructions || '').trim(),
+      manual: !!draft.instructions.trim(),
+      fromServer: (st?.serverInstructions || '').trim(),
+    };
+  };
 
   return (
     <Show when={!loading()} fallback={<LoadingState />}>
@@ -218,31 +279,86 @@ function MCPConfigEditor() {
       </Show>
 
       <div class="space-y-4">
-        <Show when={globalPath()}>
-          <div class="text-[11px] text-zinc-500">
-            配置文件：<code class="font-mono text-zinc-400 break-all">{globalPath()}</code>
-          </div>
-        </Show>
-
-        <Show when={servers().length > 0}>
-          <Alert tone={servers().some((s) => s.connected) ? 'success' : 'info'}>
-            {servers().filter((s) => s.connected).length} 台已连接 ·
-            已缓存 {servers().filter((s) => s.cached).length} / {servers().filter((s) => !s.disabled).length} 台服务器的 {toolCount()} 个工具
-            —— MCP 按需连接，仅在被调用时连接并在空闲 5 分钟后自动断开
-          </Alert>
-        </Show>
-
         <Show when={saveError()}>
           <Alert tone="error">{saveError()}</Alert>
         </Show>
 
         <div class="flex flex-wrap items-center gap-2">
           <ModeTab active={viewMode() === 'visual'} onClick={() => (viewMode() === 'json' ? switchToVisual() : setViewMode('visual'))}>
-            可视化
+            列表
           </ModeTab>
           <ModeTab active={viewMode() === 'json'} onClick={() => (viewMode() === 'visual' ? switchToJson() : setViewMode('json'))}>
             高级 JSON
           </ModeTab>
+          <div class="flex-1" />
+          <button type="button" onClick={() => setShowAllTools(!showAllTools())} class={secondaryBtnClass}>
+            所有工具
+          </button>
+          <button type="button" onClick={() => addDraft(emptyServerDraft('mcp-server'))} class={primaryBtnClass}>
+            + 添加 MCP 服务器
+          </button>
+          <button type="button" onClick={() => addDraft(remoteExampleDraft())} class={secondaryBtnClass}>
+            + 远程服务器
+          </button>
+        </div>
+
+        <Show when={showAllTools()}>
+          <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] p-3 space-y-3">
+            <div class="text-[12px] text-zinc-400">
+              已缓存 {servers().filter((s) => s.cached).length} / {servers().filter((s) => !s.disabled).length} 台服务器的 {toolCount()} 个工具
+              （不注入系统提示词，模型通过 mcp 网关工具按需查询）
+            </div>
+            <Show when={servers().length === 0}>
+              <div class="text-[11px] text-zinc-600">尚未配置 MCP 服务器。</div>
+            </Show>
+            <For each={servers()}>
+              {(s) => (
+                <div>
+                  <div class="text-[12px] font-medium text-zinc-200">
+                    {s.id}
+                    <span class="ml-1.5 text-[11px] font-normal text-zinc-500">{s.toolCount ?? 0} 个工具</span>
+                  </div>
+                  <div class="text-[11px] font-mono text-zinc-500 break-all mt-0.5">
+                    {s.tools && s.tools.length > 0 ? s.tools.join(', ') : '（暂无缓存，点击刷新抓取）'}
+                  </div>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] px-3 py-2">
+          <button type="button" class="w-full flex items-center justify-between text-left text-[12px] text-zinc-400" onClick={() => setShowClientHelp(!showClientHelp())}>
+            <span>连接客户端（mcp.json 配置说明）</span>
+            <span class="text-zinc-500 text-[11px]">{showClientHelp() ? '▲' : '▼'}</span>
+          </button>
+          <Show when={showClientHelp()}>
+            <div class="pt-2 space-y-2 text-[11px] text-zinc-500 leading-relaxed">
+              <p>
+                配置文件：<code class="font-mono text-zinc-400 break-all">{globalPath() || '.global/mcp.json'}</code>
+                （与 Cursor / Claude Desktop 的 <code class="font-mono bg-zinc-800 px-1 rounded">mcp.json</code> 兼容）。
+              </p>
+              <pre class="font-mono text-[11px] text-zinc-400 bg-zinc-800/60 rounded-md px-2.5 py-2 overflow-x-auto">{`{
+  "mcpServers": {
+    "local": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "some-mcp"],
+      "instructions": "手写用法说明（可选，覆盖服务器返回）"
+    },
+    "remote": { "type": "http", "url": "https://example.com/mcp" }
+  }
+}`}</pre>
+              <p>
+                本地模式（stdio）启动子进程（command + args），Windows 推荐 <code class="font-mono bg-zinc-800 px-1 rounded">cmd /c npx -y package</code>；
+                远程模式通过 URL 连接 SSE 或 Streamable HTTP，「自动」会先尝试 HTTP 再回退 SSE。
+              </p>
+              <p>
+                三传输（stdio / HTTP / SSE）的行为一致：连接后抓取服务器 instructions 写入缓存并注入系统提示词，<strong class="text-zinc-400 font-medium">工具 schema 不注入</strong>（由 mcp 网关工具按需查询）。
+                stdio 服务器通常不返回 instructions，可在编辑表单中手动填写。
+              </p>
+            </div>
+          </Show>
         </div>
 
         <Show when={viewMode() === 'visual'} fallback={
@@ -258,36 +374,194 @@ function MCPConfigEditor() {
           </div>
         }>
           <div class="space-y-3">
-            <div class="flex flex-wrap gap-2">
-              <button type="button" onClick={() => addDraft(localExampleDraft())} class={secondaryBtnClass}>
-                + 本地服务器
-              </button>
-              <button type="button" onClick={() => addDraft(remoteExampleDraft())} class={secondaryBtnClass}>
-                + 远程服务器
-              </button>
-              <button type="button" onClick={() => addDraft(emptyServerDraft('my-mcp'))} class={ghostBtnClass}>
-                空白条目
-              </button>
+            <input
+              type="text"
+              value={search()}
+              onInput={(e) => setSearch(e.currentTarget.value)}
+              placeholder="筛选服务器（名称 / 传输 / 端点 / instructions）"
+              class={inputClass}
+            />
+
+            <div class="overflow-x-auto rounded-lg border border-[color:var(--border-subtle)]">
+              <table class="w-full text-[12px] border-collapse">
+                <thead class="bg-[color:var(--bg-elevated)] text-zinc-500">
+                  <tr>
+                    <th class="text-left font-medium px-3 py-2 whitespace-nowrap">名称</th>
+                    <th class="text-left font-medium px-3 py-2 whitespace-nowrap">传输</th>
+                    <th class="text-left font-medium px-3 py-2">端点</th>
+                    <th class="text-left font-medium px-3 py-2 whitespace-nowrap">状态</th>
+                    <th class="text-right font-medium px-3 py-2 whitespace-nowrap">工具</th>
+                    <th class="text-left font-medium px-3 py-2">instructions</th>
+                    <th class="text-center font-medium px-3 py-2 whitespace-nowrap">已启用</th>
+                    <th class="text-right font-medium px-3 py-2 whitespace-nowrap">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <Show when={visibleRows().length === 0}>
+                    <tr>
+                      <td colSpan={8} class="px-3 py-8 text-center text-zinc-500">
+                        {drafts().length === 0
+                          ? '尚未配置 MCP 服务器。点击右上角「+ 添加 MCP 服务器」添加本地（stdio）或远程服务器。'
+                          : '没有匹配筛选条件的服务器。'}
+                      </td>
+                    </tr>
+                  </Show>
+                  <For each={visibleRows()}>
+                    {(row) => {
+                      const draft = row.draft;
+                      const st = () => statusFor(draft.id);
+                      const badge = () => statusBadge(draft, st());
+                      const ins = () => effectiveInstructions(draft);
+                      const expanded = () => expandedId() === draft.id;
+                      const toolsOpen = () => toolsOpenId() === draft.id;
+                      return (
+                        <>
+                          <tr class="border-t border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-hover)]">
+                            <td class="px-3 py-2 align-top">
+                              <div class="flex items-center gap-2">
+                                <span class="font-medium text-zinc-100">{draft.id || '未命名'}</span>
+                                <Show when={draft.disabled}>
+                                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-500">已禁用</span>
+                                </Show>
+                              </div>
+                              <Show when={st()?.error}>
+                                <div class="text-[11px] text-red-400 mt-0.5 line-clamp-2 max-w-[220px]">{st()?.error}</div>
+                              </Show>
+                            </td>
+                            <td class="px-3 py-2 align-top whitespace-nowrap">
+                              <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">{transportLabel(draft)}</span>
+                            </td>
+                            <td class="px-3 py-2 align-top">
+                              <span class="font-mono text-[11px] text-zinc-400 break-all line-clamp-2 max-w-[280px] block" title={endpointSummary(draft)}>
+                                {endpointSummary(draft)}
+                              </span>
+                            </td>
+                            <td class="px-3 py-2 align-top whitespace-nowrap">
+                              <span class={`inline-flex items-center gap-1.5 ${badge().cls}`}>
+                                <span class={`w-1.5 h-1.5 rounded-full ${badge().dot}`} />
+                                {badge().text}
+                              </span>
+                            </td>
+                            <td class="px-3 py-2 align-top text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                class="text-zinc-300 hover:text-zinc-100 underline decoration-dotted"
+                                title="查看该服务器缓存的工具名"
+                                onClick={() => setToolsOpenId(toolsOpen() ? null : draft.id)}
+                              >
+                                {st()?.toolCount ?? 0}
+                              </button>
+                            </td>
+                            <td class="px-3 py-2 align-top">
+                              <Show when={ins().text} fallback={
+                                <button
+                                  type="button"
+                                  class="text-zinc-600 hover:text-zinc-400"
+                                  title="未抓取到 instructions，可点击编辑手动填写"
+                                  onClick={() => setExpandedId(expanded() ? null : draft.id)}
+                                >
+                                  —
+                                </button>
+                              }>
+                                <button
+                                  type="button"
+                                  class="text-left"
+                                  title="点击查看/编辑"
+                                  onClick={() => setExpandedId(expanded() ? null : draft.id)}
+                                >
+                                  <span class="text-zinc-400 line-clamp-2 break-words block max-w-[260px]">{ins().text}</span>
+                                  <span class="text-[10px] text-zinc-600">
+                                    {ins().manual ? '手动配置' : '服务器返回'} · {ins().text.length} 字
+                                  </span>
+                                </button>
+                              </Show>
+                            </td>
+                            <td class="px-3 py-2 align-top text-center">
+                              <input
+                                type="checkbox"
+                                checked={!draft.disabled}
+                                onChange={(e) => updateDraft(row.index, { disabled: !e.currentTarget.checked })}
+                                class="rounded border-zinc-600"
+                              />
+                            </td>
+                            <td class="px-3 py-2 align-top whitespace-nowrap text-right">
+                              <div class="inline-flex items-center gap-2 text-[11px]">
+                                <button
+                                  type="button"
+                                  class="text-[color:var(--accent)] hover:underline"
+                                  onClick={() => setExpandedId(expanded() ? null : draft.id)}
+                                >
+                                  {expanded() ? '收起' : '编辑'}
+                                </button>
+                                <button
+                                  type="button"
+                                  class="text-zinc-400 hover:text-zinc-100"
+                                  onClick={() => setToolsOpenId(toolsOpen() ? null : draft.id)}
+                                >
+                                  列表
+                                </button>
+                                <button
+                                  type="button"
+                                  class="text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
+                                  disabled={refreshing() || draft.disabled}
+                                  title="连接服务器重新抓取 instructions 与工具清单（需已保存）"
+                                  onClick={() => handleRefreshOne(draft.id)}
+                                >
+                                  {refreshingId() === draft.id ? '刷新中…' : '刷新'}
+                                </button>
+                                <button
+                                  type="button"
+                                  class="text-red-400 hover:text-red-300"
+                                  onClick={() => removeDraft(row.index)}
+                                >
+                                  删除
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+
+                          <Show when={toolsOpen()}>
+                            <tr class="bg-[color:var(--bg-elevated)]/60">
+                              <td colSpan={8} class="px-4 py-3">
+                                <div class="text-[11px] text-zinc-500 mb-1">
+                                  {draft.id} 缓存的工具（{st()?.toolCount ?? 0} 个，工具 schema 不注入系统提示词）
+                                </div>
+                                <div class="font-mono text-[11px] text-zinc-400 break-all">
+                                  {st()?.tools && st()!.tools!.length > 0
+                                    ? st()!.tools!.join(', ')
+                                    : '（暂无缓存，点击「刷新」抓取）'}
+                                </div>
+                              </td>
+                            </tr>
+                          </Show>
+
+                          <Show when={expanded()}>
+                            <tr class="bg-[color:var(--bg-elevated)]/60">
+                              <td colSpan={8} class="px-4 py-3">
+                                <ServerEditor
+                                  draft={draft}
+                                  status={st()}
+                                  onChange={(patch) => updateDraft(row.index, patch)}
+                                  onRemove={() => removeDraft(row.index)}
+                                />
+                              </td>
+                            </tr>
+                          </Show>
+                        </>
+                      );
+                    }}
+                  </For>
+                </tbody>
+              </table>
             </div>
 
-            <Show when={drafts().length === 0}>
-              <div class="text-[12px] text-zinc-500 py-6 text-center border border-dashed border-[color:var(--border-subtle)] rounded-lg">
-                尚未配置 MCP 服务器。点击上方按钮添加本地或远程服务器。
-              </div>
+            <Show when={drafts().length > 0}>
+              <Alert tone={servers().some((s) => s.connected) ? 'success' : 'info'}>
+                {servers().filter((s) => s.connected).length} 台已连接 ·
+                已缓存 {servers().filter((s) => s.cached).length} / {servers().filter((s) => !s.disabled).length} 台服务器的 {toolCount()} 个工具
+                —— MCP 按需连接，仅在被调用时连接并在空闲 5 分钟后自动断开
+              </Alert>
             </Show>
-
-            <For each={drafts()}>
-              {(draft, index) => (
-                <ServerCard
-                  draft={draft}
-                  status={statusFor(draft.id)}
-                  expanded={expandedId() === draft.id}
-                  onToggle={() => setExpandedId(expandedId() === draft.id ? null : draft.id)}
-                  onChange={(patch) => updateDraft(index(), patch)}
-                  onRemove={() => removeDraft(index())}
-                />
-              )}
-            </For>
           </div>
         </Show>
 
@@ -321,14 +595,14 @@ function MCPConfigEditor() {
             {validating() ? '测试中…' : '测试全部'}
           </button>
           <button type="button" disabled={saving() || validating() || refreshing()} onClick={handleRefresh} class={secondaryBtnClass}>
-            {refreshing() ? '更新中…' : '更新'}
+            {refreshing() ? '更新中…' : '更新全部'}
           </button>
         </div>
 
         <div class="pt-2 border-t border-[color:var(--border-subtle)] text-[11px] text-zinc-500 leading-relaxed space-y-2">
-          <p><strong class="text-zinc-400 font-medium">工具缓存</strong>：添加或修改服务器后会自动拉取该服务器的工具清单并固定缓存，新对话不会重建；服务器端工具变化后点击「更新」重新拉取已保存配置并保存，Agent 连接时若发现变化也会自动更新缓存。</p>
-          <p><strong class="text-zinc-400 font-medium">本地模式</strong>：启动子进程（command + args），与 Cursor stdio 配置相同。Windows 推荐使用 <code class="font-mono bg-zinc-800 px-1 rounded">cmd /c npx -y package</code>。</p>
-          <p><strong class="text-zinc-400 font-medium">远程模式</strong>：通过 URL 连接 SSE 或 Streamable HTTP 端点；「自动」会先尝试 HTTP 再回退 SSE（与 Cursor 行为一致）。</p>
+          <p><strong class="text-zinc-400 font-medium">instructions</strong>：连接服务器后抓取服务器返回的 instructions 并缓存；stdio 服务器通常不返回，可在编辑表单中手动填写，手动内容非空时覆盖服务器返回的 instructions。instructions 会注入系统提示词（每台 ≤2000 字、合计 ≤6000 字）。</p>
+          <p><strong class="text-zinc-400 font-medium">工具缓存</strong>：添加或修改服务器后会自动拉取该服务器的工具清单并固定缓存，新对话不会重建；服务器端工具变化后点击「刷新」或「更新全部」重新拉取，Agent 连接时若发现变化也会自动更新缓存。</p>
+          <p><strong class="text-zinc-400 font-medium">不注入工具 schema</strong>：stdio / HTTP / SSE 三种传输都不把工具名与参数 schema 注入系统提示词，模型需要时通过 mcp 网关工具按需查询（注入的提示词最少）。</p>
           <p>Agent 工具名格式：<code class="font-mono bg-zinc-800 px-1 rounded">服务器ID__工具名</code>。内置 Web 搜索请在 <strong class="text-zinc-400">设置 → 通用</strong> 启用。</p>
         </div>
       </div>
@@ -336,146 +610,129 @@ function MCPConfigEditor() {
   );
 }
 
-function ServerCard(props: {
+function ServerEditor(props: {
   draft: MCPServerDraft;
   status?: MCPServerStatus;
-  expanded: boolean;
-  onToggle: () => void;
   onChange: (patch: Partial<MCPServerDraft>) => void;
   onRemove: () => void;
 }) {
-  const connected = () => props.status?.connected;
-  const statusError = () => props.status?.error;
-  const cached = () => props.status?.cached;
-  const toolCount = () => props.status?.toolCount ?? 0;
-  const instructions = () => props.status?.instructions?.trim() || '';
-  // 按需连接语义：绿=持有活跃连接；蓝=仅有缓存（未使用中）；红=从未成功连接。
-  const dotClass = () => {
-    if (props.draft.disabled) return 'bg-zinc-600';
-    if (connected()) return 'bg-emerald-400';
-    if (cached()) return 'bg-sky-400';
-    return 'bg-red-400';
-  };
+  const effective = () => (props.status?.instructions || '').trim();
+  const serverRaw = () => (props.status?.serverInstructions || '').trim();
+  const manualSaves = () => !!props.draft.instructions.trim();
+  const overrides = () => manualSaves() && !!serverRaw();
 
   return (
-    <div class="rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] overflow-hidden">
-      <button
-        type="button"
-        class="w-full flex items-start gap-3 px-4 py-3 text-left hover:bg-[color:var(--bg-hover)] transition"
-        onClick={props.onToggle}
-      >
-        <span class={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${dotClass()}`} />
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-medium text-zinc-100 text-[13px]">{props.draft.id || '未命名'}</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">{transportLabel(props.draft)}</span>
-            <Show when={props.draft.disabled}>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-500">已禁用</span>
-            </Show>
-          </div>
-          <div class="font-mono text-[11px] text-zinc-500 truncate mt-0.5">{endpointSummary(props.draft)}</div>
-          <Show when={cached() || connected()}>
-            <div class="text-[11px] text-zinc-400 mt-0.5">
-              缓存 {toolCount()} 个工具 · {connected() ? '当前已连接（有空闲时使用，5 分钟无活动自动断开）' : '未连接，按需连接'}
-            </div>
-          </Show>
-          <Show when={statusError()}>
-            <div class="text-[11px] text-red-400 mt-1 line-clamp-2">{statusError()}</div>
-          </Show>
-        </div>
-        <span class="text-zinc-500 text-[12px] shrink-0">{props.expanded ? '▲' : '▼'}</span>
-      </button>
-
-      <Show when={props.expanded}>
-        <div class="px-4 pb-4 pt-1 space-y-4 border-t border-[color:var(--border-subtle)]">
-          <div class="grid gap-3 sm:grid-cols-2">
-            <Field label="服务器 ID">
-              <input
-                type="text"
-                value={props.draft.id}
-                onInput={(e) => props.onChange({ id: e.currentTarget.value })}
-                class={inputClass}
-                placeholder="bing-search"
-              />
-            </Field>
-            <Field label="启用">
-              <label class="flex items-center gap-2 h-9 text-[12px] text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={!props.draft.disabled}
-                  onChange={(e) => props.onChange({ disabled: !e.currentTarget.checked })}
-                  class="rounded border-zinc-600"
-                />
-                连接此服务器
-              </label>
-            </Field>
-          </div>
-
-          <Field label="连接类型">
-            <div class="flex flex-wrap gap-2">
-              <Chip active={props.draft.mode === 'local'} onClick={() => props.onChange({ mode: 'local' })}>本地 (stdio)</Chip>
-              <Chip active={props.draft.mode === 'remote'} onClick={() => props.onChange({ mode: 'remote' })}>远程 (URL)</Chip>
-            </div>
-          </Field>
-
-          <Show when={props.draft.mode === 'local'}>
-            <Field label="Command">
-              <input
-                type="text"
-                value={props.draft.command}
-                onInput={(e) => props.onChange({ command: e.currentTarget.value })}
-                class={inputClass}
-                placeholder="npx 或 C:\\path\\to\\tool.exe"
-              />
-            </Field>
-            <StringListEditor
-              label="Args"
-              items={props.draft.args}
-              onChange={(args) => props.onChange({ args })}
-              placeholder="参数"
+    <div class="space-y-4">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <Field label="服务器 ID">
+          <input
+            type="text"
+            value={props.draft.id}
+            onInput={(e) => props.onChange({ id: e.currentTarget.value })}
+            class={inputClass}
+            placeholder="bing-search"
+          />
+        </Field>
+        <Field label="启用">
+          <label class="flex items-center gap-2 h-9 text-[12px] text-zinc-300">
+            <input
+              type="checkbox"
+              checked={!props.draft.disabled}
+              onChange={(e) => props.onChange({ disabled: !e.currentTarget.checked })}
+              class="rounded border-zinc-600"
             />
-            <KeyValueEditor label="环境变量 (env)" pairs={props.draft.env} onChange={(env) => props.onChange({ env })} />
-          </Show>
+            连接此服务器
+          </label>
+        </Field>
+      </div>
 
-          <Show when={instructions()}>
-            <Field label="服务器 instructions（已写入系统提示词）">
-              <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-800/60 px-2.5 py-2 text-[11px] text-zinc-300 font-normal">{instructions()}</pre>
-            </Field>
-          </Show>
-
-          <Show when={props.draft.mode === 'remote'}>
-            <Field label="远程传输">
-              <select
-                value={props.draft.remoteTransport}
-                onChange={(e) => props.onChange({ remoteTransport: e.currentTarget.value as MCPServerDraft['remoteTransport'] })}
-                class={inputClass}
-              >
-                <option value="auto">自动（HTTP → SSE，兼容 Cursor）</option>
-                <option value="sse">SSE</option>
-                <option value="http">Streamable HTTP</option>
-              </select>
-            </Field>
-            <Field label="URL">
-              <input
-                type="url"
-                value={props.draft.url}
-                onInput={(e) => props.onChange({ url: e.currentTarget.value })}
-                class={inputClass}
-                placeholder="https://example.com/mcp 或 /sse"
-              />
-            </Field>
-            <KeyValueEditor label="请求头 (headers)" pairs={props.draft.headers} onChange={(headers) => props.onChange({ headers })} />
-          </Show>
-
-          <div class="flex justify-end">
-            <button type="button" onClick={props.onRemove} class="text-[12px] text-red-400 hover:text-red-300">
-              删除此服务器
-            </button>
-          </div>
+      <Field label="连接类型">
+        <div class="flex flex-wrap gap-2">
+          <Chip active={props.draft.mode === 'local'} onClick={() => props.onChange({ mode: 'local' })}>本地 (stdio)</Chip>
+          <Chip active={props.draft.mode === 'remote'} onClick={() => props.onChange({ mode: 'remote' })}>远程 (URL)</Chip>
         </div>
+      </Field>
+
+      <Show when={props.draft.mode === 'local'}>
+        <Field label="Command">
+          <input
+            type="text"
+            value={props.draft.command}
+            onInput={(e) => props.onChange({ command: e.currentTarget.value })}
+            class={inputClass}
+            placeholder="npx 或 C:\\path\\to\\tool.exe"
+          />
+        </Field>
+        <StringListEditor
+          label="Args"
+          items={props.draft.args}
+          onChange={(args) => props.onChange({ args })}
+          placeholder="参数"
+        />
+        <KeyValueEditor label="环境变量 (env)" pairs={props.draft.env} onChange={(env) => props.onChange({ env })} />
       </Show>
+
+      <Show when={props.draft.mode === 'remote'}>
+        <Field label="远程传输">
+          <select
+            value={props.draft.remoteTransport}
+            onChange={(e) => props.onChange({ remoteTransport: e.currentTarget.value as MCPServerDraft['remoteTransport'] })}
+            class={inputClass}
+          >
+            <option value="auto">自动（HTTP → SSE，兼容 Cursor）</option>
+            <option value="sse">SSE</option>
+            <option value="http">Streamable HTTP</option>
+          </select>
+        </Field>
+        <Field label="URL">
+          <input
+            type="url"
+            value={props.draft.url}
+            onInput={(e) => props.onChange({ url: e.currentTarget.value })}
+            class={inputClass}
+            placeholder="https://example.com/mcp 或 /sse"
+          />
+        </Field>
+        <KeyValueEditor label="请求头 (headers)" pairs={props.draft.headers} onChange={(headers) => props.onChange({ headers })} />
+      </Show>
+
+      <Field label={props.draft.mode === 'local' ? 'instructions（手动填写，stdio 服务器建议填写）' : 'instructions（手动填写，可选）'}>
+        <textarea
+          value={props.draft.instructions}
+          onInput={(e) => props.onChange({ instructions: e.currentTarget.value })}
+          rows={4}
+          spellcheck={false}
+          class={textareaClass}
+          placeholder="手写该服务器的使用说明（会注入系统提示词）。留空则使用连接服务器后抓取的 instructions；手动内容非空时覆盖服务器返回的。"
+        />
+        <p class="text-[11px] text-zinc-600 mt-1">
+          保存后生效；留空 = 使用服务器抓取的 instructions（stdio 服务器通常不返回，可在此手写）。
+        </p>
+      </Field>
+
+      <Show when={effective()}>
+        <Field label={overrides() ? '当前生效 instructions（手动覆盖，服务器返回内容被忽略）' : '已抓取的服务器 instructions（生效，注入系统提示词）'}>
+          <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-800/60 px-2.5 py-2 text-[11px] text-zinc-300 font-normal">{effective()}</pre>
+        </Field>
+      </Show>
+      <Show when={serverRaw() && !manualSaves()}>
+        <Notice text="以上为服务器 initialize 返回的 instructions（已缓存）。" />
+      </Show>
+      <Show when={overrides()}>
+        <Notice text={`服务器返回的 instructions 已被手动内容覆盖（${serverRaw().length} 字）。清空手动内容并保存可恢复使用服务器返回的。`} />
+      </Show>
+
+      <div class="flex justify-end">
+        <button type="button" onClick={props.onRemove} class="text-[12px] text-red-400 hover:text-red-300">
+          删除此服务器
+        </button>
+      </div>
     </div>
   );
+}
+
+function Notice(props: { text: string }) {
+  return <div class="text-[11px] text-zinc-500">{props.text}</div>;
 }
 
 function KeyValueEditor(props: {
@@ -655,6 +912,3 @@ const primaryBtnClass =
 
 const secondaryBtnClass =
   'h-8 px-3.5 rounded-md text-[12px] font-medium border border-[color:var(--border-default)] text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] disabled:opacity-50 transition';
-
-const ghostBtnClass =
-  'h-8 px-3.5 rounded-md text-[12px] font-medium text-zinc-500 hover:text-zinc-300 hover:bg-[color:var(--bg-hover)] transition';

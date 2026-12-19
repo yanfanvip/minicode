@@ -20,7 +20,11 @@ type ServerEntry struct {
 	Env      map[string]string `json:"env,omitempty"`
 	URL      string            `json:"url,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
-	Disabled bool              `json:"disabled,omitempty"`
+	// Instructions 是人工填写的服务器使用说明（主要是 stdio 服务器不返回
+	// initialize instructions 时使用）。非空时覆盖服务器返回的 instructions
+	// 并注入系统提示词。
+	Instructions string `json:"instructions,omitempty"`
+	Disabled     bool   `json:"disabled,omitempty"`
 }
 
 // TransportKind returns the normalized transport for this entry.
