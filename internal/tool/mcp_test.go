@@ -1,8 +1,12 @@
 package tool
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +276,156 @@ func TestMCPToolOverviewListsSubServices(t *testing.T) {
 	}
 	if !strings.Contains(res.Output, "子服务") || !strings.Contains(res.Output, "supubao") {
 		t.Errorf("overview missing sub-service hint:\n%s", res.Output)
+	}
+}
+
+// richFakeMCP 同时实现 mcp.RichCaller：返回文本 + 图片附件。
+type richFakeMCP struct {
+	fakeMCP
+	rich mcp.RichToolResult
+}
+
+func newRichFakeMCP(server, tool string, rich mcp.RichToolResult) *richFakeMCP {
+	return &richFakeMCP{
+		fakeMCP: fakeMCP{servers: []mcp.ServerInfo{{ID: server, Tools: []mcp.CatalogTool{{Name: tool}}}}},
+		rich:    rich,
+	}
+}
+
+func (f *richFakeMCP) CallToolRich(_ context.Context, serverID, toolName string, _ map[string]any) (mcp.RichToolResult, time.Duration, error) {
+	f.calls = append(f.calls, serverID+"/"+toolName)
+	return f.rich, time.Millisecond, nil
+}
+
+func runMCPToolCtx(t *testing.T, p mcp.MetaProvider, tctx Context, args string) (Result, error) {
+	t.Helper()
+	tt := NewMCPTool(func() mcp.MetaProvider { return p })
+	return tt.Execute(context.Background(), json.RawMessage(args), tctx)
+}
+
+// TestMCPToolCallSavesAttachmentToDir: saveTo 目录 + 图片附件 → 图片写盘，
+// 上下文里只有路径，不出现 base64。
+func TestMCPToolCallSavesAttachmentToDir(t *testing.T) {
+	dir := t.TempDir()
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUg=="
+	p := newRichFakeMCP("obscura", "screenshot", mcp.RichToolResult{
+		Text:        "截图完成",
+		Attachments: []mcp.ToolAttachment{{MIMEType: "image/png", Data: pngB64}},
+	})
+	res, err := runMCPToolCtx(t, p, Context{SessionDir: dir}, `{"action":"call","serverID":"obscura","tool":"screenshot","saveTo":"out/"}`)
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if strings.Contains(res.Output, pngB64) {
+		t.Fatalf("base64 must not appear in output: %s", res.Output)
+	}
+	saved, _ := res.Metadata["saved_files"].([]string)
+	if len(saved) != 1 {
+		t.Fatalf("expected 1 saved file, got %v (%s)", res.Metadata["saved_files"], res.Output)
+	}
+	if !strings.HasPrefix(saved[0], filepath.Join(dir, "out")) || !strings.HasSuffix(saved[0], ".png") {
+		t.Fatalf("unexpected saved path: %s", saved[0])
+	}
+	data, err := os.ReadFile(saved[0])
+	if err != nil {
+		t.Fatalf("read saved png: %v", err)
+	}
+	want, err := base64.StdEncoding.DecodeString(pngB64)
+	if err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	if !bytes.Equal(data, want) {
+		t.Fatalf("saved png = %q, want %q", data, want)
+	}
+	for _, want := range []string{"截图完成", "已保存到文件", saved[0], "read 工具"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("output missing %q:\n%s", want, res.Output)
+		}
+	}
+}
+
+// TestMCPToolCallSavesTextToFile: saveTo 指向文件时文本写入该文件，输出只留预览。
+func TestMCPToolCallSavesTextToFile(t *testing.T) {
+	dir := t.TempDir()
+	p := newRichFakeMCP("srv", "echo", mcp.RichToolResult{Text: "第一行\n第二行"})
+	res, err := runMCPToolCtx(t, p, Context{SessionDir: dir}, `{"action":"call","serverID":"srv","tool":"echo","saveTo":"notes/out.md"}`)
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	target := filepath.Join(dir, "notes", "out.md")
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read %s: %v", target, err)
+	}
+	if string(data) != "第一行\n第二行" {
+		t.Fatalf("unexpected file content: %q", string(data))
+	}
+	if !strings.Contains(res.Output, target) {
+		t.Fatalf("output should point at the saved file: %s", res.Output)
+	}
+}
+
+// TestMCPToolCallSpillsLongText: 未指定 saveTo 时超长文本也自动落盘，只留预览。
+func TestMCPToolCallSpillsLongText(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("a", maxMCPInlineChars+100)
+	p := newRichFakeMCP("srv", "dump", mcp.RichToolResult{Text: long})
+	res, err := runMCPToolCtx(t, p, Context{SessionDir: dir}, `{"action":"call","serverID":"srv","tool":"dump","saveTo":"spill/"}`)
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	saved, _ := res.Metadata["saved_files"].([]string)
+	if len(saved) != 1 || !strings.HasSuffix(saved[0], ".txt") {
+		t.Fatalf("expected one spilled .txt, got %v", res.Metadata["saved_files"])
+	}
+	data, err := os.ReadFile(saved[0])
+	if err != nil {
+		t.Fatalf("read spilled text: %v", err)
+	}
+	if string(data) != long {
+		t.Fatalf("spilled content mismatch (%d vs %d bytes)", len(data), len(long))
+	}
+	if len(res.Output) > maxMCPPreviewChars+600 {
+		t.Fatalf("output should stay a preview, got %d chars", len(res.Output))
+	}
+}
+
+// TestMCPToolCallKeepsShortTextInline: 短文本且无附件时不产生任何文件。
+func TestMCPToolCallKeepsShortTextInline(t *testing.T) {
+	p := &fakeMCP{servers: []mcp.ServerInfo{{ID: "srv", Tools: []mcp.CatalogTool{{Name: "echo"}}}}}
+	res, err := runMCPToolCtx(t, p, Context{SessionDir: t.TempDir()}, `{"action":"call","serverID":"srv","tool":"echo"}`)
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if _, ok := res.Metadata["saved_files"]; ok {
+		t.Fatalf("short text should not be persisted: %s", res.Output)
+	}
+	if !strings.Contains(res.Output, "called srv/echo") {
+		t.Fatalf("unexpected output: %s", res.Output)
+	}
+}
+
+// TestMCPSaveTargetResolution: saveTo 的目录/文件判定。
+func TestMCPSaveTargetResolution(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "existing"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tctx := Context{SessionDir: dir}
+	cases := []struct {
+		saveTo   string
+		wantDir  string
+		wantFile string
+	}{
+		{"", filepath.Join(os.TempDir(), "minicode-mcp-results"), ""},
+		{"out/", filepath.Join(dir, "out"), ""},
+		{"existing", filepath.Join(dir, "existing"), ""},
+		{"a/b.txt", filepath.Join(dir, "a"), filepath.Join(dir, "a", "b.txt")},
+	}
+	for _, c := range cases {
+		gotDir, gotFile := mcpSaveTarget(tctx, c.saveTo)
+		if gotDir != c.wantDir || gotFile != c.wantFile {
+			t.Errorf("mcpSaveTarget(%q) = (%q,%q), want (%q,%q)", c.saveTo, gotDir, gotFile, c.wantDir, c.wantFile)
+		}
 	}
 }

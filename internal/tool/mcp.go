@@ -2,10 +2,16 @@ package tool
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/minicode/internal/mcp"
 )
@@ -33,7 +39,11 @@ action=list_tools 连接指定服务器（serverID）并返回其工具列表与
 action=call 调用某个工具（serverID + tool + args JSON）；
 action=close 立即断开指定服务器（serverID）或全部（不填 serverID）。
 聚合网关的子服务名也可以当 serverID 用（如 supubao 会自动解析到工具名前缀 supubao_ 所属的服务器）。
-服务器空闲 5 分钟会自动断开，无需每次手动 close。`
+服务器空闲 5 分钟会自动断开，无需每次手动 close。
+
+call 结果落盘：工具返回的图片/音频/资源二进制（base64）与超长文本会写入文件，回复里只留路径与预览，避免把 base64 灌进上下文。
+saveTo 指定保存位置（相对工作区的路径；以 / 结尾或已存在目录则作为目录，否则作为文本文件名，附件写到同目录）；
+不指定时默认存到系统临时目录 minicode-mcp-results/。保存后可用 read 工具查看文件（图片会被模型看到）。`
 }
 
 func (MCPTool) Parameters() json.RawMessage {
@@ -56,6 +66,10 @@ func (MCPTool) Parameters() json.RawMessage {
     "args": {
       "type": "object",
       "description": "工具参数对象（call 使用）"
+    },
+    "saveTo": {
+      "type": "string",
+      "description": "（call 可选）结果保存路径：相对工作区；以 / 结尾或已存在目录=目录，否则=文本文件名（附件存同目录）；留空=系统临时目录 minicode-mcp-results/"
     }
   },
   "required": ["action"]
@@ -71,6 +85,7 @@ func (t MCPTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		ServerID string          `json:"serverID"`
 		Tool     string          `json:"tool"`
 		Args     json.RawMessage `json:"args"`
+		SaveTo   string          `json:"saveTo"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &in); err != nil {
@@ -172,16 +187,23 @@ func (t MCPTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 				tool = alias.Alias + "_" + tool
 			}
 		}
-		output, duration, err := provider.CallTool(ctx, serverID, tool, callArgs)
+		rich, duration, err := callMCPTool(ctx, provider, serverID, tool, callArgs)
 		title := "MCP " + displayServer + "/" + tool
 		metadata := map[string]any{"server": serverID, "tool": tool, "duration_ms": duration.Milliseconds()}
 		if displayServer != serverID {
 			metadata["alias"] = displayServer
 		}
 		if err != nil {
-			return Result{Title: title, Output: output, Metadata: metadata}, err
+			return Result{Title: title, Output: rich.Text, Metadata: metadata}, err
 		}
-		if output == "" {
+		output, saved, saveErr := persistMCPResult(tctx, in.SaveTo, serverID, tool, rich)
+		if saveErr != nil {
+			output += "\n（保存结果到文件失败：" + saveErr.Error() + "）"
+		}
+		if len(saved) > 0 {
+			metadata["saved_files"] = saved
+		}
+		if strings.TrimSpace(output) == "" {
 			output = "（工具返回为空）"
 		}
 		return Result{Title: title, Output: output, Metadata: metadata}, nil
@@ -209,6 +231,205 @@ func (t MCPTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 	default:
 		return Result{}, fmt.Errorf("mcp: 未知 action %q（可用 list_servers/list_tools/call/close）", in.Action)
 	}
+}
+
+// callMCPTool invokes one MCP tool, preferring the rich (text + attachments)
+// surface when the provider supports it.
+func callMCPTool(ctx context.Context, provider mcp.MetaProvider, serverID, tool string, args map[string]any) (mcp.RichToolResult, time.Duration, error) {
+	if rc, ok := provider.(mcp.RichCaller); ok {
+		return rc.CallToolRich(ctx, serverID, tool, args)
+	}
+	text, dur, err := provider.CallTool(ctx, serverID, tool, args)
+	return mcp.RichToolResult{Text: text}, dur, err
+}
+
+// maxMCPInlineChars is the text budget kept in the tool output; longer results
+// are spilled to a file and replaced by a preview.
+const maxMCPInlineChars = 8000
+
+// maxMCPPreviewChars bounds the preview of a spilled result.
+const maxMCPPreviewChars = 1200
+
+// persistMCPResult writes attachments (and over-long text) to disk and returns
+// the tool output: inline text plus the saved file paths. Binaries never reach
+// the model as base64 — a single screenshot would otherwise blow the context.
+func persistMCPResult(tctx Context, saveTo, serverID, tool string, rich mcp.RichToolResult) (string, []string, error) {
+	text := rich.Text
+	if len(rich.Attachments) == 0 && len(text) <= maxMCPInlineChars && strings.TrimSpace(saveTo) == "" {
+		return text, nil, nil
+	}
+
+	dir, textFile := mcpSaveTarget(tctx, saveTo)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return text, nil, err
+	}
+	stamp := time.Now().Format("20060102-150405")
+	base := fmt.Sprintf("%s-%s-%s", mcpFileSafe(serverID), mcpFileSafe(tool), stamp)
+
+	var (
+		saved []string
+		lines []string
+		errs  []string
+		out   string
+	)
+
+	if text != "" && (textFile != "" || len(text) > maxMCPInlineChars) {
+		target := textFile
+		if target == "" {
+			target = filepath.Join(dir, base+".txt")
+		}
+		if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
+			errs = append(errs, err.Error())
+			out = truncateRunes(text, maxMCPPreviewChars)
+		} else {
+			saved = append(saved, target)
+			lines = append(lines, fmt.Sprintf("- 文本（%s，共 %d 字符）：%s", mcpHumanBytes(len(text)), utf8.RuneCountInString(text), target))
+			out = strings.TrimSpace(truncateRunes(text, maxMCPPreviewChars))
+			if out == "" {
+				out = "（文本内容已保存到文件）"
+			}
+		}
+	} else {
+		out = text
+	}
+
+	for i, att := range rich.Attachments {
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(att.Data))
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("附件 %d 解码失败：%v", i+1, err))
+			continue
+		}
+		target := filepath.Join(dir, fmt.Sprintf("%s-%d.%s", base, i+1, mcpAttachmentExt(att)))
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		saved = append(saved, target)
+		lines = append(lines, fmt.Sprintf("- %s（%s）：%s", mcpAttachmentKind(att), mcpHumanBytes(len(data)), target))
+	}
+
+	if len(lines) > 0 {
+		out += "\n\n已保存到文件（内容未放入上下文，需要时用 read 工具读取；图片会以视觉方式呈现）：\n" + strings.Join(lines, "\n")
+	}
+	if len(errs) > 0 {
+		out += "\n\n部分内容保存失败：" + strings.Join(errs, "；")
+	}
+	return out, saved, nil
+}
+
+// mcpHumanBytes renders a byte count for the saved-file listing.
+func mcpHumanBytes(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// mcpSaveTarget resolves saveTo into a directory plus an optional text file.
+// A trailing separator or an existing directory means "write everything into
+// this directory"; anything else is treated as the text file path.
+func mcpSaveTarget(tctx Context, saveTo string) (string, string) {
+	saveTo = strings.TrimSpace(saveTo)
+	if saveTo == "" {
+		return filepath.Join(os.TempDir(), "minicode-mcp-results"), ""
+	}
+	abs := saveTo
+	if !filepath.IsAbs(abs) {
+		root := tctx.SessionDir
+		if root == "" {
+			root = tctx.ProjectDir
+		}
+		abs = filepath.Join(root, abs)
+	}
+	abs = filepath.Clean(abs)
+	if strings.HasSuffix(saveTo, "/") || strings.HasSuffix(saveTo, string(os.PathSeparator)) {
+		return abs, ""
+	}
+	if st, err := os.Stat(abs); err == nil && st.IsDir() {
+		return abs, ""
+	}
+	return filepath.Dir(abs), abs
+}
+
+// mcpFileSafe keeps a server/tool name usable in a file name.
+func mcpFileSafe(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '.', r == '_':
+			b.WriteRune(r)
+		case unicode.IsSpace(r), r == '/', r == '\\', r == ':':
+			b.WriteByte('-')
+		default:
+			if unicode.Is(unicode.Han, r) {
+				b.WriteRune(r)
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "mcp"
+	}
+	return truncateRunes(out, 40)
+}
+
+// mcpAttachmentKind is the human label for one attachment.
+func mcpAttachmentKind(att mcp.ToolAttachment) string {
+	mime := strings.ToLower(strings.TrimSpace(att.MIMEType))
+	switch {
+	case strings.HasPrefix(mime, "image/"):
+		return "图片"
+	case strings.HasPrefix(mime, "audio/"):
+		return "音频"
+	case att.Name != "":
+		return "资源 " + att.Name
+	default:
+		return "附件"
+	}
+}
+
+// mcpAttachmentExt derives a file extension from the media type.
+func mcpAttachmentExt(att mcp.ToolAttachment) string {
+	mime := strings.ToLower(strings.TrimSpace(att.MIMEType))
+	if i := strings.Index(mime, ";"); i >= 0 {
+		mime = strings.TrimSpace(mime[:i])
+	}
+	if ext, ok := mcpMimeExt[mime]; ok {
+		return ext
+	}
+	if i := strings.LastIndex(mime, "/"); i >= 0 && i+1 < len(mime) {
+		if sub := strings.TrimSpace(mime[i+1:]); sub != "" {
+			return mcpFileSafe(sub)
+		}
+	}
+	if name := strings.TrimSpace(att.Name); name != "" {
+		if ext := strings.TrimPrefix(filepath.Ext(name), "."); ext != "" {
+			return mcpFileSafe(ext)
+		}
+	}
+	return "bin"
+}
+
+var mcpMimeExt = map[string]string{
+	"image/png":        "png",
+	"image/jpeg":       "jpg",
+	"image/jpg":        "jpg",
+	"image/gif":        "gif",
+	"image/webp":       "webp",
+	"image/bmp":        "bmp",
+	"image/svg+xml":    "svg",
+	"audio/mpeg":       "mp3",
+	"audio/wav":        "wav",
+	"audio/x-wav":      "wav",
+	"audio/ogg":        "ogg",
+	"application/pdf":  "pdf",
+	"application/json": "json",
+	"text/plain":       "txt",
 }
 
 // formatMCPOverview renders the server list (state + cached tool count).

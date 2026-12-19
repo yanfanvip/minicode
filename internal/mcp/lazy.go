@@ -293,17 +293,23 @@ func (p *LazyProvider) ListTools(ctx context.Context, serverID string) ([]Catalo
 
 // CallTool implements MetaProvider.
 func (p *LazyProvider) CallTool(ctx context.Context, serverID, toolName string, arguments map[string]any) (string, time.Duration, error) {
+	rich, dur, err := p.CallToolRich(ctx, serverID, toolName, arguments)
+	return rich.Text, dur, err
+}
+
+// CallToolRich implements RichCaller: text content plus binary attachments.
+func (p *LazyProvider) CallToolRich(ctx context.Context, serverID, toolName string, arguments map[string]any) (RichToolResult, time.Duration, error) {
 	client, err := p.client(ctx, serverID)
 	if err != nil {
-		return "", 0, err
+		return RichToolResult{}, 0, err
 	}
 	if _, ok := client.Tools()[toolName]; !ok {
-		return "", 0, fmt.Errorf("mcp server %q has no tool named %q", serverID, toolName)
+		return RichToolResult{}, 0, fmt.Errorf("mcp server %q has no tool named %q", serverID, toolName)
 	}
 	p.touch(serverID)
-	output, dur, callErr := client.CallTool(ctx, toolName, arguments)
+	rich, dur, callErr := client.CallToolRich(ctx, toolName, arguments)
 	p.touch(serverID)
-	return output, dur, callErr
+	return rich, dur, callErr
 }
 
 // touch records activity so the idle reaper keeps the connection alive.

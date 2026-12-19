@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
 	mcptransport "github.com/mark3labs/mcp-go/client/transport"
@@ -245,7 +246,34 @@ func (c *Client) Tools() map[string]ToolDef {
 }
 
 // CallTool invokes a tool on the MCP server.
+// ToolAttachment is one binary payload carried by an MCP tool result (image,
+// audio or embedded resource blob). Data is base64-encoded, exactly as the
+// server sent it.
+type ToolAttachment struct {
+	// MIMEType is the declared media type (may be empty).
+	MIMEType string
+	// Name is an optional file name hint (embedded resources carry one).
+	Name string
+	// Data is the base64-encoded payload.
+	Data string
+}
+
+// RichToolResult is a tool result with binary content separated from text, so
+// callers can persist the payloads instead of stuffing base64 into the
+// model's context.
+type RichToolResult struct {
+	Text        string
+	Attachments []ToolAttachment
+}
+
+// CallTool invokes a tool on the MCP server.
 func (c *Client) CallTool(ctx context.Context, name string, arguments map[string]any) (string, time.Duration, error) {
+	rich, duration, err := c.CallToolRich(ctx, name, arguments)
+	return rich.Text, duration, err
+}
+
+// CallToolRich invokes a tool and splits text content from binary attachments.
+func (c *Client) CallToolRich(ctx context.Context, name string, arguments map[string]any) (RichToolResult, time.Duration, error) {
 	// Acquire callSem in a way that respects ctx: a plain sync.Mutex.Lock()
 	// can't be interrupted, so a call queued behind another call hung against
 	// this same server would ignore its own cancellation and wait out the
@@ -253,7 +281,7 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 	select {
 	case c.callSem <- struct{}{}:
 	case <-ctx.Done():
-		return "", 0, ctx.Err()
+		return RichToolResult{}, 0, ctx.Err()
 	}
 	defer func() { <-c.callSem }()
 
@@ -271,12 +299,13 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 
 	if err != nil {
 		slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(), "err", err)
-		return "", duration, fmt.Errorf("call tool %q: %w", name, err)
+		return RichToolResult{}, duration, fmt.Errorf("call tool %q: %w", name, err)
 	}
 
-	text, callErr := classifyToolResult(name, result)
-	slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(), "isError", callErr != nil)
-	return text, duration, callErr
+	rich, callErr := classifyToolResultRich(name, result)
+	slog.Debug("mcp tool call", "tool", name, "duration_ms", duration.Milliseconds(),
+		"isError", callErr != nil, "attachments", len(rich.Attachments))
+	return rich, duration, callErr
 }
 
 // classifyToolResult converts a successful JSON-RPC CallToolResult into
@@ -287,26 +316,185 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 // the P2 consecutive-failure guard could never trip for a genuinely failing
 // MCP tool, and the model/user may believe a failed operation succeeded.
 func classifyToolResult(name string, result *mcp.CallToolResult) (string, error) {
-	text := extractText(result)
-	if result != nil && result.IsError {
-		return text, fmt.Errorf("tool %q reported an error: %s", name, text)
-	}
-	return text, nil
+	rich, err := classifyToolResultRich(name, result)
+	return rich.Text, err
 }
 
-func extractText(result *mcp.CallToolResult) string {
+// classifyToolResultRich is classifyToolResult with attachments preserved.
+func classifyToolResultRich(name string, result *mcp.CallToolResult) (RichToolResult, error) {
+	rich := extractRich(result)
+	if result != nil && result.IsError {
+		return rich, fmt.Errorf("tool %q reported an error: %s", name, rich.Text)
+	}
+	return rich, nil
+}
+
+// extractRich flattens an MCP tool result: text content stays text, binary
+// content (images, audio, embedded resource blobs) is returned as attachments
+// with an inline placeholder in the text. The old behaviour — json.Marshal of
+// the whole result — turned a single screenshot into megabytes of base64 in
+// the model's context.
+func extractRich(result *mcp.CallToolResult) RichToolResult {
 	if result == nil {
-		return ""
+		return RichToolResult{}
 	}
 
+	var (
+		texts       []string
+		attachments []ToolAttachment
+		other       []any
+	)
 	for _, content := range result.Content {
-		if tc, ok := content.(mcp.TextContent); ok && tc.Text != "" {
-			return tc.Text
+		switch c := content.(type) {
+		case mcp.TextContent:
+			if c.Text != "" {
+				texts = append(texts, c.Text)
+			}
+		case *mcp.TextContent:
+			if c != nil && c.Text != "" {
+				texts = append(texts, c.Text)
+			}
+		case mcp.ImageContent:
+			attachments = append(attachments, ToolAttachment{MIMEType: c.MIMEType, Data: c.Data})
+			texts = append(texts, attachmentPlaceholder("图片", c.MIMEType, c.Data))
+		case *mcp.ImageContent:
+			if c != nil {
+				attachments = append(attachments, ToolAttachment{MIMEType: c.MIMEType, Data: c.Data})
+				texts = append(texts, attachmentPlaceholder("图片", c.MIMEType, c.Data))
+			}
+		case mcp.AudioContent:
+			attachments = append(attachments, ToolAttachment{MIMEType: c.MIMEType, Data: c.Data})
+			texts = append(texts, attachmentPlaceholder("音频", c.MIMEType, c.Data))
+		case *mcp.AudioContent:
+			if c != nil {
+				attachments = append(attachments, ToolAttachment{MIMEType: c.MIMEType, Data: c.Data})
+				texts = append(texts, attachmentPlaceholder("音频", c.MIMEType, c.Data))
+			}
+		case mcp.EmbeddedResource:
+			t, att, ph := flattenResource(c.Resource)
+			texts = append(texts, t)
+			if ph != "" {
+				texts = append(texts, ph)
+			}
+			if att != nil {
+				attachments = append(attachments, *att)
+			}
+		case *mcp.EmbeddedResource:
+			if c != nil {
+				t, att, ph := flattenResource(c.Resource)
+				texts = append(texts, t)
+				if ph != "" {
+					texts = append(texts, ph)
+				}
+				if att != nil {
+					attachments = append(attachments, *att)
+				}
+			}
+		default:
+			other = append(other, content)
 		}
 	}
 
-	b, _ := json.Marshal(result)
-	return string(b)
+	text := strings.Join(nonEmpty(texts), "\n")
+	if text == "" && len(other) > 0 {
+		// Unknown content kinds: fall back to JSON, but keep it bounded.
+		if b, err := json.Marshal(other); err == nil {
+			text = truncateBytes(string(b), maxRichFallbackChars)
+		}
+	}
+	if text == "" && len(attachments) == 0 {
+		if b, err := json.Marshal(result); err == nil {
+			text = truncateBytes(string(b), maxRichFallbackChars)
+		}
+	}
+	return RichToolResult{Text: text, Attachments: attachments}
+}
+
+// maxRichFallbackChars bounds the JSON fallback for unknown content kinds.
+const maxRichFallbackChars = 16000
+
+// flattenResource renders an embedded resource as text (text payloads) or as
+// an attachment (blob payloads).
+func flattenResource(res mcp.ResourceContents) (string, *ToolAttachment, string) {
+	switch r := res.(type) {
+	case mcp.TextResourceContents:
+		return r.Text, nil, ""
+	case *mcp.TextResourceContents:
+		if r == nil {
+			return "", nil, ""
+		}
+		return r.Text, nil, ""
+	case mcp.BlobResourceContents:
+		att := ToolAttachment{MIMEType: r.MIMEType, Name: r.URI, Data: r.Blob}
+		return "", &att, attachmentPlaceholder("资源 "+r.URI, r.MIMEType, r.Blob)
+	case *mcp.BlobResourceContents:
+		if r == nil {
+			return "", nil, ""
+		}
+		att := ToolAttachment{MIMEType: r.MIMEType, Name: r.URI, Data: r.Blob}
+		return "", &att, attachmentPlaceholder("资源 "+r.URI, r.MIMEType, r.Blob)
+	default:
+		if b, err := json.Marshal(res); err == nil {
+			return truncateBytes(string(b), maxRichFallbackChars), nil, ""
+		}
+		return "", nil, ""
+	}
+}
+
+// attachmentPlaceholder describes binary content that was moved out of the
+// text so the model still knows something was returned.
+func attachmentPlaceholder(kind, mimeType, data string) string {
+	kind = strings.TrimSpace(kind)
+	size := base64DecodedLen(data)
+	desc := fmt.Sprintf("[%s", kind)
+	if strings.TrimSpace(mimeType) != "" {
+		desc += " " + strings.TrimSpace(mimeType)
+	}
+	if size > 0 {
+		desc += fmt.Sprintf("，约 %s", humanBytes(size))
+	}
+	return desc + "]"
+}
+
+// base64DecodedLen approximates the decoded size of a base64 payload.
+func base64DecodedLen(s string) int {
+	n := strings.TrimRight(s, "=")
+	return len(n) * 3 / 4
+}
+
+// humanBytes renders a byte count for placeholders.
+func humanBytes(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// truncateBytes cuts s to at most max bytes on a UTF-8 boundary.
+func truncateBytes(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	cut := s[:max]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + "…（内容过长已截断）"
+}
+
+// nonEmpty drops empty strings so joined text has no blank lines.
+func nonEmpty(in []string) []string {
+	out := in[:0]
+	for _, s := range in {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func initTimeoutFor(cfg ServerConfig) time.Duration {

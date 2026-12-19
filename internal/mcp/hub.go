@@ -111,13 +111,19 @@ func (h *Hub) ServerIDs() []string {
 }
 
 func (h *Hub) CallTool(ctx context.Context, name string, arguments map[string]any) (string, time.Duration, error) {
+	rich, dur, err := h.CallToolRich(ctx, name, arguments)
+	return rich.Text, dur, err
+}
+
+// CallToolRich implements RichCaller (text plus binary attachments).
+func (h *Hub) CallToolRich(ctx context.Context, name string, arguments map[string]any) (RichToolResult, time.Duration, error) {
 	h.mu.RLock()
 	client, toolName, ok := h.routeClient(name)
 	h.mu.RUnlock()
 	if !ok || client == nil {
-		return "", 0, fmt.Errorf("unknown MCP tool: %s", name)
+		return RichToolResult{}, 0, fmt.Errorf("unknown MCP tool: %s", name)
 	}
-	return client.CallTool(ctx, toolName, arguments)
+	return client.CallToolRich(ctx, toolName, arguments)
 }
 
 func (h *Hub) routeClient(qualifiedName string) (*Client, string, bool) {
