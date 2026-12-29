@@ -502,6 +502,7 @@ func TestReasoningUIFor_AllPresets(t *testing.T) {
 		"ppio", "qiniu",
 		"gemini", "xai", "mistral", "perplexity", "cohere", "nvidia",
 		"modelbest", "antling", "ai360", "scnet",
+		"opencode", "opencodego",
 		WireOpenAICompat,
 	}
 	for _, v := range effortVendors {

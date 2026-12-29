@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/server"
 	"github.com/spf13/cobra"
 )
@@ -26,6 +27,9 @@ var version = "dev"
 
 func SetVersion(v string) {
 	version = v
+	// OpenCode 端点要求客户端自定义 User-Agent（非通用 SDK/HTTP 库标识），
+	// 启动时把版本注入 provider 层的 UA。
+	provider.SetUserAgent("minicode/" + v)
 }
 
 var rootCmd = &cobra.Command{

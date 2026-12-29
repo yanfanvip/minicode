@@ -171,6 +171,16 @@ var providerPresets = map[string]ProviderPreset{
 		ID: "nvidia", Label: "NVIDIA",
 		BaseURL: "https://integrate.api.nvidia.com/v1", WireType: "openai_compat",
 	},
+	// OpenCode（模型聚合）：按量付费与 Go 订阅同商双端点。
+	// Go 端点强制要求 x-opencode-session 会话头（见 setOpenCodeHeaders）。
+	"opencode": {
+		ID: "opencode", Label: "OpenCode",
+		BaseURL: "https://opencode.ai/inference/openai/v1", WireType: "openai_compat",
+	},
+	"opencodego": {
+		ID: "opencodego", Label: "OpenCode Go",
+		BaseURL: "https://opencode.ai/inference/go/openai/v1", WireType: "openai_compat",
+	},
 	// 本地推理
 	"llamacpp": {
 		ID: "llamacpp", Label: "llama.cpp（本地）",

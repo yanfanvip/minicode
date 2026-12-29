@@ -266,6 +266,9 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'perplexity', label: 'Perplexity', baseUrl: perplexityOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: perplexityOptions },
   { id: 'cohere', label: 'Cohere', baseUrl: cohereOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: cohereOptions },
   { id: 'nvidia', label: 'NVIDIA', baseUrl: nvidiaOptions[0].baseUrl, wireType: 'openai_compat', urlOptions: nvidiaOptions },
+  // OpenCode：同商双端点——按量付费（Console）与 Go 订阅（要求 x-opencode-session 会话头）
+  { id: 'opencode', label: 'OpenCode', baseUrl: 'https://opencode.ai/inference/openai/v1', wireType: 'openai_compat' },
+  { id: 'opencodego', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', wireType: 'openai_compat' },
   // 本地推理：llama.cpp（llama-server），默认端口 8080，可按实际部署修改 Base URL
   { id: 'llamacpp', label: 'llama.cpp（本地）', baseUrl: 'http://localhost:8080/v1', wireType: 'openai_compat' },
 ];

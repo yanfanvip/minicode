@@ -276,6 +276,50 @@ func (p *OpenAIProvider) setAuthHeader(header http.Header) {
 	header.Set("Authorization", token)
 }
 
+// UserAgent 上报给 OpenCode Console 的客户端标识。官方要求使用自有
+// User-Agent（而非 Go 默认的 Go-http-client），以便识别合法 coding agent
+// 流量；版本号由 cli.SetVersion 启动时注入（minicode/x.y.z）。
+var UserAgent = "minicode"
+
+// SetUserAgent 由 cli 在启动时注入带版本的 User-Agent。
+func SetUserAgent(v string) {
+	if strings.TrimSpace(v) != "" {
+		UserAgent = v
+	}
+}
+
+// openCodeSessionFallback 是 StreamRequest.SessionID 缺失时的稳定兜底值：
+// OpenCode Go 端点强制要求 x-opencode-session（缺则 400 MissingSessionID），
+// 摘要/图片描述等辅助请求不带会话上下文，用固定值保证请求可用。
+const openCodeSessionFallback = "ses_minicode"
+
+// isOpenCodePreset reports whether the stored provider_type targets an
+// OpenCode Console endpoint (pay-as-you-go or Go subscription).
+func isOpenCodePreset(presetType string) bool {
+	switch presetType {
+	case "opencode", "opencodego":
+		return true
+	default:
+		return false
+	}
+}
+
+// setOpenCodeHeaders attaches the headers OpenCode requires on top of the
+// standard Authorization: x-opencode-session carries the stable conversation
+// session id (mandatory on the Go endpoint, cache-routing hint elsewhere)
+// and a custom User-Agent identifying this client.
+func (p *OpenAIProvider) setOpenCodeHeaders(header http.Header, req StreamRequest) {
+	if !isOpenCodePreset(p.presetType) {
+		return
+	}
+	session := strings.TrimSpace(req.SessionID)
+	if session == "" {
+		session = openCodeSessionFallback
+	}
+	header.Set("x-opencode-session", session)
+	header.Set("User-Agent", UserAgent)
+}
+
 // RefreshModels clears the cached model list so the next call to Models()
 // will re-fetch from the endpoint (for cloud providers).
 // Not safe to call concurrently with Models().
@@ -755,6 +799,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAuthHeader(httpReq.Header)
+	p.setOpenCodeHeaders(httpReq.Header, req)
 	if p.id == "openrouter" {
 		httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
 		httpReq.Header.Set("X-Title", "minicode")
@@ -884,6 +929,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		httpReq.ContentLength = int64(len(jsonBody))
 		httpReq.Header.Set("Content-Type", "application/json")
 		p.setAuthHeader(httpReq.Header)
+		p.setOpenCodeHeaders(httpReq.Header, req)
 		if p.id == "openrouter" {
 			httpReq.Header.Set("HTTP-Referer", "https://minicode.xyz")
 			httpReq.Header.Set("X-Title", "minicode")
