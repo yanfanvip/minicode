@@ -972,10 +972,10 @@ outerLoop:
 			summaryCooldownSteps--
 		}
 		if planResult.DidCompact {
-			persistSummary := planResult.SessionSummary
-			if memoryEnabled {
-				_, persistSummary = stripMemoryFromL1(planResult.SessionSummary)
-			}
+			// Only the compaction checkpoint is persisted: memory, task todos,
+			// task summaries and other per-step blocks are rebuilt every step
+			// and would duplicate/accumulate in the session row otherwise.
+			persistSummary := stripEphemeralL1Blocks(planResult.SessionSummary)
 			if persistSummary != compactionSummary {
 				compactionSummary = persistSummary
 				if err := lr.storeOf(ctx).UpdateCompactionSummary(sessionID, compactionSummary); err != nil {

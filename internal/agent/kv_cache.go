@@ -31,8 +31,7 @@ func ComputeStablePrefixSnapshot(
 	epoch int,
 	prevHash string,
 ) StablePrefixSnapshot {
-	// Only the compaction checkpoint part of L1 is stable across turns.
-	_, stableSummary := stripMemoryFromL1(sessionSummary)
+	stableSummary := stripEphemeralL1Blocks(sessionSummary)
 	h := sha256.New()
 	_, _ = h.Write([]byte(baseSystem))
 	_, _ = h.Write([]byte{0})

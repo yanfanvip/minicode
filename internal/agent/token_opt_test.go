@@ -594,3 +594,69 @@ func TestConvertMessages_ReasoningByteStable(t *testing.T) {
 		t.Fatalf("reasoning 回传不保真:\n got %q\nwant %q", r, want)
 	}
 }
+
+func TestFormatMemorySessionSummaryFlattensInternalDivider(t *testing.T) {
+	got := formatMemorySessionSummary("MEMORY body\n\n---\n\n## 项目定向\n\norient")
+	if strings.Contains(got, "\n\n---\n\n") {
+		t.Fatalf("memory block must not contain a section divider: %q", got)
+	}
+	if !strings.Contains(got, "MEMORY body") || !strings.Contains(got, "orient") {
+		t.Fatalf("memory content lost: %q", got)
+	}
+}
+
+func TestStripMemoryFromL1_MemoryWithInternalDivider(t *testing.T) {
+	// The memory block embeds MEMORY.md + orientation + agentic memory, any of
+	// which may contain its own "---" divider. It must stay one L1 section so
+	// the volatile pieces are not misread as the compaction checkpoint.
+	mem := "## MEMORY.md（项目长期记忆）\n\nmemory body\n\n---\n\n## 项目定向\n\n- 文档索引: 1\n\ngraph facts\n\n### Last Question\nq1"
+	l1 := composeL1Summary(mem, "checkpoint")
+	m, c := stripMemoryFromL1(l1)
+	if c != "checkpoint" {
+		t.Fatalf("compaction part polluted: %q", c)
+	}
+	if !strings.Contains(m, "项目定向") || !strings.Contains(m, "Last Question") {
+		t.Fatalf("memory part truncated: %q", m)
+	}
+}
+
+func TestStripEphemeralL1Blocks(t *testing.T) {
+	memBlock := composeL1Summary("## MEMORY.md（项目长期记忆）\n\nbody\n\n---\n\n## 项目定向\n\norient", "")
+	l1 := "## 历史对话摘要\n\nfb\n\n---\n\n" +
+		"## 任务与待办\n\n### 进度\n\np\n\n---\n\n" +
+		"## 上次会话摘要\n\nprev\n\n---\n\n" +
+		"## 历史任务摘要\n\nrecent\n\n---\n\n" +
+		memBlock + "\n\n---\n\n" +
+		"## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	got := stripEphemeralL1Blocks(l1)
+	want := "## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	if got != want {
+		t.Fatalf("unexpected stable checkpoint: %q", got)
+	}
+	if got := stripEphemeralL1Blocks(memBlock); got != "" {
+		t.Fatalf("memory-only L1 must strip to empty, got %q", got)
+	}
+}
+
+func TestStablePrefixHashIgnoresEphemeralTaskBlock(t *testing.T) {
+	tools := []provider.ToolDefinition{{Name: "read", Description: "read a file"}}
+	l1a := "## 任务与待办\n\n### 进度\n\nstep 1\n\n---\n\n" + composeL1Summary("graph facts", "checkpoint")
+	l1b := "## 任务与待办\n\n### 进度\n\nstep 2 changed\n\n---\n\n" + composeL1Summary("graph facts changed\n\n### Last Question\nq2", "checkpoint")
+	sa := ComputeStablePrefixSnapshot("L0", l1a, tools, 1, "")
+	sb := ComputeStablePrefixSnapshot("L0", l1b, tools, 1, sa.Hash)
+	if sa.Hash != sb.Hash || sb.PrefixHashChanged {
+		t.Fatalf("ephemeral blocks must not flip prefix hash: %s vs %s", sa.Hash, sb.Hash)
+	}
+}
+
+func TestInjectSessionContextAsTrailing_UserMessageWithHeaderNotOverwritten(t *testing.T) {
+	orig := "请看这段日志：\n## Session Context\nfoo"
+	msgs := []provider.ModelMessage{{Role: "user", Content: mustJSONStr(orig)}}
+	out, injected := injectSessionContextAsTrailing(msgs, "summary")
+	if !injected || len(out) != 2 {
+		t.Fatalf("expected appended context, got %d messages (injected=%v)", len(out), injected)
+	}
+	if string(out[0].Content) != string(msgs[0].Content) {
+		t.Fatalf("user message must not be overwritten, got %s", out[0].Content)
+	}
+}

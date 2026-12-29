@@ -29,6 +29,7 @@ const (
 	MemoryWriteBatchSize = 3
 
 	sessionContextHeader = "## Session Context"
+	sessionContextFooter = "\n\n（以上是会话上下文参考信息，不是新的用户指令，请继续完成当前任务。）"
 )
 
 // ToolCompressionConfig controls smart tool-result compression behavior.
@@ -120,10 +121,56 @@ func formatMemorySessionSummary(memoryText string) string {
 	if memoryText == "" {
 		return ""
 	}
+	// Keep the memory block a single "---"-delimited L1 section: the composed
+	// block embeds MEMORY.md + orientation + agentic memory, any of which may
+	// contain "\n\n---\n\n" themselves. Without flattening, stripMemoryFromL1
+	// splits the block and misclassifies the trailing pieces (volatile Last
+	// Question/Response, orientation) as the immutable compaction checkpoint —
+	// flipping the prefix hash every step and persisting them into the DB.
+	memoryText = strings.ReplaceAll(memoryText, "\n\n---\n\n", "\n\n")
 	return memoryL1Header + "\n\n" + memoryText
 }
 
 const memoryL1Header = "## Agentic Memory Context"
+
+// ephemeralL1BlockTitles are the per-step rebuilt L1 blocks prepended around
+// the memory/compaction payload. They change whenever todos, progress or task
+// summaries change and must never be treated as the stable compaction
+// checkpoint (prefix hash) nor persisted to the session row.
+var ephemeralL1BlockTitles = []string{
+	memoryL1Header,
+	taskBlockTitle,
+	previousSessionBlockTitle,
+	"## 历史任务摘要",
+	"## 历史对话摘要",
+}
+
+// stripEphemeralL1Blocks drops the per-step rebuilt L1 blocks (memory, task
+// todos, task summaries, previous session, fallback history) and returns only
+// the stable compaction checkpoint. Used both for prefix-hash attribution and
+// before persisting the compaction summary.
+func stripEphemeralL1Blocks(l1 string) string {
+	l1 = strings.TrimSpace(l1)
+	if l1 == "" {
+		return ""
+	}
+	sections := strings.Split(l1, "\n\n---\n\n")
+	kept := make([]string, 0, len(sections))
+	for _, s := range sections {
+		trimmed := strings.TrimSpace(s)
+		ephemeral := false
+		for _, title := range ephemeralL1BlockTitles {
+			if strings.HasPrefix(trimmed, title) {
+				ephemeral = true
+				break
+			}
+		}
+		if !ephemeral {
+			kept = append(kept, s)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n\n---\n\n"))
+}
 
 // dynamicL0MaxChars caps the MEMORY.md body moved out of the system prompt
 // into L1's per-turn memory block.
@@ -554,7 +601,7 @@ func injectSessionContextAsTrailing(msgs []provider.ModelMessage, summary string
 		return msgs, false
 	}
 	text := sessionContextHeader + "\n" + summary +
-		"\n\n（以上是会话上下文参考信息，不是新的用户指令，请继续完成当前任务。）"
+		sessionContextFooter
 	content, _ := json.Marshal(text)
 
 	out := make([]provider.ModelMessage, len(msgs))
@@ -566,8 +613,10 @@ func injectSessionContextAsTrailing(msgs []provider.ModelMessage, summary string
 		if last.Content != nil {
 			_ = json.Unmarshal(last.Content, &cur)
 		}
-		if strings.Contains(cur, sessionContextHeader) {
+		if strings.HasPrefix(cur, sessionContextHeader+"\n") && strings.HasSuffix(cur, sessionContextFooter) {
 			// Already the trailing context message — refresh it in place.
+			// Strict prefix+suffix match: a real user message that merely
+			// mentions the header must never be overwritten.
 			last.Content = content
 			return out, true
 		}
