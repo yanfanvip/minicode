@@ -534,31 +534,46 @@ func formatToolSchemaForL0(tools []provider.ToolDefinition) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// injectSessionContextIntoFirstUser appends L1 summary to the first user text message.
-func injectSessionContextIntoFirstUser(msgs []provider.ModelMessage, summary string) []provider.ModelMessage {
+// injectSessionContextAsTrailing appends L1 summary as a dedicated trailing
+// user message after the last message, instead of rewriting the first user
+// message.
+//
+// The Session Context (open task list, progress, historical task summaries)
+// changes on nearly every step; embedding it into the first user message
+// mutated the request prefix from messages[1] onward, so a single todo line
+// added or checked off invalidated the whole provider prefix cache (observed:
+// 97.6% hit → 9% hit). Appending it at the tail keeps system + history
+// byte-identical and only the small tail is reprocessed.
+//
+// The message is never persisted into the session — each request rebuilds it
+// from the current summary, so the result must stay idempotent (an existing
+// trailing context message is replaced, not duplicated).
+func injectSessionContextAsTrailing(msgs []provider.ModelMessage, summary string) ([]provider.ModelMessage, bool) {
 	summary = strings.TrimSpace(summary)
 	if summary == "" || len(msgs) == 0 {
-		return msgs
+		return msgs, false
 	}
+	text := sessionContextHeader + "\n" + summary +
+		"\n\n（以上是会话上下文参考信息，不是新的用户指令，请继续完成当前任务。）"
+	content, _ := json.Marshal(text)
+
 	out := make([]provider.ModelMessage, len(msgs))
 	copy(out, msgs)
-	appendix := "\n\n---\n" + sessionContextHeader + "\n" + summary
-	for i := range out {
-		if out[i].Role != "user" || out[i].ToolCallID != "" {
-			continue
+
+	last := &out[len(out)-1]
+	if last.Role == "user" && last.ToolCallID == "" && len(last.ToolCalls) == 0 {
+		var cur string
+		if last.Content != nil {
+			_ = json.Unmarshal(last.Content, &cur)
 		}
-		var text string
-		if out[i].Content != nil {
-			_ = json.Unmarshal(out[i].Content, &text)
+		if strings.Contains(cur, sessionContextHeader) {
+			// Already the trailing context message — refresh it in place.
+			last.Content = content
+			return out, true
 		}
-		if strings.Contains(text, sessionContextHeader) {
-			return out
-		}
-		text = strings.TrimSpace(text) + appendix
-		out[i].Content, _ = json.Marshal(text)
-		return out
 	}
-	return out
+	out = append(out, provider.ModelMessage{Role: "user", Content: content})
+	return out, true
 }
 
 // isAlreadyCompressed detects tool results that were compressed in a prior iteration.

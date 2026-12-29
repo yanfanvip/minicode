@@ -725,8 +725,14 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	flushImages()
 
 	// Prefix-accumulation: mark the last assembled message (after image flush).
+	// When the agent appended a volatile Session Context tail, mark the message
+	// before it instead — otherwise the breakpoint moves with every todo edit.
 	if cacheEnabled && req.CacheControl != nil && req.CacheControl.BreakpointMessages && len(messages) > 0 {
-		messages[len(messages)-1].CacheControl = &oaiCacheControl{Type: "ephemeral"}
+		idx := len(messages) - 1
+		if req.CacheControl.BreakpointSkipLast && idx > 0 {
+			idx--
+		}
+		messages[idx].CacheControl = &oaiCacheControl{Type: "ephemeral"}
 	}
 
 	tools := make([]oaiTool, 0, len(req.Tools))

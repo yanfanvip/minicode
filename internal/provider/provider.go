@@ -117,6 +117,11 @@ type CacheControl struct {
 	// BreakpointMessages puts cache_control on the last message (stable prefix accumulation).
 	// Default false in zero value; agent loop sets true when Enabled.
 	BreakpointMessages bool `json:"breakpointMessages,omitempty"`
+	// BreakpointSkipLast marks the second-to-last message instead of the last one.
+	// The agent loop sets it when the last message is the volatile Session Context
+	// tail, so the breakpoint keeps covering the stable history prefix instead of
+	// a message that changes on nearly every step.
+	BreakpointSkipLast bool `json:"breakpointSkipLast,omitempty"`
 }
 
 type ModelInfo struct {

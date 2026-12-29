@@ -836,11 +836,11 @@ outerLoop:
 		// turns; empty when history is sent verbatim (or absent).
 		var fallbackHistorySummary string
 		if memoryEnabled {
-			// Memory mode: current turn messages only; L1 injected into first user message.
+			// Memory mode: current turn messages only; L1 appended as a trailing user message.
 			memOpts := convertOptsForMemoryTurn(messages, turnStartIdx)
 			modelMessages = toProviderMessages(messages, true, messages, turnStartIdx, memOpts)
 		} else {
-			// Current user turn messages; earlier turns live in L1 (injected into user, not system).
+			// Current user turn messages; earlier turns live in L1 (appended as a trailing user message, not system).
 			// When L1 is empty (no compaction summary and no memory), fall back to including
 			// a few previous user turns so the model retains conversation context —
 			// summarized into L1 first when they are too large to send verbatim.
@@ -1039,8 +1039,12 @@ outerLoop:
 			})
 		}
 
-		// L1 goes into the first user message (not a separate system block) for longer stable prefixes.
-		streamMessages := injectSessionContextIntoFirstUser(planResult.Messages, planResult.SessionSummary)
+		// L1 goes into a dedicated trailing user message (never into the system
+		// block or the first user message): rewriting the first user message
+		// changed the request prefix from messages[1] onward and invalidated the
+		// provider prefix cache on every todo/progress edit. A tail message only
+		// re-caches its own few hundred tokens.
+		streamMessages, hasTrailingContext := injectSessionContextAsTrailing(planResult.Messages, planResult.SessionSummary)
 		if !planResult.DidCompact || !planResult.CacheReset {
 			// This hash exists only to feed the slog.Debug below (and seed
 			// lastStablePrefixHash for it) — skip the sha256 over the full
@@ -1100,7 +1104,7 @@ outerLoop:
 		streamReq := provider.StreamRequest{
 			Model:          modelID,
 			BaseSystem:     system,
-			SessionSummary: "", // intentionally empty — L1 is in user message
+			SessionSummary: "", // intentionally empty — L1 is appended as a trailing user message
 			Messages:       streamMessages,
 			Tools:          providerTools,
 			Abort:          ctx,
@@ -1108,6 +1112,10 @@ outerLoop:
 			CacheControl: &provider.CacheControl{
 				Enabled:            true,
 				BreakpointMessages: true,
+				// The trailing Session Context message changes almost every step;
+				// keep the message breakpoint on the last stable message so the
+				// history prefix stays cacheable.
+				BreakpointSkipLast: hasTrailingContext,
 			},
 			ReasoningMode: effectiveReasoningMode,
 			MaxTokens:     maxOutputTokens,

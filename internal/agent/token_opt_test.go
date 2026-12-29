@@ -440,23 +440,42 @@ func TestSummarizeWriteToolResult_Empty(t *testing.T) {
 	}
 }
 
-func TestInjectSessionContextIntoFirstUser(t *testing.T) {
+func TestInjectSessionContextAsTrailing(t *testing.T) {
 	msgs := []provider.ModelMessage{
 		{Role: "user", Content: mustJSONStr("hello")},
 		{Role: "assistant", Content: mustJSONStr("hi")},
 	}
-	out := injectSessionContextIntoFirstUser(msgs, "prior summary")
-	var text string
-	_ = json.Unmarshal(out[0].Content, &text)
-	if !strings.Contains(text, sessionContextHeader) || !strings.Contains(text, "prior summary") {
-		t.Fatalf("expected session context in user message, got %q", text)
+	out, injected := injectSessionContextAsTrailing(msgs, "prior summary")
+	if !injected {
+		t.Fatal("expected injection")
 	}
-	// Idempotent
-	out2 := injectSessionContextIntoFirstUser(out, "other")
+	if len(out) != 3 || out[2].Role != "user" {
+		t.Fatalf("expected appended trailing user message, got %d messages", len(out))
+	}
+	// The original messages must stay byte-identical (prefix cache).
+	if string(out[0].Content) != string(msgs[0].Content) || string(out[1].Content) != string(msgs[1].Content) {
+		t.Fatalf("prefix messages must not be rewritten")
+	}
+	var text string
+	_ = json.Unmarshal(out[2].Content, &text)
+	if !strings.Contains(text, sessionContextHeader) || !strings.Contains(text, "prior summary") {
+		t.Fatalf("expected session context in trailing message, got %q", text)
+	}
+	// Idempotent: a second injection replaces the tail instead of appending again,
+	// and picks up the new summary.
+	out2, injected2 := injectSessionContextAsTrailing(out, "other")
+	if !injected2 || len(out2) != 3 {
+		t.Fatalf("expected in-place refresh, got %d messages (injected=%v)", len(out2), injected2)
+	}
 	var text2 string
-	_ = json.Unmarshal(out2[0].Content, &text2)
-	if strings.Contains(text2, "other") {
-		t.Fatalf("should not re-inject when header present, got %q", text2)
+	_ = json.Unmarshal(out2[2].Content, &text2)
+	if !strings.Contains(text2, "other") {
+		t.Fatalf("trailing message should carry the new summary, got %q", text2)
+	}
+	// Empty summary → untouched.
+	out3, injected3 := injectSessionContextAsTrailing(msgs, "  ")
+	if injected3 || len(out3) != len(msgs) {
+		t.Fatalf("empty summary must not inject, got %d messages (injected=%v)", len(out3), injected3)
 	}
 }
 
