@@ -1039,12 +1039,25 @@ outerLoop:
 			})
 		}
 
-		// L1 goes into a dedicated trailing user message (never into the system
-		// block or the first user message): rewriting the first user message
-		// changed the request prefix from messages[1] onward and invalidated the
-		// provider prefix cache on every todo/progress edit. A tail message only
-		// re-caches its own few hundred tokens.
-		streamMessages, hasTrailingContext := injectSessionContextAsTrailing(planResult.Messages, planResult.SessionSummary)
+		// L1 is split by change frequency: the stable blocks (memory,
+		// compaction checkpoint, historical summaries) ride inside the first
+		// user message so they stay within the provider prefix cache, while
+		// the volatile task/todo block goes into a dedicated trailing user
+		// message that the cache breakpoint skips. Sending the whole 7-9K L1
+		// as the tail (previous behavior) re-processed it every step and
+		// capped the hit rate at 1 - tail/input (observed 79-82%).
+		stableCtx, volatileCtx := splitSessionContextByVolatility(planResult.SessionSummary)
+		streamMessages, stableInjected := injectStableSessionContextIntoFirstUser(planResult.Messages, stableCtx)
+		if !stableInjected && stableCtx != "" {
+			// No first user message to anchor to — fold stable into the tail
+			// so the context is never dropped.
+			if volatileCtx == "" {
+				volatileCtx = stableCtx
+			} else {
+				volatileCtx = stableCtx + "\n\n---\n\n" + volatileCtx
+			}
+		}
+		streamMessages, hasTrailingContext := injectSessionContextAsTrailing(streamMessages, volatileCtx)
 		if !planResult.DidCompact || !planResult.CacheReset {
 			// This hash exists only to feed the slog.Debug below (and seed
 			// lastStablePrefixHash for it) — skip the sha256 over the full

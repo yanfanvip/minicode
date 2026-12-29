@@ -693,3 +693,106 @@ func TestInjectSessionContextAsTrailing_UserMessageWithHeaderNotOverwritten(t *t
 		t.Fatalf("user message must not be overwritten, got %s", out[0].Content)
 	}
 }
+
+func TestSplitSessionContextByVolatility(t *testing.T) {
+	task := taskBlockTitle + "\n\n### 进度\n- 步骤 A"
+	stable := "## Agentic Memory Context\n\nmemory body"
+	checkpoint := "## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	l1 := task + "\n\n---\n\n" + stable + "\n\n---\n\n" + checkpoint
+
+	gotStable, gotVolatile := splitSessionContextByVolatility(l1)
+	if gotVolatile != task {
+		t.Fatalf("volatile = %q, want the task block %q", gotVolatile, task)
+	}
+	if want := stable + "\n\n---\n\n" + checkpoint; gotStable != want {
+		t.Fatalf("stable = %q, want %q", gotStable, want)
+	}
+	// 空输入 → 双空。
+	if s, v := splitSessionContextByVolatility("  "); s != "" || v != "" {
+		t.Fatalf("empty summary must split to empty, got %q/%q", s, v)
+	}
+	// 无任务块 → 全部归 stable（尾部为空，不产生易变尾消息）。
+	if s, v := splitSessionContextByVolatility(stable); s != stable || v != "" {
+		t.Fatalf("summary without task block: stable=%q volatile=%q", s, v)
+	}
+}
+
+func TestInjectStableSessionContextIntoFirstUser(t *testing.T) {
+	msgs := []provider.ModelMessage{
+		{Role: "user", Content: mustJSONStr("原始输入")},
+		{Role: "assistant", Content: mustJSONStr("hi")},
+	}
+	out, ok := injectStableSessionContextIntoFirstUser(msgs, "stable block")
+	if !ok || len(out) != 2 {
+		t.Fatalf("expected injection, got ok=%v len=%d", ok, len(out))
+	}
+	var text string
+	_ = json.Unmarshal(out[0].Content, &text)
+	if !strings.HasPrefix(text, "原始输入") || !strings.Contains(text, stableContextMarker+"stable block") {
+		t.Fatalf("stable block not appended: %q", text)
+	}
+	if string(out[1].Content) != string(msgs[1].Content) {
+		t.Fatal("assistant message must not be rewritten")
+	}
+	// 幂等刷新：marker 不堆叠，用户原文前缀字节不变。
+	out2, ok2 := injectStableSessionContextIntoFirstUser(out, "updated block")
+	if !ok2 || len(out2) != 2 {
+		t.Fatalf("expected refresh, got ok=%v len=%d", ok2, len(out2))
+	}
+	var text2 string
+	_ = json.Unmarshal(out2[0].Content, &text2)
+	if strings.Count(text2, stableContextMarker) != 1 {
+		t.Fatalf("marker must not stack on refresh: %q", text2)
+	}
+	if !strings.Contains(text2, "updated block") || strings.Contains(text2, "stable block") {
+		t.Fatalf("refresh must replace the appended part: %q", text2)
+	}
+	if !strings.HasPrefix(text2, "原始输入") {
+		t.Fatalf("original text prefix changed: %q", text2)
+	}
+	// 空 stable → 不注入。
+	if out3, ok3 := injectStableSessionContextIntoFirstUser(msgs, " "); ok3 || len(out3) != 2 {
+		t.Fatalf("empty stable must not inject, got ok=%v len=%d", ok3, len(out3))
+	}
+	// 无 user 消息 → 返回 false，由调用方折叠进尾部。
+	noUser := []provider.ModelMessage{{Role: "assistant", Content: mustJSONStr("hi")}}
+	if out4, ok4 := injectStableSessionContextIntoFirstUser(noUser, "stable"); ok4 || len(out4) != 1 {
+		t.Fatalf("expected false with no user message, got ok=%v len=%d", ok4, len(out4))
+	}
+}
+
+// 关键回归：任务与待办每步变化时，第一条 user 的稳定前缀字节不变（前缀缓存
+// 不塌），易变块只出现在尾部消息里。
+func TestLayeredSessionContext_PrefixStableAcrossTodoEdits(t *testing.T) {
+	stable := "## Agentic Memory Context\n\nmemory body\n\n---\n\n## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	taskA := taskBlockTitle + "\n\n### 未完成事项\n- [x] itm_1 已完成"
+	taskB := taskBlockTitle + "\n\n### 未完成事项\n- [x] itm_1 已完成\n- [todo] itm_2 新增"
+	base := []provider.ModelMessage{{Role: "user", Content: mustJSONStr("真实用户输入")}}
+
+	build := func(task string) []provider.ModelMessage {
+		summary := task + "\n\n---\n\n" + stable
+		s, v := splitSessionContextByVolatility(summary)
+		if s != stable || v != task {
+			t.Fatalf("split mismatch: stable=%q volatile=%q", s, v)
+		}
+		m, _ := injectStableSessionContextIntoFirstUser(base, s)
+		m, hasTail := injectSessionContextAsTrailing(m, v)
+		if !hasTail {
+			t.Fatal("expected trailing message for the task block")
+		}
+		return m
+	}
+	ma, mb := build(taskA), build(taskB)
+	if string(ma[0].Content) != string(mb[0].Content) {
+		t.Fatalf("first user message must stay byte-identical across todo edits:\nA=%s\nB=%s", ma[0].Content, mb[0].Content)
+	}
+	if strings.Contains(string(mb[0].Content), "itm_2") {
+		t.Fatal("volatile task block must not leak into the first user message")
+	}
+	var tailA, tailB string
+	_ = json.Unmarshal(ma[len(ma)-1].Content, &tailA)
+	_ = json.Unmarshal(mb[len(mb)-1].Content, &tailB)
+	if !strings.Contains(tailA, "itm_1") || !strings.Contains(tailB, "itm_2") {
+		t.Fatalf("tail must carry the task block: A=%q B=%q", tailA, tailB)
+	}
+}

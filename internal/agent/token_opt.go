@@ -591,16 +591,93 @@ func formatToolSchemaForL0(tools []provider.ToolDefinition) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// injectSessionContextAsTrailing appends L1 summary as a dedicated trailing
-// user message after the last message, instead of rewriting the first user
-// message.
+// splitSessionContextByVolatility splits the composed L1 summary by how often
+// each block changes:
 //
-// The Session Context (open task list, progress, historical task summaries)
-// changes on nearly every step; embedding it into the first user message
-// mutated the request prefix from messages[1] onward, so a single todo line
-// added or checked off invalidated the whole provider prefix cache (observed:
-// 97.6% hit → 9% hit). Appending it at the tail keeps system + history
-// byte-identical and only the small tail is reprocessed.
+//   - stable: everything except the task/todo block (memory, compaction
+//     checkpoint, historical summaries, previous-session digest). These change
+//     once per turn at most, so they belong inside the cached prefix (first
+//     user message) where the provider reuses them across steps.
+//   - volatile: the task/todo block (## 任务与待办) — todo check-offs and
+//     progress edits change it on nearly every step, so it rides the trailing
+//     Session Context message outside the cache breakpoint.
+//
+// Sending the whole 7-9K L1 as the trailing message put even the static
+// MEMORY.md block outside the breakpoint, capping the hit rate at
+// 1 - tail/input (observed 79-82% at 50K input vs 95%+ before).
+func splitSessionContextByVolatility(summary string) (stable, volatile string) {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return "", ""
+	}
+	sections := strings.Split(summary, "\n\n---\n\n")
+	stableParts := make([]string, 0, len(sections))
+	volatileParts := make([]string, 0, 2)
+	for _, s := range sections {
+		if strings.HasPrefix(strings.TrimSpace(s), taskBlockTitle) {
+			volatileParts = append(volatileParts, s)
+			continue
+		}
+		stableParts = append(stableParts, s)
+	}
+	stable = strings.TrimSpace(strings.Join(stableParts, "\n\n---\n\n"))
+	volatile = strings.TrimSpace(strings.Join(volatileParts, "\n\n---\n\n"))
+	return stable, volatile
+}
+
+// stableContextMarker separates the original first-user text from the appended
+// stable L1 blocks. The leading "\n\n---\n" keeps it distinct from a user
+// message that merely mentions the header at position 0.
+const stableContextMarker = "\n\n---\n" + sessionContextHeader + "\n"
+
+// injectStableSessionContextIntoFirstUser appends the stable L1 blocks to the
+// first user text message (legacy position, inside the provider prefix cache).
+//
+// The appended bytes are identical across steps within a turn, so the prefix
+// from messages[1] onward stays cacheable; only the volatile task/todo block
+// (which changes every step) is kept out, riding the trailing message instead.
+// The message is rebuilt from the DB each step and never persisted with the
+// injection, so an existing marker is refreshed in place rather than stacked.
+func injectStableSessionContextIntoFirstUser(msgs []provider.ModelMessage, stable string) ([]provider.ModelMessage, bool) {
+	stable = strings.TrimSpace(stable)
+	if stable == "" || len(msgs) == 0 {
+		return msgs, false
+	}
+	appendix := stableContextMarker + stable
+
+	out := make([]provider.ModelMessage, len(msgs))
+	copy(out, msgs)
+	for i := range out {
+		if out[i].Role != "user" || out[i].ToolCallID != "" || len(out[i].ToolCalls) > 0 {
+			continue
+		}
+		var text string
+		if out[i].Content != nil {
+			_ = json.Unmarshal(out[i].Content, &text)
+		}
+		if idx := strings.Index(text, stableContextMarker); idx >= 0 {
+			// Already injected earlier this step — refresh only the appended
+			// part; the user's original text keeps its exact bytes.
+			text = text[:idx] + appendix
+		} else {
+			text = strings.TrimSpace(text) + appendix
+		}
+		out[i].Content, _ = json.Marshal(text)
+		return out, true
+	}
+	// No user message to anchor to — caller folds stable into the tail.
+	return out, false
+}
+
+// injectSessionContextAsTrailing appends the volatile L1 blocks (task/todo
+// checklist) as a dedicated trailing user message after the last message.
+//
+// The task list changes on nearly every step; embedding it into the first user
+// message mutated the request prefix from messages[1] onward, so a single todo
+// line added or checked off invalidated the whole provider prefix cache
+// (observed: 97.6% hit → 9% hit). Appending it at the tail keeps system +
+// history byte-identical; the cache breakpoint skips this last message
+// (BreakpointSkipLast) so only its few hundred tokens are reprocessed.
 //
 // The message is never persisted into the session — each request rebuilds it
 // from the current summary, so the result must stay idempotent (an existing
