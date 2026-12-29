@@ -912,7 +912,7 @@ outerLoop:
 		}
 		// Prepend recent task summaries to L1 so the model knows what was done before.
 		if recentTaskSummariesText != "" {
-			recentBlock := "## 历史任务摘要\n\n" + recentTaskSummariesText
+			recentBlock := "## 历史任务摘要\n\n" + flattenL1Section(recentTaskSummariesText)
 			if l1Summary == "" {
 				l1Summary = recentBlock
 			} else {
@@ -922,7 +922,7 @@ outerLoop:
 		// Previous-session digest goes first — the carry-over a new
 		// conversation needs to pick up where the last one left off.
 		if previousSessionText != "" {
-			prevBlock := previousSessionBlockTitle + "\n\n" + previousSessionText
+			prevBlock := previousSessionBlockTitle + "\n\n" + flattenL1Section(previousSessionText)
 			if l1Summary == "" {
 				l1Summary = prevBlock
 			} else {
@@ -933,7 +933,7 @@ outerLoop:
 		// carry-over context (where the work stands, what is still unfinished).
 		// They are merged because models restated their progress as a recorded
 		// todo, which used to be injected twice with two separate char budgets.
-		taskBlockText := taskBlocks(currentProgressText, openItems)
+		taskBlockText := flattenL1Section(taskBlocks(currentProgressText, openItems))
 		if taskBlockText != "" {
 			if l1Summary == "" {
 				l1Summary = taskBlockText
@@ -944,7 +944,7 @@ outerLoop:
 		// Hybrid fallback: summarized earlier turns ride in L1 instead of the
 		// message stream when they were too large to send verbatim.
 		if fallbackHistorySummary != "" {
-			fbBlock := "## 历史对话摘要\n\n" + fallbackHistorySummary
+			fbBlock := "## 历史对话摘要\n\n" + flattenL1Section(fallbackHistorySummary)
 			if l1Summary == "" {
 				l1Summary = fbBlock
 			} else {
@@ -2834,7 +2834,6 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 		}
 		return result, err
 	}
-
 
 	slog.Warn("unknown tool requested", "tool", tc.Name)
 	avail := make([]string, 0, len(a.Tools))

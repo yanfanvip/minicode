@@ -127,8 +127,18 @@ func formatMemorySessionSummary(memoryText string) string {
 	// splits the block and misclassifies the trailing pieces (volatile Last
 	// Question/Response, orientation) as the immutable compaction checkpoint —
 	// flipping the prefix hash every step and persisting them into the DB.
-	memoryText = strings.ReplaceAll(memoryText, "\n\n---\n\n", "\n\n")
+	memoryText = flattenL1Section(memoryText)
 	return memoryL1Header + "\n\n" + memoryText
+}
+
+// flattenL1Section collapses "\n\n---\n\n" inside one L1 block body so the block
+// stays a single "---"-delimited section. Model-written progress/summaries may
+// contain markdown horizontal rules; without flattening, stripEphemeralL1Blocks
+// splits the block and misclassifies its trailing pieces as the immutable
+// compaction checkpoint — polluting the persisted summary and flipping the
+// prefix hash every step.
+func flattenL1Section(text string) string {
+	return strings.ReplaceAll(text, "\n\n---\n\n", "\n\n")
 }
 
 const memoryL1Header = "## Agentic Memory Context"

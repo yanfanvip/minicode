@@ -649,6 +649,39 @@ func TestStablePrefixHashIgnoresEphemeralTaskBlock(t *testing.T) {
 	}
 }
 
+// 模型写的 progress/摘要可能带 markdown 水平线（"\n\n---\n\n"），组装 L1 时
+// 必须折叠掉，否则 stripEphemeralL1Blocks 会切碎块体，把块内残留当成稳定
+// checkpoint（污染持久化摘要并每步误报 PrefixHashChanged）。
+func TestTaskBlockHorizontalRuleDoesNotPolluteCheckpoint(t *testing.T) {
+	checkpoint := "## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	l1a := flattenL1Section(taskBlocks("- 已完成 A\n\n---\n\n- 下一步 B", nil)) + "\n\n---\n\n" + checkpoint
+	l1b := flattenL1Section(taskBlocks("- 已完成 A\n\n---\n\n- 下一步 C", nil)) + "\n\n---\n\n" + checkpoint
+	if got := stripEphemeralL1Blocks(l1a); got != checkpoint {
+		t.Fatalf("task block leaked into checkpoint: %q", got)
+	}
+	if !strings.Contains(l1a, "- 下一步 B") {
+		t.Fatalf("progress body was dropped instead of flattened: %q", l1a)
+	}
+	tools := []provider.ToolDefinition{{Name: "read", Description: "read a file"}}
+	sa := ComputeStablePrefixSnapshot("L0", l1a, tools, 1, "")
+	sb := ComputeStablePrefixSnapshot("L0", l1b, tools, 1, sa.Hash)
+	if sa.Hash != sb.Hash || sb.PrefixHashChanged {
+		t.Fatalf("progress horizontal rule must not flip prefix hash: %s vs %s", sa.Hash, sb.Hash)
+	}
+}
+
+// 其余 per-step 块（上次会话摘要 / 历史任务摘要 / 历史对话摘要）同理。
+func TestEphemeralBlocksWithHorizontalRulesStripCleanly(t *testing.T) {
+	body := "前半段\n\n---\n\n后半段"
+	l1 := "## 历史对话摘要\n\n" + flattenL1Section(body) + "\n\n---\n\n" +
+		"## 上次会话摘要\n\n" + flattenL1Section(body) + "\n\n---\n\n" +
+		"## 历史任务摘要\n\n" + flattenL1Section(body) + "\n\n---\n\n" +
+		"## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint"
+	if got := stripEphemeralL1Blocks(l1); got != "## 已压缩的对话历史（AI 生成的摘要）\n\ncheckpoint" {
+		t.Fatalf("ephemeral block leaked into checkpoint: %q", got)
+	}
+}
+
 func TestInjectSessionContextAsTrailing_UserMessageWithHeaderNotOverwritten(t *testing.T) {
 	orig := "请看这段日志：\n## Session Context\nfoo"
 	msgs := []provider.ModelMessage{{Role: "user", Content: mustJSONStr(orig)}}
