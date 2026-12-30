@@ -24,10 +24,10 @@ const maxPreviousSummaryChars = 6000
 
 // isTaskSessionType reports whether the session type participates in task-run
 // tracking and previous-session lookup (same filter as GetRecentTaskSummaries:
-// note/index/search/callgraph are internal helper sessions, not user tasks).
+// note/index/search are internal helper sessions, not user tasks).
 func isTaskSessionType(sessionType string) bool {
 	switch sessionType {
-	case "note", "index", "search", "callgraph":
+	case "note", "index", "search":
 		return false
 	}
 	return true

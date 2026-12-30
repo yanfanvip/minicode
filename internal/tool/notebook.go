@@ -62,7 +62,7 @@ func (NotebookTool) Parameters() json.RawMessage {
 			},
 			"content": {
 				"type": "string",
-				"description": "精简要点（≤2000字），优先 bullet；勿写 callgraph 可查的实现细节 (create/update时必填)"
+				"description": "精简要点（≤2000字），优先 bullet；勿写源码可查的实现细节 (create/update时必填)"
 			},
 			"title": {
 				"type": "string",

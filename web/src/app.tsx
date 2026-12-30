@@ -5,7 +5,6 @@ import { OnboardingProvider, useOnboarding } from './context/onboarding';
 import { SessionProvider } from './context/session';
 import { PlanProvider } from './context/plan';
 import { NoteProvider } from './context/note';
-import { CallGraphProvider } from './context/callgraph';
 import { DocIndexProvider } from './context/docindex';
 import { FileExplorerProvider } from './context/file-explorer';
 import { NotificationProvider } from './context/notification';
@@ -25,7 +24,6 @@ const PlanTasksPage = lazy(() => import('./pages/plan-tasks'));
 const TaskExecution = lazy(() => import('./pages/task-execution'));
 const NotesPage = lazy(() => import('./pages/notes'));
 const NoteDetailPage = lazy(() => import('./pages/note-detail'));
-const CallGraphExplorer = lazy(() => import('./pages/callgraph'));
 const DocIndexPage = lazy(() => import('./pages/docindex'));
 const FilesPage = lazy(() => import('./pages/files'));
 const SettingsLayout = lazy(() => import('./pages/settings/layout'));
@@ -58,7 +56,6 @@ export default function App() {
       <Route path="/task/:id" component={TaskExecution} />
       <Route path="/notes" component={NotesPage} />
       <Route path="/notes/:id" component={NoteDetailPage} />
-      <Route path="/callgraph" component={CallGraphExplorer} />
       <Route path="/docindex" component={DocIndexPage} />
       <Route path="/files" component={FilesPage} />
       <Route path="/cache-monitoring" component={CacheMonitoring} />
@@ -82,7 +79,6 @@ function AppWrapper(props: { children?: any }) {
           <SessionProvider>
             <PlanProvider>
               <NoteProvider>
-                <CallGraphProvider>
                   <DocIndexProvider>
                     <FileExplorerProvider>
                     <NotificationProvider>
@@ -102,7 +98,6 @@ function AppWrapper(props: { children?: any }) {
                     </NotificationProvider>
                     </FileExplorerProvider>
                   </DocIndexProvider>
-                </CallGraphProvider>
               </NoteProvider>
             </PlanProvider>
           </SessionProvider>

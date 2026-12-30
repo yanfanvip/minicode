@@ -3,8 +3,6 @@ package server
 import (
 	"testing"
 	"time"
-
-	"github.com/prasenjeet-symon/minicode/internal/agent"
 )
 
 // TestWorkspace_DoesNotAutoBuildDocIndex locks in the removal of the doc RAG
@@ -15,7 +13,6 @@ func TestWorkspace_DoesNotAutoBuildDocIndex(t *testing.T) {
 	dir := t.TempDir()
 	s := New(Options{Dir: dir})
 	s.acceptingRequests = true
-	s.loopRunner = &agent.LoopRunner{CallGraphEnabled: false}
 	s.pool = NewWorkspacePool(nil, nil)
 	t.Cleanup(func() {
 		if s.pool != nil {

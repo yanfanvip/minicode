@@ -197,7 +197,7 @@ func (s *Store) ListOpenItemsForKind(directory string, sessionID SessionID, kind
 	}
 	query += `)
 		   AND i.status = ?
-		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')`
+		   AND s.session_type NOT IN ('note', 'index', 'search')`
 	args = append(args, ItemStatusOpen)
 	if kind != "" {
 		query += ` AND i.kind = ?`
@@ -237,7 +237,7 @@ func (s *Store) ListDirItems(directory, kind, status string, limit int) ([]*Open
 		 FROM session_item i
 		 JOIN session s ON s.id = i.session_id
 		 WHERE s.directory = ?
-		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')`
+		   AND s.session_type NOT IN ('note', 'index', 'search')`
 	args := []any{directory}
 	if kind != "" {
 		query += ` AND i.kind = ?`

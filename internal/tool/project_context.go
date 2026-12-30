@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/orient"
@@ -22,10 +21,8 @@ const (
 // ProjectContextOpts wires workspace stores for project_context.
 type ProjectContextOpts struct {
 	DocStore      *docindex.Store
-	Callgraph     *callgraph.Store
 	Memory        func() *memory.Memory
 	DocEmbedOK    bool
-	CallGraphOn   bool
 	DocEmbedModel string
 }
 
@@ -43,8 +40,8 @@ func (ProjectContextTool) ID() string { return "project_context" }
 
 func (ProjectContextTool) Description() string {
 	return `项目上下文查询，通过 action 参数选择查询方案。
-action=overview（默认）：返回项目全能力定向快照——文档索引状态、调用图规模、Agentic Memory 与 embedding 可用性。
-action=doc_tree：返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码；源码符号请用 callgraph search。`
+action=overview（默认）：返回项目全能力定向快照——文档索引状态、Agentic Memory 与 embedding 可用性。
+action=doc_tree：返回已索引文档文件(.md/.pdf 等)的 ASCII 目录树，不含 .go 源码。`
 }
 
 func (ProjectContextTool) Parameters() json.RawMessage {
@@ -113,11 +110,9 @@ func (t ProjectContextTool) executeOverview(_ context.Context, tctx Context) (Re
 		ProjectDir:    tctx.ProjectDir,
 		SessionID:     string(tctx.SessionID),
 		DocStore:      t.DocStore,
-		Callgraph:     t.Callgraph,
 		Memory:        mem,
 		DocEmbedOK:    t.DocEmbedOK,
 		MemoryEmbedOK: memEmbedOK,
-		CallGraphOn:   t.CallGraphOn,
 		DocEmbedModel: t.DocEmbedModel,
 	}
 

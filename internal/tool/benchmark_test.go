@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
@@ -27,7 +26,6 @@ type benchEnv struct {
 	sessionID session.SessionID
 	sessions  *session.Store
 	docindex  *docindex.Store
-	callgraph *callgraph.Store
 	note      *note.Store
 }
 
@@ -44,7 +42,6 @@ func newBenchEnv(b *testing.B) *benchEnv {
 	sid := session.SessionID("bench-sess-1")
 	sess := session.NewStore(database)
 	di := docindex.NewStore(database)
-	cg := callgraph.NewStore(database)
 	ns := note.NewStore(database)
 
 	// 写一个最小 Go 源文件供 read/grep/glob 使用
@@ -62,7 +59,6 @@ func newBenchEnv(b *testing.B) *benchEnv {
 		sessionID: sid,
 		sessions:  sess,
 		docindex:  di,
-		callgraph: cg,
 		note:      ns,
 	}
 }
@@ -208,28 +204,6 @@ func BenchmarkTool_Breakdown(b *testing.B) {
 // Store-backed 工具 Benchmark（需要 DB + store）
 // ---------------------------------------------------------------------------
 
-func BenchmarkTool_CallGraph_Stats(b *testing.B) {
-	env := newBenchEnv(b)
-	t := NewCallGraphTool(nil, env.callgraph)
-	args := mustJSON(map[string]any{"action": "stats", "directory": env.dir})
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		t.Execute(context.Background(), args, env.tctx())
-	}
-}
-
-func BenchmarkTool_CallGraph_Search(b *testing.B) {
-	env := newBenchEnv(b)
-	t := NewCallGraphTool(nil, env.callgraph)
-	args := mustJSON(map[string]any{"action": "search", "directory": env.dir, "query": "main"})
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		t.Execute(context.Background(), args, env.tctx())
-	}
-}
-
 func BenchmarkTool_ProjectContext_DocTree(b *testing.B) {
 	env := newBenchEnv(b)
 	t := NewProjectContextTool(ProjectContextOpts{DocStore: env.docindex})
@@ -245,10 +219,8 @@ func BenchmarkTool_ProjectContext_Overview(b *testing.B) {
 	env := newBenchEnv(b)
 	t := NewProjectContextTool(ProjectContextOpts{
 		DocStore:    env.docindex,
-		Callgraph:   env.callgraph,
 		Memory:      func() *memory.Memory { return nil },
 		DocEmbedOK:  false,
-		CallGraphOn: true,
 	})
 
 	b.ResetTimer()
@@ -337,10 +309,9 @@ func BenchmarkRegistry_List(b *testing.B) {
 	reg.Register(GlobTool{})
 	reg.Register(GrepTool{})
 	reg.Register(BreakdownTool{})
-	reg.Register(NewCallGraphTool(nil, env.callgraph))
 	reg.Register(NewProjectContextTool(ProjectContextOpts{
-		DocStore: env.docindex, Callgraph: env.callgraph,
-		Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
+		DocStore: env.docindex,
+		Memory:   func() *memory.Memory { return nil },
 	}))
 	reg.Register(NewDocRetrieveTool(env.docindex, nil, env.note))
 	reg.Register(NewNotebookTool(env.note, nil))
@@ -378,18 +349,12 @@ func BenchmarkAllTools(b *testing.B) {
 		{"bash", BashTool{}, mustJSON(map[string]any{
 			"command": "echo hello", "timeout": 5,
 		})},
-		{"callgraph/stats", NewCallGraphTool(nil, env.callgraph), mustJSON(map[string]any{
-			"action": "stats", "directory": env.dir,
-		})},
-		{"callgraph/search", NewCallGraphTool(nil, env.callgraph), mustJSON(map[string]any{
-			"action": "search", "directory": env.dir, "query": "main",
-		})},
 		{"project_context/doc_tree", NewProjectContextTool(ProjectContextOpts{DocStore: env.docindex}), mustJSON(map[string]any{
 			"action": "doc_tree", "max_depth": 1,
 		})},
 		{"project_context/overview", NewProjectContextTool(ProjectContextOpts{
-			DocStore: env.docindex, Callgraph: env.callgraph,
-			Memory: func() *memory.Memory { return nil }, CallGraphOn: true,
+			DocStore: env.docindex,
+			Memory:   func() *memory.Memory { return nil },
 		}), mustJSON(map[string]any{})},
 		{"notebook", NewNotebookTool(env.note, nil), mustJSON(map[string]any{
 			"category": "architecture", "topic": "bench", "content": "- note",

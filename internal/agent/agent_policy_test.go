@@ -57,7 +57,6 @@ func TestAllowMCPByAgent(t *testing.T) {
 		"chat":      false,
 		"breakdown": false,
 		"index":     false,
-		"callgraph": false,
 	}
 	for _, a := range allAgents() {
 		got := a.AllowMCP

@@ -11,25 +11,24 @@
 | 来源 | 用途 | 可信度 |
 |------|------|--------|
 | 文档 + 笔记 | 架构背景、设计意图 | 可能滞后 |
-| callgraph | 符号、路径、调用关系 | 来自当前源码 |
 | read 源码 | 实现细节、行为验证 | 实时，冲突时为准 |
 
 ### 推荐工作流
 
 1. 阅读 L0「项目定向」
 2. `project_context(action=overview)` — L0 不足时
-3. `callgraph search` + `doc_retrieve`（可并行）
+3. `doc_retrieve` 检索文档与笔记
 4. `read` 源码验证
 5. `project_context(action=doc_tree)` / `grep` / `glob` 按需回退
 6. `memory_recall` / `.minicode/MEMORY.md`
 7. `browser_search` — 外部信息
 
-冲突时以 **callgraph + read 源码** 为准。
+冲突时以 **read 源码** 为准。
 
 ### 探索预算
 
 - 禁止 `glob **/*.go` 摸底
-- 定位阶段优先 `doc_retrieve` / `callgraph`
+- 定位阶段优先 `doc_retrieve`
 
 ---
 

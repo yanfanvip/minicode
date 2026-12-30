@@ -67,9 +67,6 @@ func (s *Server) routesHandler() http.Handler {
 		r.Get("/history/config", s.handleGetHistoryConfig)
 		r.Post("/history/config", s.handleSetHistoryConfig)
 
-		r.Get("/callgraph/agent-config", s.handleGetCallGraphAgentConfig)
-		r.Post("/callgraph/agent-config", s.handleSetCallGraphAgentConfig)
-
 		r.Get("/search/config", s.handleGetSearchConfig)
 		r.Post("/search/config", s.handleSetSearchConfig)
 
@@ -174,23 +171,6 @@ func (s *Server) routesHandler() http.Handler {
 		})
 
 		r.Get("/vcs", s.handleVCS)
-
-		// Call graph explorer
-		r.Route("/callgraph", func(r chi.Router) {
-			r.Get("/stats", s.handleCallGraphStats)
-			r.Get("/nodes", s.handleCallGraphNodes)
-			r.Get("/edges", s.handleCallGraphEdges)
-			r.Get("/nodes/{nodeID}", s.handleCallGraphNodeDetail)
-			r.Get("/search", s.handleCallGraphSearch)
-			r.Get("/build", s.handleCallGraphBuildStatus)
-			r.Post("/build", s.handleBuildCallGraph)
-			r.Get("/model", s.handleGetCallGraphModel)
-			r.Post("/model", s.handleSetCallGraphModel)
-			// Semantic-index backed graph: carries kind/visibility/reachability.
-			r.Get("/graph", s.handleSemanticGraph)
-			r.Get("/unreferenced", s.handleSemanticUnreferenced)
-			r.Get("/module", s.handleSemanticModule)
-		})
 
 		// Cache monitoring
 		r.Get("/cache-stats/overall", s.handleGetOverallCacheStats)

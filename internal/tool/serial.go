@@ -2,7 +2,6 @@ package tool
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 // ParallelPolicy allows a tool to opt out of parallel execution with other tools.
@@ -23,16 +22,6 @@ var serialTools = map[string]bool{
 	"ask_user":              true,
 }
 
-var callgraphMutatingActions = map[string]bool{
-	"sync_file":            true,
-	"upsert_node":          true,
-	"add_edge":             true,
-	"add_nodes_batch":      true,
-	"add_edges_batch":      true,
-	"delete_nodes_by_file": true,
-	"clear":                true,
-}
-
 // NeedsSerialExecution reports whether a tool call must run alone (no parallel batch).
 func NeedsSerialExecution(name string, input json.RawMessage, primary, fallback *Registry) bool {
 	if t := ResolveFromRegistries(name, primary, fallback); t != nil {
@@ -44,18 +33,5 @@ func NeedsSerialExecution(name string, input json.RawMessage, primary, fallback 
 	if serialTools[id] {
 		return true
 	}
-	if id == "callgraph" {
-		return callgraphMutatingAction(input)
-	}
 	return false
-}
-
-func callgraphMutatingAction(input json.RawMessage) bool {
-	var params struct {
-		Action string `json:"action"`
-	}
-	if err := json.Unmarshal(input, &params); err != nil {
-		return false
-	}
-	return callgraphMutatingActions[strings.ToLower(strings.TrimSpace(params.Action))]
 }

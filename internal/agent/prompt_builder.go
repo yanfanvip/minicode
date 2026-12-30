@@ -16,7 +16,7 @@ func isUnifiedExplorationRole(role string) bool {
 const projectIndexRefWhenAgentMD = `## 探索工作流
 
 Chat / Build / Plan 统一流程见 AGENT.md。禁止 glob **/*.go 摸底。
-允许 read 源码验证实现；文档与代码冲突时以 callgraph + read 源码为准。
+允许 read 源码验证实现；文档与代码冲突时以 read 源码为准。
 
 `
 
@@ -31,23 +31,23 @@ func projectIndexPrompt(role string) string {
 	if role == "breakdown" {
 		codebaseLine = "4. read — 读取具体文件(大文件用 offset/limit)\n"
 		grepNum = "5"
-	} else if role != "note" && role != "search" && role != "callgraph" && role != "index" {
+	} else if role != "note" && role != "search" && role != "index" {
 		recallLine = "6. memory_recall — 历史决策与会话记忆\n"
 		grepNum = "7"
 	}
 	tail := `
-初始探索可并行: callgraph search + doc_retrieve。
+初始探索可并行: doc_retrieve + grep/read。
 需要外部信息时使用 browser_search。`
 	if role == "breakdown" {
 		tail = `
-初始探索可并行: callgraph search + doc_retrieve。`
+初始探索可并行: doc_retrieve + grep/read。`
 	}
 	return `## 定位代码的工具优先顺序
 
-0. 阅读 L0「项目定向」块（零工具）— 索引/调用图/笔记/记忆状态
+0. 阅读 L0「项目定向」块（零工具）— 索引/笔记/记忆状态
 1. project_context — 定向信息不足时一次获取完整快照
 2. doc_retrieve — 语义检索文档+笔记并内联摘录（含路径和标签，优先用于架构/流程问题）
-3. callgraph search — 定位函数/类/类型符号(名称、路径、行号、签名、doc)
+3. grep — 按符号名/标识符定位源码引用
 ` + codebaseLine + recallLine + grepNum + `. grep/glob — 仅字符串字面量、注释或索引未就绪时回退` + tail
 }
 
@@ -78,7 +78,7 @@ func stripRedundantExplorationPrompts(system string, role string, hasAgentMD boo
 
 // substituteProjectIndexWhenAgentMD replaces the embedded workflow when AGENT.md is loaded.
 func substituteProjectIndexWhenAgentMD(system, role string, hasAgentMD bool) string {
-	if !hasAgentMD || role == "breakdown" || role == "callgraph" {
+	if !hasAgentMD || role == "breakdown" {
 		return system
 	}
 	old := projectIndexPrompt(role)
@@ -106,7 +106,7 @@ func roleWorkflowFallback(role string) string {
 	case "breakdown":
 		return `## Breakdown 工作流
 
-读计划→callgraph 验证→3-10 个可独立实现的任务→submit_task_breakdown。线性依赖链。只拆分不实现。`
+读计划→核对源码→3-10 个可独立实现的任务→submit_task_breakdown。线性依赖链。只拆分不实现。`
 	case "note":
 		return `## Note 工作流
 
@@ -121,9 +121,9 @@ func explorationBudgetPrompt() string {
 	return `## 探索预算（Chat / Build / Plan 统一）
 
 - 禁止 glob **/*.go 或全仓库 read 摸底
-- 定位阶段优先 doc_retrieve / callgraph；同一轮新 read 源文件 ≤5 个
+- 定位阶段优先 doc_retrieve；同一轮新 read 源文件 ≤5 个
 - doc_retrieve 已内联摘录；⚠ 符号或实现细节用 read 源码验证
-- 文档/笔记与 callgraph 或源码不一致时，以 callgraph + read 源码为准`
+- 文档/笔记与源码不一致时，以 read 源码为准`
 }
 
 // memoryMDPrompt returns MEMORY.md instructions.

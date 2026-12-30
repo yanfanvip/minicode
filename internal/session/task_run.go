@@ -168,7 +168,7 @@ func (s *Store) GetPreviousSessionInDir(directory string, excludeSession Session
 		 WHERE s.directory = ?
 		   AND s.id != ?
 		   AND s.time_updated >= ?
-		   AND s.session_type NOT IN ('note', 'index', 'search', 'callgraph')
+		   AND s.session_type NOT IN ('note', 'index', 'search')
 		 ORDER BY s.time_updated DESC LIMIT 1`,
 		directory, excludeSession, Now()-TaskRunSummaryWindowMs,
 	)

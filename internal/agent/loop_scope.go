@@ -4,12 +4,10 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 	"github.com/prasenjeet-symon/minicode/internal/note"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
 )
@@ -105,20 +103,6 @@ func (lr *LoopRunner) toolsOf(ctx context.Context) *tool.Registry {
 		return s
 	}
 	return lr.Tools
-}
-
-func (lr *LoopRunner) callgraphStoreOf(_ context.Context, workDir string) *callgraph.Store {
-	if lr.CallgraphStoreFor != nil && workDir != "" {
-		return lr.CallgraphStoreFor(workDir)
-	}
-	return nil
-}
-
-func (lr *LoopRunner) semanticFor(_ context.Context, workDir string) *semantic.Service {
-	if lr.SemanticFor != nil && workDir != "" {
-		return lr.SemanticFor(workDir)
-	}
-	return nil
 }
 
 func (lr *LoopRunner) docindexStoreOf(_ context.Context, workDir string) *docindex.Store {

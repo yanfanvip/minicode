@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/git"
@@ -18,7 +17,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/note"
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/task"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -29,14 +27,12 @@ type WorkspaceHandle struct {
 	Dir string
 	DB  *db.DB
 
-	Store          *session.Store
-	PlanStore      *plan.Store
-	TaskStore      *task.Store
-	NoteStore      *note.Store
-	CallgraphStore *callgraph.Store
-	Semantic       *semantic.Service
-	DocindexStore  *docindex.Store
-	Tools          *tool.Registry
+	Store         *session.Store
+	PlanStore     *plan.Store
+	TaskStore     *task.Store
+	NoteStore     *note.Store
+	DocindexStore *docindex.Store
+	Tools         *tool.Registry
 
 	memMu sync.Mutex
 	mem   *memory.Memory
@@ -133,15 +129,13 @@ func (p *WorkspacePool) openNew(dir string) (*WorkspaceHandle, error) {
 	}
 
 	h := &WorkspaceHandle{
-		Dir:            dir,
-		DB:             database,
-		Store:          session.NewStore(database),
-		PlanStore:      plan.NewStore(database),
-		TaskStore:      task.NewStore(database),
-		NoteStore:      note.NewStore(database),
-		CallgraphStore: callgraph.NewStore(database),
-		Semantic:       semantic.NewService(database),
-		DocindexStore:  docindex.NewStore(database),
+		Dir:           dir,
+		DB:            database,
+		Store:         session.NewStore(database),
+		PlanStore:     plan.NewStore(database),
+		TaskStore:     task.NewStore(database),
+		NoteStore:     note.NewStore(database),
+		DocindexStore: docindex.NewStore(database),
 	}
 	h.Tools = buildWorkspaceTools(h, p, p.docEmbedderTool())
 
@@ -410,22 +404,19 @@ func buildWorkspaceTools(h *WorkspaceHandle, p *WorkspacePool, docEmbedder tool.
 	reg.Register(tool.BashTool{})
 	reg.Register(tool.ReadTool{})
 	reg.Register(tool.WriteTool{})
-	reg.Register(tool.NewEditTool(h.CallgraphStore))
+	reg.Register(tool.EditTool{})
 	reg.Register(tool.GlobTool{})
 	reg.Register(tool.GrepTool{})
 	reg.Register(tool.BreakdownTool{})
 	reg.Register(tool.NewSubmitPlanTool(h.PlanStore))
 	reg.Register(tool.NewReadPlanTool(h.PlanStore))
 	reg.Register(tool.NewEditPlanTool(h.PlanStore))
-	reg.Register(tool.NewCallGraphTool(h.Semantic, h.CallgraphStore))
 	reg.Register(tool.NewSubmitDocIndexTool(h.DocindexStore))
 	docEmbedOK := docEmbedder != nil
 	reg.Register(tool.NewProjectContextTool(tool.ProjectContextOpts{
-		DocStore:    h.DocindexStore,
-		Callgraph:   h.CallgraphStore,
-		Memory:      func() *memory.Memory { return p.Memory(h) },
-		DocEmbedOK:  docEmbedOK,
-		CallGraphOn: true,
+		DocStore:   h.DocindexStore,
+		Memory:     func() *memory.Memory { return p.Memory(h) },
+		DocEmbedOK: docEmbedOK,
 	}))
 	if docEmbedder != nil {
 		reg.Register(tool.NewDocRetrieveTool(h.DocindexStore, docEmbedder, h.NoteStore))
@@ -453,8 +444,7 @@ func (s *Server) openWorkspace(dir string) (*WorkspaceHandle, error) {
 }
 
 func (s *Server) workspace(dir string) (*WorkspaceHandle, error) {
-	// 打开 workspace 不再自动执行代码分析/图谱构建；索引只在手动触发
-	// （/callgraph/build、callgraph 工具 sync 动作）时更新。
+	// 打开 workspace 不再自动执行代码分析；索引只在手动触发时更新。
 	return s.openWorkspace(dir)
 }
 

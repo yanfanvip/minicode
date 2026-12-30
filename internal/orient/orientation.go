@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/memory"
 )
@@ -22,12 +21,10 @@ type Input struct {
 	ProjectDir    string // persisted stores key (repo root); defaults to WorkDir
 	SessionID     string
 	DocStore      *docindex.Store
-	Callgraph     *callgraph.Store
 	Memory        *memory.Memory
 	DocEmbedOK    bool
 	MemoryEmbedOK bool
 	MemoryMDLen   int
-	CallGraphOn   bool
 	DocEmbedModel string
 }
 
@@ -36,8 +33,6 @@ type Snapshot struct {
 	DocFiles      int
 	DocSections   int
 	DocEmbedOK    bool
-	CGNodes       int
-	CGEdges       int
 	MemoryOn      bool
 	MemoryFacts   int
 	MemoryEmbedOK bool
@@ -76,14 +71,6 @@ func Collect(in Input) Snapshot {
 				}
 			}
 			snap.TopDocTitles = topDocs(docs, 5)
-		}
-	}
-
-	if in.Callgraph != nil && in.WorkDir != "" && in.CallGraphOn {
-		n, e, err := in.Callgraph.Stats(in.WorkDir)
-		if err == nil {
-			snap.CGNodes = n
-			snap.CGEdges = e
 		}
 	}
 
@@ -137,11 +124,6 @@ func formatLite(snap Snapshot, in Input) string {
 	b.WriteString("## 项目定向\n\n")
 	fmt.Fprintf(&b, "- 文档索引: %d 文件 / %d 节 / embedding: %s\n",
 		snap.DocFiles, snap.DocSections, yesNo(snap.DocEmbedOK && in.DocEmbedOK))
-	if in.CallGraphOn {
-		fmt.Fprintf(&b, "- 调用图: %d 节点 / %d 边\n", snap.CGNodes, snap.CGEdges)
-	} else {
-		b.WriteString("- 调用图: 未启用\n")
-	}
 	if snap.MemoryOn {
 		fmt.Fprintf(&b, "- Agentic Memory: 开 / %d facts / embed: %s\n",
 			snap.MemoryFacts, yesNo(snap.MemoryEmbedOK))
@@ -210,7 +192,7 @@ func BuildFull(in Input) string {
 		}
 	}
 	b.WriteString("\n### 探索顺序\n")
-	b.WriteString("定向块 → callgraph+doc_retrieve(并行) → read 源码验证 → grep\n")
+	b.WriteString("定向块 → doc_retrieve(文档) → read 源码验证 → grep\n")
 	if in.DocEmbedModel != "" {
 		fmt.Fprintf(&b, "\n文档 embedding 模型: %s\n", in.DocEmbedModel)
 	}
@@ -235,18 +217,8 @@ func yesNo(ok bool) string {
 }
 
 func nextStepHint(snap Snapshot, in Input) string {
-	if snap.DocFiles == 0 && snap.CGNodes == 0 {
-		return "索引未构建且不会自动构建 → 可先用 grep/read；需要时手动构建"
-	}
 	if snap.DocFiles == 0 {
-		return "无文档索引 → callgraph search 定位源码（索引需手动构建）"
+		return "索引未构建且不会自动构建 → 可先用 grep/read；需要时用 doc_retrieve"
 	}
-	if snap.CGNodes == 0 {
-		// 调用图未构建时 callgraph 工具不启用，不能引导模型去调它。
-		if in.CallGraphOn {
-			return "调用图为空且不会自动构建 → 先用 doc_retrieve/read 源码"
-		}
-		return "调用图未启用（未构建或已关闭）→ doc_retrieve/read/grep 源码"
-	}
-	return "信息不足时 project_context；架构 doc_retrieve；符号 callgraph search"
+	return "信息不足时 project_context；架构 doc_retrieve；符号定位 read/grep"
 }

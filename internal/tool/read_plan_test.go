@@ -55,7 +55,7 @@ func seedPlan(t *testing.T, database *db.DB, store *plan.Store, sessionID, draft
 // The plan draft is user/model-authored free text with no per-tool size cap of
 // its own, so a large draft must still go through the same output-limit
 // truncation every other read-like tool applies (read/grep/glob/doc_retrieve/
-// callgraph) — otherwise read_plan is the one path that can dump unbounded
+// notebook) — otherwise read_plan is the one path that can dump unbounded
 // bytes back into context.
 func TestReadPlanTool_TruncatesLargeDraft(t *testing.T) {
 	database, store := setupPlanStore(t)

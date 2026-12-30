@@ -19,7 +19,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/agent"
 	"github.com/prasenjeet-symon/minicode/internal/askuser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
 	"github.com/prasenjeet-symon/minicode/internal/indexer"
@@ -29,7 +28,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/terminal"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -69,12 +67,7 @@ type Server struct {
 	runningDir   map[session.SessionID]string // workspace directory for each running session
 	nextToken    uint64
 
-	// Track the active call graph build (protected by cgBuildMu)
-	cgBuildMu      sync.Mutex
-	cgBuildRunning bool
-	cgBuildDir     string
-
-	acceptingRequests bool // false during startup; enables lazy callgraph ensure on workspace access
+	acceptingRequests bool // false during startup
 
 	// gitMu serializes all repo-level git operations (worktree add/remove/prune,
 	// branch creation) to prevent concurrent writes from corrupting .git metadata.
@@ -223,28 +216,23 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// CallGraph agent instructions are always enabled (no user toggle).
-	cgAgentCfg := &session.CallGraphAgentConfig{Enabled: true}
-
 	s.loopRunner = &agent.LoopRunner{
-		Bus:               s.bus,
-		Registry:          registry,
-		DefaultProvider:   defaultProvider,
-		Tools:             toolRegistry,
-		Dir:               s.dir,
-		Memory:            mem,
-		GlobalDB:          globalDatabase,
-		AskUser:           s.askUser,
-		ToolCalls:         s.toolCalls,
-		DebugMu:           &sync.Mutex{},
-		StoreFor:          s.storeForDir,
-		NoteStoreFor:      s.noteStoreForDir,
-		MemoryFor:         s.memoryForDir,
-		ToolsFor:          s.toolsForDir,
-		PlanStoreFor:      s.planStoreForDir,
-		CallgraphStoreFor: s.callgraphStoreForDir,
-		SemanticFor:       s.semanticForDir,
-		DocindexStoreFor:  s.docindexStoreForDir,
+		Bus:              s.bus,
+		Registry:         registry,
+		DefaultProvider:  defaultProvider,
+		Tools:            toolRegistry,
+		Dir:              s.dir,
+		Memory:           mem,
+		GlobalDB:         globalDatabase,
+		AskUser:          s.askUser,
+		ToolCalls:        s.toolCalls,
+		DebugMu:          &sync.Mutex{},
+		StoreFor:         s.storeForDir,
+		NoteStoreFor:     s.noteStoreForDir,
+		MemoryFor:        s.memoryForDir,
+		ToolsFor:         s.toolsForDir,
+		PlanStoreFor:     s.planStoreForDir,
+		DocindexStoreFor: s.docindexStoreForDir,
 		PlanSyncFor: func(dir string, p *plan.Plan) {
 			s.syncPlanFile(p)
 		},
@@ -254,7 +242,6 @@ func (s *Server) Start() error {
 			}
 			return s.mcpManager.ClientFor(ctx, directory)
 		},
-		CallGraphEnabled: cgAgentCfg.Enabled,
 		RefreshWorkspace: func(dir string) {
 			if s.pool != nil {
 				s.pool.RefreshDir(dir)
@@ -600,22 +587,6 @@ func (s *Server) planStoreForDir(dir string) *plan.Store {
 		return nil
 	}
 	return ws.PlanStore
-}
-
-func (s *Server) callgraphStoreForDir(dir string) *callgraph.Store {
-	ws, err := s.workspace(dir)
-	if err != nil {
-		return nil
-	}
-	return ws.CallgraphStore
-}
-
-func (s *Server) semanticForDir(dir string) *semantic.Service {
-	ws, err := s.workspace(dir)
-	if err != nil {
-		return nil
-	}
-	return ws.Semantic
 }
 
 func (s *Server) docindexStoreForDir(dir string) *docindex.Store {

@@ -16,7 +16,6 @@ import (
 
 	"github.com/prasenjeet-symon/minicode/internal/askuser"
 	"github.com/prasenjeet-symon/minicode/internal/bus"
-	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 	"github.com/prasenjeet-symon/minicode/internal/db"
 	"github.com/prasenjeet-symon/minicode/internal/debuglog"
 	"github.com/prasenjeet-symon/minicode/internal/docindex"
@@ -29,7 +28,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/plan"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
-	"github.com/prasenjeet-symon/minicode/internal/semantic"
 	"github.com/prasenjeet-symon/minicode/internal/session"
 	"github.com/prasenjeet-symon/minicode/internal/skills"
 	"github.com/prasenjeet-symon/minicode/internal/tool"
@@ -37,27 +35,24 @@ import (
 
 // LoopRunner orchestrates the agent loop for a session.
 type LoopRunner struct {
-	Store             *session.Store
-	Bus               *bus.Bus
-	Registry          *provider.Registry
-	DefaultProvider   provider.Provider
-	Tools             *tool.Registry
-	Dir               string
-	MaxSteps          int
-	Memory            *memory.Memory
-	MCP               mcp.MetaProvider // legacy fallback; prefer MCPFor
-	MCPFor            func(ctx context.Context, directory string) mcp.MetaProvider
-	StoreFor          func(directory string) *session.Store
-	NoteStoreFor      func(directory string) *note.Store
-	MemoryFor         func(directory string) *memory.Memory
-	ToolsFor          func(directory string) *tool.Registry
-	PlanStoreFor      func(directory string) *plan.Store
-	PlanSyncFor       func(directory string, p *plan.Plan)
-	CallgraphStoreFor func(directory string) *callgraph.Store
-	SemanticFor       func(directory string) *semantic.Service
-	DocindexStoreFor  func(directory string) *docindex.Store
-	NoteStore         *note.Store
-	CallGraphEnabled  bool
+	Store            *session.Store
+	Bus              *bus.Bus
+	Registry         *provider.Registry
+	DefaultProvider  provider.Provider
+	Tools            *tool.Registry
+	Dir              string
+	MaxSteps         int
+	Memory           *memory.Memory
+	MCP              mcp.MetaProvider // legacy fallback; prefer MCPFor
+	MCPFor           func(ctx context.Context, directory string) mcp.MetaProvider
+	StoreFor         func(directory string) *session.Store
+	NoteStoreFor     func(directory string) *note.Store
+	MemoryFor        func(directory string) *memory.Memory
+	ToolsFor         func(directory string) *tool.Registry
+	PlanStoreFor     func(directory string) *plan.Store
+	PlanSyncFor      func(directory string, p *plan.Plan)
+	DocindexStoreFor func(directory string) *docindex.Store
+	NoteStore        *note.Store
 	// GlobalDB is the process-wide DB (model preferences, provider config). Optional.
 	GlobalDB *db.DB
 	// compositions caches the last per-session context composition snapshot
@@ -173,19 +168,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	))
 	activeMCP := lr.resolveMCP(ctx, workDir)
 
-	// For callgraph sessions: publish callgraph.built when the loop exits so the frontend refreshes.
-	if sess != nil && sess.SessionType == "callgraph" {
-		capturedSessionID := string(sessionID)
-		defer func() {
-			lr.Bus.Publish("callgraph.built", map[string]string{
-				"sessionId": capturedSessionID,
-				"reason":    exitReason,
-			})
-			slog.Info("callgraph build finished", "session", capturedSessionID, "reason", exitReason)
-		}()
-	}
-
-	// For non-note/non-callgraph sessions: if the loop exits abnormally (not "stop")
+	// For non-note/non-search sessions: if the loop exits abnormally (not "stop")
 	// and the agent never called the task_summary tool, write a brief failure summary
 	// so future sessions can see what went wrong in their L1 context.
 	{
@@ -199,7 +182,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			}
 			// Skip non-task session types (same filter as GetRecentTaskSummaries).
 			if capturedSessType == "note" || capturedSessType == "index" ||
-				capturedSessType == "search" || capturedSessType == "callgraph" {
+				capturedSessType == "search" {
 				return
 			}
 			if exitReason == "stop" {
@@ -572,13 +555,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		toolsRegBoot = lr.Tools
 	}
 	agentToolsBoot := tool.ForAgentFromRegistries(agent.Tools, toolsRegBoot, lr.Tools)
-	// callgraph 索引只在手动构建（UI 构建、callgraph 会话 sync_changed）后存在；
-	// 未手动构建的项目不启用 callgraph 工具，避免模型对着空/缺索引反复落空后弃用。
-	// callgraph 代理（图谱管理/构建入口）除外，它需要该工具来手动构建索引。
-	if agent.ID != "callgraph" && !lr.callGraphIndexBuilt(ctx, dataDir) {
-		agentToolsBoot = tool.ExcludeFromTools(agentToolsBoot, "callgraph")
-		slog.Info("callgraph tool disabled: index not built", "dir", dataDir)
-	}
 	cachedProviderTools := make([]provider.ToolDefinition, 0, len(agentToolsBoot))
 	for _, t := range agentToolsBoot {
 		cachedProviderTools = append(cachedProviderTools, provider.ToolDefinition{
@@ -603,10 +579,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			memoryTurnsSinceWrite++
 		}
 	}
-
-	// 代码分析/图谱索引不做任何自动同步（fsnotify watcher、周期 health check、
-	// 工具内 sync 均已移除）；索引只在手动触发（callgraph 工具 sync 动作、
-	// /callgraph/build）时更新。
 
 	// 同一 turn 内图片只发一次：本 turn 已真实发送给模型的图片 hash（用户插入图
 	// + read 工具图），后续 step 降级为描述/占位（见 image_once.go）。

@@ -56,7 +56,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 		            COALESCE((SELECT MAX(p.time_updated) FROM part p WHERE p.session_id = s.id), 0)) AS last_activity
 		 FROM session s
 		 WHERE s.directory = ?
-		   AND s.session_type NOT IN ('note', 'index', 'search', 'plan', 'breakdown', 'callgraph')
+		   AND s.session_type NOT IN ('note', 'index', 'search', 'plan', 'breakdown')
 		   AND s.id NOT IN (
 		     SELECT session_id FROM plan WHERE session_id IS NOT NULL AND session_id != ''
 		     UNION
@@ -189,7 +189,7 @@ func (s *Store) GetRecentTaskSummaries(directory string, excludeID SessionID, n 
 			   AND task_summary NOT LIKE '[auto]%'
 			   AND task_summary NOT LIKE '[handoff]%'
 			   AND id != ?
-			   AND session_type NOT IN ('note', 'index', 'search', 'callgraph')
+			   AND session_type NOT IN ('note', 'index', 'search')
 			 ORDER BY time_updated DESC
 			 LIMIT ?`,
 		directory, excludeID, n,

@@ -160,7 +160,7 @@ func TestNotebook_SavesToDatabase(t *testing.T) {
 	args, _ := json.Marshal(map[string]string{
 		"category": "convention",
 		"topic":    "冲突裁决",
-		"content":  "文档与代码冲突以 callgraph + read 源码为准。",
+		"content":  "文档与代码冲突以 read 源码为准。",
 	})
 	_, err = tool.Execute(context.Background(), args, Context{ProjectDir: dir})
 	if err != nil {
@@ -295,7 +295,7 @@ func TestNotebook_Search(t *testing.T) {
 	}{
 		{"architecture", "Agent 分层", "L0 定向"},
 		{"flow", "探索流程", "统一探索顺序"},
-		{"convention", "冲突裁决", "callgraph 为准"},
+		{"convention", "冲突裁决", "read 源码为准"},
 	} {
 		args, _ := json.Marshal(tc)
 		tool.Execute(context.Background(), args, tctx)

@@ -33,18 +33,6 @@ type Context struct {
 	ModelSupportsImages bool
 	// Model is the model ID the parent session is using.
 	Model string
-	// SyncCallGraph re-parses a source file into the call graph (optional).
-	SyncCallGraph func(relPath string) error
-	// SyncCallGraphBatch re-parses multiple files and should emit one update notification.
-	SyncCallGraphBatch func(relPaths []string) error
-	// SyncCallGraphChanged brings the whole index up to date with the source tree,
-	// deciding for itself what is stale. It reports how many files it touched, and -1
-	// when it declined because a full build was already running.
-	//
-	// This is for changes a tool cannot name — anything a shell command did, or an
-	// edit made outside the session. write and edit know their own path and use
-	// SyncCallGraph instead.
-	SyncCallGraphChanged func() (int, error)
 }
 
 // PermissionRequest is sent when a tool needs user approval.
@@ -132,7 +120,7 @@ func ForAgentFromRegistries(toolIDs []string, primary, fallback *Registry) []Too
 }
 
 // ExcludeFromTools 返回去掉指定工具（按 CanonicalName 比较）后的副本。
-// 用于按项目状态动态关闭某个工具（如 callgraph 索引未手动构建时不启用），
+// 用于按项目状态动态关闭某个工具，
 // 不改动注册表本身，注册表里的工具仍可被直接解析执行。
 func ExcludeFromTools(tools []ToolDef, ids ...string) []ToolDef {
 	if len(ids) == 0 {

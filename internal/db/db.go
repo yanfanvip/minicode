@@ -47,8 +47,8 @@ func OpenGlobal(path string) (*DB, error) {
 }
 
 // OpenWorkspace opens a workspace database (minicode.db) and runs its
-// migrations. This database stores per-project data: sessions, call graph,
-// notes, document index, agentic memory, etc.
+// migrations. This database stores per-project data: sessions, notes,
+// document index, agentic memory, etc.
 func OpenWorkspace(path string) (*DB, error) {
 	return openAndMigrate(path, workspaceMigrations)
 }

@@ -16,7 +16,6 @@ var allRegisteredToolIDs = map[string]string{
 	"edit":                  "EditTool",
 	"glob":                  "GlobTool",
 	"grep":                  "GrepTool",
-	"callgraph":             "CallGraphTool",
 	"doc_retrieve":          "DocRetrieveTool",
 	"notebook":              "NotebookTool",
 	"project_context":       "ProjectContextTool",
@@ -43,7 +42,6 @@ func allAgents() []Agent {
 		NoteAgent,
 		IndexAgent,
 		SearchAgent,
-		CallGraphAgent,
 	}
 }
 
@@ -124,7 +122,6 @@ func TestNoDuplicateTools(t *testing.T) {
 func TestPromptToolsAvailable(t *testing.T) {
 	// Map of tool keywords to check in prompts
 	toolKeywords := map[string]string{
-		"callgraph":             "callgraph",
 		"doc_retrieve":          "doc_retrieve",
 		"project_context":       "project_context",
 		"browser_search":        "browser_search",
@@ -190,7 +187,6 @@ func TestGetAgentCoversAllAgents(t *testing.T) {
 		{"plan", "plan"},
 		{"breakdown", "breakdown"},
 		{"note", "note"},
-		{"callgraph", "callgraph"},
 		{"index", "index"},
 		{"search", "search"},
 		{"", "build"},        // default

@@ -21,7 +21,6 @@ func TestBuildLite_MaxBytes(t *testing.T) {
 		WorkDir:       "/tmp/ws",
 		DocEmbedOK:    true,
 		MemoryEmbedOK: true,
-		CallGraphOn:   true,
 		MemoryMDLen:   1200,
 	}
 	out := BuildLite(in)
@@ -34,7 +33,7 @@ func TestBuildLite_MaxBytes(t *testing.T) {
 }
 
 func TestBuildLite_EmptyIndexHint(t *testing.T) {
-	in := Input{WorkDir: "/tmp/ws", CallGraphOn: true}
+	in := Input{WorkDir: "/tmp/ws"}
 	out := BuildLite(in)
 	if !strings.Contains(out, "不会自动构建") && !strings.Contains(out, "grep") {
 		t.Fatalf("expected no-auto-build or fallback hint for empty workspace: %q", out)
@@ -42,7 +41,7 @@ func TestBuildLite_EmptyIndexHint(t *testing.T) {
 }
 
 func TestNextStepHint(t *testing.T) {
-	hint := nextStepHint(Snapshot{DocFiles: 5, CGNodes: 10}, Input{CallGraphOn: true})
+	hint := nextStepHint(Snapshot{DocFiles: 5}, Input{})
 	if !strings.Contains(hint, "project_context") {
 		t.Fatalf("expected overview hint: %q", hint)
 	}

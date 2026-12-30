@@ -87,7 +87,7 @@ func loadAgentMDFile(workspace, filePath string) string {
 // matching mode section. Injecting the full AGENT.md into Plan/Breakdown caused
 // models to follow Build-mode "implement and commit" instructions in planning chat.
 //
-// For roles without a dedicated section (search/index/callgraph/…), only the
+// For roles without a dedicated section (search/index/…), only the
 // shared preface is returned instead of the full document, saving ~1300 tokens.
 func filterAgentMDForRole(agentMD string, role string) string {
 	sectionTitle, ok := agentMDSectionTitle(role)

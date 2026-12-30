@@ -10,7 +10,7 @@ type Agent struct {
 	// AllowMCP exposes MCP servers to the model through the built-in "mcp"
 	// gateway tool (the agent's Tools list must then contain "mcp"), and lets
 	// the system prompt carry the servers' instructions.
-	// Chat/breakdown/index/callgraph keep this false so "restricted" agents cannot
+	// Chat/breakdown/index keep this false so "restricted" agents cannot
 	// reach arbitrary MCP side effects.
 	AllowMCP bool
 }
@@ -20,7 +20,7 @@ var ChatAgent = Agent{
 	ID:          "chat",
 	Name:        "Chat",
 	Description: "对话助手——只读访问代码库，不会写入任何文件",
-	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user"},
+	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user"},
 	AllowMCP:    false,
 	System: `编码环境只读助手。清晰准确回答；需改代码时建议切换 Plan/Build 模式。
 无 bash/write/edit；用 read/glob/grep 查阅代码。勿尝试改文件。
@@ -38,7 +38,7 @@ var BuildAgent = Agent{
 	ID:          "build",
 	Name:        "Build",
 	Description: "完全访问的编码代理",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user", "mcp"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "memory_recall", "project_context", "doc_retrieve", "notebook", "task_summary", "browser_search", "ask_user", "mcp"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -59,11 +59,11 @@ var PlanAgent = Agent{
 	ID:          "plan",
 	Name:        "Plan",
 	Description: "规划代理——阅读和理解代码、规划更改但从不写入代码",
-	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "browser_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
+	Tools:       []string{"read", "glob", "grep", "memory_recall", "project_context", "doc_retrieve", "notebook", "task_summary", "browser_search", "read_plan", "edit_plan", "submit_plan", "ask_user"},
 	AllowMCP:    false,
 	System: `只读规划代理。工作流见 AGENT.md「Plan 模式」。` + planStructureHint + `
 
-无 bash/write/edit/MCP。只用 read/glob/grep/callgraph/doc_retrieve 探索。禁止安装依赖、编译、改文件、git 提交，也禁止在对话中“开始实现”。
+无 bash/write/edit/MCP。只用 read/glob/grep/doc_retrieve 探索。禁止安装依赖、编译、改文件、git 提交，也禁止在对话中“开始实现”。
 实现只能发生在用户锁定计划后：Breakdown 拆任务 → 看板 Build 任务会话执行。
 
 规划中出现互斥方案时用 ask_user 请用户决断。
@@ -85,7 +85,7 @@ var BreakdownAgent = Agent{
 	ID:          "breakdown",
 	Name:        "Breakdown",
 	Description: "任务分解代理——阅读锁定的计划并生成结构化的任务定义",
-	Tools:       []string{"read", "glob", "grep", "project_context", "callgraph", "doc_retrieve", "notebook", "task_summary", "submit_task_breakdown"},
+	Tools:       []string{"read", "glob", "grep", "project_context", "doc_retrieve", "notebook", "task_summary", "submit_task_breakdown"},
 	AllowMCP:    false,
 	System: `任务分解代理。工作流见 AGENT.md「Breakdown 模式」。
 
@@ -108,7 +108,7 @@ var TaskAgent = Agent{
 	ID:          "task",
 	Name:        "Task",
 	Description: "任务执行代理——自动执行计划拆分的任务，不允许用户交互",
-	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "callgraph", "doc_retrieve", "mcp"},
+	Tools:       []string{"bash", "read", "write", "edit", "glob", "grep", "doc_retrieve", "mcp"},
 	AllowMCP:    true,
 	System: `在 git worktree 执行单个实现任务，完全读写权限。工作流见 AGENT.md「Build 模式」。
 
@@ -123,7 +123,7 @@ var MergeFixAgent = Agent{
 	ID:          "merge-fix",
 	Name:        "MergeFix",
 	Description: "合并冲突修复代理——自动分析并解决 Git 合并冲突",
-	Tools:       []string{"bash", "read", "write", "edit", "grep", "callgraph"},
+	Tools:       []string{"bash", "read", "write", "edit", "grep"},
 	AllowMCP:    false,
 	System: `你是一个专门解决 Git 合并冲突的代理。当遇到合并冲突时，你需要：
 
@@ -154,7 +154,7 @@ var ReviewAgent = Agent{
 	ID:          "review",
 	Name:        "Review",
 	Description: "代码审查代理——对完成的任务进行代码质量审查",
-	Tools:       []string{"bash", "read", "grep", "callgraph", "doc_retrieve"},
+	Tools:       []string{"bash", "read", "grep", "doc_retrieve"},
 	AllowMCP:    false,
 	System: `你是一个代码审查专家，负责对完成的任务进行质量审查。
 
@@ -169,7 +169,7 @@ var ReviewAgent = Agent{
 工作流程：
 1. 使用 read 查看修改的文件
 2. 使用 grep 搜索相关代码
-3. 使用 callgraph 分析调用关系
+3. 分析代码调用与依赖关系
 4. 使用 doc_retrieve 查看相关文档
 5. 生成审查报告
 
@@ -191,7 +191,7 @@ var NoteAgent = Agent{
 	ID:          "note",
 	Name:        "Note",
 	Description: "笔记代理——研究查询并生成全面的结构化 markdown 笔记",
-	Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "project_context", "doc_retrieve", "callgraph", "mcp"},
+	Tools:       []string{"bash", "read", "glob", "grep", "browser_search", "project_context", "doc_retrieve", "mcp"},
 	AllowMCP:    true,
 	System: `笔记代理。工作流见 AGENT.md「Note 模式」。输出完整 markdown（从 # 标题开始，无前言）。
 
@@ -233,18 +233,6 @@ func (a *Agent) HasTool(toolID string) bool {
 	return false
 }
 
-// CallGraphAgent is retained for manual graph queries.
-var CallGraphAgent = Agent{
-	ID:          "callgraph",
-	Name:        "Call Graph Builder",
-	Description: "检查和查询代码知识图谱（通过 tree-sitter 静态构建）",
-	Tools:       []string{"callgraph"},
-	System: `检查持久化代码知识图谱。索引不会自动构建/同步；需要更新时用 sync_changed/sync_file 手动触发。
-注意：callgraph 搜索的是代码符号（函数/类型名），不是文档内容。文档搜索用 doc_retrieve。
-
-使用 callgraph：stats、search、nodes、edges、callers、callees、reachable。单文件编辑后用 sync_file。`,
-}
-
 // GetAgent returns the agent by name, defaulting to BuildAgent.
 func GetAgent(name string) Agent {
 	switch name {
@@ -258,8 +246,6 @@ func GetAgent(name string) Agent {
 		return TaskAgent
 	case "note":
 		return NoteAgent
-	case "callgraph":
-		return CallGraphAgent
 	case "index":
 		return IndexAgent
 	case "search":

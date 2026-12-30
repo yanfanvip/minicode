@@ -18,7 +18,7 @@ func TestProjectContextTool_ID(t *testing.T) {
 }
 
 func TestProjectContextTool_Execute_Overview_EmptyStores(t *testing.T) {
-	tool := NewProjectContextTool(ProjectContextOpts{CallGraphOn: true})
+	tool := NewProjectContextTool(ProjectContextOpts{})
 	res, err := tool.Execute(context.Background(), json.RawMessage(`{}`), Context{
 		SessionID:  session.SessionID("sess-1"),
 		ProjectDir: "/tmp/ws",
@@ -47,7 +47,7 @@ func TestProjectContextTool_Execute_DocTree_EmptyStore(t *testing.T) {
 }
 
 func TestProjectContextTool_Execute_Overview_Explicit(t *testing.T) {
-	tool := NewProjectContextTool(ProjectContextOpts{CallGraphOn: true})
+	tool := NewProjectContextTool(ProjectContextOpts{})
 	action := "overview"
 	res, err := tool.Execute(context.Background(), mustJSON(map[string]any{"action": action}), Context{
 		SessionID:  session.SessionID("sess-1"),

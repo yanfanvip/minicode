@@ -18,7 +18,7 @@ import (
 type DocEmbedder func() (docindex.Embedder, error)
 
 // DocRetrieveTool performs hybrid doc+note search (vector + FTS5) and returns
-// plain content excerpts. No callgraph verification; no paths in output.
+// plain content excerpts. No paths in output.
 type DocRetrieveTool struct {
 	Store     *docindex.Store
 	Embedder  DocEmbedder

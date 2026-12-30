@@ -58,8 +58,6 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	err := cmd.Run()
 	StripNestedMinicodeInSession(tctx.SessionDir)
 	output := stdout.String()
-	// Note: callgraph sync after bash is now handled by individual write/edit tools
-	// when they modify source files, rather than doing a full sync here.
 	if stderr.Len() > 0 {
 		output += "\n" + stderr.String()
 	}

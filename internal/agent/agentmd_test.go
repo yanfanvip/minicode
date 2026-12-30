@@ -88,9 +88,9 @@ func TestFilterAgentMDForRole_KeepsOnlyMatchingMode(t *testing.T) {
 
 func TestFilterAgentMDForRole_UnknownRole_ReturnsOnlyPreface(t *testing.T) {
 	raw := LoadAgentMD(t.TempDir())
-	// search/index/callgraph roles have no dedicated section; should get only
+	// search/index roles have no dedicated section; should get only
 	// the shared preface, not the full document.
-	for _, role := range []string{"search", "index", "callgraph"} {
+	for _, role := range []string{"search", "index"} {
 		filtered := filterAgentMDForRole(raw, role)
 		if !strings.Contains(filtered, "统一探索") {
 			t.Fatalf("role %q must keep shared preface", role)
@@ -121,7 +121,7 @@ func TestAgentMDToolNameConsistency(t *testing.T) {
 	for _, td := range []tool.ToolDef{
 		tool.BashTool{}, tool.ReadTool{}, tool.WriteTool{},
 		tool.EditTool{}, tool.GlobTool{}, tool.GrepTool{},
-		tool.CallGraphTool{}, tool.ProjectContextTool{},
+		tool.ProjectContextTool{},
 		tool.DocRetrieveTool{}, tool.NotebookTool{},
 		tool.TaskSummaryTool{}, tool.BrowserSearchTool{},
 		tool.BreakdownTool{}, tool.SubmitPlanTool{},

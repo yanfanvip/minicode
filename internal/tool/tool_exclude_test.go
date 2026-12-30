@@ -8,9 +8,9 @@ import (
 
 func TestExcludeFromTools(t *testing.T) {
 	def := func(id string) ToolDef { return stubTool{id: id} }
-	in := []ToolDef{def("read"), def("callgraph"), def("grep")}
+	in := []ToolDef{def("read"), def("notebook"), def("grep")}
 
-	out := ExcludeFromTools(in, "CallGraph")
+	out := ExcludeFromTools(in, "Notebook")
 	if len(out) != 2 || out[0].ID() != "read" || out[1].ID() != "grep" {
 		t.Fatalf("unexpected result: %v", idsOf(out))
 	}

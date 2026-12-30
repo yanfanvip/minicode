@@ -19,8 +19,6 @@ const (
 	MapToolOutputBytes = 8 * 1024
 	// DocRetrieveToolOutputBytes caps doc_retrieve inline excerpts.
 	DocRetrieveToolOutputBytes = 6 * 1024
-	// CallGraphToolOutputBytes caps callgraph search results.
-	CallGraphToolOutputBytes = 6 * 1024
 	// OverviewToolOutputBytes caps project_context overview output.
 	OverviewToolOutputBytes = 4 * 1024
 	// GrepMaxMatches limits grep hits before truncation.
@@ -76,8 +74,6 @@ func LimitToolOutputForTool(toolName, s string) string {
 		return truncateHeadTail(s, BashToolOutputBytes)
 	case "doc_retrieve":
 		return TruncateToolOutput(s, DocRetrieveToolOutputBytes)
-	case "callgraph":
-		return TruncateToolOutput(s, CallGraphToolOutputBytes)
 	default:
 		return LimitToolOutput(s)
 	}

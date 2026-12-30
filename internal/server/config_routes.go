@@ -339,16 +339,6 @@ func (s *Server) handleSetMemoryConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, session.MaskedMemoryConfig(&incoming))
 }
 
-func (s *Server) handleGetCallGraphAgentConfig(w http.ResponseWriter, r *http.Request) {
-	// CallGraph agent instructions are always enabled; the toggle has been removed.
-	writeJSON(w, http.StatusOK, &session.CallGraphAgentConfig{Enabled: true})
-}
-
-func (s *Server) handleSetCallGraphAgentConfig(w http.ResponseWriter, r *http.Request) {
-	// No-op: the callgraph agent toggle has been removed. Always return enabled.
-	writeJSON(w, http.StatusOK, &session.CallGraphAgentConfig{Enabled: true})
-}
-
 func (s *Server) handleGetSearchConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := session.GetSearchConfig(s.globalDB)
 	if err != nil {

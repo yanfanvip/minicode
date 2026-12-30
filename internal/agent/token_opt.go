@@ -732,7 +732,7 @@ func isAlreadyCompressed(content string) bool {
 func isWriteTool(name string) bool {
 	switch name {
 	case "edit", "write", "submit_plan", "edit_plan",
-		"submit_task_breakdown", "submit_doc_index", "callgraph_sync",
+		"submit_task_breakdown", "submit_doc_index",
 		"clear":
 		return true
 	default:
@@ -744,7 +744,7 @@ func isWriteTool(name string) bool {
 func isReadTool(name string) bool {
 	switch name {
 	case "read", "grep", "glob", "bash", "browser_search",
-		"callgraph", "doc_retrieve",
+		"doc_retrieve",
 		"project_context", "memory_recall", "read_plan":
 		return true
 	default:
@@ -756,7 +756,7 @@ func isReadTool(name string) bool {
 func isOrientationTool(name string) bool {
 	switch name {
 	case "project_context", "doc_retrieve", "notebook",
-		"callgraph", "memory_recall":
+		"memory_recall":
 		return true
 	default:
 		return false
@@ -909,7 +909,6 @@ var compactToolDescriptions = map[string]string{
 	"edit":                  "编辑文件片段",
 	"glob":                  "按 glob 查找文件",
 	"grep":                  "正则搜索文件内容",
-	"callgraph":             "查询调用图：符号搜索 search/explore；调用链 callers/callees/reachable",
 	"doc_retrieve":          "文档检索+摘录",
 	"notebook":              "沉淀精简任务笔记",
 	"task_summary":          "任务进度/TODO 清单/总结/遗留事项",
@@ -922,57 +921,6 @@ var compactToolDescriptions = map[string]string{
 	"submit_plan":           "提交计划正文",
 	"submit_task_breakdown": "提交任务分解 JSON",
 }
-
-// compactCallgraphParameters is a read-only subset of the callgraph tool's
-// JSON schema. It strips 5 write-only parameters (node, edge, nodes, edges,
-// file_path) that no agent role calls directly — call graph mutations only
-// happen on explicit sync actions (sync_changed/sync_file), never automatically.
-// This saves ~909 tokens per request across all roles.
-var compactCallgraphParameters = json.RawMessage(`{
-  "type": "object",
-  "required": ["action", "directory"],
-  "properties": {
-    "action": {
-      "type": "string",
-      "description": "以下之一：stats、lookup、search、explore、refs、accesses、implementations、neighbors、nodes、edges、callees、callers、reachable、sync_changed、check_changed、sync_file、clear\n\nsearch/lookup/explore：搜索代码符号（函数/方法/类型名），不是搜索文档内容。\nexplore：一次性搜索+callers+callees，替代 search→callers+callees 的多步调用。\nsync_changed：增量更新索引到与磁盘一致（只处理变化的文件；代码修改不会自动同步，改完代码后需要时调用）。check_changed：仅报告过期文件，不做写入。"    },
-    "directory": {
-      "type": "string",
-      "description": "项目目录（通常是工作目录）"
-    },
-    "node_id": {
-      "type": "integer",
-      "description": "节点 ID（先用 search/lookup 获取）。需要它的 action：callees、callers、reachable、refs、accesses、implementations、edges"
-    },
-    "package": {
-      "type": "string",
-      "description": "用于 nodes 查询的包过滤器"
-    },
-    "kind": {
-      "type": "string",
-      "description": "用于 nodes 查询的节点类型过滤器。可调用：function、method、constructor、init。结构性：type、interface、enum。值类型：const、variable。组织型：module、macro。"
-    },
-    "query": {
-      "type": "string",
-      "description": "search/lookup/explore 时的代码符号查询：匹配函数名、方法名、类型名、签名（不区分大小写的子串）。注意：这是搜索代码符号，不是搜索文档内容（文档搜索请用 doc_retrieve）。"
-    },
-    "limit": {
-      "type": "integer",
-      "description": "search/lookup 最大结果数（默认 20，最大 100）"
-    },
-    "file": {
-      "type": "string",
-      "description": "search 时可选文件路径过滤"
-    },
-    "max_depth": {
-      "type": "integer",
-      "description": "reachable 最大深度（默认 5，最大 10）"
-    },
-    "depth": {
-      "type": "integer",
-      "description": "neighbors 的展开深度（默认 1，最大 3）。1=直接邻居，2=邻居的邻居"
-    }
-  }
-}`)
 
 // sortProviderToolsByName stabilizes tool definition order for KV cache prefix reuse.
 func sortProviderToolsByName(tools []provider.ToolDefinition) []provider.ToolDefinition {
@@ -1003,10 +951,6 @@ func filterProviderTools(agentID string, tools []provider.ToolDefinition) []prov
 		}
 		if short, ok := compactToolDescriptions[id]; ok {
 			t.Description = short
-		}
-		// Replace callgraph schema with read-only subset (strips write params).
-		if id == "callgraph" && len(compactCallgraphParameters) > 0 {
-			t.Parameters = compactCallgraphParameters
 		}
 		out = append(out, t)
 	}

@@ -55,13 +55,6 @@ Chat / Agent 双模式切换，支持多会话历史与实时 Token 统计。移
 
 ![Plan 计划看板](assets/计划看板.png)
 
-### 调用图
-
-函数级调用关系可视化，支持包/类型筛选、节点详情与源码跳转。大型项目可展示上千节点。
-
-![桌面端调用图](assets/调用图.png)
-![移动端调用图](assets/mobile_调用图.png)
-
 ### 文件浏览器
 
 内置 Monaco 编辑器，左侧目录树 + 右侧 Markdown/代码预览，Agent 可直接读写工作区文件。
@@ -78,7 +71,7 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 
 ### 设置中心
 
-**常规**：Agent 记忆、调用图指令、Web 搜索等工作区级开关。
+**常规**：Agent 记忆、Web 搜索等工作区级开关。
 
 ![通用设置](assets/设置1.png)
 
@@ -99,9 +92,9 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 | ---- | ---- |
 | **Chat / Agent 双模式** | 首页与会话页提供 **Chat**（只读，可查阅代码库）与 **Agent**（完整读写与执行）。Plan 不在编码会话中切换，见 [Plan 模式](#plan-模式)。 |
 | **Plan 模式** | 在 Web UI 的 **Plan** 页面（`/plan`）描述目标、锁定计划、拆解任务并在 Kanban 上并行执行，自动提交并创建 PR。 |
-| **上下文工程** | 通过知识图谱 `memory_recall`、调用图按需召回、历史压缩等方式，长会话显著降低 Token 消耗并提高相关性。 |
+| **上下文工程** | 通过知识图谱 `memory_recall`、历史压缩等方式，长会话显著降低 Token 消耗并提高相关性。 |
 | **Agent 记忆** | Topic → Concept → Fact 层级 + 向量检索，跨会话保留代码库与决策上下文（在 **设置 → 通用 → Agent 记忆** 中启用）。 |
-| **调用图 / 文档索引** | 函数级调用关系可视化；支持 30+ 种源码/文本文件的语义索引与 `codebase_map` 导航。 |
+| **文档索引** | 支持 30+ 种源码/文本文件的文档索引与导航。 |
 | **缓存监控** | KV Cache 命中率、Token 用量、压缩事件可视化，按会话与模型维度统计。 |
 | **多模型提供商** | Anthropic、OpenAI、OpenRouter、Ollama 及国内主流云厂商；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启。 |
 | **MCP 工具扩展** | 通过 `mcp.json` 接入外部 MCP 服务器，工具名格式 `服务器ID__工具名`。 |
@@ -170,7 +163,7 @@ minicode serve --type sockets --socket-path /run/minicode/minicode.sock
 minicode serve --webroot /app/minicode
 ```
 
-文档索引请在 Web UI 的**文档索引**页面触发；Agent 可通过 `codebase_map` 按主题浏览项目结构。
+文档索引请在 Web UI 的**文档索引**页面触发；Agent 可通过 `project_context` 按主题浏览项目结构。
 
 ### 环境变量
 
@@ -299,7 +292,7 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 在首页或 `/session/:id` 的输入框旁切换模式：
 
-- **Chat** — 对话问答，可读代码库（read / glob / grep / codebase_map 等），不可写入或执行 shell。
+- **Chat** — 对话问答，可读代码库（read / glob / grep 等），不可写入或执行 shell。
 - **Agent** — 完整编码 Agent，可读写文件、运行命令、调用全部工具。
 
 ### Plan 模式
@@ -316,7 +309,7 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 ## 全局数据目录（`--data-dir`）
 
-全局配置与共享缓存默认保存在**启动目录下的 `.global/`**（可用 `--data-dir` 或 `MINICODE_DATA_DIR` 覆盖）。**项目数据**（会话、Call Graph、笔记、Agent 记忆等）始终保存在各知识库的 `<项目>/.minicode/` 下。
+全局配置与共享缓存默认保存在**启动目录下的 `.global/`**（可用 `--data-dir` 或 `MINICODE_DATA_DIR` 覆盖）。**项目数据**（会话、笔记、Agent 记忆等）始终保存在各知识库的 `<项目>/.minicode/` 下。
 
 ### 用法
 
@@ -347,7 +340,7 @@ minicode serve
 
 ```
 <workspace>/.minicode/
-  minicode.db       # 会话、Call Graph、Doc Index、Notes、Plan、Task
+  minicode.db       # 会话、Doc Index、Notes、Plan、Task
   memory.db           # Agent 记忆知识图谱
   notes/              # 笔记 Markdown
   archives/           # 已归档计划
@@ -485,19 +478,18 @@ rm -rf web/dist dist
             │ Agent Loop  │    │  SQLite DB  │    │ LLM Provider │
             └─────────────┘    └─────────────┘    └──────────────┘
                     │
-        ┌───────────┼───────────┐
-        ▼           ▼           ▼
-  Knowledge    Call Graph   Search Bridge
-    Graph      (代码关系)    (网页搜索)
+        ┌───────────┴───────────┐
+        ▼                       ▼
+  Knowledge Graph        Search Bridge
+   (Agent 记忆)           (网页搜索)
 ```
 
 | 组件 | 职责 |
 | ---- | ---- |
-| Agent Loop | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、callgraph、browser_search 等） |
+| Agent Loop | 流式对话 + 工具执行（bash、read、write、edit、memory_recall、browser_search 等） |
 | Session Store | 会话、Plan、任务、权限等 SQLite 持久化 |
 | Git Worktrees | Plan 任务隔离分支，支持并行与自动 PR |
 | Knowledge Graph | Agent 记忆与向量检索 |
-| Call Graph | 函数级调用关系 |
 | Search | 内置 browser_search（百度/搜狗/360/必应中国站，纯 HTTP 抓取 + 解析，无第三方服务） |
 
 ---

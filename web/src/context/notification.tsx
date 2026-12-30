@@ -37,7 +37,6 @@ const INTERNAL_SESSION_TYPES = new Set([
   'breakdown',
   'note',
   'index',
-  'callgraph',
   'search',
 ]);
 
@@ -64,7 +63,7 @@ function isCodingSessionLoop(props: Record<string, any>): boolean {
   // Plan kanban tasks already emit task.completed/failed; skip their build loops.
   if (title.startsWith('任务：')) return false;
   if (INTERNAL_SESSION_TYPES.has(sessionType)) return false;
-  if (agent === 'plan' || agent === 'breakdown' || agent === 'note' || agent === 'index' || agent === 'callgraph' || agent === 'search') {
+  if (agent === 'plan' || agent === 'breakdown' || agent === 'note' || agent === 'index' || agent === 'search') {
     return false;
   }
   // Coding page: build/chat (or legacy empty type).

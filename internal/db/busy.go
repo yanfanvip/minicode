@@ -8,7 +8,7 @@ import (
 
 // Busy retry defaults: SQLite's own busy_timeout waits 5s per statement. That
 // is not enough when another writer holds the write lock for longer (VACUUM
-// rebuilds the whole file, callgraph batches commit large transactions), so
+// rebuilds the whole file, batch writers hold it across large transactions), so
 // write statements retry on top of that with a much longer budget.
 var (
 	// busyRetryBudget caps the total time spent retrying one statement.
