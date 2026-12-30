@@ -10,3 +10,6 @@ func Model() []byte { return nil }
 
 // OrtLibrary returns nil — non-Linux builds use the pure-Go backend.
 func OrtLibrary() []byte { return nil }
+
+// Size returns -1: there are no embedded runtime assets on non-Linux builds.
+func Size(name string) int64 { return -1 }

@@ -11,7 +11,10 @@
 // embedded data, so cross-builds never touch this directory.
 package bundle
 
-import "embed"
+import (
+	"embed"
+	"io/fs"
+)
 
 // assets holds the staged runtime files. The `all:` prefix includes the
 // dot-file placeholder so the directory is never empty (an empty embed
@@ -19,6 +22,18 @@ import "embed"
 //
 //go:embed all:assets
 var assets embed.FS
+
+// Size returns the byte size of an embedded asset without reading its
+// contents — fs.Stat on an embed.FS touches only metadata, so callers can
+// cheaply verify a materialized on-disk copy instead of pulling the whole
+// payload (e.g. the 34 MB ONNX Runtime library) out of the binary.
+func Size(name string) int64 {
+	st, err := fs.Stat(assets, name)
+	if err != nil {
+		return -1
+	}
+	return st.Size()
+}
 
 // Model returns the embedded int8 ONNX model (~24 MB), or nil when the build
 // was made without staging the model into assets/.

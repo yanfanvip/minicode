@@ -73,6 +73,16 @@ func GlobalLocalEmbedder() *LocalEmbedder {
 // hf-mirror.com on first use rather than embedded, so the distributable binary
 // stays small — the large ONNX weight file is downloaded on first use instead.
 //
+// LocalEmbedder is a provider.Embedder implementation that runs a
+// sentence-embedding model entirely in-process — no API key, no network
+// call (after the one-time model download), no separate model server.
+//
+// The small tokenizer/config assets are embedded in the binary (see
+// internal/provider/embedmodel) and lazily materialized to a cache directory
+// on first use. The large ONNX weight file (~90 MB) is downloaded from
+// hf-mirror.com on first use rather than embedded, so the distributable binary
+// stays small — the large ONNX weight file is downloaded on first use instead.
+//
 // It uses the pure-Go simplego backend (CPU-only, CGO-free). The default
 // model is BAAI/bge-small-zh-v1.5, producing 512-dim embeddings optimized
 // for Chinese text.
@@ -81,12 +91,30 @@ type LocalEmbedder struct {
 	model   string
 	baseDir string // cache directory where the model is materialized
 
-	once     sync.Once
-	initErr  error
-	session  *hugot.Session
-	pipeline *pipelines.FeatureExtractionPipeline
-	mu       sync.Mutex // serializes inference calls (the Go backend is not goroutine-safe)
+	// mu serializes inference calls and guards the pipeline lifecycle: the
+	// Go backend is not goroutine-safe, and the ORT session may be torn
+	// down by the idle reaper while another goroutine waits to embed.
+	mu        sync.Mutex
+	initErr   error // sticky init failure (kept for process lifetime)
+	inited    bool  // pipeline currently built
+	session   *hugot.Session
+	pipeline  *pipelines.FeatureExtractionPipeline
+	idleTimer *time.Timer
+	idleGen   uint64
 }
+
+const (
+	// embedBatchLimit caps how many inputs go through one RunPipeline call.
+	// ONNX Runtime's activation workspace scales with batch size and is not
+	// returned to the OS afterwards: a single 500-input batch pinned ~6.5 GB
+	// of anonymous RSS (measured), so large batches are chunked.
+	embedBatchLimit = 16
+	// idleReleaseInterval tears down the ORT session after this much inactivity.
+	// The session holds the model weights plus the allocator arena (~150 MB
+	// RSS); releasing it lets idle servers shrink back, at the cost of a
+	// ~1 s rebuild on the next embed.
+	idleReleaseInterval = 10 * time.Minute
+)
 
 // EmbedModelID is the default model identifier returned by EmbedModel().
 // It is platform-dependent: int8 on Linux (ORT backend), fp32 elsewhere.
@@ -105,24 +133,35 @@ func newLocalEmbedder(cacheDir string) *LocalEmbedder {
 
 // init materializes the embedded tokenizer assets to baseDir, ensures the ONNX
 // model is present (downloading it on first use), and builds the Hugot
-// pipeline. It is idempotent (guarded by once) and safe for concurrent use.
+// pipeline. Re-entrant: the idle reaper may tear the session down, so each
+// embed re-checks and rebuilds as needed. Safe for concurrent use (guarded by
+// mu). initErr is sticky for the process lifetime: a failure that survives
+// removal of the cached model is not retried on every call.
 func (e *LocalEmbedder) init(ctx context.Context) error {
-	e.once.Do(func() {
-		e.initErr = e.initLocked(ctx)
-		// sync.Once pins this error for the process lifetime. If the pipeline
-		// could not be built (e.g. the bundled int8 model on a build without
-		// the ORT backend), drop the model file so a later run can materialize
-		// a working copy instead of replaying the same failure forever.
-		if e.initErr != nil {
-			e.removeModelBestEffort()
-		}
-	})
-	return e.initErr
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inited {
+		return nil
+	}
+	if e.initErr != nil {
+		return e.initErr
+	}
+	if err := e.initLocked(ctx); err != nil {
+		e.initErr = err
+		// If the pipeline could not be built (e.g. the bundled int8 model on a
+		// build without the ORT backend), drop the model file so a later run
+		// can materialize a working copy instead of replaying the same failure
+		// forever.
+		e.removeModelBestEffort()
+		return err
+	}
+	e.inited = true
+	return nil
 }
 
 // removeModelBestEffort deletes the cached weights and their hash marker. It
 // never fails: losing a re-downloadable file is preferable to a poisoned
-// once.Do init error.
+// sticky init error.
 func (e *LocalEmbedder) removeModelBestEffort() {
 	for _, p := range []string{
 		filepath.Join(e.baseDir, embedmodel.ModelFileName),
@@ -139,6 +178,57 @@ func (e *LocalEmbedder) initLocked(ctx context.Context) error {
 		return err
 	}
 	return e.buildPipeline(ctx)
+}
+
+// releaseLocked tears down the ORT session, dropping the model weights and
+// allocator arena (~150 MB RSS). The caller must hold mu and ensure no
+// inference is in flight (Embed holds mu for its whole run). init rebuilds on
+// the next embed.
+func (e *LocalEmbedder) releaseLocked() {
+	if !e.inited {
+		return
+	}
+	// hugot pipelines have no Close: session.Destroy releases the loaded
+	// model and ORT allocator arena; the pipeline wrapper is just dropped.
+	e.pipeline = nil
+	if e.session != nil {
+		if err := e.session.Destroy(); err != nil {
+			slog.Warn("local embedder: release session", "err", err)
+		}
+		e.session = nil
+	}
+	e.inited = false
+	// The arena is only reclaimed once the C++ side is gone and Go releases
+	// the memory it pinned for the pipeline wrappers.
+	runtime.GC()
+}
+
+// scheduleIdle arms the idle reaper. Called with mu held after a successful
+// init; cancelled by every subsequent embed.
+func (e *LocalEmbedder) scheduleIdleLocked() {
+	e.idleGen++
+	gen := e.idleGen
+	if e.idleTimer != nil {
+		e.idleTimer.Stop()
+	}
+	e.idleTimer = time.AfterFunc(idleReleaseInterval, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.idleGen != gen || !e.inited {
+			return // a newer embed superseded this timer
+		}
+		slog.Info("local embedder: idle release of ONNX session", "interval", idleReleaseInterval)
+		e.releaseLocked()
+	})
+}
+
+// cancelIdleLocked invalidates any pending idle release. Called with mu held.
+func (e *LocalEmbedder) cancelIdleLocked() {
+	e.idleGen++
+	if e.idleTimer != nil {
+		e.idleTimer.Stop()
+		e.idleTimer = nil
+	}
 }
 
 // prepareModel materializes the embedded tokenizer assets to baseDir and
@@ -401,6 +491,20 @@ func ortLibraryPath() string {
 // the build carries no embedded library or the cache dir cannot be written,
 // letting the caller fall back to other locations.
 func embeddedOrtLibDir() (string, bool) {
+	// Fast path: verify a materialized copy by size only. bundle.Size reads
+	// embed metadata, not the 34 MB payload — the session rebuild path calls
+	// this on every idle-release re-init, so reading + hashing the embedded
+	// bytes each time would add a needless 34 MB spike per rebuild.
+	if want := bundle.Size("assets/libonnxruntime.so"); want > 0 {
+		base := paths.EmbedModelDir()
+		if matches, err := filepath.Glob(filepath.Join(base, "ort-*", "libonnxruntime.so")); err == nil {
+			for _, lib := range matches {
+				if st, err := os.Stat(lib); err == nil && st.Size() == want {
+					return filepath.Dir(lib), true
+				}
+			}
+		}
+	}
 	data := bundle.OrtLibrary()
 	if len(data) == 0 {
 		return "", false
@@ -491,6 +595,8 @@ func (e *LocalEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.cancelIdleLocked()
+	defer e.scheduleIdleLocked()
 
 	// Temporarily cap GOMAXPROCS to limit GoMLX worker parallelism during
 	// inference.  See buildPipeline for rationale.
@@ -502,17 +608,27 @@ func (e *LocalEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32
 		truncated[i] = embedmodel.TruncateInput(input)
 	}
 
-	result, err := e.pipeline.RunPipeline(ctx, truncated)
-	if err != nil {
-		return nil, fmt.Errorf("local embedder: inference: %w", err)
-	}
+	// Chunk large batches: the ORT activation workspace grows with batch size
+	// and its arena is not returned to the OS afterwards (a 500-input batch
+	// pinned ~6.5 GB RSS). Small chunks keep the arena bounded.
 	vecs := make([][]float32, len(inputs))
-	for i, emb := range result.Embeddings {
-		// Guarantee the declared dimension even if the model returns a padded slice.
-		if len(emb) >= embedmodel.EmbeddingDim {
-			vecs[i] = emb[:embedmodel.EmbeddingDim]
-		} else {
-			vecs[i] = emb
+	for start := 0; start < len(truncated); start += embedBatchLimit {
+		end := min(start+embedBatchLimit, len(truncated))
+		result, err := e.pipeline.RunPipeline(ctx, truncated[start:end])
+		if err != nil {
+			return nil, fmt.Errorf("local embedder: inference: %w", err)
+		}
+		for j, emb := range result.Embeddings {
+			i := start + j
+			if i >= len(vecs) {
+				break
+			}
+			// Guarantee the declared dimension even if the model returns a padded slice.
+			if len(emb) >= embedmodel.EmbeddingDim {
+				vecs[i] = emb[:embedmodel.EmbeddingDim]
+			} else {
+				vecs[i] = emb
+			}
 		}
 	}
 	return vecs, nil
@@ -538,10 +654,11 @@ func (e *LocalEmbedder) StreamChat(ctx context.Context, req StreamRequest) (<-ch
 }
 
 // Close releases the Hugot session and model resources. Safe to call
-// multiple times.
+// multiple times; the embedder rebuilds lazily on the next Embed.
 func (e *LocalEmbedder) Close() error {
-	if e.session != nil {
-		return e.session.Destroy()
-	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cancelIdleLocked()
+	e.releaseLocked()
 	return nil
 }
