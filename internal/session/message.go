@@ -127,16 +127,14 @@ type ToolPartData struct {
 }
 
 type ToolState struct {
-	Status ToolStatus      `json:"status"`
-	Input  json.RawMessage `json:"input"`
-	Output *string         `json:"output,omitempty"`
-	// OriginalOutput preserves the full tool output after Output is compressed for KV/token savings.
-	OriginalOutput *string         `json:"originalOutput,omitempty"`
-	Error          *string         `json:"error,omitempty"`
-	Title          *string         `json:"title,omitempty"`
-	Metadata       json.RawMessage `json:"metadata,omitempty"`
-	Image          *ToolImage      `json:"image,omitempty"`
-	Time           ToolTime        `json:"time"`
+	Status   ToolStatus      `json:"status"`
+	Input    json.RawMessage `json:"input"`
+	Output   *string         `json:"output,omitempty"`
+	Error    *string         `json:"error,omitempty"`
+	Title    *string         `json:"title,omitempty"`
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+	Image    *ToolImage      `json:"image,omitempty"`
+	Time     ToolTime        `json:"time"`
 }
 
 // ToolImage is an image produced by a tool, persisted so the model can be

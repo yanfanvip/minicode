@@ -277,10 +277,9 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
     }
     return summarizeInput(props.data.tool, props.data.state?.input);
   };
-  const hasOutput = () => !!props.data.state?.output || !!props.data.state?.originalOutput;
-  const displayOutput = () => props.data.state?.originalOutput || props.data.state?.output || '';
+  const hasOutput = () => !!props.data.state?.output;
+  const displayOutput = () => props.data.state?.output || '';
   const outputLineCount = () => displayOutput().split('\n').length;
-  const wasCompressed = () => !!props.data.state?.originalOutput;
 
   // Auto-collapse when tool finishes; keep ask_user expanded while waiting.
   createEffect(() => {
@@ -400,13 +399,10 @@ function ToolPartDisplay(props: { data: ToolPartData; overrideSessionId?: string
           </Show>
           <Show when={displayOutput()}>
             <CodeBlock
-              label={wasCompressed() ? '输出（原文）' : '输出'}
+              label="输出"
               maxHeight={280}
               text={displayOutput()}
             />
-          </Show>
-          <Show when={wasCompressed() && props.data.state?.output}>
-            <CodeBlock label="发送摘要" maxHeight={120} text={props.data.state!.output || ''} />
           </Show>
           <Show when={props.data.state?.error}>
             <CodeBlock label="错误" maxHeight={160} text={props.data.state!.error || ''} />

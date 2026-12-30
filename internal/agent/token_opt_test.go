@@ -69,7 +69,7 @@ func TestCompressStaleToolResults(t *testing.T) {
 	}
 	var first string
 	_ = json.Unmarshal(out[0].Content, &first)
-	if !strings.Contains(first, "omitted") {
+	if !isAlreadyCompressed(first) {
 		t.Fatalf("expected truncated first tool result, got %q", first)
 	}
 	var last string
@@ -294,7 +294,7 @@ func TestCompressToolResultsSmart_ReadWindowPreservesRecent(t *testing.T) {
 	// First read tool should be compressed (outside window of 2).
 	var first string
 	_ = json.Unmarshal(out[0].Content, &first)
-	if !strings.Contains(first, "omitted") {
+	if !isAlreadyCompressed(first) {
 		t.Fatalf("old read result should be compressed, got %q", first)
 	}
 
@@ -317,7 +317,7 @@ func TestCompressToolResultsSmart_LargeReadExceedsThreshold(t *testing.T) {
 
 	var result string
 	_ = json.Unmarshal(out[0].Content, &result)
-	if !strings.Contains(result, "omitted") {
+	if !isAlreadyCompressed(result) {
 		t.Fatalf("large read result should be compressed by size threshold, got len=%d", len(result))
 	}
 }
@@ -440,6 +440,51 @@ func TestSummarizeWriteToolResult_Empty(t *testing.T) {
 	}
 }
 
+func TestSummarizeStaleToolResult_StructuredExtraction(t *testing.T) {
+	// read：保留行数与头尾片段。
+	read := summarizeStaleToolResult("read", "line1\nline2\nline3")
+	if !strings.Contains(read, "共 3 行") || !strings.Contains(read, "line1") || !strings.Contains(read, "line3") {
+		t.Fatalf("read summary should keep line count and edge excerpt, got %q", read)
+	}
+	// grep：保留匹配数与前几条匹配。
+	grep := summarizeStaleToolResult("grep", "a.go:1:x\n\nb.go:2:y\nc.go:3:z")
+	if !strings.Contains(grep, "3 条匹配") || !strings.Contains(grep, "a.go:1") {
+		t.Fatalf("grep summary should keep match count and leading matches, got %q", grep)
+	}
+	// glob：保留路径数与前几个路径。
+	glob := summarizeStaleToolResult("glob", "src/a.go\nsrc/b.go")
+	if !strings.Contains(glob, "2 个路径") || !strings.Contains(glob, "src/a.go") {
+		t.Fatalf("glob summary should keep path count and leading paths, got %q", glob)
+	}
+	// bash：保留字节数与头尾。
+	bash := summarizeStaleToolResult("bash", strings.Repeat("x", 50) + "\n" + strings.Repeat("y", 50))
+	if !strings.Contains(bash, "101 字节") || !strings.Contains(bash, "结尾") {
+		t.Fatalf("bash summary should keep byte count and tail excerpt, got %q", bash)
+	}
+	// 默认工具：字节数 + 首行。
+	other := summarizeStaleToolResult("custom_tool", "hello world\nmore")
+	if !strings.Contains(other, "16 字节") || !strings.Contains(other, "hello world") {
+		t.Fatalf("default summary should keep byte count and head excerpt, got %q", other)
+	}
+	// 空内容：退回占位符。
+	empty := summarizeStaleToolResult("read", "   ")
+	if empty != "[read: omitted — re-call to refresh]" {
+		t.Fatalf("empty content should fall back to placeholder, got %q", empty)
+	}
+	// 幂等：摘要必须能被 isAlreadyCompressed 识别，防止重复压缩。
+	for _, s := range []string{read, grep, glob, bash, other, empty} {
+		if !isAlreadyCompressed(s) {
+			t.Fatalf("compressed summary must be recognized by isAlreadyCompressed, got %q", s)
+		}
+	}
+	// UTF-8 安全：多字节字符截断不切碎 rune。
+	long := strings.Repeat("中", 100)
+	head := summarizeStaleToolResult("read", long)
+	if strings.Contains(head, "\uFFFD") {
+		t.Fatalf("excerpt must not split UTF-8 runes, got %q", head)
+	}
+}
+
 func TestInjectSessionContextAsTrailing(t *testing.T) {
 	msgs := []provider.ModelMessage{
 		{Role: "user", Content: mustJSONStr("hello")},
@@ -479,8 +524,8 @@ func TestInjectSessionContextAsTrailing(t *testing.T) {
 	}
 }
 
-func TestApplyToolResultCompression_PersistsOriginal(t *testing.T) {
-	out := "full file contents here"
+func TestApplyToolResultCompression_DropsOriginal(t *testing.T) {
+	out := "header line\nmiddle secret line\nfooter line"
 	data, _ := json.Marshal(session.ToolPartData{
 		Tool:   "read",
 		CallID: "c1",
@@ -506,11 +551,16 @@ func TestApplyToolResultCompression_PersistsOriginal(t *testing.T) {
 	}
 	var td session.ToolPartData
 	_ = json.Unmarshal(updated[0].Data, &td)
-	if td.State.OriginalOutput == nil || *td.State.OriginalOutput != out {
-		t.Fatalf("OriginalOutput not preserved: %+v", td.State.OriginalOutput)
+	if td.State.Output == nil || !isAlreadyCompressed(*td.State.Output) {
+		t.Fatalf("Output should be compressed summary, got %v", td.State.Output)
 	}
-	if td.State.Output == nil || !strings.Contains(*td.State.Output, "omitted") {
-		t.Fatalf("Output should be compressed, got %v", td.State.Output)
+	// 入库即压缩后内容：完整原文不再保留（中间行必须消失）。
+	if strings.Contains(*td.State.Output, "middle secret line") {
+		t.Fatalf("original output must not be persisted: %q", *td.State.Output)
+	}
+	// 结构化抽取：read 摘要保留行数与头尾片段。
+	if !strings.Contains(*td.State.Output, "共 3 行") || !strings.Contains(*td.State.Output, "header line") {
+		t.Fatalf("read summary should keep line count and edge excerpt, got %q", *td.State.Output)
 	}
 }
 

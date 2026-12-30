@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 	"github.com/prasenjeet-symon/minicode/internal/session"
@@ -475,7 +476,8 @@ func PlanToolResultCompression(messages []*session.MessageWithParts, cfg ToolCom
 	return refs
 }
 
-// ApplyToolResultCompression mutates tool parts in-memory: sets OriginalOutput and compressed Output.
+// ApplyToolResultCompression mutates tool parts in-memory: replaces Output with the
+// compressed summary directly (原文不再保留 OriginalOutput——入库与展示即压缩后内容).
 // Returns parts that changed (caller should UpdatePart).
 func ApplyToolResultCompression(messages []*session.MessageWithParts, cfg ToolCompressionConfig) []*session.Part {
 	refs := PlanToolResultCompression(messages, cfg)
@@ -557,10 +559,6 @@ func ApplyToolResultCompression(messages []*session.MessageWithParts, cfg ToolCo
 			summary = summarizeStaleToolResult(r.name, r.content)
 		}
 		data := r.data
-		if data.State.OriginalOutput == nil && data.State.Output != nil {
-			orig := *data.State.Output
-			data.State.OriginalOutput = &orig
-		}
 		sum := summary
 		data.State.Output = &sum
 		raw, err := json.Marshal(data)
@@ -777,10 +775,15 @@ func summarizeWriteToolResult(toolName, content string, maxBytes int) string {
 
 	lower := strings.ToLower(content)
 	clip := func(s string) string {
-		if maxBytes > 0 && len(s) > maxBytes {
-			return s[:maxBytes]
+		if maxBytes <= 0 || len(s) <= maxBytes {
+			return s
 		}
-		return s
+		// 按字节截断但回退到 UTF-8 rune 边界，避免切碎多字节字符。
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut] + "…"
 	}
 	// Error wins over warn when both markers appear.
 	if strings.Contains(lower, "error") || strings.Contains(lower, "failed") || strings.Contains(lower, "失败") {
@@ -793,10 +796,90 @@ func summarizeWriteToolResult(toolName, content string, maxBytes int) string {
 	return fmt.Sprintf("✅ %s: ok", name)
 }
 
+// summarizeStaleToolResult 对陈旧的工具输出做启发式结构化抽取：按工具类型保留
+// 结构化统计（行数/匹配数/路径数/字节数）与头尾片段，替代纯占位符——模型据此可
+// 判断是否需要重新调用工具，而不必盲目重调。输出以 "[较早的" 开头，
+// isAlreadyCompressed 可识别，防止重复压缩。
 func summarizeStaleToolResult(toolName, content string) string {
 	name := tool.CanonicalName(toolName)
-	_ = content
-	return fmt.Sprintf("[%s: omitted — re-call to refresh]", name)
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return fmt.Sprintf("[%s: omitted — re-call to refresh]", name)
+	}
+	lines := strings.Split(content, "\n")
+	head, tail := edgeLines(lines)
+	switch name {
+	case "read":
+		return fmt.Sprintf("[较早的 read 结果已省略 — 共 %d 行，开头：%s；结尾：%s。如需再次查看请重新 read]",
+			len(lines), head, tail)
+	case "grep":
+		return fmt.Sprintf("[较早的 grep 结果已省略 — %d 条匹配，前几条：%s。如需结果请重新 grep]",
+			countNonEmptyLines(lines), strings.Join(firstNonEmptyLines(lines, 3, 60), " | "))
+	case "glob":
+		return fmt.Sprintf("[较早的 glob 结果已省略 — %d 个路径，前几个：%s。如需列表请重新 glob]",
+			countNonEmptyLines(lines), strings.Join(firstNonEmptyLines(lines, 3, 60), " "))
+	case "bash":
+		return fmt.Sprintf("[较早的 bash 输出已省略 — %d 字节，开头：%s；结尾：%s。如需输出请重新运行]",
+			len(content), head, tail)
+	default:
+		return fmt.Sprintf("[较早的 %s 结果已省略 — %d 字节，开头：%s。如需查看请重新调用]",
+			name, len(content), head)
+	}
+}
+
+// clipRunes 按 rune 数截断并追加省略号，不切碎 UTF-8 多字节字符。
+func clipRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "…"
+}
+
+// edgeLines 取首尾非空行（各截断到 80 rune），用于结构化摘要的开头/结尾片段。
+func edgeLines(lines []string) (head, tail string) {
+	ne := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t != "" {
+			ne = append(ne, t)
+		}
+	}
+	if len(ne) == 0 {
+		return "", ""
+	}
+	return clipRunes(ne[0], 80), clipRunes(ne[len(ne)-1], 80)
+}
+
+// firstNonEmptyLines 取前 n 条非空行，每条截断到 maxPer 条 rune。
+func firstNonEmptyLines(lines []string, n, maxPer int) []string {
+	out := make([]string, 0, n)
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		out = append(out, clipRunes(t, maxPer))
+		if len(out) >= n {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return []string{"（空）"}
+	}
+	return out
+}
+
+func countNonEmptyLines(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func shouldSkipTurnSummary(turnMessages []provider.ModelMessage) bool {
