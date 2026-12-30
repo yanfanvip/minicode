@@ -117,6 +117,8 @@ func New(opts Options) *Server {
 func (s *Server) Start() error {
 	logLifecycle("MiniCode 正在启动…")
 
+	startPprofIfEnabled()
+
 	globalDBPath := paths.GlobalConfigDB()
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
 		return fmt.Errorf("create global config dir: %w", err)
