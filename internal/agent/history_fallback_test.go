@@ -237,7 +237,7 @@ func TestSummarizeFallbackHistory_SmallHistoryStaysVerbatim(t *testing.T) {
 	msgs := makeHistoryMessages()
 	p := &fakeStreamProvider{response: "摘要"}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 6, summaryItemRef{})
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 6, summaryItemRef{}, nil)
 	if ok || sum != "" {
 		t.Fatalf("small history must stay verbatim, got ok=%v sum=%q", ok, sum)
 	}
@@ -255,7 +255,7 @@ func TestSummarizeFallbackHistory_LargeHistorySummarized(t *testing.T) {
 	}
 	p := &fakeStreamProvider{response: "## 历史摘要内容"}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{})
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{}, nil)
 	if !ok || sum != "## 历史摘要内容" {
 		t.Fatalf("large history must be summarized, got ok=%v sum=%q", ok, sum)
 	}
@@ -273,8 +273,56 @@ func TestSummarizeFallbackHistory_LLMFailureFallsBack(t *testing.T) {
 	}
 	p := &fakeStreamProvider{err: errors.New("provider down")}
 	lr := &LoopRunner{}
-	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{})
+	sum, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{}, nil)
 	if ok || sum != "" {
 		t.Fatalf("summarizer failure must fall back to verbatim history, got ok=%v sum=%q", ok, sum)
+	}
+}
+
+// P1：同 turn 内多 step 只调一次 LLM 摘要（turn 级缓存命中），且缓存结果
+// 与首次逐字节一致（首条 user 注入块字节稳定 → 前缀 KV cache 不翻转）。
+func TestSummarizeFallbackHistory_CacheHitSkipsSecondCall(t *testing.T) {
+	big := strings.Repeat("x", 10000)
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{ID: "m0", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q1")}}},
+		{Info: session.MessageInfo{ID: "m1", Role: session.RoleAssistant}, Parts: []session.Part{{Type: session.PartText, Data: textJSON(big)}}},
+		{Info: session.MessageInfo{ID: "m2", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q2")}}},
+	}
+	p := &fakeStreamProvider{response: "## 稳定摘要"}
+	lr := &LoopRunner{}
+	cache := &fallbackSummaryCache{}
+	first, ok1 := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{SessionID: "ses_x"}, cache)
+	second, ok2 := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{SessionID: "ses_x"}, cache)
+	if !ok1 || !ok2 || first != "## 稳定摘要" || second != first {
+		t.Fatalf("cached summary must match first call, got ok1=%v ok2=%v first=%q second=%q", ok1, ok2, first, second)
+	}
+	if p.calls != 1 {
+		t.Fatalf("second call must hit the cache, expected 1 LLM call, got %d", p.calls)
+	}
+}
+
+// history 内容变化 → key 失效 → 重新调用 LLM。
+func TestSummarizeFallbackHistory_CacheInvalidatedOnHistoryChange(t *testing.T) {
+	big := strings.Repeat("x", 10000)
+	msgs := []*session.MessageWithParts{
+		{Info: session.MessageInfo{ID: "m0", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q1")}}},
+		{Info: session.MessageInfo{ID: "m1", Role: session.RoleAssistant}, Parts: []session.Part{{Type: session.PartText, Data: textJSON(big)}}},
+		{Info: session.MessageInfo{ID: "m2", Role: session.RoleUser}, Parts: []session.Part{{Type: session.PartText, Data: textJSON("q2")}}},
+	}
+	p := &fakeStreamProvider{response: "摘要A"}
+	lr := &LoopRunner{}
+	cache := &fallbackSummaryCache{}
+	if _, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{SessionID: "ses_x"}, cache); !ok {
+		t.Fatal("first summarize must succeed")
+	}
+	// 改写 history 中的 assistant 内容（模拟同 turn 内历史被改）。
+	msgs[1].Parts[0].Data = textJSON(big + "changed")
+	p.response = "摘要B"
+	second, ok := lr.summarizeFallbackHistory(context.Background(), p, "m", fallbackTestProfile(), "sys", nil, msgs, 2, summaryItemRef{SessionID: "ses_x"}, cache)
+	if !ok || second != "摘要B" {
+		t.Fatalf("changed history must re-summarize, got ok=%v sum=%q", ok, second)
+	}
+	if p.calls != 2 {
+		t.Fatalf("expected 2 LLM calls after cache invalidation, got %d", p.calls)
 	}
 }

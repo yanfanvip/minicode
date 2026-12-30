@@ -616,6 +616,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// 避免 findTurnStartIndex 因消息尾部状态变化在 step 间漂移（前缀 KV cache
 	// 必须字节稳定）。新 turn 或锚点失效（compaction 截断）才重新计算。
 	turnFreeze := &turnStartFreeze{}
+	// P1：fallback 历史摘要 turn 级缓存——同 turn 内 history 字节不变，只调
+	// 一次 LLM 摘要，后续 step 复用（省调用 + 注入块字节稳定保前缀缓存）。
+	fbSummaryCache := &fallbackSummaryCache{}
 	// P1：每 step 发送载荷前缀 hash 链（debug 可观测同 turn 内前缀是否字节一致）。
 	var prevSendHashes []string
 
@@ -855,7 +858,7 @@ outerLoop:
 				opts := convertOptsForTurn(messages, turnStartIdx)
 				currentTurn := messages[turnStartIdx:]
 				if historyCfg.CarryHistory && compactionSummary == "" && recentTaskSummariesText == "" {
-					if sum, ok := lr.summarizeFallbackHistory(ctx, p, modelID, profile, system, providerTools, messages, turnStartIdx, summaryItemRef{SessionID: sessionID, WorkDir: dataDir}); ok {
+					if sum, ok := lr.summarizeFallbackHistory(ctx, p, modelID, profile, system, providerTools, messages, turnStartIdx, summaryItemRef{SessionID: sessionID, WorkDir: dataDir}, fbSummaryCache); ok {
 						fallbackHistorySummary = sum
 					} else {
 						currentTurn = prependFallbackHistory(messages, turnStartIdx, "")

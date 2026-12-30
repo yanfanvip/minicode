@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"hash/fnv"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -134,12 +136,43 @@ func estimateHistoryTokens(messages []*session.MessageWithParts) int {
 	return chars / 4
 }
 
+// fallbackSummaryCache 缓存同 turn 内已生成的 fallback 历史摘要。
+//
+// fallback 路径在每个 step 都会走到（无状态请求全量重发），而 history 在
+// 同一 turn 内字节不变：没有缓存时每 step 都要多打一次 LLM 摘要调用（延迟+
+// 费用），且各 step 摘要措辞不同 → 注入的「## 历史对话摘要」块字节漂移 →
+// 首条 user 消息前缀翻转，provider KV cache 全量失效。
+// key 含 session、turn 起点锚点与 history 内容 hash：换 turn、compaction
+// 截断或历史被改写都会自然失效重算；摘要失败不写缓存（下 step 可重试）。
+type fallbackSummaryCache struct {
+	key     string
+	summary string
+	ok      bool
+}
+
+// fallbackSummaryCacheKey 为当前 fallback history 生成缓存 key：
+// session + history（消息 ID + parts 内容）fnv64a。内容变则 hash 变，
+// 换 turn / compaction 截断 / 历史改写都会自然失效。
+func fallbackSummaryCacheKey(sessionID session.SessionID, history []*session.MessageWithParts) string {
+	h := fnv.New64a()
+	for _, msg := range history {
+		_, _ = h.Write([]byte(msg.Info.ID))
+		_, _ = h.Write([]byte{0})
+		for _, p := range msg.Parts {
+			_, _ = h.Write(p.Data)
+			_, _ = h.Write([]byte{0})
+		}
+	}
+	return string(sessionID) + "|" + strconv.FormatUint(h.Sum64(), 16)
+}
+
 // summarizeFallbackHistory implements the hybrid fallback: when the fallback
 // history (the turns prependFallbackHistory would carry verbatim) is small it
 // is left as-is ("" , false); when it exceeds the token threshold it is
 // summarized with the regular compaction summarizer so the request stays
 // smooth instead of jumping from "current turn only" to "three full turns".
 // Any failure falls back to verbatim history.
+// cache（可为 nil）按 history 内容缓存结果，同 turn 内多 step 只调一次 LLM。
 func (lr *LoopRunner) summarizeFallbackHistory(
 	ctx context.Context,
 	p provider.Provider,
@@ -150,6 +183,7 @@ func (lr *LoopRunner) summarizeFallbackHistory(
 	messages []*session.MessageWithParts,
 	turnStartIdx int,
 	itemRef summaryItemRef,
+	cache *fallbackSummaryCache,
 ) (string, bool) {
 	if p == nil || turnStartIdx <= 0 {
 		return "", false
@@ -162,6 +196,11 @@ func (lr *LoopRunner) summarizeFallbackHistory(
 	if estimateHistoryTokens(history) <= fallbackSummaryThresholdTokens {
 		return "", false
 	}
+	if cache != nil && cache.ok {
+		if cache.key == fallbackSummaryCacheKey(itemRef.SessionID, history) {
+			return cache.summary, true
+		}
+	}
 	strategy := adjustCompactionStrategy(profile, baseSystem, "", tools)
 	strategy.UseLLMSummary = true
 	summary, err := lr.llmSummarizeMessages(ctx, p, chatModelID, convertMessages(history, messageConvertOpts{}), strategy, "", itemRef)
@@ -172,6 +211,11 @@ func (lr *LoopRunner) summarizeFallbackHistory(
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return "", false
+	}
+	if cache != nil {
+		cache.key = fallbackSummaryCacheKey(itemRef.SessionID, history)
+		cache.summary = summary
+		cache.ok = true
 	}
 	return summary, true
 }
