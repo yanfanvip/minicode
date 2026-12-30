@@ -22,6 +22,7 @@ type providerConfigResponse struct {
 	BaseURL          string          `json:"baseUrl"`
 	ParamPolicy      json.RawMessage `json:"paramPolicy,omitempty"`
 	ReasoningContext string          `json:"reasoningContext,omitempty"` // auto|on|off
+	ImageCache       string          `json:"imageCache,omitempty"`       // off|auto|on
 	UpdatedAt        int64           `json:"updatedAt"`
 	EnvKeySet        bool            `json:"envKeySet"`
 	EnvBaseURLSet    bool            `json:"envBaseURLSet"`
@@ -123,6 +124,7 @@ func (s *Server) handleGetProviderConfigs(w http.ResponseWriter, r *http.Request
 			BaseURL:          masked.BaseURL,
 			ParamPolicy:      masked.ParamPolicy,
 			ReasoningContext: masked.ReasoningContext,
+			ImageCache:       masked.ImageCache,
 			UpdatedAt:        masked.UpdatedAt,
 			IsCustom:         true,
 			OpenAICompat:     true,
@@ -205,6 +207,19 @@ func (s *Server) handleSetProviderConfig(w http.ResponseWriter, r *http.Request)
 	}
 	if incoming.ReasoningContext == "" {
 		incoming.ReasoningContext = session.ReasoningContextAuto
+	}
+	// Preserve the existing image-cache mode when omitted; an explicit
+	// "off"/"auto"/"on" replaces it.
+	if strings.TrimSpace(incoming.ImageCache) == "" {
+		incoming.ImageCache = existing.ImageCache
+	} else if mode, ok := session.NormalizeImageCache(strings.TrimSpace(incoming.ImageCache)); ok {
+		incoming.ImageCache = mode
+	} else {
+		http.Error(w, "invalid imageCache", http.StatusBadRequest)
+		return
+	}
+	if incoming.ImageCache == "" {
+		incoming.ImageCache = "off"
 	}
 	if resolvedName == "" {
 		resolvedName = existing.DisplayName

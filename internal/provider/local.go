@@ -425,6 +425,13 @@ func (e *LocalEmbedder) buildORTPipeline(ctx context.Context) error {
 	if p := ortLibraryPath(); p != "" {
 		libOpts = append(libOpts, options.WithOnnxLibraryPath(p))
 	}
+	// ORT CPU BFCArena 默认开启：预分配并长期持有大块 arena（实测 embedder
+	// 初始化 +145MB 常驻）。MINICODE_ORT_ARENA=0/false/off 关闭 arena，改用
+	// 每次分配即时归还的路径，验证关掉后 RSS 下降（内存优化批量方案项 4）。
+	if v := strings.TrimSpace(os.Getenv("MINICODE_ORT_ARENA")); v == "0" ||
+		strings.EqualFold(v, "false") || strings.EqualFold(v, "off") {
+		libOpts = append(libOpts, options.WithCPUMemArena(false))
+	}
 
 	origProcs := runtime.GOMAXPROCS(maxEmbedGoProcs)
 	session, err := hugot.NewORTSession(ctx, libOpts...)

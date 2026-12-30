@@ -8,9 +8,10 @@ type CustomConfig struct {
 	ProviderType     string
 	APIKey           string
 	BaseURL          string
-	ParamPolicy      *ParamPolicy
-	ReasoningContext string // "auto" | "on" | "off"; empty means auto
-}
+			ParamPolicy      *ParamPolicy
+		ReasoningContext string // "auto" | "on" | "off"; empty means auto
+		ImageCache       string // "off" | "auto" | "on"; empty means off
+	}
 
 // BuildCustomProviders registers only custom/* providers from saved configs.
 func BuildCustomProviders(configs []CustomConfig) map[string]Provider {
@@ -36,6 +37,9 @@ func BuildCustomProviders(configs []CustomConfig) map[string]Provider {
 		}
 		if setter, ok := p.(ReasoningContextSetter); ok {
 			setter.SetReasoningContext(cfg.ReasoningContext)
+		}
+		if setter, ok := p.(imageCacheSetter); ok {
+			setter.SetImageCache(cfg.ImageCache)
 		}
 		providers[cfg.ID] = p
 	}

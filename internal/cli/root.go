@@ -21,7 +21,8 @@ var (
 	showVersion bool
 )
 
-// version is injected via -ldflags "-X main.version=..." at build time.
+// version is set from main.version via SetVersion (a hardcoded source
+// constant kept in sync with fn-apps/manifest by source/build.sh).
 // SetVersion is called from main.go to pass the value to this package.
 var version = "dev"
 

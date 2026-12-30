@@ -49,6 +49,11 @@ type OpenAIProvider struct {
 	// context" control (ReasoningContextAuto/On/Off). Empty means auto.
 	reasoningContext string
 
+	// imageCache is the tri-state "keep already-sent images verbatim within
+	// the turn" control (imageCacheOff/Auto/On). Empty means off (previous
+	// behavior: always degrade to text placeholders).
+	imageCache string
+
 	// reasoningContentSuppressed 记录端点已明确拒绝 message 级
 	// reasoning_content 字段（严格校验/passthrough 网关），置位后不再回传，
 	// 避免每个请求都先撞一次 400。
@@ -78,6 +83,12 @@ func (p *OpenAIProvider) SetParamPolicy(policy *ParamPolicy) {
 // control ("auto" | "on" | "off"; empty resets to auto).
 func (p *OpenAIProvider) SetReasoningContext(mode string) {
 	p.reasoningContext = mode
+}
+
+// SetImageCache installs the provider-level "keep already-sent images verbatim
+// within the turn" control ("off" | "auto" | "on"; empty resets to off).
+func (p *OpenAIProvider) SetImageCache(mode string) {
+	p.imageCache = mode
 }
 
 // finalizeBody merges model-level RequestParams and then applies the

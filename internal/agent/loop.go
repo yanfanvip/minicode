@@ -890,8 +890,15 @@ outerLoop:
 		// 请求内重复出现的同一张）降级为描述/占位，不再重复计视觉 token。
 		// sentThisStep 是本次请求实际附带的图片，在响应被采纳后才 mark（见下），
 		// 避免重试/失败先把图丢掉。
+		// P4 开关：provider.KeepOriginalSentImages 为真（image_cache=on，或
+		// auto 且端点有前缀缓存）时保留原图走 cache-read 计费——tracker 传
+		// nil 只做请求内同图去重，不做 turn 间降级。
 		var sentThisStep []string
-		modelMessages, sentThisStep = dropSentImages(modelMessages, sentImages, lr.imageDescriberFor(p, modelID))
+		dropTracker := sentImages
+		if provider.KeepOriginalSentImages(p) {
+			dropTracker = nil
+		}
+		modelMessages, sentThisStep = dropSentImages(modelMessages, dropTracker, lr.imageDescriberFor(p, modelID))
 
 		// Refresh the agent's own checklist every step: task_summary(record/done)
 		// and task_summary(progress) write to the DB, and a long turn runs many

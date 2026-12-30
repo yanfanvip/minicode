@@ -30,6 +30,14 @@ if [ -f "$VERSION_FILE" ]; then
 fi
 echo "==> Building version: ${VERSION}"
 
+# 版本号硬编码进 main.go 源码常量（不再用 -X main.version 注入）：
+# manifest 更新后同步 sed 源码，注入失败兜底显示 dev 的问题随之消失。
+# manifest 缺失（VERSION=dev）时不改写源码，保留上次的真实版本。
+if [ "$VERSION" != "dev" ]; then
+  sed -i "s/^var version = \".*\"/var version = \"${VERSION}\"/" "${ROOT}/main.go"
+  echo "==> Synced main.go version -> ${VERSION}"
+fi
+
 GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_subset grammar_subset_go grammar_subset_python grammar_subset_javascript grammar_subset_typescript grammar_subset_tsx grammar_subset_java grammar_subset_rust grammar_subset_c grammar_subset_cpp grammar_subset_c_sharp grammar_subset_swift grammar_subset_kotlin grammar_subset_scala grammar_subset_dart grammar_subset_zig grammar_subset_objc grammar_subset_elixir grammar_subset_haskell grammar_subset_bash grammar_subset_php grammar_subset_ruby grammar_subset_perl grammar_subset_lua grammar_subset_r grammar_subset_vue grammar_subset_svelte grammar_subset_angular grammar_subset_html grammar_subset_css grammar_subset_scss grammar_subset_json grammar_subset_yaml grammar_subset_toml grammar_subset_xml grammar_subset_markdown grammar_subset_sql grammar_subset_graphql grammar_subset_proto grammar_subset_make grammar_subset_cmake grammar_subset_dockerfile}"
 
 # ── Embedding runtime dependencies (Linux / fnpack only) ─────────────────────
@@ -128,8 +136,11 @@ build_one() {
     cp -f "$DEPS_DIR/model.onnx" "$BUNDLE_ASSETS_DIR/model.onnx"
     cp -f "$DEPS_DIR/libonnxruntime.so" "$BUNDLE_ASSETS_DIR/libonnxruntime.so"
   fi
+  # -gcflags="all=-l" 禁用内联：减少编译期内存峰值与运行时小对象分配
+  # （内存优化批量方案项 2；代价是热路径略慢，可接受）。
+  # 版本号已由上方 sed 硬编码进 main.go，不再传 -X main.version。
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$cgo" CGO_LDFLAGS="$cgo_ldflags" \
-    go build -tags "$tags" -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${out}" .
+    go build -tags "$tags" -ldflags "-s -w" -gcflags="all=-l" -o "dist/${out}" .
 }
 
 # The targets share nothing — a separate build cache entry per GOOS, separate output

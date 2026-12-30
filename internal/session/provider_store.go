@@ -23,7 +23,12 @@ type ProviderConfig struct {
 	// back into the request context: "auto" (default, decide by endpoint
 	// compatibility), "on" (always include), "off" (never include).
 	ReasoningContext string `json:"reasoningContext,omitempty"`
-	UpdatedAt        int64  `json:"updatedAt"`
+	// ImageCache controls whether images already sent within a turn are kept
+	// verbatim for prompt cache-read instead of degraded to text: "off"
+	// (default, always degrade), "auto" (keep only when the endpoint has a
+	// usable prefix cache), "on" (always keep).
+	ImageCache string `json:"imageCache,omitempty"`
+	UpdatedAt  int64  `json:"updatedAt"`
 }
 
 // Reasoning context tri-state values (see ReasoningContext field).
@@ -46,6 +51,20 @@ func NormalizeReasoningContext(v string) (string, bool) {
 	}
 }
 
+// NormalizeImageCache maps empty/unknown values to "off" (previous behavior:
+// always degrade sent images) and validates the rest. ok is false when the
+// value is non-empty and not a valid mode.
+func NormalizeImageCache(v string) (string, bool) {
+	switch v {
+	case "":
+		return "off", true
+	case "off", "auto", "on":
+		return v, true
+	default:
+		return "", false
+	}
+}
+
 // GetProviderConfig returns the stored config for a provider. Returns a zero-value
 // config (empty fields) when no row exists.
 func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, error) {
@@ -53,9 +72,9 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 	var updated int64
 	var policyRaw string
 	err := database.QueryRow(
-		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), time_updated FROM provider_config WHERE provider_id = ?`,
+		`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), COALESCE(image_cache, 'off'), time_updated FROM provider_config WHERE provider_id = ?`,
 		providerID,
-	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &updated)
+	).Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &c.ImageCache, &updated)
 	if err == sql.ErrNoRows {
 		return &ProviderConfig{ProviderID: providerID}, nil
 	}
@@ -64,13 +83,14 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 	}
 	c.ParamPolicy = rawParamPolicy(policyRaw)
 	c.ReasoningContext, _ = NormalizeReasoningContext(c.ReasoningContext)
+	c.ImageCache, _ = NormalizeImageCache(c.ImageCache)
 	c.UpdatedAt = updated
 	return &c, nil
 }
 
 // GetAllProviderConfigs returns stored configs for all providers.
 func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
-	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), time_updated FROM provider_config`)
+	rows, err := database.Query(`SELECT provider_id, COALESCE(display_name, ''), COALESCE(provider_type, 'openai_compat'), api_key, base_url, COALESCE(param_policy, ''), COALESCE(reasoning_context, 'auto'), COALESCE(image_cache, 'off'), time_updated FROM provider_config`)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -79,11 +99,12 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 	for rows.Next() {
 		var c ProviderConfig
 		var policyRaw string
-		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ProviderID, &c.DisplayName, &c.ProviderType, &c.APIKey, &c.BaseURL, &policyRaw, &c.ReasoningContext, &c.ImageCache, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.ParamPolicy = rawParamPolicy(policyRaw)
 		c.ReasoningContext, _ = NormalizeReasoningContext(c.ReasoningContext)
+		c.ImageCache, _ = NormalizeImageCache(c.ImageCache)
 		out = append(out, &c)
 	}
 	return out, rows.Err()
@@ -108,13 +129,18 @@ func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
 	} else {
 		c.ReasoningContext = ReasoningContextAuto
 	}
+	if mode, ok := NormalizeImageCache(c.ImageCache); ok {
+		c.ImageCache = mode
+	} else {
+		c.ImageCache = "off"
+	}
 	policyRaw := string(c.ParamPolicy)
 	if policyRaw == "null" {
 		policyRaw = ""
 	}
 	_, err := database.Exec(`
-		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, param_policy, reasoning_context, time_updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO provider_config (provider_id, display_name, provider_type, api_key, base_url, param_policy, reasoning_context, image_cache, time_updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider_id) DO UPDATE SET
 			display_name      = excluded.display_name,
 			provider_type     = excluded.provider_type,
@@ -122,8 +148,9 @@ func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
 			base_url          = excluded.base_url,
 			param_policy      = excluded.param_policy,
 			reasoning_context = excluded.reasoning_context,
+			image_cache       = excluded.image_cache,
 			time_updated      = excluded.time_updated
-	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, policyRaw, c.ReasoningContext, Now())
+	`, c.ProviderID, c.DisplayName, c.ProviderType, c.APIKey, c.BaseURL, policyRaw, c.ReasoningContext, c.ImageCache, Now())
 	if err != nil {
 		return fmt.Errorf("set provider config: %w", err)
 	}

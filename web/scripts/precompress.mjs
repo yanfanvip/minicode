@@ -71,7 +71,9 @@ for (const file of files) {
     continue;
   }
 
-  const gz = gzipSync(raw, { level: 9 });
+  // level 1（原 9）：打包时间/临时内存大减，二进制体积仅略增——
+  // 这些资产浏览器只拉一次，压缩率不值得 level 9 的 CPU 成本。
+  const gz = gzipSync(raw, { level: 1 });
   if (gz.length >= raw.length * MIN_RATIO) {
     after += raw.length;
     continue;

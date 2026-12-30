@@ -436,6 +436,7 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 			BaseURL:          cfg.BaseURL,
 			ParamPolicy:      parseParamPolicy(cfg.ParamPolicy),
 			ReasoningContext: cfg.ReasoningContext,
+			ImageCache:       cfg.ImageCache,
 		})
 	}
 	providers := provider.BuildCustomProviders(customCfgs)
