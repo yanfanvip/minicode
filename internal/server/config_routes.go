@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -172,6 +173,17 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	for _, e := range byID {
 		result = append(result, e)
 	}
+	// Map iteration order is randomized per call; without a stable sort the
+	// list reshuffles on every /models response (e.g. toggling a model off).
+	sort.Slice(result, func(i, j int) bool {
+		if a, b := result[i].ProviderID, result[j].ProviderID; a != b {
+			return a < b
+		}
+		if a, b := result[i].Name, result[j].Name; a != b {
+			return a < b
+		}
+		return result[i].ID < result[j].ID
+	})
 	if result == nil {
 		result = []ModelEntry{}
 	}
