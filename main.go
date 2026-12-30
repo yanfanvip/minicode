@@ -11,7 +11,7 @@ import (
 // version 硬编码为源码常量（与 fn-apps/manifest 同步，由 source/build.sh
 // 的 sed 自动更新）。不再依赖 -ldflags "-X main.version" 注入——注入失败
 // 也显示真实版本，不会退化成 "dev"。
-var version = "3.2.7"
+var version = "3.2.8"
 
 func main() {
 	// fnOS 等通过 CGI 启动时不传 LANG/LC_*，进程落到 POSIX locale，导致
