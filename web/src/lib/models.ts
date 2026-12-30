@@ -6,7 +6,7 @@ export function isSelectableModel(m: ModelInfo): boolean {
   return m.providerAvailable !== false;
 }
 
-/** Models available for build flows (call graph, doc index) — any configured provider. */
+/** Models available for doc index and background flows — any configured provider. */
 export function selectableModels(models: ModelInfo[]): ModelInfo[] {
   return models.filter(isSelectableModel);
 }

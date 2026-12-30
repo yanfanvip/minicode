@@ -24,7 +24,6 @@
   "devDependencies": {
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
-    "d3": "^7.9.0",
     "highlight.js": "^11.11.1",
     "katex": "^0.16.47",
     "monaco-editor": "^0.55.1",

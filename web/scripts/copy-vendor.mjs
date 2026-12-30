@@ -126,7 +126,6 @@ let copied = 0;
 const monacoVer = await pkgVersion(join(nm, 'monaco-editor'));
 const plotlyVer = await pkgVersion(join(nm, 'plotly.js-dist-min'));
 const mermaidVer = await pkgVersion(join(nm, 'mermaid'));
-const d3Ver = await pkgVersion(join(nm, 'd3'));
 const katexVer = await pkgVersion(join(nm, 'katex'));
 const hljsVer = await pkgVersion(join(nm, 'highlight.js'));
 const xtermVer = await pkgVersion(join(nm, '@xterm', 'xterm'));
@@ -185,19 +184,6 @@ copied += copyResults.filter(Boolean).length;
 // Runs unconditionally rather than behind the manifest: it is one readdir, and it
 // self-heals a tree copied by an older version of this script.
 const prunedLocales = await pruneMonacoLocales();
-
-if (
-  await buildIifeIfNeeded(
-    manifest,
-    'esbuild:d3',
-    join(root, 'scripts', 'd3-vendor-entry.mjs'),
-    join(vendorDir, 'd3.min.js'),
-    '', // side-effect entry sets globalThis.d3
-    d3Ver,
-  )
-) {
-  copied++;
-}
 
 if (
   await buildIifeIfNeeded(

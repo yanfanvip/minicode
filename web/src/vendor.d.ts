@@ -17,10 +17,6 @@ interface KatexAPI {
   ): string;
 }
 
-/** Minimal d3 subset used at runtime. */
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-interface D3Like extends Record<string, unknown> {}
-
 /** AMD require function — callable and may carry config paths. */
 // eslint-disable-next-line @typescript-eslint/no-empty-obj-type
 interface AMDRequire extends Record<string, unknown> {
@@ -43,7 +39,6 @@ declare global {
     monaco?: typeof Monaco;
     hljs?: HljsAPI;
     katex?: KatexAPI;
-    d3?: D3Like;
     Terminal?: new (options?: Record<string, unknown>) => {
       loadAddon(addon: unknown): void;
       open(el: HTMLElement): void;

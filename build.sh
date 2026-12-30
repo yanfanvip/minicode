@@ -6,17 +6,6 @@
 # CGO_ENABLED=0 keeps cross-compilation simple (no C toolchain).
 # Unix PTY uses creack/pty; Windows uses go-pty (ConPTY, also CGO-free).
 #
-# GRAMMAR_TAGS selects which tree-sitter grammars are embedded. gotreesitter
-# embeds all ~206 by default, about 20 MB of the binary; the default below is a
-# grammar_subset build with the 41 languages minicode indexes (129.7 MB total
-# binary vs 135.5 MB for grammar_set_core, 142 MB for everything). Files whose
-# language is not selected are skipped by DetectLanguage during indexing, so
-# only symbol-index coverage shrinks — file read/grep/edit are unaffected.
-# Build with GRAMMAR_TAGS=grammar_set_core (or empty for all) to widen coverage.
-#
-# When editing the list: one grammar_subset_<lang> tag per language, names match
-# the blob files (e.g. grammar_subset_c_sharp). grammar_subset and
-# grammar_set_core are mutually exclusive build tags.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,7 +27,6 @@ if [ "$VERSION" != "dev" ]; then
   echo "==> Synced main.go version -> ${VERSION}"
 fi
 
-GRAMMAR_TAGS="${GRAMMAR_TAGS-grammar_subset grammar_subset_go grammar_subset_python grammar_subset_javascript grammar_subset_typescript grammar_subset_tsx grammar_subset_java grammar_subset_rust grammar_subset_c grammar_subset_cpp grammar_subset_c_sharp grammar_subset_swift grammar_subset_kotlin grammar_subset_scala grammar_subset_dart grammar_subset_zig grammar_subset_objc grammar_subset_elixir grammar_subset_haskell grammar_subset_bash grammar_subset_php grammar_subset_ruby grammar_subset_perl grammar_subset_lua grammar_subset_r grammar_subset_vue grammar_subset_svelte grammar_subset_angular grammar_subset_html grammar_subset_css grammar_subset_scss grammar_subset_json grammar_subset_yaml grammar_subset_toml grammar_subset_xml grammar_subset_markdown grammar_subset_sql grammar_subset_graphql grammar_subset_proto grammar_subset_make grammar_subset_cmake grammar_subset_dockerfile}"
 
 # ── Embedding runtime dependencies (Linux / fnpack only) ─────────────────────
 # The Linux build compiles with CGO + `-tags ORT` so the embedder runs on the
@@ -117,17 +105,17 @@ echo "==> Building web UI..."
 # Remove stale release binaries accidentally written into web/dist by older scripts.
 rm -f web/dist/minicode-* web/dist/*.exe
 
-echo "==> Building Go binaries (CGO_ENABLED=${CGO_ENABLED:-0}, tags='${GRAMMAR_TAGS}')..."
+echo "==> Building Go binaries (CGO_ENABLED=${CGO_ENABLED:-0})..."
 mkdir -p dist
 
 build_one() {
   local goos=$1 goarch=$2 out=$3
-  local cgo="${CGO_ENABLED:-0}" tags="$GRAMMAR_TAGS" cgo_ldflags=""
+  local cgo="${CGO_ENABLED:-0}" tags="" cgo_ldflags=""
   if [ "$goos" = "linux" ]; then
     # Linux ships the int8 embedding model on the ONNX Runtime backend.
     prepare_deps
     cgo=1
-    tags="$GRAMMAR_TAGS ORT"
+    tags="ORT"
     cgo_ldflags="-L${DEPS_DIR}"
     # Stage the runtime files for go:embed (internal/bundle). The windows
     # target never reads this directory (build-tagged out), so the parallel
