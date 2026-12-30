@@ -2,7 +2,7 @@
 
 **本地运行的智能编码工作台 — 上下文工程、Plan 并行交付、知识图谱记忆**
 
-单个 Go 二进制 + 内嵌 Web UI，代码留在本机。支持 Claude、GPT、OpenRouter、Ollama 及 20+ 国内模型提供商，可在设置中随时切换。
+单个 Go 二进制 + 内嵌 Web UI，代码留在本机。支持 Anthropic、OpenAI、OpenRouter、Ollama 及 40+ 模型提供商预设（阿里云百炼、小米 MiMo、火山引擎、DeepSeek、智谱、阶跃星辰、llama.cpp、OpenCode 等），可在设置中随时切换。
 
 > **声明**：本项目**无遥测代码、无后门、无商业组件**，不收集、不上传任何用户数据；全部功能代码开源可审计，仅在你主动配置的模型提供商处产生请求。
 
@@ -44,7 +44,7 @@ go run . serve --port 9595 --webroot /app/minicode
 
 ### Agent 编码助手
 
-Chat / Agent 双模式切换，支持多会话历史与实时 Token 统计。移动端自适应布局。
+Chat / Agent 双模式切换，支持多会话历史与实时 Token 统计，思考档位（关/低/中/高）随时调节。移动端自适应布局。
 
 ![桌面端 Agent](assets/主agent.png)
 ![移动端 Agent](assets/mobile_agent.png)
@@ -54,6 +54,21 @@ Chat / Agent 双模式切换，支持多会话历史与实时 Token 统计。移
 在 **Plan** 页面描述目标，与规划 Agent 讨论方案后锁定计划；系统自动拆解任务并在 Kanban 看板上并行执行，完成后自动 commit、push 并创建 PR。
 
 ![Plan 计划看板](assets/计划看板.png)
+![移动端 Plan 看板](assets/mobile_计划看板.png)
+
+### 项目笔记
+
+Agent 在任务中沉淀的架构、流程、约定笔记，按主题检索复用；支持手动新建与编辑。
+
+![项目笔记](assets/笔记.png)
+![笔记详情](assets/笔记详情.png)
+![移动端笔记](assets/mobile_笔记.png)
+
+### 文档索引
+
+对 `.txt` / `.md` / `.mdc` / `.rst` 文档按节建立索引与语义检索，Agent 通过 `project_context` 按主题浏览。
+
+![文档索引](assets/文档索引.png)
 
 ### 文件浏览器
 
@@ -69,13 +84,20 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 ![桌面端缓存监控](assets/缓存监控.png)
 ![移动端缓存监控](assets/mobile_缓存监控.png)
 
+### 内置控制台与指令历史
+
+会话页内置终端（快捷键 `Ctrl` + 反引号键），与 Agent 共享工作区；指令历史侧栏可回看本会话发过的历史指令。
+
+![内置控制台](assets/终端.png)
+![指令历史](assets/指令历史.png)
+
 ### 设置中心
 
-**常规**：Agent 记忆、Web 搜索等工作区级开关。
+**常规**：Agent 记忆、Web 搜索、总结模型等工作区级开关。
 
 ![通用设置](assets/设置1.png)
 
-**模型**：内置 20+ 国内提供商预设（阿里云百炼、小米 MiMo、智谱、阶跃星辰等），支持 OpenAI 兼容自定义端点，保存后热重载。
+**模型**：内置 40+ 模型提供商预设（阿里云百炼、小米 MiMo、智谱、阶跃星辰等），支持 OpenAI 兼容自定义端点，保存后热重载；可按提供商配置「提交思考内容到上下文」与图片缓存策略。
 
 ![模型提供商列表](assets/模型提供商.png)
 ![添加模型提供商](assets/模型设置.png)
@@ -83,6 +105,14 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 **MCP**：与 Cursor 格式兼容，支持本地 stdio 与远程 SSE/HTTP，可视化编辑器 + 高级 JSON 双模式。
 
 ![MCP 工具配置](assets/mcp工具.png)
+
+**技能（Skills）**：`<data-dir>/skills` 下的指令包（含 `SKILL.md` 入口），系统提示词只列名称与路径，Agent 按需读取；支持本地路径、网络 zip 与上传安装。
+
+![技能设置](assets/技能.png)
+
+**关于**：版本、构建信息与许可证。
+
+![关于](assets/关于.png)
 
 ---
 
@@ -92,13 +122,16 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 | ---- | ---- |
 | **Chat / Agent 双模式** | 首页与会话页提供 **Chat**（只读，可查阅代码库）与 **Agent**（完整读写与执行）。Plan 不在编码会话中切换，见 [Plan 模式](#plan-模式)。 |
 | **Plan 模式** | 在 Web UI 的 **Plan** 页面（`/plan`）描述目标、锁定计划、拆解任务并在 Kanban 上并行执行，自动提交并创建 PR。 |
-| **上下文工程** | 通过知识图谱 `memory_recall`、历史压缩等方式，长会话显著降低 Token 消耗并提高相关性。 |
+| **上下文工程** | 通过知识图谱 `memory_recall`、历史压缩、长思考分级压缩等方式，长会话显著降低 Token 消耗并提高相关性。 |
 | **Agent 记忆** | Topic → Concept → Fact 层级 + 向量检索，跨会话保留代码库与决策上下文（在 **设置 → 通用 → Agent 记忆** 中启用）。 |
-| **文档索引** | 支持 30+ 种源码/文本文件的文档索引与导航。 |
+| **项目笔记** | Agent 沉淀的架构/流程/约定笔记（支持手动新建编辑），全文检索 + 向量检索。 |
+| **文档索引** | 对 `.txt` / `.md` / `.mdc` / `.rst` 文档分节索引，`project_context` 按主题浏览项目结构。 |
+| **技能（Skills）** | 全局技能目录安装指令包，Agent 在任务相关时按需读取 `SKILL.md`。 |
 | **缓存监控** | KV Cache 命中率、Token 用量、压缩事件可视化，按会话与模型维度统计。 |
-| **多模型提供商** | Anthropic、OpenAI、OpenRouter、Ollama 及国内主流云厂商；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启。 |
+| **多模型提供商** | Anthropic、OpenAI、OpenRouter、Ollama 及 40+ 预设；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启；思考档位四档统一（关/低/中/高）。 |
 | **MCP 工具扩展** | 通过 `mcp.json` 接入外部 MCP 服务器，工具名格式 `服务器ID__工具名`。 |
-| **单二进制自托管** | 内嵌 SolidJS 前端，无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。 |
+| **内置控制台** | Web 页面内置终端（快捷键 `Ctrl` + 反引号键），与 Agent 共享工作区，支持多标签。 |
+| **单二进制自托管** | 内嵌 SolidJS 前端与本地 Embedding 运行时（模型 + ONNX Runtime），无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。 |
 
 ---
 
@@ -144,6 +177,7 @@ minicode serve [选项]
 | `--type` | | `tcp` | 监听方式：`tcp`（HTTP）或 `sockets`（Unix 域套接字） |
 | `--socket-path` | | `<data-dir>/minicode.sock` | Unix 套接字文件路径（仅 `--type=sockets` 时生效） |
 | `--webroot` | | 空 | Web UI 与 API 的路径前缀（如 `/app/minicode`） |
+| `--version` | `-v` | | 打印版本号并退出 |
 
 ```bash
 # 默认启动（TCP，http://localhost:9595）
@@ -186,9 +220,13 @@ minicode serve --webroot /app/minicode
 | ---- | ---- |
 | `MINICODE_DATA_DIR` | 统一数据目录（等同于 `--data-dir`） |
 | `MINICODE_SOCKET_PATH` | Unix 套接字文件路径（等同于 `--socket-path`，仅 socket 模式） |
+| `MINICODE_TYPE` / `MINICODE_WEBROOT` | 等同于 `--type` / `--webroot` |
 | `MINICODE_EMBED_MODEL_DIR` | 覆盖内置 Embedding 模型缓存目录 |
 | `MINICODE_EMBED_MODEL` | 覆盖远程 Embedding 模型名称（如 `text-embedding-3-large`） |
 | `MINICODE_MEMORY_DB_PATH` | 覆盖 Agent 记忆数据库路径（默认 `~/.minicode/memory.db`） |
+| `MINICODE_ORT_LIB` | 覆盖 ONNX Runtime 动态库路径（默认内嵌释放 / 程序同目录） |
+| `MINICODE_ORT_ARENA` | 设为 `0`/`false`/`off` 关闭 ORT BFCArena，降低常驻内存（约省 45MB） |
+| `MINICODE_EMBED_MAXPROCS` | 本地 Embedding 计算的线程数上限 |
 
 #### 日志
 
@@ -196,6 +234,18 @@ minicode serve --webroot /app/minicode
 | ---- | ---- |
 | `MINICODE_LOG_LEVEL` | `debug` / `info` / `warn` / `error` |
 | `MINICODE_LOG_FORMAT` | `json` 或文本 |
+
+#### 性能与上下文
+
+| 变量 | 说明 |
+| ---- | ---- |
+| `MINICODE_PPROF` | 设为 `1` 启用 Go pprof 诊断端点（默认 `127.0.0.1:6060`），也可指定 `host:port`；默认关闭 |
+| `GOGC` | Go GC 百分比（默认 50，优先降低内存峰值） |
+| `GOMEMLIMIT` | Go 内存软上限（默认 4GiB） |
+| `MINICODE_TOOL_READ_KEEP_WINDOW` | 保留未压缩的最近 N 条工具结果（默认 5） |
+| `MINICODE_TOOL_MAX_UNCOMPRESSED_BYTES` | 超过该字节数的 read 结果会被压缩（默认 12288） |
+| `MINICODE_TOOL_RESULT_TOKEN_BUDGET` | 工具结果总 Token 预算，超出时压缩最旧结果（默认 80000） |
+| `MINICODE_TOOL_WRITE_COMPRESS` | 设为 `0`/`false` 关闭 write 工具结果摘要（默认开启） |
 
 #### 网页搜索（可选）
 
@@ -305,6 +355,20 @@ MiniCode 从环境变量与 Web **设置 → 模型** 读取提供商配置；Ke
 
 并行任务遵循**文件归属**规则：不并行修改同一文件，链式任务共享分支以减少冲突。
 
+### 项目笔记与文档索引
+
+- **项目笔记**（`/notes`）：Agent 在任务中通过 `notebook` 沉淀的架构/流程/约定笔记，支持手动新建、编辑与删除，按主题检索复用。
+- **文档索引**（`/docindex`）：对 `.txt` / `.md` / `.mdc` / `.rst` 文档分节索引；Agent 通过 `project_context` 按主题浏览项目结构。
+
+### 技能（Skills）
+
+在 **设置 → 技能** 中安装指令包（含 `SKILL.md` 入口），安装目录为 `<data-dir>/skills/`。系统提示词只包含每个技能的名称、一句话描述与入口路径，Agent 在任务相关时自行 `read` 加载。
+
+### 内置控制台与指令历史
+
+- 会话页点击 **控制台** 按钮（或按 `Ctrl` + 反引号键）打开内置终端，与 Agent 共享工作区。
+- 点击 **指令历史** 图标可回看当前会话发过的历史指令。
+
 ---
 
 ## 全局数据目录（`--data-dir`）
@@ -332,6 +396,9 @@ minicode serve
 .global/
   config.db         # 全局配置（Provider API Key、模型开关、Memory/Search 设置等）
   mcp.json          # MCP 服务器配置（全局）
+  mcp-catalog.json  # 工具清单缓存
+  projects.json     # 已知项目列表
+  skills/           # 技能（Skills）安装目录
   embed-model/      # 本地 Embedding 模型缓存
   minicode.sock     # Unix socket 模式下的套接字
 ```
@@ -340,12 +407,11 @@ minicode serve
 
 ```
 <workspace>/.minicode/
-  minicode.db       # 会话、Doc Index、Notes、Plan、Task
-  memory.db           # Agent 记忆知识图谱
-  notes/              # 笔记 Markdown
-  archives/           # 已归档计划
-  worktrees/          # Plan 模式 Git worktree
-  chain-merges/       # 链式合并临时 worktree
+  minicode.db       # 会话、概述、笔记、Plan、Task、文档索引、记忆图谱（memory.db 同库）
+  plan/             # 计划 Markdown
+  archives/         # 已归档计划
+  worktrees/        # Plan 模式 Git worktree
+  chain-merges/     # 链式合并临时 worktree
 ```
 
 单进程可通过 `?workspace=` 切换多个知识库；全局设置与 MCP 对所有 workspace 生效，业务数据各自隔离。
@@ -355,7 +421,7 @@ minicode serve
 启动时**不会**预下载 ONNX 模型。在 **设置 → 通用 → Agent 记忆** 中选择 Embedding 提供商：
 
 - 远程提供商需在 **设置 → 模型** 中配置 API Key（与聊天模型共用）
-- 内置模型（bge-small-zh-v1.5）仅在首次使用时下载约 90MB 权重
+- 内置模型（bge-small-zh-v1.5）仅在首次使用时下载约 90MB 权重；Linux 发布二进制已内嵌运行时模型与 ONNX Runtime，无需额外下载
 - 可通过 `MINICODE_EMBED_MODEL_DIR` 环境变量覆盖内置模型缓存目录
 
 ---
@@ -375,6 +441,8 @@ build.bat
 ```
 
 产物输出到 `dist/`（6 个平台，见下表）。32 位 Linux（`arm`/`386`）因 hugot 嵌入模型依赖暂不支持交叉编译。
+
+> Linux 发布二进制在 `build.sh` 中会把本地 Embedding 运行时（int8 `model.onnx` 与 `libonnxruntime.so`）暂存到 `internal/bundle/assets/` 并经 `go:embed` 内嵌，运行时优先使用内嵌副本（ORT 库释放到缓存目录），因此单文件即可运行、无需额外部署模型与动态库。
 
 ### 本机单平台
 
