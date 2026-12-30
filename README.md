@@ -527,4 +527,4 @@ Agent 可在对话中渲染：
 
 ## 许可证
 
-[MIT License](LICENSE)
+本项目以 [ogcode v0.9.1](https://github.com/prasenjeet-symon/ogcode/tree/v0.9.1) 为基线，采用标准 [MIT License](LICENSE)。
