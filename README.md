@@ -507,17 +507,6 @@ Agent 可在对话中渲染：
 
 ---
 
-## 相关文档
-
-更详细的设计与实现说明见 [`documents/`](documents/) 目录，例如：
-
-- [Agent / Plan 优化](documents/AgentPlan_Optimization_20260708.md)
-- [Token 优化策略](documents/TokenOptimization_20260708.md)
-- [KV Cache 与上下文压缩](documents/ContextCompaction_KVCache_20260703.md)
-- [缓存监控指南](documents/Cache_Monitoring_Guide.md)
-
----
-
 ## 许可证
 
 本项目以 [ogcode v0.9.1](https://github.com/prasenjeet-symon/ogcode/tree/v0.9.1) 为基线，采用标准 [MIT License](LICENSE)。
