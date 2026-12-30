@@ -46,6 +46,56 @@ func hasFilePart(m *session.MessageWithParts) bool {
 	return false
 }
 
+// turnStartFreeze 冻结当前 turn 的发送范围起点（P1：同 turn 每 step 范围一致）。
+//
+// findTurnStartIndex 每 step 都要扫描消息尾部（悬空 tool 链、turn 边界），
+// 同一 turn 内不同 step 的尾部状态不同，起点可能漂移 → 发送范围变化 →
+// 本应稳定的前缀 hash 翻转。冻结后：同 turn 内所有 step 复用首次计算的
+// 起点，只有新 turn（新用户输入）或冻结锚点失效（compaction 截断/删除）
+// 才重新计算。
+type turnStartFreeze struct {
+	idx  int
+	id   session.MessageID
+	// turn 起点未知（fresh < 0）时的降级发送起点，同样按 ID 锚定冻结——
+	// fallbackTailTurns 依赖消息尾部，未冻结会与 findTurnStartIndex 一样漂移。
+	degraded   int
+	degradedID session.MessageID
+}
+
+// resolveTurnStart 返回本 step 应使用的 turn 起点：
+//   - 未冻结（idx < 0）→ 计算并用消息 ID 锚定；
+//   - 锚点消息仍在且仍是 turn 起点 → 原样复用；
+//   - 锚点失效（compaction 截断/删除）→ 重新计算并重置降级起点。
+//
+// 返回 -1 表示 turn 起点未知，调用方的降级分支应使用 freeze.degraded。
+func resolveTurnStart(messages []*session.MessageWithParts, freeze *turnStartFreeze) int {
+	if freeze.idx >= 0 && freeze.idx < len(messages) &&
+		messages[freeze.idx].Info.ID == freeze.id &&
+		isTurnStartUserMessage(messages[freeze.idx]) {
+		return freeze.idx
+	}
+	fresh := findTurnStartIndex(messages)
+	freeze.idx = fresh
+	if fresh >= 0 {
+		freeze.id = messages[fresh].Info.ID
+		// 新 turn 开始，上一 turn 的降级起点不再适用。
+		freeze.degraded = -1
+		freeze.degradedID = ""
+		return fresh
+	}
+	// 起点未知：冻结降级起点（ID 锚定，compaction 截断后失效重算）。
+	if freeze.degraded >= 0 && freeze.degraded < len(messages) &&
+		messages[freeze.degraded].Info.ID == freeze.degradedID {
+		return fresh
+	}
+	d := fallbackTailTurns(messages, fallbackHistoryTurns)
+	freeze.degraded = d
+	if d >= 0 && d < len(messages) {
+		freeze.degradedID = messages[d].Info.ID
+	}
+	return fresh
+}
+
 // fallbackTailTurns returns the index where the most recent maxTurns user turns
 // begin — the degraded-path replacement for sending the full history when the
 // current turn start cannot be determined (findTurnStartIndex returned -1).

@@ -60,6 +60,40 @@ func ComputeStablePrefixSnapshot(
 	}
 }
 
+// hashSendPayloadPrefix 计算 system + 消息序列的逐条 hash 链（P1：每 step
+// 发送载荷前缀可观测）。同 turn 内多 step 的公共前缀必须字节一致，否则
+// provider 侧前缀 KV cache 会失效。只在 debug 日志开启时调用。
+func hashSendPayloadPrefix(baseSystem string, msgs []provider.ModelMessage) []string {
+	out := make([]string, 0, len(msgs)+1)
+	h := sha256.New()
+	_, _ = h.Write([]byte(baseSystem))
+	out = append(out, hex.EncodeToString(h.Sum(nil))[:16])
+	for _, m := range msgs {
+		h.Reset()
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s",
+			m.Role, m.Content, m.Reasoning, m.ToolCalls, m.ToolCallID)
+		if len(m.Images) > 0 {
+			_, _ = fmt.Fprintf(h, "\x00images=%d", len(m.Images))
+		}
+		out = append(out, hex.EncodeToString(h.Sum(nil))[:16])
+	}
+	return out
+}
+
+// commonPrefixLen 返回两条 hash 链的公共前缀长度（按条计）。
+func commonPrefixLen(a, b []string) int {
+	n := len(a)
+	if len(b) < n {
+		n = len(b)
+	}
+	for i := 0; i < n; i++ {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return n
+}
+
 // SerializeToolCallIDs returns a stable signature of tool-call IDs in message order.
 // Used by tests to assert small compaction preserves structure.
 func SerializeToolCallIDs(messages []provider.ModelMessage) string {

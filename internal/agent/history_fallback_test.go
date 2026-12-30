@@ -117,6 +117,76 @@ func TestIsTurnStartUserMessage_FileOnly(t *testing.T) {
 	}
 }
 
+// P1 回归：同 turn 内每 step 复用冻结的发送范围起点；锚点失效（compaction
+// 截断/删除）才重新计算，turn 起点未知时降级起点同样按 ID 冻结。
+func TestResolveTurnStart_FrozenWithinTurn(t *testing.T) {
+	msgs := makeHistoryMessages()
+	// fixture 的 assistant 消息没有 Finish，findTurnStartIndex 判不出 turn 边界；
+	// 给上一轮收尾消息补 Finish=stop，当前 turn 起点才是 m6（index 6）。
+	stop := "stop"
+	msgs[5].Info.Finish = &stop
+	freeze := &turnStartFreeze{}
+
+	if got := resolveTurnStart(msgs, freeze); got != 6 {
+		t.Fatalf("首算 turn 起点应为 6，got %d", got)
+	}
+	// 同 turn 内追加 assistant/工具消息（step 2/3 的消息尾部变化）：起点必须复用。
+	msgs = append(msgs, &session.MessageWithParts{
+		Info: session.MessageInfo{ID: "m7", Role: session.RoleAssistant},
+		Parts: []session.Part{{Type: session.PartText, Data: textJSON("answer 3")}},
+	})
+	msgs = append(msgs, &session.MessageWithParts{
+		Info: session.MessageInfo{ID: "m8", Role: session.RoleUser},
+		Parts: []session.Part{{Type: session.PartTool, Data: toolPartJSON("t2", "read")}},
+	})
+	if got := resolveTurnStart(msgs, freeze); got != 6 {
+		t.Fatalf("同 turn 内后续 step 必须复用冻结起点 6，got %d", got)
+	}
+	if freeze.id != "m6" {
+		t.Fatalf("冻结锚点应为 m6，got %s", freeze.id)
+	}
+
+	// 锚点消息被截断（compaction 删除）：重新计算而非沿用越界旧值。
+	msgs = append([]*session.MessageWithParts{}, msgs[3:]...)
+	got := resolveTurnStart(msgs, freeze)
+	if got < 0 {
+		t.Fatalf("锚点失效后应重算，got %d", got)
+	}
+	if msgs[got].Info.ID != freeze.id {
+		t.Fatalf("重算后锚点应更新为 %s，got %s", freeze.id, msgs[got].Info.ID)
+	}
+}
+
+// P1 回归：turn 起点未知（findTurnStartIndex = -1）时，降级发送起点
+// （fallbackTailTurns）也必须冻结复用——它同样依赖消息尾部，未冻结会漂移。
+func TestResolveTurnStart_DegradedFrozen(t *testing.T) {
+	// 只有工具结果 user 消息的会话：没有任何 turn start。
+	toolMsg := func(id string) *session.MessageWithParts {
+		return &session.MessageWithParts{
+			Info:  session.MessageInfo{ID: session.MessageID(id), Role: session.RoleUser},
+			Parts: []session.Part{{Type: session.PartTool, Data: toolPartJSON("t"+id, "read")}},
+		}
+	}
+	msgs := []*session.MessageWithParts{toolMsg("a"), toolMsg("b")}
+	freeze := &turnStartFreeze{}
+
+	if got := resolveTurnStart(msgs, freeze); got != -1 {
+		t.Fatalf("无 turn start 应返回 -1，got %d", got)
+	}
+	if freeze.degraded < 0 {
+		t.Fatalf("降级起点应被冻结，got %d", freeze.degraded)
+	}
+	// 追加消息后重新解析：降级起点按 ID 锚定，不重新计算。
+	degradedBefore := freeze.degraded
+	msgs = append(msgs, toolMsg("c"))
+	if got := resolveTurnStart(msgs, freeze); got != -1 {
+		t.Fatalf("仍无 turn start，got %d", got)
+	}
+	if freeze.degraded != degradedBefore {
+		t.Fatalf("同 turn 内降级起点必须复用 %d，got %d", degradedBefore, freeze.degraded)
+	}
+}
+
 func TestFallbackTailTurns_RecentTurnsOnly(t *testing.T) {
 	msgs := makeHistoryMessages() // user turns at 0, 2, 6
 	if got := fallbackTailTurns(msgs, 3); got != 0 {

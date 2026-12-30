@@ -2,11 +2,9 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/minicode/internal/provider"
@@ -16,8 +14,6 @@ func resetReasoningCache() {
 	reasoningCompCache.mu.Lock()
 	defer reasoningCompCache.mu.Unlock()
 	reasoningCompCache.entries = map[string]string{}
-	reasoningCompCache.finalized = map[string]bool{}
-	reasoningCompCache.inflight = map[string]bool{}
 }
 
 type reasoningMockProvider struct {
@@ -246,81 +242,6 @@ func TestCompressReasoning_CacheStable(t *testing.T) {
 	second := compressReasoningForReplay(text)
 	if first != second {
 		t.Fatal("同一文本的压缩结果必须 byte-stable（KV cache 前缀稳定）")
-	}
-}
-
-func waitFinalized(t *testing.T, key string) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		reasoningCompCache.mu.Lock()
-		done := reasoningCompCache.finalized[key]
-		reasoningCompCache.mu.Unlock()
-		if done {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("等待 LLM 摘要定稿超时")
-}
-
-func TestScheduleReasoningSummary_UpgradeFinalizes(t *testing.T) {
-	resetReasoningCache()
-	text := strings.Repeat("深度推理内容。", 4000) // 16000 字 > 5000 触发
-	key := reasoningCacheKey(text)
-
-	lr := &LoopRunner{}
-	mock := &reasoningMockProvider{reply: "要点摘要：结论A，依据B。\n"}
-	lr.scheduleReasoningSummary(context.Background(), mock, "mock-model", text)
-	waitFinalized(t, key)
-
-	got, ok := reasoningCompCache.get(key)
-	if !ok || got != "要点摘要：结论A，依据B。" {
-		t.Fatalf("定稿后应为 LLM 摘要（TrimSpace），got %q ok=%v", got, ok)
-	}
-	// 已定稿，不得再次发起升级。
-	if reasoningCompCache.beginLLM(key) {
-		t.Fatal("定稿后 beginLLM 应拒绝")
-	}
-	// 发送侧入口应命中 LLM 版缓存。
-	if out := compressReasoningForReplay(text); out != "要点摘要：结论A，依据B。" {
-		t.Fatalf("回传应使用 LLM 摘要版，got %q", out)
-	}
-}
-
-func TestScheduleReasoningSummary_FailureKeepsHeuristic(t *testing.T) {
-	resetReasoningCache()
-	text := strings.Repeat("长推理内容。", 4000)
-	key := reasoningCacheKey(text)
-
-	// 先固化启发式版本（发送侧入口）。
-	heuristic := compressReasoningForReplay(text)
-
-	lr := &LoopRunner{}
-	mock := &reasoningMockProvider{err: errors.New("boom")}
-	lr.scheduleReasoningSummary(context.Background(), mock, "mock-model", text)
-	waitFinalized(t, key)
-
-	got, _ := reasoningCompCache.get(key)
-	if got != heuristic {
-		t.Fatalf("LLM 失败应保持启发式版，got %q", got)
-	}
-	if reasoningCompCache.beginLLM(key) {
-		t.Fatal("失败定稿后不得重试")
-	}
-}
-
-func TestScheduleReasoningSummary_SkipsShort(t *testing.T) {
-	resetReasoningCache()
-	text := strings.Repeat("短推理。", 100) // 400 字 ≤ 5000
-	key := reasoningCacheKey(text)
-
-	lr := &LoopRunner{}
-	mock := &reasoningMockProvider{reply: "不应被调用"}
-	lr.scheduleReasoningSummary(context.Background(), mock, "mock-model", text)
-	// 未触发 LLM：key 不在 inflight 且未定稿。
-	if reasoningCompCache.beginLLM(key) == false {
-		t.Fatal("短思考不应占用 LLM 摘要队列")
 	}
 }
 

@@ -612,6 +612,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// + read 工具图），后续 step 降级为描述/占位（见 image_once.go）。
 	sentImages := newSentImageTracker()
 
+	// P1：同 turn 冻结发送范围起点——turn 首 step 计算一次，后续 step 复用，
+	// 避免 findTurnStartIndex 因消息尾部状态变化在 step 间漂移（前缀 KV cache
+	// 必须字节稳定）。新 turn 或锚点失效（compaction 截断）才重新计算。
+	turnFreeze := &turnStartFreeze{}
+	// P1：每 step 发送载荷前缀 hash 链（debug 可观测同 turn 内前缀是否字节一致）。
+	var prevSendHashes []string
+
 outerLoop:
 	for step := 1; step <= maxSteps; step++ {
 		if step == maxSteps {
@@ -830,7 +837,7 @@ outerLoop:
 
 		system := cachedBaseSystem
 
-		turnStartIdx := findTurnStartIndex(messages)
+		turnStartIdx := resolveTurnStart(messages, turnFreeze)
 		var modelMessages []provider.ModelMessage
 		// fallbackHistorySummary carries a hybrid on-the-fly summary of earlier
 		// turns; empty when history is sent verbatim (or absent).
@@ -859,7 +866,12 @@ outerLoop:
 				// Turn start unknown — never send the full history: long sessions
 				// would blow past the context window and bypass every truncation
 				// design. Degrade to the most recent turns instead.
-				degradedStart := fallbackTailTurns(messages, fallbackHistoryTurns)
+				// 降级起点同样按 ID 冻结（fallbackTailTurns 依赖消息尾部，未冻结
+				// 会与 findTurnStartIndex 一样在 step 间漂移）。
+				degradedStart := turnFreeze.degraded
+				if degradedStart < 0 || degradedStart >= len(messages) {
+					degradedStart = fallbackTailTurns(messages, fallbackHistoryTurns)
+				}
 				opts := convertOptsForTurn(messages, degradedStart)
 				modelMessages = toProviderMessages(messages[degradedStart:], false, messages, degradedStart, opts)
 			}
@@ -1058,6 +1070,28 @@ outerLoop:
 			}
 		}
 		streamMessages, hasTrailingContext := injectSessionContextAsTrailing(streamMessages, volatileCtx)
+		// P1：每 step 记录发送载荷前缀 hash（debug 级）。同 turn 内多 step 的
+		// 公共前缀必须字节一致；「同位置 hash 不同」= 前缀中途被改写，打 warning
+		// 定位翻转点（压缩 step 改写属预期，跳过告警）。
+		if slog.Default().Enabled(ctx, slog.LevelDebug) {
+			curSendHashes := hashSendPayloadPrefix(system, streamMessages)
+			if len(prevSendHashes) > 0 && !planResult.DidCompact {
+				common := commonPrefixLen(curSendHashes, prevSendHashes)
+				if common > 0 && common < len(curSendHashes) && common < len(prevSendHashes) {
+					slog.Warn("send payload prefix rewritten mid-turn",
+						"session", sessionID, "step", step,
+						"common_prefix", common,
+						"prev_len", len(prevSendHashes), "cur_len", len(curSendHashes))
+				}
+			}
+			tail := curSendHashes
+			if len(tail) > 3 {
+				tail = tail[len(tail)-3:]
+			}
+			slog.Debug("send payload prefix hash", "session", sessionID, "step", step,
+				"system", curSendHashes[0], "msg_count", len(curSendHashes)-1, "tail", tail)
+			prevSendHashes = curSendHashes
+		}
 		if !planResult.DidCompact || !planResult.CacheReset {
 			// This hash exists only to feed the slog.Debug below (and seed
 			// lastStablePrefixHash for it) — skip the sha256 over the full
@@ -1740,8 +1774,7 @@ outerLoop:
 					slog.Error("create reasoning part", "err", err)
 				}
 			}
-			// 长思考 LLM 摘要异步预热（一次性定稿进压缩缓存，供后续轮回传复用）。
-			lr.scheduleReasoningSummary(ctx, p, modelID, currentReasoning.String())
+					// 长思考 LLM 摘要已移除（P2：只保留确定性启发式压缩，见 reasoning_compress.go）。
 		}
 
 		// Transparent re-issue for corrupted tool-call arguments: a broken

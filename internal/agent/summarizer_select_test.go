@@ -4,7 +4,6 @@ package agent
 // 模型优先于 selectSummarizerModel 启发式；未指定/无法解析时回退自动选择。
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -60,34 +59,5 @@ func TestSummarizerModelOverride(t *testing.T) {
 	noDB := &LoopRunner{Registry: reg}
 	if got := noDB.summarizerModelOverride(); got != "" {
 		t.Fatalf("override without db = %q, want empty", got)
-	}
-}
-
-func TestSummarizeReasoningUsesOverride(t *testing.T) {
-	database := summarizerTestDB(t)
-	mock := &e2eMockProvider{}
-	reg := provider.NewRegistry()
-	reg.Register(mock)
-
-	if err := session.SetSummarizerConfig(database, &session.SummarizerConfig{ModelID: "mock-model"}); err != nil {
-		t.Fatalf("set summarizer config: %v", err)
-	}
-	lr := &LoopRunner{GlobalDB: database, Registry: reg}
-
-	// Long text triggers the LLM path; content is irrelevant here — only the
-	// routed model matters. The heuristic for provider "mock" would pick the
-	// session model ("chat-model"), so the recorded request proves the
-	// user-chosen summarizer model is used instead.
-	longText := ""
-	for i := 0; i < 200; i++ {
-		longText += "推理步骤。"
-	}
-	_, _ = lr.summarizeReasoning(context.Background(), mock, "chat-model", longText)
-
-	if len(mock.calls) == 0 {
-		t.Fatal("expected a summarizer stream request")
-	}
-	if got := mock.calls[0].Model; got != "mock-model" {
-		t.Fatalf("summarizer request model = %q, want mock-model", got)
 	}
 }
