@@ -174,28 +174,8 @@ func (l *Logger) ToolCall(callID, toolName string, input json.RawMessage, output
 	}
 }
 
-// LogMessage logs a generic message line (for misc events).
-func (l *Logger) LogMessage(format string, args ...any) {
-	if !l.Enabled() {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.printf("| "+format+"\n", args...)
-}
-
 func formatLogValue(value string) string {
 	// Preserve every byte of the value while keeping it on one tree-log line.
 	value = strings.ReplaceAll(value, "\r", "")
 	return strings.ReplaceAll(value, "\n", "\\n")
-}
-
-func truncateStr(s string, maxLen int) string {
-	// Replace newlines with literal \n for single-line display
-	s = strings.ReplaceAll(s, "\n", "\\n")
-	s = strings.ReplaceAll(s, "\r", "")
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
 }

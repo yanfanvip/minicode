@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prasenjeet-symon/minicode/internal/paths"
 	"github.com/prasenjeet-symon/minicode/internal/provider"
 )
 
@@ -196,11 +195,6 @@ func (m *Memory) UpdateLastQuestion(ctx context.Context, sessionID, questionText
 	slog.Debug("UpdateLastQuestion: saved", "session", sessionID, "len", len(questionText))
 }
 
-// DefaultDBPath returns the workspace database path (memory is now merged into minicode.db).
-func DefaultDBPath(workspace string) string {
-	return paths.WorkspaceDB(workspace)
-}
-
 // DocumentDefaultCollection is the fallback collection name.
 const DocumentDefaultCollection = "default"
 
@@ -216,14 +210,6 @@ type Document struct {
 type SearchResult struct {
 	Doc   Document `json:"doc"`
 	Score float32  `json:"score"`
-}
-
-// CollectionStats is returned by Stats.
-type CollectionStats struct {
-	Collections int `json:"collections"`
-	Documents   int `json:"documents"`
-	Nodes       int `json:"nodes"`
-	Edges       int `json:"edges"`
 }
 
 // Stats returns total counts across all collections and graph tables.
@@ -244,60 +230,6 @@ func (m *Memory) Stats(ctx context.Context) (col, doc, nodes, edges int, err err
 		return
 	}
 	return
-}
-
-// CreateCollection inserts a new collection.
-func (m *Memory) CreateCollection(ctx context.Context, name string) (int64, error) {
-	now := time.Now().UnixMilli()
-	res, err := m.Store.DB().ExecContext(ctx,
-		`INSERT INTO memory_collection (name, created_at) VALUES (?, ?)`,
-		name, now)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
-// DeleteCollection removes a collection including its documents.
-func (m *Memory) DeleteCollection(ctx context.Context, name string) error {
-	_, err := m.Store.DB().ExecContext(ctx, `DELETE FROM memory_document WHERE collection = ?`, name)
-	if err != nil {
-		return err
-	}
-	_, err = m.Store.DB().ExecContext(ctx, `DELETE FROM memory_collection WHERE name = ?`, name)
-	return err
-}
-
-// UpsertDocument stores or updates a document and computes its embedding using the currently configured embedder.
-func (m *Memory) UpsertDocument(ctx context.Context, collection, content string) (int64, error) {
-	if collection == "" {
-		collection = DocumentDefaultCollection
-	}
-	var emb []float32
-	var embBlob []byte
-	if m.Graph != nil && m.Graph.Embed != nil {
-		vecs, err := m.Graph.Embed.Embed(ctx, []string{content})
-		if err != nil {
-			return 0, fmt.Errorf("embedding failed: %w", err)
-		}
-		if len(vecs) > 0 {
-			emb = vecs[0]
-			embBlob = floatsToBytes(emb)
-		}
-	}
-	now := time.Now().UnixMilli()
-	res, err := m.Store.DB().ExecContext(ctx,
-		`INSERT INTO memory_document (collection, content, embedding, created_at)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(collection, content) DO UPDATE SET
-			 content = excluded.content,
-			 embedding = excluded.embedding,
-			 created_at = excluded.created_at`,
-		collection, content, embBlob, now)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
 }
 
 // floatsToBytes converts a []float32 to a []byte (little-endian).

@@ -1,7 +1,6 @@
 package indexer
 
 import (
-	"sort"
 	"strings"
 )
 
@@ -15,14 +14,4 @@ var docFileExtensions = map[string]struct{}{
 func IsDocFile(ext string) bool {
 	_, ok := docFileExtensions[strings.ToLower(ext)]
 	return ok
-}
-
-// DocFileExtensions returns the supported document extensions in sorted order.
-func DocFileExtensions() []string {
-	exts := make([]string, 0, len(docFileExtensions))
-	for ext := range docFileExtensions {
-		exts = append(exts, ext)
-	}
-	sort.Strings(exts)
-	return exts
 }

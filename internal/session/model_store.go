@@ -6,12 +6,6 @@ import (
 	"github.com/prasenjeet-symon/minicode/internal/db"
 )
 
-func modelStore() *ModelPreferenceStore {
-	return &ModelPreferenceStore{}
-}
-
-type ModelPreferenceStore struct{}
-
 // GetModelPreferences returns all model preference overrides from the database.
 func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 	rows, err := database.Query(

@@ -335,24 +335,6 @@ type ConceptTree struct {
 	RelatedConcepts []string `json:"related,omitempty"`
 }
 
-// BuildTree constructs the hierarchical memory tree for a session.
-func (g *Graph) BuildTree(ctx context.Context, sessionID string) (map[string]TopicTree, error) {
-	return g.BuildTreeFiltered(ctx, sessionID, NodeFilter{})
-}
-
-// BuildTreeFiltered constructs the tree filtered by given bounds.
-func (g *Graph) BuildTreeFiltered(ctx context.Context, sessionID string, f NodeFilter) (map[string]TopicTree, error) {
-	nodes, err := g.Store.ListNodesFiltered(sessionID, f)
-	if err != nil {
-		return nil, err
-	}
-	edges, err := g.Store.ListEdges(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return buildTreeFromNodes(nodes, edges), nil
-}
-
 // BuildLightweightTree builds a lightweight tree ready for LLM consumption.
 func (g *Graph) BuildLightweightTree(ctx context.Context, sessionID string, f NodeFilter, queryVec []float32, limit int) (map[string]TopicTree, []Node, error) {
 	f.Type = TypeFact
@@ -808,16 +790,8 @@ func enrichTreeWithFollowUp(main, extra map[string]TopicTree) map[string]TopicTr
 
 // ──── Text output ────
 
-func LightweightTreeAsText(tree map[string]TopicTree, topFacts []Node) string {
-	return lightweightTreeAsText(tree, topFacts, nil, 0)
-}
-
 func LightweightTreeAsTextWithHighlight(tree map[string]TopicTree, topFacts []Node, relevantKeys map[string]float32) string {
 	return lightweightTreeAsText(tree, topFacts, relevantKeys, 0)
-}
-
-func LightweightTreeAsTextWithLimit(tree map[string]TopicTree, topFacts []Node, maxSummaryChars int) string {
-	return lightweightTreeAsText(tree, topFacts, nil, maxSummaryChars)
 }
 
 func lightweightTreeAsText(tree map[string]TopicTree, topFacts []Node, relevantKeys map[string]float32, summaryLimit int) string {
@@ -896,10 +870,6 @@ func factDisplayText(f Node, limit int) string {
 		return truncate(text, limit)
 	}
 	return text
-}
-
-func fullTreeText(tree map[string]TopicTree, allFacts []Node) string {
-	return LightweightTreeAsText(tree, allFacts)
 }
 
 func semanticTreeText(semanticTree map[string]TopicTree, topFacts []Node) string {

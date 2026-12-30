@@ -105,15 +105,6 @@ func (s *Store) GetNode(id int64) (*CallNode, error) {
 	return scanNode(row)
 }
 
-// GetNodeBySymbol retrieves a call node by directory + package + symbol.
-func (s *Store) GetNodeBySymbol(directory, pkg, symbol string) (*CallNode, error) {
-	row := s.db.QueryRow(`
-		SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at
-		FROM call_node WHERE directory = ? AND package = ? AND symbol = ?
-	`, directory, pkg, symbol)
-	return scanNode(row)
-}
-
 // ListNodesByDirectory returns all call nodes for a directory, optionally filtered by package or kind.
 func (s *Store) ListNodesByDirectory(directory string, pkgFilter string, kindFilter NodeKind) ([]CallNode, error) {
 	query := `SELECT id, directory, package, symbol, file_path, line, end_line, kind, signature, doc, created_at, updated_at

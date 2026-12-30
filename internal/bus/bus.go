@@ -33,11 +33,6 @@ func New(bufSize int) *Bus {
 	return &Bus{bufSize: bufSize}
 }
 
-// DroppedCount returns the total number of events dropped due to full subscriber channels.
-func (b *Bus) DroppedCount() int64 {
-	return atomic.LoadInt64(&b.droppedCount)
-}
-
 func (b *Bus) Publish(eventType string, properties any) {
 	data, err := json.Marshal(properties)
 	if err != nil {
@@ -78,13 +73,6 @@ func (b *Bus) Unsubscribe(ch <-chan Event) {
 			return
 		}
 	}
-}
-
-// Subscribers returns the number of active subscribers (for diagnostics).
-func (b *Bus) Subscribers() int {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return len(b.subs)
 }
 
 // Close drains all subscribers and prevents further Publish. Safe to call multiple times.

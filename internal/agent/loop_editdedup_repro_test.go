@@ -167,7 +167,6 @@ func TestEditDedupCacheSwallowsRepeatedEdit(t *testing.T) {
 type editDedupMockProvider2 struct {
 	round int
 	file  string
-	reads []string
 }
 
 func (m *editDedupMockProvider2) ID() string { return "mock" }

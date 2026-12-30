@@ -184,7 +184,6 @@ func (e *Engine) Explore(ctx context.Context, q Query, callerLimit, calleeLimit 
 		ref := SymbolRef{ID: sym.ID, Directory: sym.Directory}
 		type pair struct {
 			edges []CallEdgeHit
-			err   error
 		}
 		cc, ce := make(chan pair, 1), make(chan pair, 1)
 		go func() {

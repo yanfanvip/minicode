@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -16,61 +15,6 @@ type Hub struct {
 	servers   map[string]*Client
 	tools     map[string]ToolDef
 	toolOwner map[string]string // toolName -> serverID
-}
-
-func NewHub() *Hub {
-	return &Hub{
-		servers:   make(map[string]*Client),
-		tools:     make(map[string]ToolDef),
-		toolOwner: make(map[string]string),
-	}
-}
-
-// ConnectAll connects to the given servers, skipping failures with logging.
-func (h *Hub) ConnectAll(ctx context.Context, servers []ResolvedServer) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	h.closeLocked()
-
-	var firstErr error
-	for _, s := range servers {
-		cfg, err := PrepareServerConfig(s.Config)
-		if err != nil {
-			slog.Debug("mcp server skipped", "id", s.ID, "err", err)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("%s: %w", s.ID, err)
-			}
-			continue
-		}
-		client, err := NewClient(ctx, cfg)
-		if err != nil {
-			slog.Debug("mcp server connect failed", "id", s.ID, "err", err)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("%s: %w", s.ID, err)
-			}
-			continue
-		}
-		h.servers[s.ID] = client
-		for name, td := range client.Tools() {
-			key := QualifyToolName(s.ID, name)
-			desc := td.Description
-			if desc == "" {
-				desc = fmt.Sprintf("MCP tool from %s", s.ID)
-			}
-			h.tools[key] = ToolDef{
-				Name:        key,
-				Description: desc,
-				InputSchema: td.InputSchema,
-			}
-			h.toolOwner[key] = s.ID
-		}
-		slog.Debug("mcp server connected", "id", s.ID, "tools", len(client.Tools()))
-	}
-	if len(h.servers) == 0 && len(servers) > 0 && firstErr != nil {
-		return firstErr
-	}
-	return nil
 }
 
 // QualifyToolName returns the namespaced tool name exposed to the agent.
@@ -98,16 +42,6 @@ func (h *Hub) ConnectedCount() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.servers)
-}
-
-func (h *Hub) ServerIDs() []string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	ids := make([]string, 0, len(h.servers))
-	for id := range h.servers {
-		ids = append(ids, id)
-	}
-	return ids
 }
 
 func (h *Hub) CallTool(ctx context.Context, name string, arguments map[string]any) (string, time.Duration, error) {

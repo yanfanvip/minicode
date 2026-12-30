@@ -1,8 +1,6 @@
 package semindex
 
 import (
-	"time"
-
 	"github.com/prasenjeet-symon/minicode/internal/callgraph"
 )
 
@@ -82,10 +80,6 @@ type SearchFilter struct {
 type SymbolKey struct {
 	Package string
 	Name    string
-}
-
-func nowMillis() int64 {
-	return time.Now().UnixMilli()
 }
 
 func QualifiedName(pkg, name string) string {

@@ -113,31 +113,6 @@ func BuildSectionSummary(relPath, sectionTitle string, labels []string, sectionT
 	return b.String()
 }
 
-// BuildDocumentNoteContent combines all section summaries into one note.
-func BuildDocumentNoteContent(relPath string, entries []*PageEntry) string {
-	if len(entries) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("# ")
-	b.WriteString(strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath)))
-	b.WriteString("\n\n")
-	b.WriteString("**路径:** `")
-	b.WriteString(filepath.ToSlash(relPath))
-	b.WriteString("`\n\n")
-	for _, e := range entries {
-		if e.Summary != "" {
-			b.WriteString(e.Summary)
-			b.WriteString("\n\n")
-			continue
-		}
-		preview, _ := ReadContentPreview(e.DocPath)
-		b.WriteString(BuildSectionSummary(relPath, e.SectionTitle, e.Labels, preview))
-		b.WriteString("\n\n")
-	}
-	return strings.TrimSpace(b.String())
-}
-
 // ComputePageEmbedding returns the embedding vector and summary for one section.
 func ComputePageEmbedding(ctx context.Context, embedder Embedder, entry *PageEntry, sectionText string) ([]float32, string, error) {
 	if embedder == nil {

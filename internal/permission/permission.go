@@ -10,8 +10,6 @@ import (
 
 type PermissionID = id.PermissionID
 
-func NewPermissionID() PermissionID { return id.NewPermissionID() }
-
 type Action string
 
 const (
@@ -26,38 +24,12 @@ type Rule struct {
 	Action     Action `json:"action"`
 }
 
-type Ruleset []Rule
-
 type Request struct {
 	ID        PermissionID
 	SessionID string
 	Tool      string
 	Input     string
 	Patterns  []string
-}
-
-// Evaluate checks the ruleset and returns the action for the given tool and path.
-func (rs Ruleset) Evaluate(toolName, path string) Action {
-	for _, rule := range rs {
-		if rule.Permission == "*" || rule.Permission == toolName {
-			if rule.Pattern == "*" || matchGlob(rule.Pattern, path) {
-				return rule.Action
-			}
-		}
-	}
-	return Ask // default: ask the user
-}
-
-// DefaultRuleset returns the default permission rules for the build agent.
-func DefaultRuleset() Ruleset {
-	return Ruleset{
-		{Permission: "read", Pattern: "*", Action: Allow},
-		{Permission: "glob", Pattern: "*", Action: Allow},
-		{Permission: "grep", Pattern: "*", Action: Allow},
-		{Permission: "bash", Pattern: "*", Action: Ask},
-		{Permission: "write", Pattern: "*", Action: Ask},
-		{Permission: "edit", Pattern: "*", Action: Ask},
-	}
 }
 
 // PendingRequest holds a permission request awaiting user reply.
@@ -155,23 +127,4 @@ func (m *Manager) CancelSession(sessionID string) int {
 		}
 	}
 	return n
-}
-
-// PendingCount returns the number of in-flight permission requests (for diagnostics).
-func (m *Manager) PendingCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.pending)
-}
-
-// matchGlob does simple glob matching (* matches any sequence).
-func matchGlob(pattern, s string) bool {
-	if pattern == "*" {
-		return true
-	}
-	// Simple implementation: only handle exact match or * wildcard
-	if pattern == s {
-		return true
-	}
-	return false
 }

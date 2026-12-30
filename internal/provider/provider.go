@@ -269,14 +269,6 @@ func (r *Registry) ResolveProvider(modelID string) Provider {
 	return nil
 }
 
-// NewProviderWithConfig creates a Provider for a custom endpoint from saved credentials.
-func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error) {
-	if !IsCustomProviderID(providerID) {
-		return nil, fmt.Errorf("unknown provider %q; only custom/<name> providers are supported", providerID)
-	}
-	return NewCustomProvider(providerID, "openai_compat", apiKey, baseURL)
-}
-
 // NewCustomProvider creates a user-configured endpoint with an explicit API protocol.
 func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, error) {
 	_, resolvedURL, _ := ResolveProviderConfig(providerType, baseURL, "")
@@ -295,12 +287,6 @@ func NewCustomProvider(id, providerType, apiKey, baseURL string) (Provider, erro
 // key and no network access. It is the only embedder minicode supports —
 // agentic memory embeddings are always produced locally.
 const LocalEmbedderProvider = "local"
-
-// NewEmbedder returns the inbuilt local embedder singleton. Prefer
-// BuildEmbedder with memory config when embedding settings are available.
-func NewEmbedder() Provider {
-	return GlobalLocalEmbedder()
-}
 
 // RefreshModels clears cached model lists for all providers that support it,
 // forcing re-fetch on next Models() call.

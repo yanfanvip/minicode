@@ -109,19 +109,3 @@ func EnrichModelContextWindow(m *ModelInfo) {
 	m.ContextWindowTokens = res.Tokens
 	m.ContextWindowSource = res.Source
 }
-
-// defaultContextWindowTokens prefers an explicit value, else heuristic/default.
-func defaultContextWindowTokens(modelID string, explicit int) int {
-	res := ResolveContextWindow(ResolveContextWindowInput{
-		ModelID:      modelID,
-		CatalogExact: explicit,
-		ProviderMeta: 0,
-	})
-	if explicit > 0 {
-		return explicit
-	}
-	if exact := CatalogExactContextWindow(modelID); exact > 0 {
-		return exact
-	}
-	return res.Tokens
-}

@@ -63,13 +63,6 @@ func GlobalLocalEmbedder() *LocalEmbedder {
 	return globalEmbedder
 }
 
-// EnsureGlobalEmbedderModel guarantees the global embedder's model weights
-// are on disk (downloading on first use). Safe to call multiple times;
-// only the first invocation performs work.
-func EnsureGlobalEmbedderModel(ctx context.Context) error {
-	return GlobalLocalEmbedder().EnsureModelDownloaded(ctx)
-}
-
 // LocalEmbedder is a provider.Embedder implementation that runs a
 // sentence-embedding model entirely in-process — no API key, no network
 // call (after the one-time model download), no separate model server.
@@ -110,19 +103,6 @@ func newLocalEmbedder(cacheDir string) *LocalEmbedder {
 	}
 }
 
-// NewLocalEmbedder creates a LocalEmbedder. cacheDir overrides the default
-// materialization location (~/.minicode/embed-model) when non-empty.
-//
-// Deprecated: Use GlobalLocalEmbedder() to obtain the process-wide singleton.
-// This function remains only for backward compatibility with BuildEmbedder
-// which may specify a custom cacheDir (currently never does).
-func NewLocalEmbedder(cacheDir string) *LocalEmbedder {
-	if cacheDir == "" {
-		return GlobalLocalEmbedder()
-	}
-	return newLocalEmbedder(cacheDir)
-}
-
 // init materializes the embedded tokenizer assets to baseDir, ensures the ONNX
 // model is present (downloading it on first use), and builds the Hugot
 // pipeline. It is idempotent (guarded by once) and safe for concurrent use.
@@ -152,34 +132,6 @@ func (e *LocalEmbedder) removeModelBestEffort() {
 			slog.Warn("local embedder: failed to remove stale model file", "path", p, "err", err)
 		}
 	}
-}
-
-// EnsureModelDownloaded guarantees the local embedder's model weights are
-// present on disk (downloading them on first use and verifying the SHA-256)
-// but does NOT build the inference pipeline. It is meant for a startup
-// preflight: call it once at server boot so the one-time ~90 MB download
-// completes before the server accepts requests.
-//
-// It is idempotent: a sidecar marker records the verified hash so subsequent
-// calls skip both the download and the full-file hash check, returning
-// immediately. Safe to call concurrently with init/Embed on another instance
-// sharing the same cache directory (file writes are idempotent and the final
-// rename is atomic).
-func (e *LocalEmbedder) EnsureModelDownloaded(ctx context.Context) error {
-	t0 := time.Now()
-	if err := e.prepareModel(ctx); err != nil {
-		return err
-	}
-	slog.Debug("local embedder: model ready", "duration", time.Since(t0))
-	return nil
-}
-
-// EnsureLocalEmbedderModel is a convenience wrapper that delegates to the
-// process-level singleton.
-//
-// Deprecated: Use EnsureGlobalEmbedderModel instead.
-func EnsureLocalEmbedderModel(ctx context.Context) error {
-	return EnsureGlobalEmbedderModel(ctx)
 }
 
 func (e *LocalEmbedder) initLocked(ctx context.Context) error {

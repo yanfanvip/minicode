@@ -173,15 +173,6 @@ func isEmbeddingModel(model string) bool {
 	return strings.Contains(m, "embed")
 }
 
-// NewEmbedProvider creates an OpenAIProvider configured for embedding.
-// providerID must be "openai" or "openrouter".
-// If apiKey is non-empty it overrides the env var key.
-// If model is non-empty it is stored as the provider model (used for embedding).
-// Deprecated: Use NewEmbedProviderWithConfig for full control over baseURL.
-func NewEmbedProvider(providerID, apiKey, model string) (*OpenAIProvider, error) {
-	return NewEmbedProviderWithConfig(providerID, apiKey, model, "")
-}
-
 // NewEmbedProviderWithConfig creates an OpenAIProvider configured for embedding with
 // optional apiKey, model, and baseURL overrides. Env-var values are used as the
 // base; non-empty parameters override them.
@@ -328,11 +319,6 @@ func (p *OpenAIProvider) RefreshModels() {
 	p.cachedModels = nil
 	p.modelsOnce = sync.Once{}
 	p.modelsMu.Unlock()
-}
-
-// oaiModelsResponse is the response from GET /v1/models (OpenAI-compatible).
-type oaiModelsResponse struct {
-	Data []oaiModelEntry `json:"data"`
 }
 
 type oaiModelEntry struct {

@@ -234,15 +234,6 @@ func isBinary(data []byte) bool {
 	return bytes.IndexByte(head, 0) >= 0
 }
 
-// relativeTo returns a slash-separated path relative to root.
-func relativeTo(root, absPath string) string {
-	rel, err := filepath.Rel(root, absPath)
-	if err != nil {
-		return filepath.ToSlash(absPath)
-	}
-	return filepath.ToSlash(rel)
-}
-
 func packageName(langName, relPath string, src []byte) string {
 	switch langName {
 	case "go":

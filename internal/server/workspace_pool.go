@@ -60,7 +60,6 @@ type DocEmbedderOpener func() (docindex.Embedder, error)
 type WorkspacePool struct {
 	mu          sync.Mutex
 	handles     map[string]*WorkspaceHandle
-	loading     map[string]chan struct{} // signals when an in-progress open completes
 	openMem     MemoryOpener
 	docEmbedder DocEmbedderOpener
 
@@ -481,10 +480,6 @@ func (s *Server) requestWorkspaceForSession(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	return s.requestWorkspace(w, r)
-}
-
-func (s *Server) mustWorkspace(dir string) (*WorkspaceHandle, error) {
-	return s.workspace(dir)
 }
 
 // StoreForSession finds the session store for an open workspace containing sessionID.

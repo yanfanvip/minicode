@@ -320,19 +320,6 @@ func mechanicalHandoffDigest(title string, msgs []*session.MessageWithParts) str
 	return sb.String()
 }
 
-// summarizeConversation summarizes one conversation's messages with the
-// summarizer model (settings pick wins, else the heuristic; falls back to the
-// session model). Output is a tight digest — key points only — so a new
-// conversation knows what happened before without the raw detail in context.
-func (lr *LoopRunner) summarizeConversation(
-	ctx context.Context,
-	p provider.Provider,
-	chatModelID string,
-	msgs []*session.MessageWithParts,
-) (string, error) {
-	return lr.summarizeConversationTimeout(ctx, p, chatModelID, msgs, 45*time.Second)
-}
-
 // summarizeConversationTimeout is summarizeConversation with an explicit
 // deadline for the summarizer request.
 func (lr *LoopRunner) summarizeConversationTimeout(

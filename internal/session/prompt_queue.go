@@ -212,18 +212,6 @@ func (s *Store) PeekPromptFIFO(sessionID SessionID) (*PromptQueueItem, error) {
 	return item, err
 }
 
-// DequeuePromptFIFO removes and returns the earliest queued prompt, or nil if empty.
-func (s *Store) DequeuePromptFIFO(sessionID SessionID) (*PromptQueueItem, error) {
-	item, err := s.PeekPromptFIFO(sessionID)
-	if err != nil || item == nil {
-		return item, err
-	}
-	if err := s.DeletePromptQueueItem(sessionID, item.ID); err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
 type promptQueueScanner interface {
 	Scan(dest ...any) error
 }

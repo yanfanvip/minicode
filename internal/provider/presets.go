@@ -212,16 +212,6 @@ func IsPresetType(providerType string) bool {
 	return ok
 }
 
-// ValidProviderTypes returns all allowed provider_type values for create/update.
-func ValidProviderTypes() []string {
-	out := make([]string, 0, len(providerPresets)+1)
-	for id := range providerPresets {
-		out = append(out, id)
-	}
-	out = append(out, WireOpenAICompat)
-	return out
-}
-
 // IsValidProviderType reports whether t is a known preset or wire type.
 func IsValidProviderType(t string) bool {
 	if t == "" {

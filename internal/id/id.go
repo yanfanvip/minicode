@@ -39,10 +39,6 @@ func NewPartID() PartID {
 	return PartID("prt_" + newULID())
 }
 
-func NewPermissionID() PermissionID {
-	return PermissionID("prm_" + newULID())
-}
-
 func NewPlanID() PlanID {
 	return PlanID("pln_" + newULID())
 }

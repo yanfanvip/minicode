@@ -35,13 +35,6 @@ func withDebugLogger(ctx context.Context, dl *debuglog.Logger) context.Context {
 	return context.WithValue(ctx, loopScopeKey{}, scope)
 }
 
-func (lr *LoopRunner) debugLoggerOf(ctx context.Context) *debuglog.Logger {
-	if s, ok := ctx.Value(loopScopeKey{}).(loopScope); ok {
-		return s.debugLogger
-	}
-	return nil
-}
-
 func (lr *LoopRunner) scopeFrom(ctx context.Context) loopScope {
 	if s, ok := ctx.Value(loopScopeKey{}).(loopScope); ok {
 		return s
@@ -140,16 +133,6 @@ func (lr *LoopRunner) docindexStoreOf(_ context.Context, workDir string) *docind
 // when LoopRunner.Store is nil (multi-workspace server mode).
 func (lr *LoopRunner) WithWorkspace(ctx context.Context, workDir string) context.Context {
 	return lr.bindScope(ctx, workDir)
-}
-
-// StoreForDir returns the session store for workDir, falling back to Store.
-func (lr *LoopRunner) StoreForDir(workDir string) *session.Store {
-	if lr.StoreFor != nil && workDir != "" {
-		if s := lr.StoreFor(workDir); s != nil {
-			return s
-		}
-	}
-	return lr.Store
 }
 
 func (lr *LoopRunner) bindScope(ctx context.Context, workDir string) context.Context {

@@ -29,15 +29,6 @@ func MethodName(symbol string) string {
 	return symbol
 }
 
-// ReceiverName returns the type part of a qualified symbol, so "Store.Save"
-// yields "Store" and a bare name yields "".
-func ReceiverName(symbol string) string {
-	if i := strings.LastIndex(symbol, "."); i >= 0 {
-		return symbol[:i]
-	}
-	return ""
-}
-
 // queryMatchPool reuses []gts.QueryMatch slices across query executions to
 // avoid allocating a fresh slice for every query run. Each scope function gets
 // its own buffer via getQueryBuf and the buffer is returned after the callback
@@ -200,18 +191,6 @@ func buildScopeTree(tree *gts.Tree, langName string, lang *gts.Language, rules S
 		})
 	}
 	return root
-}
-
-func baseTypeName(s string) string {
-	s = strings.TrimSpace(s)
-	s = strings.TrimLeft(s, "*&")
-	if i := strings.LastIndex(s, "."); i >= 0 {
-		s = s[i+1:]
-	}
-	if i := strings.IndexAny(s, "[<("); i >= 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(s)
 }
 
 // classifyDefs marks definitions that live inside an execution scope as locals

@@ -254,9 +254,6 @@ type SymbolResolver struct {
 	// memberTypes maps a qualified member to its declared type, which is how a
 	// chained access resolves past its first hop.
 	memberTypes map[nodeKey]string
-	// typeOwner maps a type name to the package declaring it, so a chain that
-	// lands on a type defined elsewhere still resolves.
-	typeOwner map[string]string
 	// importPkgCache memoizes packageForImport, which otherwise does an O(len(pkgByDir))
 	// scan per call — the same handful of import paths recur across every cross-package
 	// reference in a file, and the resolver is rebuilt fresh (NewSymbolResolver) each

@@ -93,55 +93,6 @@ func (s *Store) List(directory string) ([]*Note, error) {
 	return notes, nil
 }
 
-// ListBySource returns notes filtered by source under the given directory.
-func (s *Store) ListBySource(directory, source string) ([]*Note, error) {
-	rows, err := s.db.Query(
-		`SELECT `+noteSelectCols+`
-		 FROM note WHERE directory = ? AND source = ? ORDER BY time_updated DESC`, directory, source,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list notes by source: %w", err)
-	}
-	defer rows.Close()
-
-	var notes []*Note
-	for rows.Next() {
-		n, err := scanNoteRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		notes = append(notes, n)
-	}
-	return notes, nil
-}
-
-// ListRecentBySource returns at most n notes of the given source, ordered by
-// time_updated DESC. Used to load recent session summaries for L1 context injection.
-func (s *Store) ListRecentBySource(directory, source string, n int) ([]*Note, error) {
-	if n <= 0 {
-		n = 3
-	}
-	rows, err := s.db.Query(
-		`SELECT `+noteSelectCols+`
-		 FROM note WHERE directory = ? AND source = ? ORDER BY time_updated DESC LIMIT ?`,
-		directory, source, n,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list recent by source: %w", err)
-	}
-	defer rows.Close()
-
-	var notes []*Note
-	for rows.Next() {
-		nt, err := scanNoteRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		notes = append(notes, nt)
-	}
-	return notes, nil
-}
-
 func (s *Store) ListPage(directory, query string, page, pageSize int) (*Page, error) {
 	if page < 1 {
 		page = 1
@@ -204,16 +155,6 @@ func (s *Store) UpdateContent(id, title, content, status string, version int) er
 	_, err := s.db.Exec(
 		`UPDATE note SET title = ?, content = ?, status = ?, version = ?, time_updated = ? WHERE id = ?`,
 		title, content, status, version, now, id,
-	)
-	return err
-}
-
-// SaveEmbedding stores the vector embedding for a note.
-func (s *Store) SaveEmbedding(noteID string, embedding []byte) error {
-	now := Now()
-	_, err := s.db.Exec(
-		`UPDATE note SET embedding = ?, time_updated = ? WHERE id = ?`,
-		embedding, now, noteID,
 	)
 	return err
 }
@@ -398,107 +339,6 @@ func (s *Store) DeleteBySessionSource(sessionID, source string) error {
 	return err
 }
 
-// SearchLiteItem is a lightweight search result containing only ID and topic (title).
-type SearchLiteItem struct {
-	ID    string `json:"id"`
-	Topic string `json:"topic"`
-}
-
-// SearchLite performs full-text search on note title/content/query using FTS5.
-// keyword is optional (if empty, returns all notes matching category).
-// category is optional — when provided, filters by the note title prefix
-// (e.g. "architecture" matches titles starting with "架构 ·").
-// max limits the number of results (default 20, max 100).
-func (s *Store) SearchLite(keyword, category string, max int) ([]*SearchLiteItem, error) {
-	if max <= 0 {
-		max = 20
-	}
-	if max > 100 {
-		max = 100
-	}
-
-	if keyword != "" {
-		keyword = strings.TrimSpace(keyword)
-	}
-
-	// Map category short names to title prefix labels for filtering
-	titlePrefix := ""
-	if category != "" {
-		switch category {
-		case "architecture":
-			titlePrefix = "架构"
-		case "flow":
-			titlePrefix = "流程"
-		case "convention":
-			titlePrefix = "约定"
-		default:
-			titlePrefix = category
-		}
-	}
-
-	var items []*SearchLiteItem
-	if keyword != "" {
-		// FTS5 search: match keyword against title, content, query
-		query := `SELECT n.id, n.title FROM note n
-			INNER JOIN note_fts f ON f.note_id = n.id
-			WHERE note_fts MATCH ?`
-		args := []any{keyword}
-		if titlePrefix != "" {
-			query += ` AND n.title LIKE ?`
-			args = append(args, titlePrefix+"%")
-		}
-		query += ` ORDER BY n.time_updated DESC LIMIT ?`
-		args = append(args, max)
-
-		rows, err := s.db.Query(query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("fts search notes: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var item SearchLiteItem
-			if err := rows.Scan(&item.ID, &item.Topic); err != nil {
-				return nil, err
-			}
-			items = append(items, &item)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	} else {
-		// No keyword: just list by category title prefix
-		query := `SELECT id, title FROM note`
-		var args []any
-		if titlePrefix != "" {
-			query += ` WHERE title LIKE ?`
-			args = append(args, titlePrefix+"%")
-		}
-		query += ` ORDER BY time_updated DESC LIMIT ?`
-		args = append(args, max)
-
-		rows, err := s.db.Query(query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("list notes: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var item SearchLiteItem
-			if err := rows.Scan(&item.ID, &item.Topic); err != nil {
-				return nil, err
-			}
-			items = append(items, &item)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	}
-
-	if items == nil {
-		items = []*SearchLiteItem{}
-	}
-	return items, nil
-}
-
 // SearchContent performs FTS5 search and returns full note data (including content)
 // suitable for doc_retrieve hybrid results.
 func (s *Store) SearchContent(directory, keyword string, max int) ([]*NoteSearchHit, error) {
@@ -540,25 +380,6 @@ func (s *Store) SearchContent(directory, keyword string, max int) ([]*NoteSearch
 		hits = []*NoteSearchHit{}
 	}
 	return hits, nil
-}
-
-// DeleteIndexNotes removes notes generated by document indexing for a workspace.
-func (s *Store) DeleteIndexNotes(directory string) (int, error) {
-	notes, err := s.List(directory)
-	if err != nil {
-		return 0, err
-	}
-	deleted := 0
-	for _, n := range notes {
-		if n.Source != SourceIndex && !strings.HasPrefix(n.Query, "doc-index:") {
-			continue
-		}
-		if err := s.Delete(n.ID); err != nil {
-			return deleted, err
-		}
-		deleted++
-	}
-	return deleted, nil
 }
 
 func scanNote(row *sql.Row) (*Note, error) {

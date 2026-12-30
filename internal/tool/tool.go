@@ -104,10 +104,6 @@ func (r *Registry) List() []ToolDef {
 	return result
 }
 
-func (r *Registry) ForAgent(toolIDs []string) []ToolDef {
-	return ForAgentFromRegistries(toolIDs, r, nil)
-}
-
 // CanonicalName normalizes tool names from model output (casing/spacing drift).
 func CanonicalName(name string) string {
 	n := strings.TrimSpace(strings.ToLower(name))
@@ -177,17 +173,4 @@ func ResolveFromRegistries(name string, primary, fallback *Registry) ToolDef {
 		}
 	}
 	return nil
-}
-
-// ToProviderTools converts tool definitions to provider format.
-func ToProviderTools(tools []ToolDef) []map[string]any {
-	result := make([]map[string]any, 0, len(tools))
-	for _, t := range tools {
-		result = append(result, map[string]any{
-			"name":        t.ID(),
-			"description": t.Description(),
-			"parameters":  t.Parameters(),
-		})
-	}
-	return result
 }

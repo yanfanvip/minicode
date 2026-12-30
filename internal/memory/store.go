@@ -46,18 +46,6 @@ type Edge struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
-// SessionMeta is the metadata for a session.
-type SessionMeta struct {
-	ID           string `json:"id"`
-	Name         string `json:"name,omitempty"`
-	CreatedAt    int64  `json:"createdAt"`
-	LastAccessAt int64  `json:"lastAccessAt"`
-	NodeCount    int    `json:"nodeCount"`
-	TopicCount   int    `json:"topicCount"`
-	ConceptCount int    `json:"conceptCount"`
-	FactCount    int    `json:"factCount"`
-}
-
 // Store is the SQLite-backed knowledge graph. All methods are
 // safe for concurrent use; writes are serialized through a mutex.
 //
@@ -119,48 +107,6 @@ func (s *Store) EnsureSession(sessionID string) error {
 		ON CONFLICT(id) DO UPDATE SET last_accessed_at = ?
 	`, sessionID, "", now, now, now)
 	return err
-}
-
-// DeleteSession removes a session and all its data (cascading via FK triggers if present).
-func (s *Store) DeleteSession(sessionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM memory_session WHERE id = ?`, sessionID)
-	// Also clean up orphaned nodes and edges.
-	_, _ = s.db.Exec(`DELETE FROM memory_node WHERE session_id = ?`, sessionID)
-	_, _ = s.db.Exec(`DELETE FROM memory_edge WHERE session_id = ?`, sessionID)
-	return err
-}
-
-// ListSessions returns all sessions ordered by last access.
-func (s *Store) ListSessions() ([]SessionMeta, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(`
-		SELECT s.id, s.name, s.created_at, s.last_accessed_at,
-			   COUNT(n.id) as node_count,
-			   SUM(CASE WHEN n.type = 'topic' THEN 1 ELSE 0 END) as topic_count,
-			   SUM(CASE WHEN n.type = 'concept' THEN 1 ELSE 0 END) as concept_count,
-			   SUM(CASE WHEN n.type = 'fact' THEN 1 ELSE 0 END) as fact_count
-		FROM memory_session s
-		LEFT JOIN memory_node n ON n.session_id = s.id
-		GROUP BY s.id
-		ORDER BY s.last_accessed_at DESC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SessionMeta
-	for rows.Next() {
-		var m SessionMeta
-		if err := rows.Scan(&m.ID, &m.Name, &m.CreatedAt, &m.LastAccessAt,
-			&m.NodeCount, &m.TopicCount, &m.ConceptCount, &m.FactCount); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }
 
 // ──── Node CRUD ────
@@ -316,37 +262,6 @@ func (s *Store) ListNodesFiltered(sessionID string, f NodeFilter) ([]Node, error
 	return out, rows.Err()
 }
 
-// GetNodeAt returns the Nth fact (1-indexed) in a session.
-func (s *Store) GetNodeAt(sessionID string, order int) (*Node, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
-		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM memory_node WHERE session_id = ? AND type = 'fact' AND "order" = ? ORDER BY id
-		`, sessionID, order)
-	return s.scanNode(row)
-}
-
-func (s *Store) GetFirstFact(sessionID string) (*Node, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
-		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM memory_node WHERE session_id = ? AND type = 'fact' ORDER BY "order", id LIMIT 1
-		`, sessionID)
-	return s.scanNode(row)
-}
-
-func (s *Store) GetLastFact(sessionID string) (*Node, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
-		SELECT id, session_id, type, key, content, question, response, topic_name, summary, labels, "order", created_at, accessed_at
-		FROM memory_node WHERE session_id = ? AND type = 'fact' ORDER BY "order" DESC, id DESC LIMIT 1
-		`, sessionID)
-	return s.scanNode(row)
-}
-
 // AddEdge creates a relationship between two concepts.
 func (s *Store) AddEdge(e Edge) error {
 	s.mu.Lock()
@@ -380,15 +295,6 @@ func (s *Store) ListEdges(sessionID string) ([]Edge, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
-}
-
-// DeleteEdge removes an edge by from_key + to_key.
-func (s *Store) DeleteEdge(sessionID, fromKey, toKey string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM memory_edge WHERE session_id = ? AND from_key = ? AND to_key = ?`,
-		sessionID, fromKey, toKey)
-	return err
 }
 
 // LastQuestionKey is the fixed key used to store/retrieve the "last user question"
@@ -491,69 +397,6 @@ func (s *Store) Stats(sessionID string) (topics, concepts, facts int, err error)
 }
 
 // ──── Document CRUD ────
-
-// AddDocument inserts a document into a collection.
-func (s *Store) AddDocument(doc *Document) (*Document, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now().UnixMilli()
-	res, err := s.db.Exec(`
-		INSERT INTO memory_document (collection, content, created_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(collection, content) DO UPDATE SET created_at = excluded.created_at
-	`, doc.Collection, doc.Content, now)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := res.LastInsertId()
-	doc.ID = id
-	doc.CreatedAt = now
-	return doc, nil
-}
-
-// ListDocuments returns all documents for a collection.
-func (s *Store) ListDocuments(collection string, limit, offset int) ([]Document, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if limit <= 0 {
-		limit = 100
-	}
-	rows, err := s.db.Query(`
-		SELECT id, collection, content, created_at
-		FROM memory_document WHERE collection = ?
-		ORDER BY id DESC LIMIT ? OFFSET ?
-	`, collection, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Document
-	for rows.Next() {
-		var d Document
-		if err := rows.Scan(&d.ID, &d.Collection, &d.Content, &d.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-// DeleteDocument removes a document by ID.
-func (s *Store) DeleteDocument(id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM memory_document WHERE id = ?`, id)
-	return err
-}
-
-// CountDocuments returns the number of documents in a collection.
-func (s *Store) CountDocuments(collection string) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var count int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM memory_document WHERE collection = ?`, collection).Scan(&count)
-	return count, err
-}
 
 // ──── Internal helpers ────
 

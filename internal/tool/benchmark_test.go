@@ -26,7 +26,6 @@ type benchEnv struct {
 	db        *db.DB
 	sessionID session.SessionID
 	sessions  *session.Store
-	plan      *docindex.Store // 复用 docindex 作为 plan store 的 DB
 	docindex  *docindex.Store
 	callgraph *callgraph.Store
 	note      *note.Store
@@ -76,8 +75,6 @@ func (e *benchEnv) tctx() Context {
 		Ctx:        context.Background(),
 	}
 }
-
-func (e *benchEnv) planStore() *docindex.Store { return e.docindex }
 
 // ---------------------------------------------------------------------------
 // 辅助：序列化参数

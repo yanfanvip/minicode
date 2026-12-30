@@ -32,20 +32,6 @@ func defByName(fs *FileSymbols, name string) (SymbolDef, bool) {
 	return SymbolDef{}, false
 }
 
-// refFor finds a reference by name and qualifier ("" matches any qualifier).
-func refFor(fs *FileSymbols, name, qualifier string) (SymbolRef, bool) {
-	for _, r := range fs.Refs {
-		if r.Name != name {
-			continue
-		}
-		if qualifier != "" && r.Qualifier != qualifier {
-			continue
-		}
-		return r, true
-	}
-	return SymbolRef{}, false
-}
-
 const goBindingSource = `package app
 
 import (

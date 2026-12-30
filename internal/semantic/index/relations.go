@@ -40,36 +40,6 @@ func (s *Store) UpsertRelationsBatch(records []SymbolRelation) error {
 	return tx.Commit()
 }
 
-func (s *Store) DeleteRelationsByDirectory(directory string) error {
-	_, err := s.db.Exec(`DELETE FROM symbol_relation WHERE directory = ?`, directory)
-	return err
-}
-
-// ListRelations returns relationships of a kind for a workspace.
-func (s *Store) ListRelations(directory, kind string) ([]SymbolRelation, error) {
-	q := `SELECT id, directory, from_symbol_id, to_symbol_id, kind, created_at
-	      FROM symbol_relation WHERE directory = ?`
-	args := []any{directory}
-	if kind != "" {
-		q += ` AND kind = ?`
-		args = append(args, kind)
-	}
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SymbolRelation
-	for rows.Next() {
-		var r SymbolRelation
-		if err := rows.Scan(&r.ID, &r.Directory, &r.FromID, &r.ToID, &r.Kind, &r.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // AddSymbolFlags ORs extra flag bits onto the given symbols, so several passes
 // can each contribute what they discovered without clobbering each other.
 func (s *Store) AddSymbolFlags(ids []int64, flags SymbolFlags) error {
@@ -92,16 +62,6 @@ func (s *Store) AddSymbolFlags(ids []int64, flags SymbolFlags) error {
 		}
 	}
 	return tx.Commit()
-}
-
-// DeadCodeCandidate is a symbol with no discoverable references, together with
-// everything known about why the finding might be wrong.
-type DeadCodeCandidate struct {
-	Symbol SymbolRecord
-	// Confidence is "low", "medium" or "high"; it is never certainty.
-	Confidence string
-	// Caveats lists the reasons this may be a false positive.
-	Caveats []string
 }
 
 // UnreferencedSymbols returns callable symbols that no call or use edge reaches
@@ -386,45 +346,6 @@ func (s *Store) ListGraphSymbols(directory, pkg, kind string, limit int, include
 	return out, rows.Err()
 }
 
-// DegreeSymbol is a symbol with its combined in+out degree.
-type DegreeSymbol struct {
-	SymbolRecord
-	Degree int
-}
-
-// TopDegreeSymbols returns the most-connected symbols (highest call edge count).
-func (s *Store) TopDegreeSymbols(directory string, limit int) ([]DegreeSymbol, error) {
-	if limit <= 0 {
-		limit = 5
-	}
-	rows, err := s.db.Query(`
-		SELECT s.id, s.directory, s.language, s.package, s.name, s.qualified_name, s.kind, s.file_path,
-		       s.line, s.end_line, s.signature, s.doc, s.start_byte, s.end_byte, s.created_at, s.updated_at,
-		       (SELECT COUNT(*) FROM call_index c
-		         WHERE c.caller_symbol_id = s.id OR c.callee_symbol_id = s.id) AS degree
-		FROM symbol_index s
-		WHERE s.directory = ?
-		ORDER BY degree DESC, s.package, s.name
-		LIMIT ?`, directory, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []DegreeSymbol
-	for rows.Next() {
-		var d DegreeSymbol
-		var kind string
-		if err := rows.Scan(&d.ID, &d.Directory, &d.Language, &d.Package, &d.Name, &d.QualifiedName, &kind,
-			&d.FilePath, &d.Line, &d.EndLine, &d.Signature, &d.Doc, &d.StartByte, &d.EndByte,
-			&d.CreatedAt, &d.UpdatedAt, &d.Degree); err != nil {
-			return nil, err
-		}
-		d.Kind = callgraph.NodeKind(kind)
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
 // GraphEdge is a relationship between two displayed symbols.
 type GraphEdge struct {
 	CallerID int64
@@ -610,94 +531,6 @@ func (s *Store) calleeIDsWithEdges(directory string, from []int64) ([]ReachableS
 			rec.Kind = callgraph.NodeKind(kind)
 			rec.ViaCallType = callgraph.CallType(ct)
 			out = append(out, rec)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return out, nil
-}
-
-// calleeIDs returns everything one hop out from the given symbols.
-func (s *Store) calleeIDs(directory string, from []int64) ([]int64, error) {
-	if len(from) == 0 {
-		return nil, nil
-	}
-	var out []int64
-	for start := 0; start < len(from); start += sqlChunk {
-		end := start + sqlChunk
-		if end > len(from) {
-			end = len(from)
-		}
-		chunk := from[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk)*2+2)
-		args = append(args, directory)
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		args = append(args, directory)
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		rows, err := s.db.Query(`
-			SELECT callee_symbol_id FROM call_index
-			WHERE directory = ? AND caller_symbol_id IN (`+placeholders+`)
-			UNION
-			SELECT from_symbol_id FROM symbol_relation
-			WHERE directory = ? AND kind = 'implementation' AND to_symbol_id IN (`+placeholders+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out = append(out, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return out, nil
-}
-
-func (s *Store) symbolsByIDs(ids []int64) ([]SymbolRecord, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var out []SymbolRecord
-	for start := 0; start < len(ids); start += sqlChunk {
-		end := start + sqlChunk
-		if end > len(ids) {
-			end = len(ids)
-		}
-		chunk := ids[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		rows, err := s.db.Query(`
-			SELECT id, directory, language, package, name, qualified_name, kind, file_path,
-			       line, end_line, signature, doc, start_byte, end_byte, created_at, updated_at
-			FROM symbol_index WHERE id IN (`+placeholders+`) ORDER BY package, name`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			rec, err := scanSymbolRows(rows)
-			if err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out = append(out, *rec)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()

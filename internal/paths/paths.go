@@ -47,11 +47,6 @@ func GlobalRoot() string {
 	return filepath.Join(home, ".minicode")
 }
 
-// UsingCustomDataDir reports whether an explicit global root was configured.
-func UsingCustomDataDir() bool {
-	return DataDir() != ""
-}
-
 // StateRoot returns the per-workspace state directory (<workspace>/.minicode).
 func StateRoot(workspace string) string {
 	return filepath.Join(workspace, ".minicode")
@@ -65,16 +60,6 @@ func GlobalConfigDB() string {
 // WorkspaceDB returns the path to a workspace SQLite database.
 func WorkspaceDB(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "minicode.db")
-}
-
-// MemoryDB returns the agentic memory database path for a workspace.
-// Since memory tables are now merged into the workspace database, this returns
-// the same path as WorkspaceDB.
-func MemoryDB(workspace string) string {
-	if p := strings.TrimSpace(os.Getenv("MINICODE_MEMORY_DB_PATH")); p != "" {
-		return p
-	}
-	return WorkspaceDB(workspace)
 }
 
 // PlansDir returns the directory for in-progress and locked plan markdown files.
@@ -92,58 +77,12 @@ func WorktreesDir(workspace string) string {
 	return filepath.Join(StateRoot(workspace), "worktrees")
 }
 
-// ChainMergesDir returns the parent directory for chain-merge worktrees.
-func ChainMergesDir(workspace string) string {
-	return filepath.Join(StateRoot(workspace), "chain-merges")
-}
-
 // EmbedModelDir returns the cache directory for the local embedding model.
 func EmbedModelDir() string {
 	if env := strings.TrimSpace(os.Getenv("MINICODE_EMBED_MODEL_DIR")); env != "" {
 		return env
 	}
 	return filepath.Join(GlobalRoot(), "embed-model")
-}
-
-// PlansRelDir returns a path suitable for agent prompts (relative to workspace when possible).
-func PlansRelDir(workspace string) string {
-	dir := PlansDir(workspace)
-	if rel, ok := relToWorkspace(workspace, dir); ok {
-		return filepath.ToSlash(rel)
-	}
-	return filepath.ToSlash(dir)
-}
-
-// PlansGlobPattern returns a glob pattern (for the glob tool) covering plan files.
-func PlansGlobPattern(workspace string) string {
-	return relOrAbsGlob(workspace, PlansDir(workspace))
-}
-
-// ArchivesRelDir returns a path suitable for agent prompts (relative to workspace when possible).
-func ArchivesRelDir(workspace string) string {
-	dir := ArchivesDir(workspace)
-	if rel, ok := relToWorkspace(workspace, dir); ok {
-		return filepath.ToSlash(rel)
-	}
-	return filepath.ToSlash(dir)
-}
-
-func relOrAbsGlob(workspace, dir string) string {
-	if rel, ok := relToWorkspace(workspace, dir); ok {
-		return filepath.ToSlash(filepath.Join(rel, "*.md"))
-	}
-	return filepath.ToSlash(filepath.Join(dir, "*.md"))
-}
-
-func relToWorkspace(workspace, target string) (string, bool) {
-	rel, err := filepath.Rel(workspace, target)
-	if err != nil {
-		return "", false
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", false
-	}
-	return rel, true
 }
 
 // IsTaskWorktreeCheckout reports whether dir is a task git worktree checkout
@@ -212,11 +151,6 @@ func gitignoreHasMinicodeEntry(content string) bool {
 // GlobalMCPConfigPath returns the global MCP config file (Cursor-style mcp.json).
 func GlobalMCPConfigPath() string {
 	return filepath.Join(GlobalRoot(), "mcp.json")
-}
-
-// MCPConfigPath is an alias for GlobalMCPConfigPath (MCP is global-only).
-func MCPConfigPath(_ string) string {
-	return GlobalMCPConfigPath()
 }
 
 // SetSocketPath configures the Unix domain socket file path used in socket listen mode.

@@ -132,11 +132,11 @@ func TestResolveTurnStart_FrozenWithinTurn(t *testing.T) {
 	}
 	// 同 turn 内追加 assistant/工具消息（step 2/3 的消息尾部变化）：起点必须复用。
 	msgs = append(msgs, &session.MessageWithParts{
-		Info: session.MessageInfo{ID: "m7", Role: session.RoleAssistant},
+		Info:  session.MessageInfo{ID: "m7", Role: session.RoleAssistant},
 		Parts: []session.Part{{Type: session.PartText, Data: textJSON("answer 3")}},
 	})
 	msgs = append(msgs, &session.MessageWithParts{
-		Info: session.MessageInfo{ID: "m8", Role: session.RoleUser},
+		Info:  session.MessageInfo{ID: "m8", Role: session.RoleUser},
 		Parts: []session.Part{{Type: session.PartTool, Data: toolPartJSON("t2", "read")}},
 	})
 	if got := resolveTurnStart(msgs, freeze); got != 6 {
@@ -207,16 +207,6 @@ func TestFallbackTailTurns_NoUserTurns(t *testing.T) {
 	if got := fallbackTailTurns(msgs, 3); got != 0 {
 		t.Fatalf("expected 0 fallback for a session without user turns, got %d", got)
 	}
-}
-
-// toolData / textData are fixture aliases for part payloads (see toolPartJSON
-// / textJSON in turn_start_test.go).
-func toolData(callID, toolName string) json.RawMessage {
-	return toolPartJSON(callID, toolName)
-}
-
-func textData(text string) json.RawMessage {
-	return textJSON(text)
 }
 
 // fakeStreamProvider is a minimal provider.Provider for summarization tests.

@@ -95,22 +95,6 @@ func SaveFile(path string, cfg *FileConfig) error {
 	return nil
 }
 
-// MergeConfigs merges global then project (project overrides same server id).
-func MergeConfigs(global, project *FileConfig) *FileConfig {
-	out := &FileConfig{MCPServers: map[string]ServerEntry{}}
-	if global != nil {
-		for id, e := range global.MCPServers {
-			out.MCPServers[id] = e
-		}
-	}
-	if project != nil {
-		for id, e := range project.MCPServers {
-			out.MCPServers[id] = e
-		}
-	}
-	return out
-}
-
 // EnabledServers returns connectable servers from merged config.
 func (c *FileConfig) EnabledServers() []ResolvedServer {
 	if c == nil || len(c.MCPServers) == 0 {
@@ -179,18 +163,6 @@ func ParseRaw(raw string) (*FileConfig, error) {
 	return &cfg, nil
 }
 
-// FormatRaw pretty-prints config JSON.
-func FormatRaw(cfg *FileConfig) (string, error) {
-	if cfg.MCPServers == nil {
-		cfg.MCPServers = map[string]ServerEntry{}
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	return string(append(data, '\n')), nil
-}
-
 // SanitizeAutoDisable marks servers disabled when their command cannot be resolved.
 // Returns true if any entry was changed.
 func SanitizeAutoDisable(cfg *FileConfig) bool {
@@ -212,35 +184,4 @@ func SanitizeAutoDisable(cfg *FileConfig) bool {
 		}
 	}
 	return changed
-}
-
-// LegacySingleToFile converts old DB single-server config to file format.
-func LegacySingleToFile(command, args, extraEnv string) *FileConfig {
-	entry := ServerEntry{
-		Command: strings.TrimSpace(command),
-		Args:    strings.Fields(args),
-	}
-	if entry.Command == "" {
-		entry.Command = "ogden"
-	}
-	if len(entry.Args) == 0 {
-		entry.Args = []string{"mcp"}
-	}
-	entry.Env = map[string]string{}
-	for _, line := range strings.Split(extraEnv, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if k, v, ok := strings.Cut(line, "="); ok {
-			entry.Env[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-	}
-	// Migrated legacy entries start disabled until the user fixes the command path.
-	entry.Disabled = true
-	return &FileConfig{
-		MCPServers: map[string]ServerEntry{
-			"default": entry,
-		},
-	}
 }

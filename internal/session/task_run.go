@@ -193,16 +193,6 @@ func (s *Store) GetTaskRun(runID string) (*TaskRun, error) {
 	return scanTaskRun(row)
 }
 
-// GetLatestTaskRun returns the newest run of the session, or nil when none.
-func (s *Store) GetLatestTaskRun(sessionID SessionID) (*TaskRun, error) {
-	row := s.db.QueryRow(
-		`SELECT id, session_id, start_message_id, end_message_id, status, time_created, time_updated
-		 FROM task_run WHERE session_id = ? ORDER BY time_updated DESC LIMIT 1`,
-		sessionID,
-	)
-	return scanTaskRun(row)
-}
-
 // scanTaskRun scans one task_run row; no row is the normal case and returns nil.
 func scanTaskRun(row *sql.Row) (*TaskRun, error) {
 	var r TaskRun

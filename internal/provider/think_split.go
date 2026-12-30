@@ -13,8 +13,7 @@ const (
 )
 
 var (
-	thinkOpenTags  = []string{thinkTagOpenAlt, thinkTagOpen}
-	thinkCloseTags = []string{thinkTagCloseAlt, thinkTagClose}
+	thinkOpenTags = []string{thinkTagOpenAlt, thinkTagOpen}
 )
 
 // thinkSplitter 在 content 文本流里按 think 标签把「思考」与「正文」切开，用于兜底

@@ -207,11 +207,6 @@ func MediaType(data []byte) string {
 	return ""
 }
 
-// IsImageData 报告数据是否是可识别的图片（按内容嗅探或可解码为图片）。
-func IsImageData(data []byte) bool {
-	return MediaType(data) != ""
-}
-
 // isCompressible 判定数据是否为可安全压缩的静态位图。
 func isCompressible(data []byte, mediaType string) bool {
 	ct := strings.ToLower(strings.TrimSpace(mediaType))

@@ -102,15 +102,15 @@ type Options struct {
 
 func New(opts Options) *Server {
 	return &Server{
-		port:              opts.Port,
-		dir:               opts.Dir,
-		mode:              opts.Mode,
-		listenType:        normalizeListenType(opts.ListenType),
-		webRoot:           normalizeWebRoot(opts.WebRoot),
-		version:           opts.Version,
-		running:           make(map[session.SessionID]context.CancelFunc),
-		runningToken:      make(map[session.SessionID]uint64),
-		runningDir:        make(map[session.SessionID]string),
+		port:         opts.Port,
+		dir:          opts.Dir,
+		mode:         opts.Mode,
+		listenType:   normalizeListenType(opts.ListenType),
+		webRoot:      normalizeWebRoot(opts.WebRoot),
+		version:      opts.Version,
+		running:      make(map[session.SessionID]context.CancelFunc),
+		runningToken: make(map[session.SessionID]uint64),
+		runningDir:   make(map[session.SessionID]string),
 	}
 }
 
@@ -481,13 +481,6 @@ func (s *Server) providerConfigMap() map[string]*session.ProviderConfig {
 	return m
 }
 
-func embedModelName(p provider.Provider) string {
-	if e, ok := p.(provider.Embedder); ok {
-		return e.EmbedModel()
-	}
-	return ""
-}
-
 // applyAgenticMemory (re)initializes agentic memory from the given config.
 // Memory databases are now merged into the workspace database (minicode.db).
 func (s *Server) applyAgenticMemory(cfg *session.MemoryConfig) {
@@ -646,14 +639,6 @@ func (s *Server) toolsForDir(dir string) *tool.Registry {
 	return ws.Tools
 }
 
-func (s *Server) memoryForRequest(r *http.Request) *memory.Memory {
-	ws, err := s.workspaceForRequest(r)
-	if err != nil {
-		return nil
-	}
-	return s.pool.Memory(ws)
-}
-
 func (s *Server) webRootOrDefault() string {
 	if s.webRoot != "" {
 		return s.webRoot
@@ -735,10 +720,4 @@ func ValidateDir(dir string) error {
 		return fmt.Errorf("path %q is not a directory", dir)
 	}
 	return nil
-}
-
-// dirExists is a convenience wrapper that returns true when dir exists and is a directory.
-func dirExists(dir string) bool {
-	info, err := os.Stat(dir)
-	return err == nil && info.IsDir()
 }

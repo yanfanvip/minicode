@@ -99,24 +99,6 @@ func (q *syncQueue) drain() {
 	}
 }
 
-// isRecentlySynced returns true if the given path was synced by the inline
-// tool path within recentGrace. After checking, the entry is removed so it
-// does not block future external-change syncs.
-func (q *syncQueue) isRecentlySynced(rel string) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	t, ok := q.recentlySynced[rel]
-	if !ok {
-		return false
-	}
-	if time.Since(t) < recentGrace {
-		delete(q.recentlySynced, rel)
-		return true
-	}
-	delete(q.recentlySynced, rel)
-	return false
-}
-
 // pruneRecent removes expired entries from recentlySynced.
 func (q *syncQueue) pruneRecent() {
 	q.mu.Lock()
@@ -140,11 +122,6 @@ func SyncCallGraphAfterWrite(tctx Context, absPath string) {
 	rel := relPathFromSession(tctx.SessionDir, absPath)
 	globalSyncQueue.enqueue(rel, tctx.SyncCallGraph)
 }
-
-// SyncCallGraphAfterBash syncs source files touched by a shell command.
-//
-// Deprecated: bash 工具不再调用全量 callgraph sync，此函数保留供其他调用方使用。
-func SyncCallGraphAfterBash(_ Context, _ time.Time) {}
 
 func relPathFromSession(sessionDir, absPath string) string {
 	rel := absPath

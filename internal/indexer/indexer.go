@@ -48,12 +48,6 @@ func New(dir string, docStore *docindex.Store) *Indexer {
 	}
 }
 
-// WithExcludes sets additional patterns to skip during the directory walk.
-func (idx *Indexer) WithExcludes(patterns []string) *Indexer {
-	idx.excludes = patterns
-	return idx
-}
-
 // WithFinalize sets post-index embedding options.
 func (idx *Indexer) WithFinalize(opts docindex.FinalizeOptions) *Indexer {
 	idx.finalizeOpts = opts
@@ -76,14 +70,6 @@ func (idx *Indexer) isExcluded(name string) bool {
 		}
 	}
 	return false
-}
-
-// docItem holds a file path and its extracted page corpora, ready for indexing.
-type docItem struct {
-	path    string
-	hash    string
-	pages   []PageText
-	corpora []PageCorpus
 }
 
 // stalDoc is a document that needs indexing, paired with the hash of the bytes

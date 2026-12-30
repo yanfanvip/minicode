@@ -95,10 +95,3 @@ func (s *Store) ForgetFiles(directory string, relPaths []string) error {
 	}
 	return tx.Commit()
 }
-
-// DeleteFileIndexByDirectory clears the bookkeeping for a whole workspace, for a
-// rebuild that is about to re-record every file.
-func (s *Store) DeleteFileIndexByDirectory(directory string) error {
-	_, err := s.db.Exec(`DELETE FROM file_index WHERE directory = ?`, directory)
-	return err
-}

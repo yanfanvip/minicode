@@ -1774,7 +1774,7 @@ outerLoop:
 					slog.Error("create reasoning part", "err", err)
 				}
 			}
-					// 长思考 LLM 摘要已移除（P2：只保留确定性启发式压缩，见 reasoning_compress.go）。
+			// 长思考 LLM 摘要已移除（P2：只保留确定性启发式压缩，见 reasoning_compress.go）。
 		}
 
 		// Transparent re-issue for corrupted tool-call arguments: a broken
@@ -3132,83 +3132,6 @@ func extractLastAssistantTextOpts(messages []*session.MessageWithParts, allowRea
 	return ""
 }
 
-// sourceEntry represents a collected URL with its title, used to build the
-// Sources section for search results.
-type sourceEntry struct {
-	URL   string
-	Title string
-}
-
-// extractSearchSources scans all messages in a search session and collects
-// unique source URLs from browser_search tool calls (extracted from the
-// tool output, which lists result URLs).
-func extractSearchSources(messages []*session.MessageWithParts) []sourceEntry {
-	seen := make(map[string]bool)
-	var sources []sourceEntry
-
-	for _, msg := range messages {
-		for _, p := range msg.Parts {
-			if p.Type != session.PartTool {
-				continue
-			}
-			var data session.ToolPartData
-			if json.Unmarshal(p.Data, &data) != nil {
-				continue
-			}
-			if data.Tool != "browser_search" || data.State.Output == nil {
-				continue
-			}
-			for _, u := range extractURLsFromText(*data.State.Output) {
-				if !seen[u] {
-					seen[u] = true
-					sources = append(sources, sourceEntry{URL: u})
-				}
-			}
-		}
-	}
-
-	return sources
-}
-
-// extractURLsFromText finds all URLs in text that appear after "URL: " markers
-// in the browser_search tool output format.
-func extractURLsFromText(text string) []string {
-	var urls []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		// Match "URL: https://..." pattern from search results
-		if after, ok := strings.CutPrefix(line, "URL:"); ok {
-			u := strings.TrimSpace(after)
-			if strings.HasPrefix(u, "http") {
-				urls = append(urls, u)
-			}
-		}
-	}
-	return urls
-}
-
-// hasSourcesSection checks whether the answer already contains a Sources section
-// (so we don't duplicate it if the LLM included one).
-func hasSourcesSection(answer string) bool {
-	lower := strings.ToLower(answer)
-	return strings.Contains(lower, "## sources") ||
-		strings.Contains(lower, "**sources**") ||
-		strings.Contains(lower, "### sources")
-}
-
-// formatSources builds a markdown bullet list of sources with titles when available.
-func formatSources(sources []sourceEntry) string {
-	var sb strings.Builder
-	for i, s := range sources {
-		if s.Title != "" {
-			fmt.Fprintf(&sb, "%d. [%s](%s)\n", i+1, s.Title, s.URL)
-		} else {
-			fmt.Fprintf(&sb, "%d. %s\n", i+1, s.URL)
-		}
-	}
-	return sb.String()
-}
-
 // shouldBreakResult contains the result of shouldBreak with additional context.
 type shouldBreakResult struct {
 	shouldBreak bool
@@ -3438,12 +3361,6 @@ func danglingToolChainEnd(messages []*session.MessageWithParts, i int) bool {
 		}
 	}
 	return false
-}
-
-// isTextUserMessage reports whether the message is a user message carrying a
-// non-empty text part (tool-result user messages do not qualify).
-func isTextUserMessage(m *session.MessageWithParts) bool {
-	return m.Info.Role == session.RoleUser && hasTextPart(m)
 }
 
 // isTurnEndAssistantMessage reports whether an assistant message ended the turn.
@@ -3872,19 +3789,6 @@ func mergeConsecutiveAssistantMessages(msgs []provider.ModelMessage) []provider.
 	return merged
 }
 
-func mcpToolLookup(tools map[string]mcp.ToolDef, shortName string) (qualified string, ok bool) {
-	if _, ok := tools[shortName]; ok {
-		return shortName, true
-	}
-	suffix := "__" + shortName
-	for name := range tools {
-		if strings.HasSuffix(name, suffix) {
-			return name, true
-		}
-	}
-	return "", false
-}
-
 func buildSystemPrompt(a Agent, workDir, stateDir string, memoryEnabled bool, agentMDContent string, hasMemoryMD bool, mcpServers []mcp.ServerInfo, skillList []skills.Skill, viewportWidth int, viewportHeight int) string {
 	if stateDir == "" {
 		stateDir = workDir
@@ -4068,10 +3972,6 @@ func mustMarshal(v any) json.RawMessage {
 	return data
 }
 
-// httpStatusRe matches independent HTTP 5xx status codes (e.g. "500", "502") without
-// false-positiving on arbitrary numbers containing "500" (e.g. token counts like "130500").
-var httpStatusRe = regexp.MustCompile(`\b(5\d{2})\b`)
-
 // isTransientError returns true for errors that are worth retrying
 // (rate limits, timeouts, connection resets, server errors).
 func isTransientError(err error) bool {
@@ -4141,113 +4041,6 @@ func splitLeadingNonUser(messages []provider.ModelMessage) (stripped, remaining 
 		i++
 	}
 	return messages[:i], messages[i:]
-}
-
-// isContextLengthError returns true when the provider rejects the request because
-// the prompt exceeds the model's maximum context window.
-//
-// Deprecated: context compaction is now purely proactive (based on token estimates
-// vs context window), no longer triggered by provider error strings.
-func isContextLengthError(_ error) bool {
-	return false
-}
-
-// RunSearchSession creates an ephemeral search-agent session, runs the full loop,
-// and returns the synthesised assistant text. The session is deleted on completion.
-func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model string) (string, error) {
-	if dir == "" {
-		dir = lr.Dir
-	}
-	ctx = lr.bindScope(ctx, dir)
-	if model == "" {
-		dp := lr.Registry.Default()
-		if dp == nil {
-			dp = lr.DefaultProvider
-		}
-		if dp != nil {
-			models := dp.Models()
-			if len(models) > 0 {
-				model = models[0].ID
-			}
-		}
-	}
-
-	sess := &session.Session{
-		ID:          session.NewSessionID(),
-		ProjectID:   dir,
-		Directory:   dir,
-		Title:       "Search: " + truncateText(query, 60),
-		Model:       model,
-		SessionType: "search",
-		CreatedAt:   session.Now(),
-		UpdatedAt:   session.Now(),
-	}
-	if err := lr.storeOf(ctx).Create(sess); err != nil {
-		return "", fmt.Errorf("create search session: %w", err)
-	}
-
-	// Always clean up the ephemeral session when done.
-	defer func() {
-		if err := lr.storeOf(ctx).Delete(sess.ID); err != nil {
-			slog.Warn("delete ephemeral search session", "session", sess.ID, "err", err)
-		}
-	}()
-
-	// Create the initial user message.
-	userMsg := &session.MessageInfo{
-		ID:        session.NewMessageID(),
-		SessionID: sess.ID,
-		Role:      session.RoleUser,
-		Agent:     "search",
-		CreatedAt: session.Now(),
-	}
-	if err := lr.storeOf(ctx).CreateMessage(userMsg); err != nil {
-		return "", fmt.Errorf("create search user message: %w", err)
-	}
-	textData, _ := json.Marshal(session.TextPartData{Text: query})
-	userPart := &session.Part{
-		ID:        session.NewPartID(),
-		MessageID: userMsg.ID,
-		SessionID: sess.ID,
-		Type:      session.PartText,
-		Data:      textData,
-		CreatedAt: session.Now(),
-		UpdatedAt: session.Now(),
-	}
-	if err := lr.storeOf(ctx).CreatePart(userPart); err != nil {
-		return "", fmt.Errorf("create search user part: %w", err)
-	}
-
-	// Run a capped child loop — search sessions need at most a few turns
-	// (browser_search → synthesise). Without a cap, a misbehaving LLM could spin
-	// for 1000 steps. The search agent prompt uses one browser_search call per
-	// session, so 8 steps gives ample room.
-	childRunner := *lr
-	childRunner.MaxSteps = 8
-	childRunner.DebugMu = &sync.Mutex{}
-	if err := childRunner.RunLoop(ctx, sess.ID, "search", 0, 0, ""); err != nil {
-		return "", fmt.Errorf("search loop: %w", err)
-	}
-
-	// Extract the final synthesised assistant text.
-	msgs, err := lr.storeOf(ctx).GetMessages(sess.ID, "", 1000)
-	if err != nil {
-		return "", fmt.Errorf("load search messages: %w", err)
-	}
-	answer := extractLastAssistantTextOpts(msgs, true)
-	if strings.TrimSpace(answer) == "" {
-		return "The search agent did not produce a final answer (it may have run out of steps or every page fetch failed). Try a narrower query.", nil
-	}
-
-	// Collect source URLs from all browser_search tool calls in the session.
-	// This guarantees a Sources section even if the LLM forgets to include
-	// one in its final text.
-	sources := extractSearchSources(msgs)
-	if len(sources) > 0 && !hasSourcesSection(answer) {
-		answer += "\n\n## Sources\n\n" + formatSources(sources)
-	}
-
-	return answer, nil
 }
 
 func truncateText(s string, max int) string {

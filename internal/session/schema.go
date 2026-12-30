@@ -9,10 +9,9 @@ type MessageID = id.MessageID
 type PartID = id.PartID
 type PermissionID = id.PermissionID
 
-func NewSessionID() SessionID       { return id.NewSessionID() }
-func NewMessageID() MessageID       { return id.NewMessageID() }
-func NewPartID() PartID             { return id.NewPartID() }
-func NewPermissionID() PermissionID { return id.NewPermissionID() }
+func NewSessionID() SessionID { return id.NewSessionID() }
+func NewMessageID() MessageID { return id.NewMessageID() }
+func NewPartID() PartID       { return id.NewPartID() }
 
 type ModelPreference struct {
 	ID                  string         `json:"id"`

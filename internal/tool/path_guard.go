@@ -11,11 +11,6 @@ import (
 
 const minicodeStateErr = "cannot modify .minicode/: it is managed by minicode and must not exist inside task worktrees"
 
-// ResolveSessionPath resolves path against sessionDir when relative.
-func ResolveSessionPath(sessionDir, path string) string {
-	return ResolveWorkspacePath(sessionDir, "", path)
-}
-
 // ResolveWorkspacePath resolves workspace prompt files against projectDir.
 func ResolveWorkspacePath(sessionDir, projectDir, path string) string {
 	if filepath.IsAbs(path) {

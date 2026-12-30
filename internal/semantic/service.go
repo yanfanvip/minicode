@@ -36,9 +36,6 @@ func NewService(database *db.DB) *Service {
 // IndexStore returns the semantic index store.
 func (s *Service) IndexStore() *semindex.Store { return s.index }
 
-// LegacyStore returns the callgraph store (transition).
-func (s *Service) LegacyStore() *callgraph.Store { return s.legacy }
-
 // SetProgressHook registers build progress callbacks (SSE).
 func (s *Service) SetProgressHook(fn pipeline.ProgressFunc) {
 	s.pipeline.OnProgress = fn
@@ -122,29 +119,6 @@ func (s *Service) SyncChanged(ctx context.Context, directory string) (*SyncRepor
 		return nil, err
 	}
 	return syncReportOf(res, changes), nil
-}
-
-// SyncChangedIfIdle is SyncChanged for callers that must not block: it gives up
-// when a full build holds the lock. Skipping is safe there — the build is reading
-// the same tree and will leave the index newer than this sync would have.
-//
-// The distinction matters for the automatic sync after a shell command, which runs
-// inside a tool call. Waiting on a build that takes minutes would look like a hung
-// tool.
-func (s *Service) SyncChangedIfIdle(ctx context.Context, directory string) (*SyncReport, bool, error) {
-	if s.pipeline == nil {
-		return &SyncReport{}, true, nil
-	}
-	if !s.buildMu.TryLock() {
-		return nil, false, nil
-	}
-	defer s.buildMu.Unlock()
-
-	res, changes, err := s.pipeline.SyncChanged(ctx, directory)
-	if err != nil {
-		return nil, true, err
-	}
-	return syncReportOf(res, changes), true, nil
 }
 
 // DetectChanged reports what the index is missing without changing anything.

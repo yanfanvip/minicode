@@ -45,12 +45,6 @@ func (m *captureProvider) StreamChat(ctx context.Context, req provider.StreamReq
 	return ch, nil
 }
 
-func (m *captureProvider) callCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.calls
-}
-
 func (m *captureProvider) snapshot() []provider.StreamRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()

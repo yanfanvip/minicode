@@ -41,40 +41,6 @@ func FetchURL(ctx context.Context, rawURL string) (PageContent, error) {
 	return fetchWithHTTP(ctx, rawURL)
 }
 
-// LooksLikeURL reports whether text is a direct http(s) URL (not a search query).
-func LooksLikeURL(text string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return false
-	}
-	if idx := strings.IndexAny(text, " \n\t\r"); idx > 0 {
-		text = text[:idx]
-	}
-	u, err := url.Parse(text)
-	if err != nil {
-		return false
-	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
-
-// ExtractURLFromText returns the first http(s) URL in text, if any.
-func ExtractURLFromText(text string) (string, bool) {
-	text = strings.TrimSpace(text)
-	if LooksLikeURL(text) {
-		if idx := strings.IndexAny(text, " \n\t\r"); idx > 0 {
-			return text[:idx], true
-		}
-		return text, true
-	}
-	for _, field := range strings.Fields(text) {
-		field = strings.Trim(field, "<>\"'(),[]")
-		if LooksLikeURL(field) {
-			return field, true
-		}
-	}
-	return "", false
-}
-
 func truncateRunes(s string, max int) (string, bool) {
 	if utf8.RuneCountInString(s) <= max {
 		return s, false

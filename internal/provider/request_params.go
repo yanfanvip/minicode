@@ -7,15 +7,6 @@ import (
 	"strings"
 )
 
-// BuiltinSamplingKeys are sampling-related wire fields with dedicated semantics.
-var BuiltinSamplingKeys = map[string]bool{
-	"temperature":       true,
-	"top_p":             true,
-	"min_p":             true,
-	"frequency_penalty": true,
-	"presence_penalty":  true,
-}
-
 // ReservedRequestKeys must never be overwritten by user RequestParams.
 var ReservedRequestKeys = map[string]bool{
 	"model":                   true,

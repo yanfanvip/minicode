@@ -156,22 +156,6 @@ func removeReflog(repoDir, ref string) {
 	_ = os.Remove(path)
 }
 
-// EnsureLocalBranch makes sure branchName exists as a local git ref.
-// If the branch already exists locally it is a no-op; otherwise it attempts
-// to fetch it from origin. Returns an error only when neither works.
-func EnsureLocalBranch(repoDir, branchName string) error {
-	if err := runGit(repoDir, "rev-parse", "--verify", branchName); err == nil {
-		return nil
-	}
-	return runGit(repoDir, "fetch", "origin", branchName+":"+branchName)
-}
-
-// CreateChainBranch creates the shared branch for a dependency chain, branching
-// from the current HEAD. It is a no-op when the branch already exists.
-func CreateChainBranch(repoDir, chainBranch string) error {
-	return EnsureChainBranch(repoDir, chainBranch)
-}
-
 // EnsureChainBranch makes sure chainBranch exists locally, creating it from HEAD
 // when missing. Use before merge so a task whose chain ref was never created at
 // start time can still integrate.
@@ -272,12 +256,6 @@ func BranchTipsEqual(repoDir, branch1, branch2 string) bool {
 		return false
 	}
 	return strings.TrimSpace(tip1) == strings.TrimSpace(tip2)
-}
-
-// MergeChainIntoHEAD merges chainBranch into the repository default branch, then
-// refreshes files on disk so completed plan output is visible under the project directory.
-func MergeChainIntoHEAD(repoDir, chainBranch, planTitle string) error {
-	return MergeChainIntoDefaultBranch(context.Background(), repoDir, chainBranch, planTitle)
 }
 
 // MergeChainIntoDefaultBranch merges chainBranch into ResolveIntegrationTargetBranch.

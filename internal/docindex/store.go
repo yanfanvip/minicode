@@ -331,18 +331,6 @@ func (s *Store) ListDocFiles(dirPrefix string) ([]*PageEntry, error) {
 	return entries, rows.Err()
 }
 
-// IsDocIndexed reports whether any pages for the given document path exist in the index.
-func (s *Store) IsDocIndexed(docPath string) (bool, error) {
-	var count int
-	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM doc_page_index WHERE doc_path = ?`, docPath,
-	).Scan(&count)
-	if err != nil {
-		return false, fmt.Errorf("check doc indexed: %w", err)
-	}
-	return count > 0, nil
-}
-
 // DeleteAllByPrefix deletes all entries for docs whose path starts with dirPrefix.
 func (s *Store) DeleteAllByPrefix(dirPrefix string) error {
 	_, err := s.db.Exec(

@@ -8,16 +8,6 @@ import _ "embed"
 //go:embed AGENT.md
 var DefaultAgentMD string
 
-// AgentExampleMD is a minimal template for new workspaces.
-//
-//go:embed AGENT.example.md
-var AgentExampleMD string
-
-// MemoryExampleMD is a template for workspace-root MEMORY.md.
-//
-//go:embed MEMORY.example.md
-var MemoryExampleMD string
-
 const (
 	DefaultAgentMDPath = "internal/prompt/AGENT.md"
 	AgentExamplePath   = "internal/prompt/AGENT.example.md"

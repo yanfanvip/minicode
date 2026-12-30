@@ -30,11 +30,6 @@ func newSentImageTracker() *sentImageTracker {
 	return &sentImageTracker{sent: map[string]bool{}}
 }
 
-// has 报告该图片是否已在本 turn 的前序步骤发送过。
-func (t *sentImageTracker) has(key string) bool {
-	return t != nil && t.sent[key]
-}
-
 // mark 把本 turn 内实际发送过的图片记为已发送。
 func (t *sentImageTracker) mark(keys []string) {
 	if t == nil {

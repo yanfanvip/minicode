@@ -17,10 +17,3 @@ func getSearcher() *cnSearcher {
 	}
 	return searcher
 }
-
-// EngineNames returns the configured search engine identifiers.
-func EngineNames() []string {
-	names := make([]string, len(enginePriority))
-	copy(names, enginePriority)
-	return names
-}
