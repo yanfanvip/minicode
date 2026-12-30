@@ -4,6 +4,8 @@
 
 单个 Go 二进制 + 内嵌 Web UI，代码留在本机。支持 Claude、GPT、OpenRouter、Ollama 及 20+ 国内模型提供商，可在设置中随时切换。
 
+> **声明**：本项目**无遥测代码、无后门、无商业组件**，不收集、不上传任何用户数据；全部功能代码开源可审计，仅在你主动配置的模型提供商处产生请求。
+
 ![Agent 编码助手](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/主agent.png)
 
 *Agent 模式：流式对话、工具调用、Token 用量实时可见*
@@ -42,7 +44,7 @@ go run . serve --port 9595 --webroot /app/minicode
 
 ### Agent 编码助手
 
-Chat / Agent 双模式切换，支持多会话历史、实时 Token 统计与工具执行审批。移动端自适应布局。
+Chat / Agent 双模式切换，支持多会话历史与实时 Token 统计。移动端自适应布局。
 
 ![桌面端 Agent](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/主agent.png)
 ![移动端 Agent](https://gitee.com/yanfanVIP/minicode/raw/main/documents/img/mobile_agent.png)
@@ -103,7 +105,6 @@ KV Cache 命中率、Token 用量、上下文压缩事件按会话/模型统计�
 | **缓存监控** | KV Cache 命中率、Token 用量、压缩事件可视化，按会话与模型维度统计。 |
 | **多模型提供商** | Anthropic、OpenAI、OpenRouter、Ollama 及国内主流云厂商；支持自定义 OpenAI 兼容接口，保存后**热重载**无需重启。 |
 | **MCP 工具扩展** | 通过 `mcp.json` 接入外部 MCP 服务器，工具名格式 `服务器ID__工具名`。 |
-| **权限与安全** | 写文件、编辑、bash 等危险操作需逐项批准；只读工具自动放行。 |
 | **单二进制自托管** | 内嵌 SolidJS 前端，无额外服务端依赖；支持 Docker 与 `--data-dir` 统一数据目录。 |
 
 ---
@@ -528,3 +529,5 @@ Agent 可在对话中渲染：
 ## 许可证
 
 本项目以 [ogcode v0.9.1](https://github.com/prasenjeet-symon/ogcode/tree/v0.9.1) 为基线，采用标准 [MIT License](LICENSE)。
+
+本项目**无遥测代码、无后门、无商业组件**。
